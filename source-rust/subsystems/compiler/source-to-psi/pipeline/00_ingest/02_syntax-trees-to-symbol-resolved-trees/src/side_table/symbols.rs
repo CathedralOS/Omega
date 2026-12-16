@@ -18,6 +18,7 @@ pub(crate) const NS_MATHEMATICAL: u32 = 1 << 3;
 pub(crate) const NS_BUILTIN_FUNCTION: u32 = 1 << 4;
 pub(crate) const NS_CONFORMANCE: u32 = 1 << 5;
 pub(crate) const NS_MEASURE: u32 = 1 << 6;
+pub(crate) const NS_FIELD: u32 = 1 << 7;
 
 const MAX_SCOPE_WALK_DEPTH: usize = 64;
 
@@ -105,6 +106,7 @@ impl SideTableSymbolKind {
                 && matches!(self, Self::BuiltinFunction))
             || ((namespace_mask & NS_CONFORMANCE) != 0 && matches!(self, Self::Conformance))
             || ((namespace_mask & NS_MEASURE) != 0 && matches!(self, Self::Measure))
+            || ((namespace_mask & NS_FIELD) != 0 && matches!(self, Self::Field))
     }
 }
 
@@ -236,7 +238,7 @@ impl SideTableSymbolIndex {
 
         for &builtin_type_name in STANDARD_BUILTIN_TYPES {
             let name_id = index.names.intern(builtin_type_name);
-            index.insert_symbol(
+            let builtin_sym = index.insert_symbol(
                 SideTableSymbolKind::BuiltinType,
                 Some(SymbolId::ROOT),
                 name_id,
@@ -244,6 +246,17 @@ impl SideTableSymbolIndex {
                 true,
                 None,
             );
+            if builtin_type_name == "address" {
+                let bound_name = index.names.intern("Bound");
+                index.insert_symbol(
+                    SideTableSymbolKind::MathematicalDefinition,
+                    Some(builtin_sym),
+                    bound_name,
+                    SourceId(0),
+                    true,
+                    None,
+                );
+            }
         }
 
         for (_, builtin_function_name) in builtin_function_symbols() {
@@ -769,9 +782,42 @@ impl SideTableSymbolIndex {
                     parent: lookup_parent,
                 };
             };
-            let Some(member) =
-                self.find_direct_child_in_namespace(lookup_parent, segment_name_id, mask)
-            else {
+            let resolved_member = self
+                .find_direct_child_in_namespace(lookup_parent, segment_name_id, mask)
+                .or_else(|| {
+                    // Inherited trait default methods on an imported Conformance
+                    // (e.g. `|buffers|::Selected::forward`).
+                    let parent_record = self.record(lookup_parent)?;
+                    if parent_record.kind == SideTableSymbolKind::Conformance {
+                        let trait_target = parent_record.alias_target_symbol?;
+                        self.find_direct_child_in_namespace(trait_target, segment_name_id, mask)
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    // Carrier-qualified domain names declared in the imported module
+                    // (e.g. `|extent|::Extent::Granted`, `|numeric_policy|::i32::Wrapping`)
+                    // are indexed directly in the module's `NS_DOMAIN` namespace.
+                    if is_last && segments.len() >= 3 && (final_namespace_mask & NS_DOMAIN) != 0 {
+                        let domain_sym = self.find_direct_child_in_namespace(
+                            alias_entry.target_scope,
+                            segment_name_id,
+                            NS_DOMAIN,
+                        )?;
+                        if require_public
+                            && !self
+                                .record(domain_sym)
+                                .is_some_and(|record| record.is_public)
+                        {
+                            return None;
+                        }
+                        Some(domain_sym)
+                    } else {
+                        None
+                    }
+                });
+            let Some(member) = resolved_member else {
                 return QualifiedNameLookup::UnknownMember {
                     parent: lookup_parent,
                 };

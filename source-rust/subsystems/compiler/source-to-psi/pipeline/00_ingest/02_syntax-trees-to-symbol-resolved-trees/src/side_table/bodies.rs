@@ -4,7 +4,7 @@
 
 use super::declarations::item_source_id;
 use super::symbols::{
-    NS_CONFORMANCE, NS_DOMAIN, NS_MATHEMATICAL, NS_TYPE, NS_VALUE, QualifiedNameLookup,
+    NS_CONFORMANCE, NS_DOMAIN, NS_FIELD, NS_MATHEMATICAL, NS_TYPE, NS_VALUE, QualifiedNameLookup,
     SideTableSymbolIndex, SideTableSymbolKind,
 };
 use crate::source_symbols::is_builtin_type_spelling;
@@ -269,25 +269,45 @@ fn resolve_item_body(
             }
             let members: Vec<DataMember> = program.ast.items.data_members(data.members).to_vec();
             let mut direct_field_names: Vec<u32> = Vec::new();
+            let data_field_scope = symbols.insert_symbol(
+                SideTableSymbolKind::BlockScope,
+                Some(item_scope),
+                0,
+                source_id,
+                false,
+                None,
+            );
             for member in members {
                 match member {
                     DataMember::Field(field) => {
-                        direct_field_names
-                            .push(symbols.intern_identifier(&program.ast, &field.name));
+                        let field_name_id = symbols.intern_identifier(&program.ast, &field.name);
+                        direct_field_names.push(field_name_id);
                         if field.type_reference.is_valid() {
                             resolve_type_reference(
                                 program,
                                 symbols,
-                                item_scope,
+                                data_field_scope,
                                 source_id,
                                 field.type_reference,
                             );
                         }
                         if let Some(math_ty) = field.mathematical_type {
                             resolve_mathematical_type(
-                                program, symbols, item_scope, source_id, math_ty,
+                                program,
+                                symbols,
+                                data_field_scope,
+                                source_id,
+                                math_ty,
                             );
                         }
+                        symbols.insert_symbol(
+                            SideTableSymbolKind::GenericConstParam,
+                            Some(data_field_scope),
+                            field_name_id,
+                            source_id,
+                            false,
+                            None,
+                        );
                     }
                     DataMember::Variant(variant) => {
                         let fields = program
@@ -689,7 +709,64 @@ fn resolve_item_body(
                 .expressions
                 .expression_handles(measure.body)
                 .to_vec();
+            let lexicographic_owner = if measure.lexicographic {
+                let name_parts = program
+                    .ast
+                    .items
+                    .identifier_path_members(measure.name)
+                    .to_vec();
+                if name_parts.len() >= 2 {
+                    let owner_segments_owned: Vec<String> = name_parts[..name_parts.len() - 1]
+                        .iter()
+                        .flat_map(|part| part.as_str(&program.ast).split("::"))
+                        .map(str::to_owned)
+                        .collect();
+                    let owner_segments: Vec<&str> =
+                        owner_segments_owned.iter().map(String::as_str).collect();
+                    match symbols.resolve_qualified_path(
+                        &program.side_table,
+                        item_scope,
+                        source_id,
+                        &owner_segments,
+                        NS_TYPE,
+                    ) {
+                        QualifiedNameLookup::Resolved { symbol, .. } => {
+                            Some(symbols.follow_alias_target(symbol))
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             for expr in body_exprs {
+                if let Some(owner_scope) = lexicographic_owner
+                    && let ExpressionNode::Name {
+                        members,
+                        application: None,
+                    } = program.ast.expressions.expression(expr).clone()
+                {
+                    let member_idents = program
+                        .ast
+                        .expressions
+                        .identifier_path_members(members)
+                        .to_vec();
+                    if member_idents.len() == 1 {
+                        let field_text = member_idents[0].as_str(&program.ast);
+                        if let Some(field_name_id) = symbols.names.lookup(field_text)
+                            && let Some(field_sym) = symbols.find_direct_child_in_namespace(
+                                owner_scope,
+                                field_name_id,
+                                NS_FIELD,
+                            )
+                        {
+                            program.bind_expression_symbol(expr, field_sym);
+                            continue;
+                        }
+                    }
+                }
                 resolve_expression(program, symbols, measure_scope, source_id, expr, false);
             }
         }
@@ -824,13 +901,7 @@ fn resolve_machine_body(
         }
 
         if state.return_type.is_valid() {
-            resolve_type_reference(
-                program,
-                symbols,
-                machine_scope,
-                source_id,
-                state.return_type,
-            );
+            resolve_type_reference(program, symbols, state_scope, source_id, state.return_type);
         }
 
         resolve_contracts(program, symbols, state_scope, source_id, state.contracts);
@@ -1694,7 +1765,8 @@ fn resolve_static_machine_argument(
     let segments_owned: Vec<String> = argument
         .path
         .iter()
-        .map(|ident| ident.as_str(&program.ast).to_owned())
+        .flat_map(|ident| ident.as_str(&program.ast).split("::"))
+        .map(str::to_owned)
         .collect();
     if segments_owned.len() == 1 && segments_owned[0].starts_with('\'') {
         return None;
@@ -2106,15 +2178,21 @@ fn resolve_expression(
             }
             let segments_owned: Vec<String> = member_idents
                 .iter()
-                .map(|ident| ident.as_str(&program.ast).to_owned())
+                .flat_map(|ident| ident.as_str(&program.ast).split("::"))
+                .map(str::to_owned)
                 .collect();
             let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
+            let lookup_mask = if segments.len() >= 2 {
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN | NS_CONFORMANCE | NS_FIELD
+            } else {
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN | NS_CONFORMANCE
+            };
             match symbols.resolve_qualified_path(
                 &program.side_table,
                 scope,
                 source_id,
                 &segments,
-                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN | NS_CONFORMANCE,
+                lookup_mask,
             ) {
                 QualifiedNameLookup::Resolved { symbol, .. } => {
                     if !in_call_callee_position && symbols.is_overloaded_machine(symbol) {
@@ -2258,7 +2336,8 @@ fn resolve_expression(
             if !domain_idents.is_empty() {
                 let segments_owned: Vec<String> = domain_idents
                     .iter()
-                    .map(|ident| ident.as_str(&program.ast).to_owned())
+                    .flat_map(|ident| ident.as_str(&program.ast).split("::"))
+                    .map(str::to_owned)
                     .collect();
                 let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
                 if let QualifiedNameLookup::Resolved { symbol, .. } = symbols
@@ -2310,7 +2389,8 @@ fn resolve_expression(
             if !domain_idents.is_empty() {
                 let segments_owned: Vec<String> = domain_idents
                     .iter()
-                    .map(|ident| ident.as_str(&program.ast).to_owned())
+                    .flat_map(|ident| ident.as_str(&program.ast).split("::"))
+                    .map(str::to_owned)
                     .collect();
                 let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
                 match symbols.resolve_qualified_path(
@@ -2407,7 +2487,10 @@ fn resolve_expression(
             }
             None
         }
-        ExpressionNode::TypeExpression(type_ref) | ExpressionNode::ZeroValue(type_ref) => {
+        ExpressionNode::TypeExpression(type_ref) => {
+            resolve_generic_argument_type_reference(program, symbols, scope, source_id, type_ref)
+        }
+        ExpressionNode::ZeroValue(type_ref) => {
             resolve_type_reference(program, symbols, scope, source_id, type_ref)
         }
         ExpressionNode::SavedSubject(_)
@@ -2504,7 +2587,8 @@ fn resolve_call_expression(
                 .to_vec();
             let segments_owned: Vec<String> = member_idents
                 .iter()
-                .map(|ident| ident.as_str(&program.ast).to_owned())
+                .flat_map(|ident| ident.as_str(&program.ast).split("::"))
+                .map(str::to_owned)
                 .collect();
             let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
             match symbols.resolve_qualified_path(
