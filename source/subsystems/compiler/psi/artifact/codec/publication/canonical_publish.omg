@@ -8104,14 +8104,19 @@ machine publish_empty_frame(
     input: @CanonicalPublishInput,
     spec: PublishedMachineSpec
 ) -> bool {
+    let start: u64 = spec.first_structural_param as u64;
+    let count: u64 = spec.structural_param_count as u64;
     transition {
         input.struct_op_count == 0 -> true,
         spec.first_block > |scalar|::MAX_BLOCKS || spec.block_count > |scalar|::MAX_BLOCKS - spec.first_block -> false,
-        _ -> frame_blocks(input, spec.first_block, spec.block_count, 0)
+        start > input.structural_params.length || count > input.structural_params.length - start -> false,
+        start + count > input.structural_param_count -> false,
+        _ -> frame_blocks(input, @input.structural_params[start..start + count], spec.first_block, spec.block_count, 0)
     }
 
     machine frame_blocks(
         input: @CanonicalPublishInput,
+        parameters: @[PublishedStructuralParam],
         first: u64,
         count: u64,
         offset: u64
@@ -8125,21 +8130,54 @@ machine publish_empty_frame(
             false -> {
                 let row: |scalar|::ScalarBlock = input.blocks.rows[first + offset];
                 transition {
-                    !operations(input, row.first_op, row.op_count, 0) -> false,
-                    _ -> frame_blocks(input, first, count, offset + 1)
+                    !operations(input, parameters, row.first_op, row.op_count, 0) -> false,
+                    _ -> frame_blocks(input, parameters, first, count, offset + 1)
                 }
             }
         }
     }
 
+    // The empty list only covers local effects. A projected store can
+    // reach the caller through a writable parameter. A forwarded borrow
+    // also needs the conservative frame until its callee's paths are known.
     machine opaque_write_frame(
-        tag: u8
+        op: PublishedStructOp,
+        parameters: @[PublishedStructuralParam]
     ) -> bool {
-        tag == |sop_enc|::OP_TRAPPING_INTEGER || tag == |sop_enc|::OP_BOUNDARY_CALL || tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
+        let tag: u8 = op.op_tag;
+        match {
+            tag == |sop_enc|::OP_TRAPPING_INTEGER || tag == |sop_enc|::OP_BOUNDARY_CALL || tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> true,
+            tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE -> true,
+            is_struct_direct_call_tag(tag) && op.count_a != 0 -> writable(parameters, 0, 0),
+            tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
+                writable(parameters, op.id_a, 0),
+            _ -> false
+        }
+    }
+
+    machine writable(
+        parameters: @[PublishedStructuralParam],
+        destination: u64,
+        index: u64
+    ) -> bool
+        requires index <= parameters.length
+        terminates by parameters.length - index
+    {
+        transition index < parameters.length {
+            false -> false,
+            true -> {
+                let param: PublishedStructuralParam = parameters[index];
+                transition (destination == 0 || param.place_id == destination) && (param.access == |decl_tags|::ACCESS_MUTABLE_BORROW || param.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW) {
+                    true -> true,
+                    false -> writable(parameters, destination, index + 1)
+                }
+            }
+        }
     }
 
     machine operations(
         input: @CanonicalPublishInput,
+        parameters: @[PublishedStructuralParam],
         first: u64,
         count: u64,
         offset: u64
@@ -8153,9 +8191,9 @@ machine publish_empty_frame(
             _ -> {
                 let op: |scalar|::ScalarOperation = input.ops[first + offset];
                 transition {
-                    op.kind == OP_STRUCTURAL_DISPATCH && (op.constant >= input.struct_op_count || op.constant >= CANONICAL_MAX_STRUCT_OPS || opaque_write_frame(input.struct_ops[op.constant].op_tag)) ->
+                    op.kind == OP_STRUCTURAL_DISPATCH && (op.constant >= input.struct_op_count || op.constant >= CANONICAL_MAX_STRUCT_OPS || opaque_write_frame(input.struct_ops[op.constant], parameters)) ->
                         false,
-                    _ -> operations(input, first, count, offset + 1)
+                    _ -> operations(input, parameters, first, count, offset + 1)
                 }
             }
         }
