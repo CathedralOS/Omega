@@ -1588,6 +1588,7 @@ dependencies = [
  "source-symbol-table",
  "source-syntax",
  "source-text",
+ "symbol-resolved-trees",
  "symbols",
  "syntax-trees",
  "target",
