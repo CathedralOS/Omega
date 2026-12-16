@@ -3902,3 +3902,167 @@ fn flattens_nested_disjunction_contract_clauses() {
         "nested Disjunction must not appear inside canonical Disjunction"
     );
 }
+
+#[test]
+fn enforces_service_reach_ceiling_on_boundary_trait_calls() {
+    fn build_and_lower(
+        caller_declares_journal_reach: bool,
+    ) -> Result<terminal_check_tables::program::Elaboration, terminal_check_tables::Refusal> {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let u64_ty_1 = make_named_type(&mut syntax, "u64");
+        let u64_ty_2 = make_named_type(&mut syntax, "u64");
+        let u64_ty_3 = make_named_type(&mut syntax, "u64");
+        let journal_reach_1 = make_named_type(&mut syntax, "Journal");
+        let journal_reach_2 = make_named_type(&mut syntax, "Journal");
+
+        // boundary trait Journal { machine note(v: u64) -> u64 reaches Journal; }
+        let note_param = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: make_ident("v", 1),
+                type_reference: u64_ty_1,
+                ..Default::default()
+            });
+        let note_params = push_params(&mut syntax, &[note_param]);
+        let note_reaches = syntax
+            .type_references
+            .insert_type_reference_handles([journal_reach_1]);
+        let note_sig = syntax
+            .items
+            .insert_state_signature(&syntax_trees::item::StateSignature {
+                name: make_ident("note", 10),
+                parameters: note_params,
+                return_type: u64_ty_2,
+                service_reaches: note_reaches,
+                ..Default::default()
+            });
+        let note_sig_slot = syntax.items.append_state_signature_handle(note_sig);
+        let trait_machines = HandleSpan::from_parts(note_sig_slot, 1);
+        let _trait_item = syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+            is_boundary: true,
+            is_public: true,
+            name: make_ident("Journal", 1),
+            lifetime_parameters: Vec::new(),
+            type_parameters: HandleSpan::empty(),
+            conformance_bounds: Vec::new(),
+            parents: HandleSpan::empty(),
+            requires: HandleSpan::empty(),
+            machines: trait_machines,
+            fields: HandleSpan::empty(),
+            requires_facts: HandleSpan::empty(),
+            refines: None,
+            refinement_clauses: Vec::new(),
+        }));
+
+        // public machine observe() -> u64 reaches Journal (or reaches none) { Journal::note(1) }
+        let lit_1 = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+        let args = syntax.expressions.insert_expression_handles([lit_1]);
+        let call_note =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: ExpressionHandle::invalid(),
+                    receiver: ExpressionHandle::invalid(),
+                    target: make_ident("Journal::note", 20),
+                    target_is_static: true,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: Box::new([]),
+                    arguments: args,
+                    evidence_arguments: HandleSpan::empty(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let target = syntax
+            .statements
+            .insert_transition_target(TransitionTargetNode::Value(call_note));
+        let stmt = syntax
+            .statements
+            .insert(StatementNode::Transition(TableTransition {
+                target,
+                guard: TransitionGuardNode::Always,
+                exit: TransitionExit::Ordinary,
+                ends_dispatch: true,
+                source_span: dummy_span(20, 40),
+                ..Default::default()
+            }));
+        let stmts = push_statements(&mut syntax, &[stmt]);
+        let state = syntax.items.insert_state(&State {
+            name: make_ident("observe", 1),
+            return_type: u64_ty_3,
+            statements: stmts,
+            ..Default::default()
+        });
+        let states = push_states(&mut syntax, &[state]);
+        let caller_reaches = if caller_declares_journal_reach {
+            syntax
+                .type_references
+                .insert_type_reference_handles([journal_reach_2])
+        } else {
+            HandleSpan::empty()
+        };
+        let machine_item = syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident("observe", 1),
+            is_public: true,
+            declares_no_crash_route: true,
+            service_reaches: caller_reaches,
+            states,
+            ..Default::default()
+        }));
+
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+        let sym = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, machine_item, sym);
+        for ty_ref in [u64_ty_1, u64_ty_2, u64_ty_3] {
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(ty_ref).unwrap(),
+                TypeId::U64,
+            );
+        }
+        for expr in [lit_1, call_note] {
+            typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+        }
+        prepared.register_monomorphic_specialization(
+            sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+
+        lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+    }
+
+    let with_reach =
+        build_and_lower(true).expect("caller declaring `reaches Journal` should lower cleanly");
+    assert_eq!(
+        with_reach
+            .module
+            .interfaces
+            .root_service_reach
+            .concrete
+            .len(),
+        1,
+        "caller declaring `reaches Journal` must publish `Journal` in root_service_reach"
+    );
+
+    let without_reach = build_and_lower(false).expect(
+        "public caller declaring `reaches none` lowers with empty service reach for Stage 06",
+    );
+    assert!(
+        without_reach
+            .module
+            .interfaces
+            .root_service_reach
+            .concrete
+            .is_empty(),
+        "public caller declaring `reaches none` must publish empty root_service_reach so Stage 06 refuses undeclared `Journal` calls"
+    );
+}
