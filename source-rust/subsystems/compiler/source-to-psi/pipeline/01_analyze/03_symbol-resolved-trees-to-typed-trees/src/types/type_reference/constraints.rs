@@ -22,9 +22,6 @@ pub(crate) fn lower_type_constraint_node_span_from_table(
 
     for constraint in source_constraints {
         let constraint = match constraint {
-            resolved::types::TypeConstraintNode::Named(name) => {
-                typed::types::TypeConstraintNode::Named(crate::lowerer::name::lower_name(name))
-            }
             resolved::types::TypeConstraintNode::Domain(domain) => {
                 let arguments = type_references(source_trees)
                     .type_reference_handles(domain.arguments)
@@ -103,9 +100,6 @@ fn lower_type_constraint_node_with_context(
     exposure: Option<AuthoredDeclarationSelectionExposure>,
 ) -> Result<typed::types::TypeConstraintNode, Diagnostic> {
     match constraint {
-        resolved::types::TypeConstraint::Named(name) => Ok(
-            typed::types::TypeConstraintNode::Named(crate::lowerer::name::lower_name(name)),
-        ),
         resolved::types::TypeConstraint::Domain(domain) => {
             let arguments = source_trees
                 .tables

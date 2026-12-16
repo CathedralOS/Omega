@@ -1496,7 +1496,6 @@ fn collect_result_dispatch(
                             alias_stack,
                         );
                     }
-                    TypeConstraint::Named(_) => {}
                 }
             }
         }

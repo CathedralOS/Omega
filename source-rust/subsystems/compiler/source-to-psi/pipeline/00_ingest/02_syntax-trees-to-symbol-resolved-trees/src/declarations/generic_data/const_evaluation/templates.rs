@@ -410,13 +410,13 @@ fn visit_type_positions(
             if !include_domain_arguments || traversal == TypePositionTraversal::Storage {
                 return;
             }
-            for constraint in syntax.type_references.constraints(*constraints) {
-                if let TypeConstraintNode::Domain(domain) = constraint {
-                    for argument in
-                        syntax_type_references(syntax).type_reference_handles(domain.arguments)
-                    {
-                        visit_child!(*argument);
-                    }
+            for TypeConstraintNode::Domain(domain) in
+                syntax.type_references.constraints(*constraints)
+            {
+                for argument in
+                    syntax_type_references(syntax).type_reference_handles(domain.arguments)
+                {
+                    visit_child!(*argument);
                 }
             }
         }

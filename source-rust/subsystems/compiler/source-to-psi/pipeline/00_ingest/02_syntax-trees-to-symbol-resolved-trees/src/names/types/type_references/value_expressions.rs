@@ -793,7 +793,6 @@ fn assign_type_value_expressions_with_declarations(
                             declaration_references,
                         );
                     }
-                    TypeConstraint::Named(_) => {}
                 }
             }
         }

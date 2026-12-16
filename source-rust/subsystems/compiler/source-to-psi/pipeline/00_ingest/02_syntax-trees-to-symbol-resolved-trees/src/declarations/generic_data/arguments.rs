@@ -358,7 +358,6 @@ pub(crate) fn constraint_slug(
     selection: Option<&declaration_selection::ConstantSelection>,
 ) -> Option<String> {
     match constraint {
-        TypeConstraintNode::Named(name) => Some(name.as_str(syntax).to_string()),
         TypeConstraintNode::Domain(domain) => {
             let arguments = syntax_type_references(syntax).type_reference_handles(domain.arguments);
             if arguments.is_empty() {
@@ -604,8 +603,7 @@ pub(crate) fn closed_argument_identity(
                             domain.arguments,
                         )?
                     }
-                    TypeConstraintNode::Named(name)
-                    | TypeConstraintNode::Domain(syntax_trees::types::DomainConstraint {
+                    TypeConstraintNode::Domain(syntax_trees::types::DomainConstraint {
                         name,
                         arguments: _,
                     }) => {

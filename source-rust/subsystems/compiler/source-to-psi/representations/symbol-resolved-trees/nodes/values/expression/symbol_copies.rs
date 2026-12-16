@@ -1504,7 +1504,6 @@ impl SymbolCopy<'_, '_> {
                     None,
                 );
             }
-            TypeConstraint::Named(_) => {}
         }
         constraint
     }

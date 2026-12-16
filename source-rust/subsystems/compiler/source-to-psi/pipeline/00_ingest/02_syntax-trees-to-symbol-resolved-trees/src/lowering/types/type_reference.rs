@@ -771,9 +771,6 @@ fn lower_type_constraint_handle(
     constraint: &syntax::types::TypeConstraintNode,
 ) -> Result<TypeConstraint, Diagnostic> {
     match constraint {
-        syntax::types::TypeConstraintNode::Named(name) => {
-            Ok(TypeConstraint::Named(lower_name(syntax_trees, name)))
-        }
         syntax::types::TypeConstraintNode::Domain(domain) => {
             let (arguments, receiving_application) = lower_indexed_argument_slice(
                 lowerer,

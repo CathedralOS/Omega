@@ -34,7 +34,6 @@ impl TypeReference {
 impl TypeConstraint {
     pub fn display_name(&self) -> String {
         match self {
-            TypeConstraint::Named(name) => name.to_string(),
             TypeConstraint::Domain(domain) => {
                 let _ = domain.arguments;
                 format!("in {}", domain.name)

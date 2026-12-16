@@ -352,9 +352,6 @@ impl<'source> FileQualifiers<'source> {
                 self.mark_type_reference(trees, *base_type, role);
                 for constraint in trees.type_references.constraints(*constraints) {
                     match constraint {
-                        TypeConstraintNode::Named(name) => {
-                            self.mark(std::slice::from_ref(name), role);
-                        }
                         TypeConstraintNode::Domain(domain) => {
                             self.mark(std::slice::from_ref(&domain.name), role);
                             for &argument in trees

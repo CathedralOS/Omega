@@ -253,9 +253,7 @@ fn long_domain_chains_preserve_source_order() {
         let domains = references.constraints(*constraints);
         assert_eq!(domains.len(), count);
         for (index, constraint) in domains.iter().enumerate() {
-            let TypeConstraintNode::Domain(domain) = constraint else {
-                panic!("expected a domain at {index}");
-            };
+            let TypeConstraintNode::Domain(domain) = constraint;
             let expected = match index {
                 0 => "First",
                 last if last + 1 == count => "Last",

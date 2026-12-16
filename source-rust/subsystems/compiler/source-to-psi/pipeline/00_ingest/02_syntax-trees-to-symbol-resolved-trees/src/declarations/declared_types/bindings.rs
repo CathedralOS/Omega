@@ -339,14 +339,14 @@ impl<'a> Bindings<'a> {
                 constraints,
             } => {
                 self.reference(*base_type, callable_scope);
-                for constraint in templates.type_references.constraints(*constraints) {
-                    if let syntax_trees::types::TypeConstraintNode::Domain(domain) = constraint {
-                        for &child in templates
-                            .type_references
-                            .type_reference_handles(domain.arguments)
-                        {
-                            self.reference(child, callable_scope);
-                        }
+                for syntax_trees::types::TypeConstraintNode::Domain(domain) in
+                    templates.type_references.constraints(*constraints)
+                {
+                    for &child in templates
+                        .type_references
+                        .type_reference_handles(domain.arguments)
+                    {
+                        self.reference(child, callable_scope);
                     }
                 }
             }

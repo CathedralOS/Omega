@@ -964,12 +964,11 @@ fn classify_scoped_type_reference(
                 .constraints
                 .span_or_empty(constrained.constraints)
             {
-                if let TypeConstraint::Domain(domain) = constraint {
-                    for reference in trees.child_type_references(domain.arguments) {
-                        closure = closure.join(classify_child(reference));
-                        if closure == ArgumentClosure::ConstBinder {
-                            return closure;
-                        }
+                let TypeConstraint::Domain(domain) = constraint;
+                for reference in trees.child_type_references(domain.arguments) {
+                    closure = closure.join(classify_child(reference));
+                    if closure == ArgumentClosure::ConstBinder {
+                        return closure;
                     }
                 }
             }
