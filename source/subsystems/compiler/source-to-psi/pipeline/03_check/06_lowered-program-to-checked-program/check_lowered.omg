@@ -807,7 +807,8 @@ machine check_ssa_use(
 )
     requires current_block_local < MAX_MACHINE_BLOCKS
 {
-    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || verdict.moved_into_argument[(value_id - 1u32) as u64] != 0 {
+    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || verdict.moved_into_argument[(value_id - 1u32) as u64] != 0
+            || verdict.moved_into_local[(value_id - 1u32) as u64] != 0 {
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_idx, value_id),
         false -> {
             let def_tag: u32 = visible_definition(workspace, (value_id - 1u32) as u64, block_idx);
@@ -843,7 +844,8 @@ machine check_ssa_use_at_terminator(
 )
     requires current_block_local < MAX_MACHINE_BLOCKS
 {
-    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || verdict.moved_into_argument[(value_id - 1u32) as u64] != 0 {
+    match value_id == |lpir|::VALUE_NONE || ((value_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || verdict.moved_into_argument[(value_id - 1u32) as u64] != 0
+            || verdict.moved_into_local[(value_id - 1u32) as u64] != 0 {
         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, 0u32, value_id),
         false -> {
             let def_tag: u32 = visible_definition(workspace, (value_id - 1u32) as u64, block_idx);
@@ -919,7 +921,7 @@ machine check_arg_list(
                 check_ssa_use(value, inst_id, block, machine_idx, block_idx, inst_id, workspace, verdict);
                 let slot: u64 = (value as u64) -| 1;
                 match call && |cverdict|::is_ok(verdict) && slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES {
-                    true -> move_argument(program, typed, slot, (at + 1) as u32, inst_id, machine_idx, block_idx, states, workspace, verdict),
+                    true -> transfer_value(program, typed, slot, (at + 1) as u32, inst_id, machine_idx, block_idx, states, workspace, verdict),
                     false -> {}
                 };
                 check(program, typed, at + 1, remaining - 1, call, inst_id, block, machine_idx, block_idx, states, workspace, verdict)
@@ -929,10 +931,12 @@ machine check_arg_list(
     }
 }
 
+// A nonzero position identifies a call argument. Zero denotes a direct
+// load followed by a store, with no intervening write or loan.
 // An affine transfer consumes fresh storage or the current resident.
 // A field transfer also invalidates the whole resident. A disjoint loan
 // already evaluated for this call may still borrow its sibling.
-machine move_argument(
+machine transfer_value(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
     slot: u64,
@@ -964,16 +968,30 @@ machine move_argument(
             transition {
                 root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
+                position == 0 && !local_store(program, slot, inst_id, source.type_id, resident, block_idx) ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 !states.initialized[resident] ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
                 field && ((source.imm_u64 != 0 && verdict.payload_case[slot] == 0) || !owned_field(program, typed, source, root, slot, block_idx)) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, source.arg_a),
                 _ -> {
                     check_write_against_active_loans(root, field, workspace.val_origin_field_offset[slot], machine_idx, block_idx, inst_id, workspace, verdict);
-                    states.initialized[resident] = false;
-                    verdict.moved_into_argument[slot] = position;
-                    match field {
-                        true -> retire_loaded_root(program, root, block_idx, inst_id as u64, workspace),
+                    match |cverdict|::is_ok(verdict) {
+                        true -> {
+                            states.initialized[resident] = false;
+                            match position == 0 {
+                                true -> {
+                                    verdict.moved_into_local[slot] = inst_id;
+                                },
+                                false -> {
+                                    verdict.moved_into_argument[slot] = position;
+                                }
+                            };
+                            match field || position == 0 {
+                                true -> retire_loaded_root(program, root, block_idx, inst_id as u64, workspace),
+                                false -> {}
+                            };
+                        },
                         false -> {}
                     };
                 }
@@ -983,6 +1001,28 @@ machine move_argument(
             verdict.moved_into_argument[slot] = position;
         },
         _ -> {}
+    }
+
+    machine local_store(
+        program: @|lpir|::LoweredProgram,
+        source: u64,
+        inst_id: u32,
+        ty: u32,
+        resident: u64,
+        block_id: u32
+    ) -> bool {
+        let at: u64 = (inst_id as u64) -| 1;
+        let block: u64 = block_id as u64;
+        transition block != 0 && block <= program.blocks.length && source >= (program.blocks[block - 1].inst_start as u64) && at < program.insts.length
+                && resident < program.locals.length && at > 0 && source == at - 1 {
+            false -> false,
+            true -> {
+                let store: |lpir|::LoweredInst = program.insts[at];
+                let target: u64 = store.arg_a as u64;
+                store.op == |lpir|::OP_STORE_LOCAL && target > 0 && target <= program.locals.length && program.locals[target -1].type_id == ty
+                    && store.type_id == ty && program.locals[resident].type_id == ty
+            }
+        }
     }
 
     // Emit the move where its field is evaluated. The same block must
@@ -1011,8 +1051,7 @@ machine move_argument(
         }
     }
 
-    // A preloaded SSA name must not let a later use recover the whole
-    // parameter after one field has been transferred.
+    // A preloaded SSA name cannot recover a resident after the transfer.
     machine retire_loaded_root(
         program: @|lpir|::LoweredProgram,
         root: u32,
@@ -1030,8 +1069,19 @@ machine move_argument(
                 match (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root {
                     true -> {
                         mark_val_dirty(workspace, index);
-                        workspace.val_retired_in[index] = block_id;
-                        workspace.val_retired_dirty = true;
+                        let block: u64 = block_id as u64;
+                        // On a terminal arm, a sibling can still see the incoming
+                        // definition. A continuing transfer must retire preloads
+                        // before a successor can reuse the old storage.
+                        match block != 0 && block <= program.blocks.length && program.blocks[block - 1].terminator_kind == |lpir|::TERM_RETURN {
+                            true -> {
+                                workspace.val_retired_in[index] = block_id;
+                                workspace.val_retired_dirty = true;
+                            },
+                            false -> {
+                                workspace.val_def_block[index] = 0;
+                            }
+                        };
                     },
                     false -> {}
                 };
@@ -2271,6 +2321,17 @@ machine check_instruction(
                                 false -> {
                                     check_write_against_active_loans(inst.arg_a, false, 0u64, machine_idx, block_idx, inst_id, workspace, verdict);
                                     let local: |lpir|::LoweredLocal = program.locals[local_slot];
+                                    let loaded: u64 = (inst.arg_b as u64) -| 1;
+                                    match |cverdict|::is_ok(verdict) && loaded < |lpir|::MAX_LOWERED_INSTS && loaded < |cverdict|::MAX_CHECKED_VALUES {
+                                        true -> {
+                                            let source: |lpir|::LoweredInst = program.insts[loaded];
+                                            match source.op == |lpir|::OP_LOAD_LOCAL || source.op == |lpir|::OP_PARAM {
+                                                true -> transfer_value(program, typed, loaded, 0, inst_id, machine_idx, block_idx, states, workspace, verdict),
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
                                     // A let binding initialized from an existing reference borrows
                                     // its source. Explicit OP_BORROW already registered its loan.
                                     match |cverdict|::is_ok(verdict) && !local.is_mutable && |tside|::type_kind(@typed.pool, local.type_id) == |tside|::TY_KIND_REFERENCE
