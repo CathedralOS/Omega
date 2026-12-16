@@ -1,4 +1,6 @@
 use {omega}/build/dependency.omg;
+use imported_member_test.omg as imported;
+use product_imports_test.omg as deferred;
 use build_entry_test.omg as test;
 use receiver_inputs_test.omg as receiver;
 use returned_product_test.omg as product;
@@ -24,6 +26,35 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/declarations/build-declarations-and-library" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/targets/target" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../subsystems/compiler/source-to-psi/driver/compile_product/policy/root_bindings_and_authored_defaults"
+        })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/symbol-table" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/source-files/custody" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path {
+            location: "../../../subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/data_and_domain_declarations"
+        })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/build_execution/build-execution-inputs" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/result" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/results" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/interpreter" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/activation" }));
@@ -44,6 +75,8 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire" })
     );
+    _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
+    _ = builder.tests.group::<|deferred|::ProductImportTests::run>();
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
     _ = builder.tests.group::<|receiver|::ReceiverInputTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();

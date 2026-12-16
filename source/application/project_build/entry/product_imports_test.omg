@@ -1,5 +1,5 @@
 use product_imports.omg as product;
-use build_imports.omg as authored;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs}/package_construction.omg as bytes;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;

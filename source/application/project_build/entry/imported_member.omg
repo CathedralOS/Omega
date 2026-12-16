@@ -1,0 +1,111 @@
+// declaration_lookup::ProductScope::contains and ImportedProductMember::matches.
+// The caller has already admitted a local file alias at the executed Build
+// occurrence and checked its file as the standalone Product. Only names in
+// the Product's own symbol table can designate its entry.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {compiler_driver_root_bindings_and_authored_defaults}/root_bindings.omg as bindings;
+use {compiler_driver_root_bindings_and_authored_defaults}/imported_member.omg as members;
+use product_imports.omg as deferred;
+use {build_evaluation_result}/executed_bindings.omg as executed;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {backend_target}/target_profile.omg as targets;
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {omega_source_text}/source_text.omg;
+
+// Slot identities are local to the resulting table. Match by profile and
+// kind, even if two authored spellings designate the same slot.
+public machine slot_id(
+    slot: |targets|::EntrySlotInfo
+) -> u64 {
+    match slot.exists {
+        true -> (slot.owner as u64) * 256 + (slot.slot_kind as u64),
+        false -> 0
+    }
+}
+
+// This route accepts one selected local import in the same package.
+// A Build occurrence cannot grant access to another file's alias.
+public machine collect_local(
+    roots: @|executed|::Executed,
+    build_file: @|custody|::SourceFile,
+    alias: @[u8],
+    member_file: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    output: @mutable |bindings|::AdmittedRootBindingTable
+) -> u8 {
+    output.count = 0;
+    mutable requests: [|bindings|::RootBindingRequest; |bindings|::MAX_ROOT_BINDINGS];
+    mutable rows: [|bindings|::MachineBindingCandidate; 32];
+    let count: u64 = roots.count;
+    let status: u8 = match {
+        build_file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || build_file.origin != |custody|::SOURCE_ORIGIN_USER ->
+            |bindings|::ROOT_BIND_SOURCE_UNSELECTED,
+        member_file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || member_file.origin != |custody|::SOURCE_ORIGIN_USER ->
+            |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
+        build_file.has_package_identity != member_file.has_package_identity -> |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
+        build_file.has_package_identity && !|provenance|::package_key_eq(build_file.package_identity, member_file.package_identity) ->
+            |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
+        !|symbols|::is_ok(product) || (product.symbol_count as u64) > |symbols|::MAX_SYMBOLS -> |bindings|::ROOT_BIND_INVALID_RANGE,
+        count > requests.length || count > roots.rows.length -> |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
+        _ -> {
+            let prepared: u8 = prepare(roots, build_file, alias, member_file, product, @mutable requests[..], @mutable rows[..], 0);
+            match prepared == |bindings|::ROOT_BIND_OK {
+                true -> |bindings|::collect_root_bindings(@requests[..count], @rows[..], output),
+                false -> prepared
+            }
+        }
+    };
+    output.status = status;
+    status
+}
+
+machine prepare(
+    roots: @|executed|::Executed,
+    build_file: @|custody|::SourceFile,
+    alias: @[u8],
+    member_file: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    requests: @mutable [|bindings|::RootBindingRequest],
+    rows: @mutable [|bindings|::MachineBindingCandidate],
+    i: u64
+) -> u8
+    requires i <= roots.count
+    terminates by roots.count - i
+{
+    let start: u64 = i *| 2;
+    transition {
+        i == roots.count -> |bindings|::ROOT_BIND_OK,
+        i >= roots.rows.length || i >= requests.length || start >= rows.length || start + 1 >= rows.length -> |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
+        _ -> {
+            let row: |tickets|::Request = roots.rows[i];
+            let slot: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(@roots.names, row.slot));
+            let member: @[u8] = |deferred|::member(|executed|::path(@roots.names, row.implementation), alias);
+            let name: u32 = |symbols|::lookup_name_id(@product.names, member);
+            transition {
+                !|source_text|::source_id_eq(|source_text|::source_id_new(row.source_id), build_file.source_id) || row.start >= row.end || row.end > build_file.source.len ->
+                    |bindings|::ROOT_BIND_SOURCE_UNSELECTED,
+                slot.error != |targets|::SLOT_RESOLVE_OK || !slot.slot.exists -> |bindings|::ROOT_BIND_SLOT_MISMATCH,
+                member.length == 0 || name == 0 -> |bindings|::ROOT_BIND_TARGET_NOT_FOUND,
+                _ -> {
+                    mutable pair: [|bindings|::MachineBindingCandidate; 2];
+                    |members|::candidates(product, member_file.source_id.index, member_file.source.len, name, @mutable pair, 0);
+                    rows[start] = pair[0];
+                    rows[start + 1] = pair[1];
+                    requests[i] = |bindings|::RootBindingRequest {
+                        slot_id: slot_id(slot.slot),
+                        mode: |bindings|::BINDING_MODE_AUTHORED_PATH,
+                        candidate_start: start,
+                        candidate_count: pair.length,
+                        has_non_empty_span: row.start < row.end,
+                        occurrence_source_selected: row.source_id == build_file.source_id.index,
+                        scope_path_id: name as u64,
+                        probe_id: name as u64,
+                        ..
+                    };
+                    prepare(roots, build_file, alias, member_file, product, requests, rows, i + 1)
+                }
+            }
+        }
+    }
+}

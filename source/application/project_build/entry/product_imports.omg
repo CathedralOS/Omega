@@ -6,7 +6,7 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_inputs}/package_construction.omg as bytes;
-use build_imports.omg as authored;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 
 public data Selection [copy] {
     case Local(ordinal: u64);
@@ -59,15 +59,17 @@ public machine select_local(
     }
 }
 
-machine matches(
-    path: @[u8],
+// The same qualifier must select the file and the member within it.
+public machine member<'text>(
+    path: @'text[u8],
     alias: @[u8]
-) -> bool {
+) -> @'text[u8] {
     let n: u64 = alias.length;
     transition {
-        n == 0 || path.length <= 4 || n >= path.length - 4 -> false,
-        path[0] != 124 || path[n + 1] != 124 || path[n + 2] != 58 || path[n + 3] != 58 -> false,
-        _ -> |bytes|::bytes_equal(@path[1..n + 1], alias)
+        n == 0 || path.length <= 4 || n >= path.length - 4 -> @path[..0],
+        path[0] != 124 || path[n + 1] != 124 || path[n + 2] != 58 || path[n + 3] != 58 -> @path[..0],
+        !|bytes|::bytes_equal(@path[1..n + 1], alias) -> @path[..0],
+        _ -> @path[n + 4..]
     }
 }
 
@@ -87,7 +89,7 @@ machine find(
             let end: u64 = items[i].alias.source_span.span.end;
             transition {
                 start >= end || end > source.length -> items.length,
-                matches(path, @source[start..end]) -> i,
+                member(path, @source[start..end]).length > 0 -> i,
                 _ -> find(source, items, path, i + 1)
             }
         }
@@ -111,7 +113,7 @@ machine all_local(
             let row: |tickets|::Request = roots.rows[i];
             transition {
                 row.source_id != source_id || row.start >= row.end || row.end > length -> false,
-                !matches(|executed|::path(@roots.names, row.implementation), alias) -> false,
+                member(|executed|::path(@roots.names, row.implementation), alias).length == 0 -> false,
                 _ -> all_local(roots, source_id, length, alias, i + 1)
             }
         }

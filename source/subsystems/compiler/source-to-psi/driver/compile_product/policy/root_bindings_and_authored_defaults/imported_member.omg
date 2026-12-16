@@ -1,148 +1,16 @@
 // declaration_lookup::ProductScope::contains and ImportedProductMember::matches.
-// The caller has already admitted a local file alias at the executed Build
-// occurrence and checked its file as the standalone Product. Only names in
-// the Product's own symbol table can designate its entry.
+// Resolve the member against the selected Product page after its file and
+// package have been admitted by the caller.
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use root_bindings.omg as bindings;
-use {build_evaluation_result}/executed_bindings.omg as executed;
-use {build_evaluation_host_results}/binding_tickets.omg as tickets;
-use {backend_target}/target_profile.omg as targets;
-use {source_admission}/custody.omg;
-use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {omega_source_text}/source_text.omg;
-
-// Slot identities are local to the resulting table. Match by profile and
-// kind, even if two authored spellings designate the same slot.
-public machine slot_id(
-    slot: |targets|::EntrySlotInfo
-) -> u64 {
-    match slot.exists {
-        true -> (slot.owner as u64) * 256 + (slot.slot_kind as u64),
-        false -> 0
-    }
-}
-
-// This route accepts one selected local import in the same package.
-// A Build occurrence cannot grant access to another file's alias.
-public machine collect_local(
-    roots: @|executed|::Executed,
-    build_file: @|custody|::SourceFile,
-    alias: @[u8],
-    member_file: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    output: @mutable |bindings|::AdmittedRootBindingTable
-) -> u8 {
-    output.count = 0;
-    mutable requests: [|bindings|::RootBindingRequest; |bindings|::MAX_ROOT_BINDINGS];
-    mutable rows: [|bindings|::MachineBindingCandidate; 32];
-    let count: u64 = roots.count;
-    let status: u8 = match {
-        build_file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || build_file.origin != |custody|::SOURCE_ORIGIN_USER ->
-            |bindings|::ROOT_BIND_SOURCE_UNSELECTED,
-        member_file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || member_file.origin != |custody|::SOURCE_ORIGIN_USER ->
-            |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
-        build_file.has_package_identity != member_file.has_package_identity -> |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
-        build_file.has_package_identity && !|provenance|::package_key_eq(build_file.package_identity, member_file.package_identity) ->
-            |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
-        !|symbols|::is_ok(product) || (product.symbol_count as u64) > |symbols|::MAX_SYMBOLS -> |bindings|::ROOT_BIND_INVALID_RANGE,
-        count > requests.length || count > roots.rows.length -> |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
-        _ -> {
-            let prepared: u8 = prepare(roots, build_file, alias, member_file, product, @mutable requests[..], @mutable rows[..], 0);
-            match prepared == |bindings|::ROOT_BIND_OK {
-                true -> |bindings|::collect_root_bindings(@requests[..count], @rows[..], output),
-                false -> prepared
-            }
-        }
-    };
-    output.status = status;
-    status
-}
-
-machine prepare(
-    roots: @|executed|::Executed,
-    build_file: @|custody|::SourceFile,
-    alias: @[u8],
-    member_file: @|custody|::SourceFile,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    requests: @mutable [|bindings|::RootBindingRequest],
-    rows: @mutable [|bindings|::MachineBindingCandidate],
-    i: u64
-) -> u8
-    requires i <= roots.count
-    terminates by roots.count - i
-{
-    let start: u64 = i *| 2;
-    transition {
-        i == roots.count -> |bindings|::ROOT_BIND_OK,
-        i >= roots.rows.length || i >= requests.length || start >= rows.length || start + 1 >= rows.length -> |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
-        _ -> {
-            let row: |tickets|::Request = roots.rows[i];
-            let slot: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(@roots.names, row.slot));
-            let name: u32 = member_name(product, |executed|::path(@roots.names, row.implementation), alias);
-            transition {
-                !|source_text|::source_id_eq(|source_text|::source_id_new(row.source_id), build_file.source_id) || row.start >= row.end || row.end > build_file.source.len ->
-                    |bindings|::ROOT_BIND_SOURCE_UNSELECTED,
-                slot.error != |targets|::SLOT_RESOLVE_OK || !slot.slot.exists -> |bindings|::ROOT_BIND_SLOT_MISMATCH,
-                name == 0 -> |bindings|::ROOT_BIND_TARGET_NOT_FOUND,
-                _ -> {
-                    mutable pair: [|bindings|::MachineBindingCandidate; 2];
-                    candidates(product, member_file, name, @mutable pair, 0);
-                    rows[start] = pair[0];
-                    rows[start + 1] = pair[1];
-                    requests[i] = |bindings|::RootBindingRequest {
-                        slot_id: slot_id(slot.slot),
-                        mode: |bindings|::BINDING_MODE_AUTHORED_PATH,
-                        candidate_start: start,
-                        candidate_count: pair.length,
-                        has_non_empty_span: row.start < row.end,
-                        occurrence_source_selected: row.source_id == build_file.source_id.index,
-                        scope_path_id: name as u64,
-                        probe_id: name as u64,
-                        ..
-                    };
-                    prepare(roots, build_file, alias, member_file, product, requests, rows, i + 1)
-                }
-            }
-        }
-    }
-}
-
-machine member_name(
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    implementation: @[u8],
-    alias: @[u8]
-) -> u32 {
-    let size: u64 = alias.length;
-    transition {
-        implementation.length <= 4 || size == 0 || size >= implementation.length - 4 -> 0,
-        implementation[0] != 124 || implementation[size + 1] != 124 || implementation[size + 2] != 58 || implementation[size + 3] != 58 -> 0,
-        !same_alias(@implementation[1..size + 1], alias, 0) -> 0,
-        _ -> |symbols|::lookup_name_id(@product.names, @implementation[size + 4..])
-    }
-}
-
-machine same_alias(
-    written: @[u8],
-    alias: @[u8],
-    i: u64
-) -> bool
-    requires i <= alias.length
-    terminates by alias.length - i
-{
-    transition {
-        written.length != alias.length -> false,
-        i == alias.length -> true,
-        i >= written.length || written[i] == 124 || written[i] == 58 || written[i] != alias[i] -> false,
-        _ -> same_alias(written, alias, i + 1)
-    }
-}
 
 // Every candidate has the exact file member spelling. A second visible
 // declaration establishes ambiguity. Until one is visible, retain one
 // hidden match so the normal policy can distinguish it from an absent name.
-machine candidates(
+public machine candidates(
     product: @|symbols|::ResolvedSyntaxSideTable,
-    member_file: @|custody|::SourceFile,
+    source_id: u64,
+    length: u64,
     name: u32,
     rows: @mutable [|bindings|::MachineBindingCandidate; 2],
     i: u64
@@ -155,8 +23,8 @@ machine candidates(
         _ -> {
             match product.symbol_name[i] == name && product.symbol_kind[i] == |symbols|::KIND_MACHINE {
                 true -> {
-                    let selected: bool = product.machine_name_spans[i].source_id == member_file.source_id.index && product.machine_name_spans[i].span.start < product.machine_name_spans[i].span.end
-                        && product.machine_name_spans[i].span.end <= member_file.source.len;
+                    let selected: bool = product.machine_name_spans[i].source_id == source_id && product.machine_name_spans[i].span.start < product.machine_name_spans[i].span.end
+                        && product.machine_name_spans[i].span.end <= length;
                     let visible: bool = selected && product.symbol_parent[i] == |symbols|::ROOT_SYMBOL && product.symbol_decl_index[i] != |symbols|::NO_ROOT_DECLARATION
                         && product.machine_overloads[i].free && !product.installed_machine_header[i] && product.machine_attached_data[i] == |symbols|::SYMBOL_NONE;
                     let row: |bindings|::MachineBindingCandidate = |bindings|::MachineBindingCandidate {
@@ -178,7 +46,7 @@ machine candidates(
                 },
                 false -> {}
             };
-            candidates(product, member_file, name, rows, i + 1)
+            candidates(product, source_id, length, name, rows, i + 1)
         }
     }
 }
