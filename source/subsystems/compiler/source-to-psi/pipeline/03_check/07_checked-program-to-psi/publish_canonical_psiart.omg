@@ -3,6 +3,7 @@ use production/constructors.omg;
 use cleanup.omg;
 use production/boundary_calls.omg;
 use production/call_arguments.omg;
+use production/collection_views.omg;
 use production/machine_results.omg;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
 //
@@ -113,6 +114,7 @@ public data CanonicalPsiPublishWorkspace {
 }
 
 data MachineBlockState [copy] {
+    pending_views: u64;
     machine_id: u64;
     next_obligation_id: u64;
     error_code: u8;
@@ -1049,6 +1051,24 @@ machine emit_place(
     let b: u64 = inst.arg_b as u64;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
+        inst.op == |lowered_ir|::OP_COLLECTION_WINDOW -> {
+            transition |collection_views|::establish(
+                    @typed.pool,
+                    program,
+                    slot,
+                    state.next_op_id,
+                    @mutable workspace.value_places[..],
+                    @mutable workspace.storage_types,
+                    @mutable workspace.input
+                ) {
+                false -> invalid,
+                true -> {
+                    mutable next: MachineBlockState = block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id);
+                    next.pending_views = state.pending_views +| 1;
+                    next
+                }
+            }
+        },
         transfer != 0 && inst.op == |lowered_ir|::OP_FIELD_READ -> {
             let moved: |projection|::Place = |projection|::transfer(
                 typed,
@@ -1216,6 +1236,7 @@ machine emit_place(
                             let record: bool = |projection|::nominal(@typed.pool, local.type_id);
                             let producer: u8 = program.insts[source].op;
                             let fresh: bool = match {
+                                producer == |lowered_ir|::OP_COLLECTION_WINDOW -> false,
                                 record -> b == slot && (establishes_storage(producer) || calls_machine(producer) || producer == |lowered_ir|::OP_FIELD_READ),
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
@@ -1568,6 +1589,7 @@ machine publish_selected(
                                                     true -> CANONICAL_PUB_CAPACITY,
                                                     false -> {
                                                         let initial_state: MachineBlockState = MachineBlockState {
+                                                            pending_views: 0,
                                                             machine_id: machine_id,
                                                             next_obligation_id: 1,
                                                             error_code: CANONICAL_PUB_OK,
@@ -2127,7 +2149,11 @@ machine publish_selected(
         terminates by inst_count - offset
     {
         transition offset < inst_count {
-            false -> state,
+            false ->
+                match state.pending_views == 0 {
+                    true -> state,
+                    false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND)
+                },
             true -> {
                 let inst_slot: u64 = inst_base + offset;
                 let instruction: |lowered_ir|::LoweredInst = program.insts[inst_slot];
@@ -2140,7 +2166,7 @@ machine publish_selected(
                 match {
                     opcode == |lowered_ir|::OP_FIELD_READ && instruction.imm_u64 != 0 && (verdict.payload_case[inst_slot] as u64) != instruction.imm_u64 ->
                         block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || projects_place(opcode) || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_COLLECTION_WINDOW || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || projects_place(opcode) || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(
                             resolved,
                             typed,
@@ -2385,8 +2411,40 @@ machine publish_selected(
                                     true -> state.next_value_id,
                                     false -> increment_u64_clamped(value)
                                 };
-                                let next: MachineBlockState = block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), next_value);
-                                emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
+                                mutable next: MachineBlockState = block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), next_value);
+                                let released: u64 = match
+                                state.pending_views == 0 {
+                                    true -> 0, false -> |collection_views|::release_arguments(
+                                        program,
+                                        instruction.arg_b as u64,
+                                        instruction.imm_u64,
+                                        @mutable workspace.value_places[..],
+                                        @mutable workspace.input,
+                                        next.next_op_id,
+                                        0
+                                    )
+                                }
+                                ;
+                                transition released > state.pending_views || (released != 0 && emitted.place != 0) {
+                                    true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                                    false -> {
+                                        next.pending_views = state.pending_views - released;
+                                        next.next_op_id = next.next_op_id +| released;
+                                        emit_block_ops(
+                                            resolved,
+                                            typed,
+                                            verdict,
+                                            program,
+                                            inst_base,
+                                            offset + 1,
+                                            inst_count,
+                                            local_start,
+                                            local_count,
+                                            next,
+                                            workspace
+                                        )
+                                    }
+                                }
                             }
                         }
                     },

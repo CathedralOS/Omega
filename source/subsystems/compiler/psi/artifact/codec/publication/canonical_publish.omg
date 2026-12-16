@@ -2574,17 +2574,20 @@ machine scalar_spelling(
 public data NominalSequence [copy] {
     case Array(length: u64);
     case Slice;
+    case SharedView;
 }
 
-// Both shapes depend on the same complete element declaration.
+// All three shapes depend on the same complete element declaration.
 public machine nominal_sequence_type(
     input: @mutable CanonicalPublishInput,
     element: u64,
     sequence: NominalSequence
 ) -> u64 {
-    let slice: bool = sequence in NominalSequence::Slice;
+    let shared: bool = sequence in NominalSequence::SharedView;
+    let slice: bool = shared || sequence in NominalSequence::Slice;
     let length: u64 = match sequence {
         NominalSequence::Slice -> 0,
+        NominalSequence::SharedView -> 0,
         NominalSequence::Array { length } -> length
     };
     let slot: u64 = input.structural_type_count;
@@ -2600,6 +2603,10 @@ public machine nominal_sequence_type(
                 _ -> {
                     mutable text: [u8; CANONICAL_MAX_NAMES];
                     mutable writer: |identity|::Writer = |identity|::start();
+                    match shared {
+                        true -> |identity|::append(@mutable text[..], @mutable writer, "ref("),
+                        false -> {}
+                    };
                     match slice {
                         true -> |identity|::append(@mutable text[..], @mutable writer, "slice("),
                         false -> |identity|::append(@mutable text[..], @mutable writer, "array(")
@@ -2622,6 +2629,10 @@ public machine nominal_sequence_type(
                         }
                     };
                     |identity|::append(@mutable text[..], @mutable writer, ")");
+                    match shared {
+                        true -> |identity|::append(@mutable text[..], @mutable writer, ",elided-region)"),
+                        false -> {}
+                    };
                     let used: u64 = writer.length;
                     transition writer.ok && used <= text.length {
                         false -> 0,
@@ -2634,9 +2645,17 @@ public machine nominal_sequence_type(
                                         id: slot + 1,
                                         name_start: name,
                                         name_len: used,
-                                        multiplicity: row.multiplicity,
-                                        no_code_affine_cleanup: row.no_code_affine_cleanup,
-                                        descriptor_cleanup: row.descriptor_cleanup,
+                                        has_target_access: shared,
+                                        target_access: match shared {
+                                            true -> |sfield|::TAG_ACCESS_SHARED_BORROW,
+                                            false -> 0
+                                        },
+                                        multiplicity: match shared {
+                                            true -> |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                                            false -> row.multiplicity
+                                        },
+                                        no_code_affine_cleanup: shared || row.no_code_affine_cleanup,
+                                        descriptor_cleanup: shared || row.descriptor_cleanup,
                                         has_type_coordinate: true,
                                         shape_tag: match slice {
                                             true -> |stype|::TAG_ELEMENT_VIEW,
@@ -3466,6 +3485,104 @@ public machine push_field_copy(
     }
 }
 
+// The descriptor is the result place. Its source is borrowed for the
+// duration of the call, including when the array itself is copyable.
+public machine push_collection_view(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    source: u64,
+    array: u64,
+    storage: u64
+) -> u64 {
+    let first: u64 = input.struct_arg_count;
+    let item: u64 = input.struct_op_count;
+    transition {
+        producer == 0 || source == 0 || first >= input.struct_args.length || item >= input.struct_ops.length -> 0,
+        array == 0 || array > input.structural_type_count || array > input.structural_types.length -> 0,
+        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
+        _ -> {
+            let base: PublishedStructuralTypeSpec = input.structural_types[array - 1];
+            let view: PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            transition {
+                base.id != array || base.shape_tag != |stype|::TAG_FIXED_ARRAY || base.target_type == 0 -> 0,
+                view.id != storage || view.shape_tag != |stype|::TAG_ELEMENT_VIEW || view.target_type != base.target_type -> 0,
+                !view.has_target_access || view.target_access != |sfield|::TAG_ACCESS_SHARED_BORROW || view.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED ->
+                    0,
+                _ -> {
+                    let destination: u64 = input.structural_place_count +| 1;
+                    let id: u64 = push_structural_home(
+                        input,
+                        producer,
+                        storage,
+                        view.multiplicity,
+                        |sop_enc|::OP_ESTABLISH_ELEMENT_VIEW,
+                        destination,
+                        first as u32,
+                        1
+                    );
+                    transition id == 0 {
+                        true -> 0,
+                        false -> {
+                            input.struct_args[first] = PublishedStructArg {
+                                place_id: source,
+                                access: |decl_tags|::ACCESS_SHARED_BORROW,
+                                ..
+                            };
+                            input.struct_arg_count = first + 1;
+                            input.struct_ops[item].id_b = view.target_type;
+                            input.struct_ops[item].sub_tag = |sop_enc|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION;
+                            id
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine push_structural_unit(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    tag: u8,
+    place: u64,
+    first: u32,
+    count: u32
+) -> bool {
+    let op: u64 = input.op_count;
+    let item: u64 = input.struct_op_count;
+    transition {
+        producer == 0 || place == 0 || op >= input.ops.length || item >= input.struct_ops.length -> false,
+        _ -> {
+            input.struct_ops[item] = PublishedStructOp {
+                op_tag: tag,
+                result_kind: |bwire|::TAG_OP_RESULT_UNIT,
+                id_a: place,
+                first_a: first,
+                count_a: count,
+                ..
+            };
+            input.struct_op_count = item + 1;
+            input.ops[op] = |scalar|::ScalarOperation {
+                id: producer,
+                kind: OP_STRUCTURAL_DISPATCH,
+                constant: item,
+                result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+                ..
+            };
+            input.op_count = op + 1;
+            true
+        }
+    }
+}
+
+public machine release_reference(
+    input: @mutable CanonicalPublishInput,
+    producer: u64,
+    source: u64
+) -> bool {
+    push_structural_unit(input, producer, |sop_enc|::OP_RELEASE_REFERENCE, source, 0, 0)
+}
+
 // A byte literal has its own declared place. The establishment writes
 // that destination and returns Unit, so it never allocates a result row.
 public machine push_byte_literal(
@@ -3497,24 +3614,10 @@ public machine push_byte_literal(
                 }
             };
             input.structural_place_count = slot + 1;
-            input.struct_ops[item] = PublishedStructOp {
-                op_tag: |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL,
-                result_kind: |bwire|::TAG_OP_RESULT_UNIT,
-                id_a: slot + 1,
-                first_a: offset as u32,
-                count_a: bytes.length as u32,
-                ..
-            };
-            input.struct_op_count = item + 1;
-            input.ops[op] = |scalar|::ScalarOperation {
-                id: producer,
-                kind: OP_STRUCTURAL_DISPATCH,
-                constant: item,
-                result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
-                ..
-            };
-            input.op_count = op + 1;
-            slot + 1
+            match push_structural_unit(input, producer, |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL, slot + 1, offset as u32, bytes.length as u32) {
+                true -> slot + 1,
+                false -> 0
+            }
         }
     }
 }
