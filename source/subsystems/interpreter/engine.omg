@@ -6880,7 +6880,7 @@ public machine start_record_with_requests(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
+    metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
