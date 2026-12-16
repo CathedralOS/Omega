@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use arena_test.omg as atest;
+use arena_slab_test.omg as slab_test;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,4 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "omega_arena" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../wire" }));
     _ = builder.tests.group::<|atest|::ArenaTests::run, |atest|::with_arena_bufs>();
+    _ = builder.tests.group::<|slab_test|::ArenaSlabTests::run, |slab_test|::with_arena_slab_bufs>();
 }
