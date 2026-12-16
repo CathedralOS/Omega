@@ -1603,15 +1603,20 @@ public machine test_checked_application_publishes_division_and_remainder()
         transition {
             index == 8 -> true,
             published.input.struct_ops[index].id_a != 1 || published.input.struct_ops[index].id_b != 2 -> false,
-            index < 6 ->
-                (published.input.struct_ops[index].op_tag as u64) == 27 + index && published.input.struct_ops[index].id_c == index + 1 && published.input.evidence_seals[index].obligation_id == index + 1
-                    && published.input.evidence_seals[index].machine_id == 1 && published.input.evidence_seals[index].payload_len > 0 && operands(
-                    published,
-                    index + 1
-                ),
-            _ ->
-                published.input.struct_ops[index].op_tag == 91 && (published.input.struct_ops[index].sub_tag as u64) == index - 2 && published.input.struct_ops[index].id_c == 0
-                    && operands(published, index + 1)
+            _ -> {
+                let valid: bool = match index < 6 {
+                    true ->
+                        (published.input.struct_ops[index].op_tag as u64) == 27 + index && published.input.struct_ops[index].id_c == index + 1
+                            && published.input.evidence_seals[index].obligation_id == index + 1 && published.input.evidence_seals[index].machine_id == 1
+                            && published.input.evidence_seals[index].payload_len > 0,
+                    false ->
+                        published.input.struct_ops[index].op_tag == 91 && (published.input.struct_ops[index].sub_tag as u64) == index - 2 && published.input.struct_ops[index].id_c == 0
+                };
+                transition valid {
+                    true -> operands(published, index + 1),
+                    false -> false
+                }
+            }
         }
     }
 }
