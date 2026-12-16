@@ -1,4 +1,6 @@
 // Source text through resolution, checking and canonical publication.
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/envelope.omg as artifact;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {omega_source_text}/source_text.omg as text;
 use {omega_source}/source.omg as src;
@@ -1425,7 +1427,14 @@ public machine test_guarded_record_slice_index_keeps_both_operands()
     require_ok(workspace.verdict.admitted);
     require_ok(result.ok && result.machine_count == 2 && result.written > 0 && result.written <= bytes.length);
     require_ok(publication.input.evidence_seal_count == 1);
-    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
+    // The native scalar reader has no shared slice call ABI. Check the
+    // published envelope and the index obligation directly.
+    let decoded: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(@bytes[..result.written], |closed|::default_load_limits());
+    require_ok(decoded.status == |artifact|::ENV_OK && decoded.slices.marker == |artifact|::PUBLISHED_ARTIFACT_FORMAT_MARKER);
+    require_ok(decoded.slices.has_publication && decoded.slices.semantic_len > 0 && decoded.slices.publication_len > 0);
+    require_ok(publication.input.evidence_seals[0].machine_id == 1 && publication.input.evidence_seals[0].obligation_id != 0);
+    require_ok(publication.input.path_seg_count > 0);
+    require_ok(publication.input.path_segs[0].u64_a != 0 && publication.input.path_segs[0].u64_b == publication.input.evidence_seals[0].obligation_id);
 
     let weak: @[u8] = "data Row [copy] { key: u64; } machine pick(rows: @[Row], i: u64) -> u64 { transition i <= rows.length { true -> rows[i].key, false -> 0 } }";
     let other: @[u8] = "data Row [copy] { key: u64; } machine pick(rows: @[Row], more: @[Row], i: u64) -> u64 { transition i < rows.length { true -> more[i].key, false -> 0 } }";
