@@ -126,9 +126,11 @@ machine imported_observer(
             let item: |imports|::UseItem = roots.imports[index];
             let alias: @[u8] = |calling|::text(source, item.alias);
             let size: u64 = alias.length;
+            let suffix: u64 = size +| 4;
             let start: u64 = item.components.start.arena_index as u64;
             transition {
-                size == 0 || size >= head.length - 4 || head[0] != 124 || head[size + 1] != 124 || head[size + 2] != 58 || head[size + 3] != 58 || !|keywords|::lexeme_equals(@head[1..size + 1], alias) ->
+                size == 0 || suffix >= head.length || suffix <= 4 -> imported_observer(source, roots, head, generation, index + 1),
+                !|keywords|::lexeme_equals(@head[..1], "|") || !|keywords|::lexeme_equals(@head[suffix - 3..suffix], "|::") || !|keywords|::lexeme_equals(@head[1..suffix - 3], alias) ->
                     imported_observer(source, roots, head, generation, index + 1),
                 item.alias.source_gen != generation || item.root.source_gen != generation || !|keywords|::lexeme_equals(|calling|::text(source, item.root), "omega") ->
                     0,
@@ -139,7 +141,7 @@ machine imported_observer(
                 _ -> {
                     let result: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(
                         |bundled|::BF_CORE_BYTE_OBSERVATION,
-                        @head[size + 4..]
+                        @head[suffix..]
                     );
                     transition result.found && result.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && result.intrinsic.sub == |sealed|::CP_BYTE_OBSERVATION {
                         true -> |predicates|::pred_mask_bit(result.intrinsic.aux),
