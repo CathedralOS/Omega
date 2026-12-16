@@ -9,6 +9,8 @@ fn selector() -> Selector {
         machine: MachineId::new(1).unwrap(),
         locals: vec![],
         array_locals: vec![],
+        record_fields: vec![],
+        byte_locals: vec![],
         value_types: Vec::new(),
         code: vec![],
         next_label: 0,
@@ -66,6 +68,7 @@ fn eval_selected_with_locals(
     let mut mem = vec![0u8; 4096];
     let mut regs = [0u64; 256];
     regs[1] = 256; // frame base inside test RAM
+    regs[2] = WORD_BYTES; // STRIDE constant register
     let mut pc = 0usize;
     let mut steps = 0usize;
     while pc < bytes.len() {
@@ -1029,9 +1032,7 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
         CallSignature, CallingPolicy, evaluate_call_plan, terminal_layout::StructuralLayouts,
     };
     use legalized_operations::LegalizedScalarSuccessor;
-    use semantic_vocabulary::{
-        ClosedIntegerType, EdgeId, ObligationId, OperationId, ScalarType, StructuralTypeId,
-    };
+    use semantic_vocabulary::{EdgeId, ObligationId, OperationId, ScalarType, StructuralTypeId};
     use target_vocabulary::{CallSiteOwner, NativeCallOrigin, ValueBinding};
     use terminal_psi::{
         ArrayExtent, StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape,
@@ -1300,4 +1301,335 @@ fn local_scalar_arrays_round_trip_signed_and_unsigned_widths_and_edge_cleanups()
             Instruction::Jump(Label::Block(MachineId::new(1).unwrap(), target_block)),
         ]
     );
+}
+
+#[test]
+fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
+    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        BindingRelevance, StructuralAccess, StructuralArgument, StructuralFieldDeclaration,
+        StructuralFieldType, StructuralMultiplicity, StructuralRecordStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let p = |n| PlaceId::new(n).unwrap();
+    let f = |n: u64| StructuralFieldId::new(n).unwrap();
+    let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let i16_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 16).unwrap());
+    let i32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+    let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    // Build a mixed-width packed record: (u8 @0, i16 @2, i32 @4, u64 @8, bool @16, erased).
+    let rec_id = StructuralTypeId::new(1).unwrap();
+    let field_decl = |id: u32, relevance: BindingRelevance, field_type: StructuralFieldType| {
+        StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex(id),
+            inline_carrier: None,
+            id: f(u64::from(id)),
+            identity: TerminalIdentityIndex(id),
+            relevance,
+            field_type,
+            storage: None,
+        }
+    };
+    let rows = vec![StructuralTypeDeclaration {
+        declaration_identity: TerminalIdentityIndex(1),
+        quotient_carrier: None,
+        id: rec_id,
+        identity: TerminalIdentityIndex(1),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::Record {
+            fields: vec![
+                field_decl(
+                    1,
+                    BindingRelevance::Relevant,
+                    StructuralFieldType::Scalar(u8_scalar),
+                ),
+                field_decl(
+                    2,
+                    BindingRelevance::Relevant,
+                    StructuralFieldType::Scalar(i16_scalar),
+                ),
+                field_decl(
+                    3,
+                    BindingRelevance::Relevant,
+                    StructuralFieldType::Scalar(i32_scalar),
+                ),
+                field_decl(
+                    4,
+                    BindingRelevance::Relevant,
+                    StructuralFieldType::Scalar(u64_scalar),
+                ),
+                field_decl(
+                    5,
+                    BindingRelevance::Relevant,
+                    StructuralFieldType::Scalar(ScalarType::Boolean),
+                ),
+                field_decl(
+                    6,
+                    BindingRelevance::Erased,
+                    StructuralFieldType::Erased {
+                        type_identity: TerminalIdentityIndex(99),
+                        scalar: None,
+                    },
+                ),
+            ],
+            storage: StructuralRecordStorage::Packed,
+        },
+        scalar_restriction: None,
+        requires: vec![],
+    }];
+    let resolver = StructuralLayoutResolver::new(&rows).unwrap();
+    let mut rec_fields = Vec::new();
+    collect_record_scalar_fields(&resolver, p(1), rec_id, &mut rec_fields).unwrap();
+    rec_fields.sort_unstable_by_key(|&(key, _)| key);
+    assert_eq!(rec_fields.len(), 5);
+    assert_eq!(rec_fields[0].1.offset, 0);
+    assert_eq!(rec_fields[1].1.offset, 2);
+    assert_eq!(rec_fields[2].1.offset, 4);
+    assert_eq!(rec_fields[3].1.offset, 8);
+    assert_eq!(rec_fields[4].1.offset, 16);
+
+    // Establish, read every field (including negative signed i16/i32), then overwrite i32 and read back.
+    let inits = vec![
+        RecordFieldInitializer {
+            field: f(1),
+            value: RecordFieldValue::Scalar {
+                value: v(1),
+                range_obligation: None,
+            },
+        },
+        RecordFieldInitializer {
+            field: f(2),
+            value: RecordFieldValue::Scalar {
+                value: v(2),
+                range_obligation: None,
+            },
+        },
+        RecordFieldInitializer {
+            field: f(3),
+            value: RecordFieldValue::PendingScalar { value: v(3) },
+        },
+        RecordFieldInitializer {
+            field: f(4),
+            value: RecordFieldValue::Scalar {
+                value: v(4),
+                range_obligation: None,
+            },
+        },
+        RecordFieldInitializer {
+            field: f(5),
+            value: RecordFieldValue::Uninitialized,
+        },
+    ];
+    let inputs = [
+        (v(1), 0xeau64),
+        (v(2), (-12345i64) as u64),
+        (v(3), (-987_654_321i64) as u64),
+        (v(4), 0x0123_4567_89ab_cdef),
+        (v(5), 1u64),
+        (v(6), (-42i64) as u64),
+    ];
+    for (field_id, expected) in [
+        (f(1), 0xeau64),
+        (f(2), (-12345i64) as u64),
+        (f(3), (-987_654_321i64) as u64),
+        (f(4), 0x0123_4567_89ab_cdef),
+    ] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0)];
+        sel.record_fields = rec_fields.clone();
+        sel.establish_record(p(1), &inits).unwrap();
+        sel.read_local_record_field(p(1), field_id, v(7)).unwrap();
+        assert_eq!(
+            eval_selected_with_locals(&sel.code, &inputs, v(7), 3).unwrap(),
+            expected
+        );
+    }
+
+    // Store bool into previously Uninitialized field 5 and overwrite i32 field 3.
+    let mut sel_store = selector();
+    sel_store.locals = vec![(p(1), 0)];
+    sel_store.record_fields = rec_fields.clone();
+    sel_store.establish_record(p(1), &inits).unwrap();
+    sel_store
+        .store_local_record_field(p(1), f(5), v(5), 16, 1)
+        .unwrap();
+    sel_store
+        .store_local_record_field(p(1), f(3), v(6), 4, 4)
+        .unwrap();
+    sel_store.read_local_record_field(p(1), f(3), v(7)).unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&sel_store.code, &inputs, v(7), 3).unwrap(),
+        (-42i64) as u64
+    );
+
+    // Fail-closed controls for records: wrong offset, wrong width, nested structural init, unknown field.
+    assert!(
+        sel_store
+            .store_local_record_field(p(1), f(3), v(6), 0, 4)
+            .is_err()
+    );
+    assert!(
+        sel_store
+            .store_local_record_field(p(1), f(3), v(6), 4, 8)
+            .is_err()
+    );
+    assert!(sel_store.read_local_record_field(p(1), f(6), v(7)).is_err());
+    assert!(
+        sel_store
+            .establish_record(
+                p(1),
+                &[RecordFieldInitializer {
+                    field: f(1),
+                    value: RecordFieldValue::Structural(StructuralArgument {
+                        place: p(2),
+                        access: StructuralAccess::Owned,
+                        path: vec![],
+                    }),
+                }],
+            )
+            .is_err()
+    );
+
+    // Zeroing: both unrolled (<= 8 words: 24 bytes) and looped (> 8 words: 80 bytes).
+    for byte_size in [24u32, 80u32] {
+        let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);
+        let mut sel_zero = selector();
+        sel_zero.locals = vec![(p(1), 0)];
+        // Dirty the first and last word before zeroing.
+        sel_zero.local_address(p(1)).unwrap();
+        sel_zero.code.extend([
+            Instruction::Imm(RIGHT_SCRATCH, 0xdead_beef_cafe_babe),
+            Instruction::Store(SCRATCH, RIGHT_SCRATCH),
+            Instruction::Imm(AUXILIARY, (words as u64 - 1) * WORD_BYTES),
+            Instruction::Add(SCRATCH, AUXILIARY),
+            Instruction::Store(SCRATCH, RIGHT_SCRATCH),
+        ]);
+        sel_zero.zero_local_words(p(1), byte_size).unwrap();
+        // Read first and last word and OR-sum them; must be 0.
+        sel_zero.local_address(p(1)).unwrap();
+        sel_zero.code.extend([
+            Instruction::Load(Value(v(1)), SCRATCH),
+            Instruction::Imm(AUXILIARY, (words as u64 - 1) * WORD_BYTES),
+            Instruction::Add(SCRATCH, AUXILIARY),
+            Instruction::Load(RIGHT_SCRATCH, SCRATCH),
+            Instruction::Add(Value(v(1)), RIGHT_SCRATCH),
+        ]);
+        assert_eq!(
+            eval_selected_with_locals(&sel_zero.code, &[], v(1), words).unwrap(),
+            0,
+            "zero_local_words failed for {byte_size} bytes"
+        );
+    }
+
+    // Local byte sequence literal (11 bytes = 1 word + 3 trailing bytes) + bounded owned buffer.
+    let payload = b"Hello,Alpha";
+    let mut sel_bytes = selector();
+    sel_bytes.locals = vec![(p(1), 0), (p(2), 2), (p(3), 5)];
+    sel_bytes.byte_locals = vec![
+        (
+            p(1),
+            LocalByteSequence::Literal {
+                length: payload.len() as u64,
+            },
+        ),
+        (p(2), LocalByteSequence::BoundedOwned { capacity: 16 }),
+        (p(3), LocalByteSequence::Literal { length: 0 }),
+    ];
+    sel_bytes.value_types = vec![
+        (v(3), ClosedScalarType::try_from(u8_scalar).unwrap()),
+        (v(4), ClosedScalarType::try_from(u32_scalar).unwrap()),
+    ];
+
+    // Literal length + 1-byte, 4-byte, and 8-byte reads + empty literal.
+    sel_bytes
+        .establish_byte_sequence_literal(p(1), payload)
+        .unwrap();
+    sel_bytes
+        .establish_byte_sequence_literal(p(3), b"")
+        .unwrap();
+    sel_bytes.byte_sequence_length(p(1), 8, v(5)).unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&sel_bytes.code, &[], v(5), 6).unwrap(),
+        11
+    );
+
+    // Read trailing byte at index 10 ('a' = 0x61) and 4-byte LE chunk at index 6 ("Alph").
+    let mut sel_lit_read = sel_bytes.code.clone();
+    {
+        let mut s = selector();
+        s.locals = sel_bytes.locals.clone();
+        s.byte_locals = sel_bytes.byte_locals.clone();
+        s.byte_sequence_read(
+            p(1),
+            v(1),
+            ClosedScalarType::try_from(u32_scalar).unwrap(),
+            v(5),
+        )
+        .unwrap();
+        sel_lit_read.extend(s.code);
+    }
+    assert_eq!(
+        eval_selected_with_locals(&sel_lit_read, &[(v(1), 6)], v(5), 6).unwrap(),
+        u64::from(u32::from_le_bytes(*b"Alph"))
+    );
+
+    // Copy literal into BoundedOwned buffer, overwrite byte + u32, check length and read back.
+    let mut sel_owned = selector();
+    sel_owned.locals = sel_bytes.locals.clone();
+    sel_owned.byte_locals = sel_bytes.byte_locals.clone();
+    sel_owned.value_types = sel_bytes.value_types.clone();
+    sel_owned.zero_local_words(p(2), 24).unwrap();
+    sel_owned
+        .establish_byte_sequence_literal(p(1), payload)
+        .unwrap();
+    sel_owned.byte_sequence_length(p(1), 8, v(1)).unwrap();
+    sel_owned.byte_sequence_store(p(2), p(1), v(1)).unwrap();
+    sel_owned.byte_sequence_write(p(2), v(2), v(3)).unwrap();
+    sel_owned
+        .byte_sequence_read(
+            p(2),
+            v(2),
+            ClosedScalarType::try_from(u8_scalar).unwrap(),
+            v(5),
+        )
+        .unwrap();
+    assert_eq!(
+        eval_selected_with_locals(
+            &sel_owned.code,
+            &[(v(1), 0), (v(2), 10), (v(3), b'!' as u64)],
+            v(5),
+            6,
+        )
+        .unwrap(),
+        u64::from(b'!')
+    );
+    // Verify BoundedOwned length reads back 11 from offset 0.
+    let mut sel_owned_len = selector();
+    sel_owned_len.locals = sel_bytes.locals.clone();
+    sel_owned_len.byte_locals = sel_bytes.byte_locals.clone();
+    sel_owned_len.zero_local_words(p(2), 24).unwrap();
+    sel_owned_len
+        .establish_byte_sequence_literal(p(1), payload)
+        .unwrap();
+    sel_owned_len.byte_sequence_length(p(1), 8, v(1)).unwrap();
+    sel_owned_len.byte_sequence_store(p(2), p(1), v(1)).unwrap();
+    sel_owned_len.byte_sequence_length(p(2), 0, v(5)).unwrap();
+    assert_eq!(
+        eval_selected_with_locals(&sel_owned_len.code, &[(v(1), 0)], v(5), 6).unwrap(),
+        11
+    );
+
+    // Fail-closed controls for byte sequences: write to immutable literal, wrong length offset.
+    assert!(sel_owned.byte_sequence_write(p(1), v(2), v(3)).is_err());
+    assert!(sel_owned.byte_sequence_length(p(1), 0, v(5)).is_err());
+    assert!(sel_owned.byte_sequence_length(p(2), 8, v(5)).is_err());
 }
