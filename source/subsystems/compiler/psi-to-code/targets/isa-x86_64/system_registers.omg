@@ -461,9 +461,9 @@ machine collect_desc_labels(
     idx: u64,
     count: u64,
     byte_off: u64,
-    lbl_offs: @mutable [u64; 6]
+    lbl_offs: @mutable [u64]
 ) -> u64
-    requires idx <= count && count <= 128u64 && count <= steps.length && byte_off <= idx * 11u64
+    requires idx <= count && count <= 128u64 && count <= steps.length && byte_off <= idx * 11u64 && lbl_offs.length >= 6u64
     ensures result <= count * 11u64
     terminates by count - idx
 {
@@ -488,9 +488,9 @@ machine emit_desc_step(
     pos: u64,
     st: DescStep,
     next_byte_off: u64,
-    lbl_offs: @[u64; 6]
+    lbl_offs: @[u64]
 ) -> |sfe|::AppendResult
-    requires pos <= out.length && next_byte_off <= 2048u64
+    requires pos <= out.length && next_byte_off <= 2048u64 && lbl_offs.length >= 6u64
     ensures result.next_len <= out.length
 {
     let k: u8 = st.kind;
@@ -661,9 +661,9 @@ machine emit_desc_loop(
     idx: u64,
     count: u64,
     byte_off: u64,
-    lbl_offs: @[u64; 6]
+    lbl_offs: @[u64]
 ) -> |sfe|::AppendResult
-    requires pos <= out.length && idx <= count && count <= 128u64 && count <= steps.length && byte_off <= idx * 11u64 && byte_off <= 1408u64
+    requires pos <= out.length && idx <= count && count <= 128u64 && count <= steps.length && byte_off <= idx * 11u64 && byte_off <= 1408u64 && lbl_offs.length >= 6u64
     ensures result.next_len <= out.length
     terminates by count - idx
 {
@@ -690,16 +690,16 @@ machine assemble_desc_stream(
     ensures result.next_len <= out.length
 {
     mutable lbl_offs: [u64; 6];
-    _ = collect_desc_labels(steps, 0u64, count, 0u64, @mutable lbl_offs);
-    emit_desc_loop(out, 0u64, steps, 0u64, count, 0u64, @lbl_offs)
+    _ = collect_desc_labels(steps, 0u64, count, 0u64, @mutable lbl_offs[..]);
+    emit_desc_loop(out, 0u64, steps, 0u64, count, 0u64, @lbl_offs[..])
 }
 
 machine push_step(
-    buf: @mutable [DescStep; 128],
+    buf: @mutable [DescStep],
     len: u64,
     st: DescStep
 ) -> u64
-    requires len < 128u64
+    requires len < buf.length
     ensures result == len + 1u64
 {
     buf[len] = st;
@@ -707,7 +707,7 @@ machine push_step(
 }
 
 machine append_tss_base_check(
-    buf: @mutable [DescStep; 128],
+    buf: @mutable [DescStep],
     len: u64,
     has_access_mask: bool,
     access_mask: u32,
@@ -716,7 +716,7 @@ machine append_tss_base_check(
     flags_mask: u32,
     fail_lbl: u8
 ) -> u64
-    requires len <= 100u64
+    requires buf.length >= 25u64 && len <= buf.length - 25u64
     ensures result <= len + 25u64
 {
     let fail: DescStep = dstep(DSTEP_BR, 133u8, fail_lbl, 0u8, 0u8, 0u32);
@@ -753,14 +753,14 @@ machine append_tss_base_check(
 }
 
 machine append_preflight(
-    buf: @mutable [DescStep; 128],
+    buf: @mutable [DescStep],
     len: u64,
     desc_bytes: u32,
     canonical_sel: bool,
     reject_cet: bool,
     fail_lbl: u8
 ) -> u64
-    requires len <= 70u64
+    requires buf.length >= 34u64 && len <= buf.length - 34u64
     ensures result <= len + 34u64
 {
     let fail: DescStep = dstep(DSTEP_BR, 133u8, fail_lbl, 0u8, 0u8, 0u32);
@@ -809,12 +809,12 @@ machine append_preflight(
 }
 
 machine append_activation_steps(
-    buf: @mutable [DescStep; 128],
+    buf: @mutable [DescStep],
     len: u64,
     fail_lbl: u8,
     done_lbl: u8
 ) -> u64
-    requires len <= 62u64
+    requires buf.length >= 64u64 && len <= buf.length - 64u64
     ensures result <= len + 64u64
 {
     let n0: u64 = append_preflight(buf, len, 16u32, false, false, fail_lbl);
@@ -827,11 +827,11 @@ machine append_activation_steps(
 }
 
 machine append_cpu_state_prefix(
-    buf: @mutable [DescStep; 128],
+    buf: @mutable [DescStep],
     gdt_bytes: u32,
     preserve_sel: bool
 ) -> u64
-    requires gdt_bytes >= 8u32 && gdt_bytes <= 65536u32
+    requires buf.length >= 56u64 && gdt_bytes >= 8u32 && gdt_bytes <= 65536u32
     ensures result <= 56u64
 {
     let fail: DescStep = dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32);
@@ -876,7 +876,7 @@ machine encode_segment_reload(
     ensures result.next_len <= out.length
 {
     mutable buf: [DescStep; 128];
-    let n0: u64 = append_preflight(@mutable buf, 0u64, 8u32, true, is_code, LBL_REFUSED);
+    let n0: u64 = append_preflight(@mutable buf[..], 0u64, 8u32, true, is_code, LBL_REFUSED);
     let m5: u32 = match is_code {
         true -> 248u32,
         _ -> 250u32
@@ -893,58 +893,58 @@ machine encode_segment_reload(
         true -> 32u32,
         _ -> 0u32
     };
-    let n1: u64 = push_step(@mutable buf, n0, dstep(DSTEP_LOAD, 8u8, 9u8, 5u8, 0u8, 0u32));
-    let n2: u64 = push_step(@mutable buf, n1, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, m5));
-    let n3: u64 = push_step(@mutable buf, n2, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, v5));
-    let n4: u64 = push_step(@mutable buf, n3, dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32));
-    let n5: u64 = push_step(@mutable buf, n4, dstep(DSTEP_LOAD, 8u8, 9u8, 6u8, 0u8, 0u32));
-    let n6: u64 = push_step(@mutable buf, n5, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, m6));
-    let n7: u64 = push_step(@mutable buf, n6, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, v6));
-    let n8: u64 = push_step(@mutable buf, n7, dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32));
+    let n1: u64 = push_step(@mutable buf[..], n0, dstep(DSTEP_LOAD, 8u8, 9u8, 5u8, 0u8, 0u32));
+    let n2: u64 = push_step(@mutable buf[..], n1, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, m5));
+    let n3: u64 = push_step(@mutable buf[..], n2, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, v5));
+    let n4: u64 = push_step(@mutable buf[..], n3, dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32));
+    let n5: u64 = push_step(@mutable buf[..], n4, dstep(DSTEP_LOAD, 8u8, 9u8, 6u8, 0u8, 0u32));
+    let n6: u64 = push_step(@mutable buf[..], n5, dstep(DSTEP_IMM_OP, 4u8, 0u8, 0u8, 0u8, m6));
+    let n7: u64 = push_step(@mutable buf[..], n6, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, v6));
+    let n8: u64 = push_step(@mutable buf[..], n7, dstep(DSTEP_BR, 133u8, LBL_REFUSED, 0u8, 0u8, 0u32));
     let n_mid: u64 = match is_code {
         true -> {
-            let c0: u64 = push_step(@mutable buf, n8, dstep(DSTEP_SELECTOR, 10u8, 0u8, 0u8, 0u8, 0u32));
-            let c1: u64 = push_step(@mutable buf, c0, dstep(DSTEP_PUSH, 10u8, 0u8, 0u8, 0u8, 0u32));
-            let c2: u64 = push_step(@mutable buf, c1, dstep(DSTEP_CONT, 10u8, LBL_RESUMED, 0u8, 0u8, 0u32));
-            let c3: u64 = push_step(@mutable buf, c2, dstep(DSTEP_PUSH, 10u8, 0u8, 0u8, 0u8, 0u32));
-            push_step(@mutable buf, c3, dstep(DSTEP_RETF, 0u8, 0u8, 0u8, 0u8, 0u32))
+            let c0: u64 = push_step(@mutable buf[..], n8, dstep(DSTEP_SELECTOR, 10u8, 0u8, 0u8, 0u8, 0u32));
+            let c1: u64 = push_step(@mutable buf[..], c0, dstep(DSTEP_PUSH, 10u8, 0u8, 0u8, 0u8, 0u32));
+            let c2: u64 = push_step(@mutable buf[..], c1, dstep(DSTEP_CONT, 10u8, LBL_RESUMED, 0u8, 0u8, 0u32));
+            let c3: u64 = push_step(@mutable buf[..], c2, dstep(DSTEP_PUSH, 10u8, 0u8, 0u8, 0u8, 0u32));
+            push_step(@mutable buf[..], c3, dstep(DSTEP_RETF, 0u8, 0u8, 0u8, 0u8, 0u32))
         },
         _ -> {
-            let d0: u64 = push_step(@mutable buf, n8, dstep(DSTEP_MOV, 2u8, 8u8, 0u8, 0u8, 0u32));
+            let d0: u64 = push_step(@mutable buf[..], n8, dstep(DSTEP_MOV, 2u8, 8u8, 0u8, 0u8, 0u32));
             // Save FS_BASE (0xc000_0100 = 3221225728) -> r10, GS_BASE (0xc000_0101 = 3221225729) -> r11.
-            let d1: u64 = push_step(@mutable buf, d0, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225728u32));
-            let d2: u64 = push_step(@mutable buf, d1, dstep(DSTEP_RDMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let d3: u64 = push_step(@mutable buf, d2, dstep(DSTEP_MOV, 0u8, 10u8, 0u8, 0u8, 0u32));
-            let d4: u64 = push_step(@mutable buf, d3, dstep(DSTEP_SHIFT, 4u8, 2u8, 32u8, 0u8, 0u32));
-            let d5: u64 = push_step(@mutable buf, d4, dstep(DSTEP_BIN, 9u8, 2u8, 10u8, 0u8, 0u32));
-            let d6: u64 = push_step(@mutable buf, d5, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225729u32));
-            let d7: u64 = push_step(@mutable buf, d6, dstep(DSTEP_RDMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let d8: u64 = push_step(@mutable buf, d7, dstep(DSTEP_MOV, 0u8, 11u8, 0u8, 0u8, 0u32));
-            let d9: u64 = push_step(@mutable buf, d8, dstep(DSTEP_SHIFT, 4u8, 2u8, 32u8, 0u8, 0u32));
-            let d10: u64 = push_step(@mutable buf, d9, dstep(DSTEP_BIN, 9u8, 2u8, 11u8, 0u8, 0u32));
-            let d11: u64 = push_step(@mutable buf, d10, dstep(DSTEP_LOAD_SEG, SEG_DS, 8u8, 0u8, 0u8, 0u32));
-            let d12: u64 = push_step(@mutable buf, d11, dstep(DSTEP_LOAD_SEG, SEG_ES, 8u8, 0u8, 0u8, 0u32));
-            let d13: u64 = push_step(@mutable buf, d12, dstep(DSTEP_LOAD_SEG, SEG_SS, 8u8, 0u8, 0u8, 0u32));
-            let d14: u64 = push_step(@mutable buf, d13, dstep(DSTEP_NOP, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let d15: u64 = push_step(@mutable buf, d14, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let d16: u64 = push_step(@mutable buf, d15, dstep(DSTEP_LOAD_SEG, SEG_FS, 0u8, 0u8, 0u8, 0u32));
-            let d17: u64 = push_step(@mutable buf, d16, dstep(DSTEP_LOAD_SEG, SEG_GS, 0u8, 0u8, 0u8, 0u32));
-            let d18: u64 = push_step(@mutable buf, d17, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225728u32));
-            let d19: u64 = push_step(@mutable buf, d18, dstep(DSTEP_MOV, 10u8, 0u8, 0u8, 0u8, 0u32));
-            let d20: u64 = push_step(@mutable buf, d19, dstep(DSTEP_MOV, 10u8, 2u8, 0u8, 0u8, 0u32));
-            let d21: u64 = push_step(@mutable buf, d20, dstep(DSTEP_SHIFT, 5u8, 2u8, 32u8, 0u8, 0u32));
-            let d22: u64 = push_step(@mutable buf, d21, dstep(DSTEP_WRMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let d23: u64 = push_step(@mutable buf, d22, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225729u32));
-            let d24: u64 = push_step(@mutable buf, d23, dstep(DSTEP_MOV, 11u8, 0u8, 0u8, 0u8, 0u32));
-            let d25: u64 = push_step(@mutable buf, d24, dstep(DSTEP_MOV, 11u8, 2u8, 0u8, 0u8, 0u32));
-            let d26: u64 = push_step(@mutable buf, d25, dstep(DSTEP_SHIFT, 5u8, 2u8, 32u8, 0u8, 0u32));
-            push_step(@mutable buf, d26, dstep(DSTEP_WRMSR, 0u8, 0u8, 0u8, 0u8, 0u32))
+            let d1: u64 = push_step(@mutable buf[..], d0, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225728u32));
+            let d2: u64 = push_step(@mutable buf[..], d1, dstep(DSTEP_RDMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let d3: u64 = push_step(@mutable buf[..], d2, dstep(DSTEP_MOV, 0u8, 10u8, 0u8, 0u8, 0u32));
+            let d4: u64 = push_step(@mutable buf[..], d3, dstep(DSTEP_SHIFT, 4u8, 2u8, 32u8, 0u8, 0u32));
+            let d5: u64 = push_step(@mutable buf[..], d4, dstep(DSTEP_BIN, 9u8, 2u8, 10u8, 0u8, 0u32));
+            let d6: u64 = push_step(@mutable buf[..], d5, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225729u32));
+            let d7: u64 = push_step(@mutable buf[..], d6, dstep(DSTEP_RDMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let d8: u64 = push_step(@mutable buf[..], d7, dstep(DSTEP_MOV, 0u8, 11u8, 0u8, 0u8, 0u32));
+            let d9: u64 = push_step(@mutable buf[..], d8, dstep(DSTEP_SHIFT, 4u8, 2u8, 32u8, 0u8, 0u32));
+            let d10: u64 = push_step(@mutable buf[..], d9, dstep(DSTEP_BIN, 9u8, 2u8, 11u8, 0u8, 0u32));
+            let d11: u64 = push_step(@mutable buf[..], d10, dstep(DSTEP_LOAD_SEG, SEG_DS, 8u8, 0u8, 0u8, 0u32));
+            let d12: u64 = push_step(@mutable buf[..], d11, dstep(DSTEP_LOAD_SEG, SEG_ES, 8u8, 0u8, 0u8, 0u32));
+            let d13: u64 = push_step(@mutable buf[..], d12, dstep(DSTEP_LOAD_SEG, SEG_SS, 8u8, 0u8, 0u8, 0u32));
+            let d14: u64 = push_step(@mutable buf[..], d13, dstep(DSTEP_NOP, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let d15: u64 = push_step(@mutable buf[..], d14, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let d16: u64 = push_step(@mutable buf[..], d15, dstep(DSTEP_LOAD_SEG, SEG_FS, 0u8, 0u8, 0u8, 0u32));
+            let d17: u64 = push_step(@mutable buf[..], d16, dstep(DSTEP_LOAD_SEG, SEG_GS, 0u8, 0u8, 0u8, 0u32));
+            let d18: u64 = push_step(@mutable buf[..], d17, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225728u32));
+            let d19: u64 = push_step(@mutable buf[..], d18, dstep(DSTEP_MOV, 10u8, 0u8, 0u8, 0u8, 0u32));
+            let d20: u64 = push_step(@mutable buf[..], d19, dstep(DSTEP_MOV, 10u8, 2u8, 0u8, 0u8, 0u32));
+            let d21: u64 = push_step(@mutable buf[..], d20, dstep(DSTEP_SHIFT, 5u8, 2u8, 32u8, 0u8, 0u32));
+            let d22: u64 = push_step(@mutable buf[..], d21, dstep(DSTEP_WRMSR, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let d23: u64 = push_step(@mutable buf[..], d22, dstep(DSTEP_IMM, 1u8, 0u8, 0u8, 0u8, 3221225729u32));
+            let d24: u64 = push_step(@mutable buf[..], d23, dstep(DSTEP_MOV, 11u8, 0u8, 0u8, 0u8, 0u32));
+            let d25: u64 = push_step(@mutable buf[..], d24, dstep(DSTEP_MOV, 11u8, 2u8, 0u8, 0u8, 0u32));
+            let d26: u64 = push_step(@mutable buf[..], d25, dstep(DSTEP_SHIFT, 5u8, 2u8, 32u8, 0u8, 0u32));
+            push_step(@mutable buf[..], d26, dstep(DSTEP_WRMSR, 0u8, 0u8, 0u8, 0u8, 0u32))
         }
     };
-    let e0: u64 = push_step(@mutable buf, n_mid, dstep_lbl(LBL_RESUMED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
-    let e1: u64 = push_step(@mutable buf, e0, dstep(DSTEP_BR, 233u8, LBL_DONE, 0u8, 0u8, 0u32));
-    let e2: u64 = push_step(@mutable buf, e1, dstep_lbl(LBL_REFUSED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
-    let e3: u64 = push_step(@mutable buf, e2, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let e0: u64 = push_step(@mutable buf[..], n_mid, dstep_lbl(LBL_RESUMED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
+    let e1: u64 = push_step(@mutable buf[..], e0, dstep(DSTEP_BR, 233u8, LBL_DONE, 0u8, 0u8, 0u32));
+    let e2: u64 = push_step(@mutable buf[..], e1, dstep_lbl(LBL_REFUSED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
+    let e3: u64 = push_step(@mutable buf[..], e2, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
     assemble_desc_stream(@buf[..], e3, out)
 }
 
@@ -957,11 +957,11 @@ public machine encode_installed_cpu_state_check(
     transition gdt_bytes >= 8u32 && gdt_bytes <= 65536u32 && (gdt_bytes & 7u32) == 0u32 {
         true -> {
             mutable buf: [DescStep; 128];
-            let n0: u64 = append_cpu_state_prefix(@mutable buf, gdt_bytes, false);
-            let n1: u64 = push_step(@mutable buf, n0, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
-            let n2: u64 = push_step(@mutable buf, n1, dstep(DSTEP_BR, 233u8, LBL_DONE, 0u8, 0u8, 0u32));
-            let n3: u64 = push_step(@mutable buf, n2, dstep_lbl(LBL_REFUSED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n4: u64 = push_step(@mutable buf, n3, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n0: u64 = append_cpu_state_prefix(@mutable buf[..], gdt_bytes, false);
+            let n1: u64 = push_step(@mutable buf[..], n0, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 1u32));
+            let n2: u64 = push_step(@mutable buf[..], n1, dstep(DSTEP_BR, 233u8, LBL_DONE, 0u8, 0u8, 0u32));
+            let n3: u64 = push_step(@mutable buf[..], n2, dstep_lbl(LBL_REFUSED, DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n4: u64 = push_step(@mutable buf[..], n3, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
             assemble_desc_stream(@buf[..], n4, out)
         },
         _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
@@ -977,15 +977,15 @@ public machine encode_installed_task_commit(
     transition gdt_bytes >= 8u32 && gdt_bytes <= 65536u32 && (gdt_bytes & 7u32) == 0u32 {
         true -> {
             mutable buf: [DescStep; 128];
-            let n0: u64 = append_cpu_state_prefix(@mutable buf, gdt_bytes, true);
-            let n1: u64 = push_step(@mutable buf, n0, dstep(DSTEP_CLEAR_BUSY, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n2: u64 = push_step(@mutable buf, n1, dstep(DSTEP_IMM, 8u8, 0u8, 0u8, 0u8, gdt_bytes));
-            let n3: u64 = append_activation_steps(@mutable buf, n2, LBL_ACT_REFUSED, LBL_ACT_DONE);
-            let n4: u64 = push_step(@mutable buf, n3, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
-            let n5: u64 = push_step(@mutable buf, n4, dstep(DSTEP_BR, 133u8, LBL_DONE, 0u8, 0u8, 0u32));
-            let n6: u64 = push_step(@mutable buf, n5, dstep(DSTEP_STOP, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n7: u64 = push_step(@mutable buf, n6, dstep_lbl(LBL_REFUSED, DSTEP_STOP, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n8: u64 = push_step(@mutable buf, n7, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n0: u64 = append_cpu_state_prefix(@mutable buf[..], gdt_bytes, true);
+            let n1: u64 = push_step(@mutable buf[..], n0, dstep(DSTEP_CLEAR_BUSY, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n2: u64 = push_step(@mutable buf[..], n1, dstep(DSTEP_IMM, 8u8, 0u8, 0u8, 0u8, gdt_bytes));
+            let n3: u64 = append_activation_steps(@mutable buf[..], n2, LBL_ACT_REFUSED, LBL_ACT_DONE);
+            let n4: u64 = push_step(@mutable buf[..], n3, dstep(DSTEP_IMM_OP, 7u8, 0u8, 0u8, 0u8, 0u32));
+            let n5: u64 = push_step(@mutable buf[..], n4, dstep(DSTEP_BR, 133u8, LBL_DONE, 0u8, 0u8, 0u32));
+            let n6: u64 = push_step(@mutable buf[..], n5, dstep(DSTEP_STOP, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n7: u64 = push_step(@mutable buf[..], n6, dstep_lbl(LBL_REFUSED, DSTEP_STOP, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n8: u64 = push_step(@mutable buf[..], n7, dstep_lbl(LBL_DONE, DSTEP_END, 0u8, 0u8, 0u8, 0u8, 0u32));
             assemble_desc_stream(@buf[..], n8, out)
         },
         _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
@@ -1001,10 +1001,10 @@ public machine encode_installed_table_publication(
     transition table_bytes >= 16u32 && table_bytes <= 4096u32 && (table_bytes & 15u32) == 0u32 {
         true -> {
             mutable buf: [DescStep; 128];
-            let n0: u64 = push_step(@mutable buf, 0u64, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, table_bytes - 1u32));
-            let n1: u64 = push_step(@mutable buf, n0, dstep(DSTEP_WRITE_LIMIT, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n2: u64 = push_step(@mutable buf, n1, dstep(DSTEP_WRITE_BASE, 0u8, 0u8, 0u8, 0u8, 0u32));
-            let n3: u64 = push_step(@mutable buf, n2, dstep(DSTEP_LIDT, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n0: u64 = push_step(@mutable buf[..], 0u64, dstep(DSTEP_IMM, 0u8, 0u8, 0u8, 0u8, table_bytes - 1u32));
+            let n1: u64 = push_step(@mutable buf[..], n0, dstep(DSTEP_WRITE_LIMIT, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n2: u64 = push_step(@mutable buf[..], n1, dstep(DSTEP_WRITE_BASE, 0u8, 0u8, 0u8, 0u8, 0u32));
+            let n3: u64 = push_step(@mutable buf[..], n2, dstep(DSTEP_LIDT, 0u8, 0u8, 0u8, 0u8, 0u32));
             assemble_desc_stream(@buf[..], n3, out)
         },
         _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }
@@ -1746,7 +1746,7 @@ public machine encode_register_access(
                     transition regs[0u64] == 7u8 && regs[1u64] == 6u8 && regs[2u64] == 2u8 && regs[3u64] == 1u8 && regs[4u64] == 8u8 && regs[5u64] == 0u8 {
                         true -> {
                             mutable buf: [DescStep; 128];
-                            let n: u64 = append_activation_steps(@mutable buf, 0u64, LBL_REFUSED, LBL_DONE);
+                            let n: u64 = append_activation_steps(@mutable buf[..], 0u64, LBL_REFUSED, LBL_DONE);
                             assemble_desc_stream(@buf[..], n, out)
                         },
                         _ -> |sfe|::AppendResult { ok: false, next_len: 0u64 }

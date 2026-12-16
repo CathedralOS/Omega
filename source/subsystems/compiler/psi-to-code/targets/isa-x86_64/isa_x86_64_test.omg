@@ -1477,8 +1477,9 @@ machine test_packed_memory_ops(
     );
     assert_true(shuf_fast.ok && shuf_fast.next_len == 20u64);
     let lanes: [u8; 8] = [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8];
-    let shuf_gen: |sfe|::AppendResult = |pmo|::encode_packed_mem_shuffle_general_i16x8(@lanes, 7u8, 6u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
+    let shuf_gen: |sfe|::AppendResult = |pmo|::encode_packed_mem_shuffle_general_i16x8(@lanes[..], 7u8, 6u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
     assert_true(shuf_gen.ok && shuf_gen.next_len == 92u64);
+    assert_true(!|pmo|::encode_packed_mem_shuffle_general_i16x8(@lanes[0u64..7u64], 7u8, 6u8, 2u8, 0u8, @mutable bufs.sel_buf[..]).ok);
     let shuf_32: |sfe|::AppendResult = |pmo|::encode_packed_mem_shuffle_u32x4(27u8, 7u8, 6u8, @mutable bufs.sel_buf[..]);
     assert_true(shuf_32.ok && shuf_32.next_len == 13u64 && bufs.sel_buf[8u64] == 27u8);
 

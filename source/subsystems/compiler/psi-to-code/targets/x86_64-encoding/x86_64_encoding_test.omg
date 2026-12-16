@@ -388,14 +388,14 @@ machine check_evex_exact(
     let encoded: |pt|::EncodedInsn = |pi|::encode_instruction(instruction);
     let encoded_length: u64 = encoded.len as u64;
     assert_true(encoded.ok && encoded_length == expected_bytes.length);
-    verify_encoded_bytes(@encoded.bytes, expected_bytes, 0u64);
+    verify_encoded_bytes(@encoded.bytes[..], expected_bytes, 0u64);
 
     let decoded: |pt|::DecodedInsn = |pi|::decode_instruction(expected_bytes);
     assert_true(decoded.ok && decoded.consumed == expected_bytes.length && |pt|::packed_insn_eq(decoded.insn, instruction));
 
     // Verify trailing sentinel byte (0xcc) is preserved.
     mutable with_trailing: [u8; 16];
-    copy_into_trailing(@mutable with_trailing, expected_bytes, 0u64);
+    copy_into_trailing(@mutable with_trailing[..], expected_bytes, 0u64);
     with_trailing[expected_bytes.length] = 204u8;
     let decoded_with_trailing: |pt|::DecodedInsn = |pi|::decode_instruction(@with_trailing[0u64..expected_bytes.length + 1u64]);
     assert_true(decoded_with_trailing.ok && decoded_with_trailing.consumed == expected_bytes.length && |pt|::packed_insn_eq(
@@ -407,11 +407,11 @@ machine check_evex_exact(
     verify_truncated_prefixes(expected_bytes, 0u64);
 
     machine verify_encoded_bytes(
-        actual_bytes: @[u8; 15],
+        actual_bytes: @[u8],
         expected_slice: @[u8],
         byte_index: u64
     )
-        requires expected_slice.length <= 15u64, byte_index <= expected_slice.length
+        requires expected_slice.length <= actual_bytes.length, byte_index <= expected_slice.length
         crashes? Trap
         terminates by expected_slice.length - byte_index
     {
@@ -426,11 +426,11 @@ machine check_evex_exact(
     }
 
     machine copy_into_trailing(
-        destination: @mutable [u8; 16],
+        destination: @mutable [u8],
         source: @[u8],
         byte_index: u64
     )
-        requires source.length <= 15u64, byte_index <= source.length
+        requires source.length <= destination.length, byte_index <= source.length
         terminates by source.length - byte_index
     {
         transition byte_index < source.length {
@@ -463,11 +463,11 @@ machine check_evex_exact(
 }
 
 machine check_evex_bit_mutation_rejected(
-    canonical_bytes: @[u8; 6],
+    canonical_bytes: @[u8],
     byte_index: u64,
     bit_mask: u8
 )
-    requires byte_index < 6u64
+    requires canonical_bytes.length == 6u64 && byte_index < 6u64
     crashes? Trap
 {
     mutable mutated_bytes: [u8; 6] = [
@@ -553,19 +553,19 @@ machine test_evex_ymm_and_zmm_encodings()
     assert_true(load_min_disp.ok && load_min_disp.len == 11u8);
 
     // All 13 single-bit non-canonical mutations of canonical OP_EVEX_VPDPBUSD_YMM (1, 2, 3) MUST fail decode.
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 1u64, 1u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 1u64, 16u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 1u64, 64u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 2u64, 1u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 2u64, 128u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 1u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 8u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 16u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 32u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 64u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 3u64, 128u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 4u64, 1u8);
-    check_evex_bit_mutation_rejected(@ymm_vec_1, 5u64, 64u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 1u64, 1u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 1u64, 16u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 1u64, 64u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 2u64, 1u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 2u64, 128u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 3u64, 1u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 3u64, 8u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 3u64, 16u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 3u64, 32u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 3u64, 64u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 3u64, 128u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 4u64, 1u8);
+    check_evex_bit_mutation_rejected(@ymm_vec_1[..], 5u64, 64u8);
 
     // Out-of-range register encode rejections.
     assert_true(!|pi|::encode_instruction(|pt|::insn_rrr(|pt|::OP_EVEX_VPDPBUSD_YMM, 16u8, 0u8, 0u8)).ok);

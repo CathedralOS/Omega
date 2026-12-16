@@ -1930,12 +1930,12 @@ machine classify_out_val(
 
 machine fill_offsets_loop(
     ops: @[FloatOp],
-    offsets: @mutable [u64; 33],
+    offsets: @mutable [u64],
     idx: u64,
     count: u64,
     cur_off: u64
 ) -> u64
-    requires idx <= count && count <= 32u64 && count <= ops.length && cur_off <= idx * 10u64
+    requires idx <= count && count <= 32u64 && count <= ops.length && count < offsets.length && cur_off <= idx * 10u64
     terminates by count - idx
 {
     transition idx == count {
@@ -1949,12 +1949,12 @@ machine fill_offsets_loop(
 }
 
 machine patch_classify_branch(
-    ops: @mutable [FloatOp; 32],
-    offsets: @[u64; 33],
+    ops: @mutable [FloatOp],
+    offsets: @[u64],
     br: u64,
     dst: u64
 )
-    requires br < 32u64 && dst <= 32u64
+    requires br < ops.length && offsets.length >= 1u64 && br < offsets.length - 1u64 && dst < offsets.length
 {
     let dst_off: u64 = offsets[dst];
     let next_off: u64 = offsets[br + 1u64];
@@ -2054,18 +2054,18 @@ machine emit_classify(
     p[31u64] = restore;
     mutable offsets: [u64; 33];
     offsets[0u64] = 0u64;
-    _ = fill_offsets_loop(@p[..], @mutable offsets, 0u64, count, 0u64);
-    patch_classify_branch(@mutable p, @offsets, 5u64, 10u64);
-    patch_classify_branch(@mutable p, @offsets, 7u64, 18u64);
-    patch_classify_branch(@mutable p, @offsets, 9u64, 25u64);
-    patch_classify_branch(@mutable p, @offsets, 13u64, 16u64);
-    patch_classify_branch(@mutable p, @offsets, 15u64, 25u64);
-    patch_classify_branch(@mutable p, @offsets, 17u64, 25u64);
-    patch_classify_branch(@mutable p, @offsets, 21u64, 24u64);
-    patch_classify_branch(@mutable p, @offsets, 23u64, 25u64);
+    _ = fill_offsets_loop(@p[..], @mutable offsets[..], 0u64, count, 0u64);
+    patch_classify_branch(@mutable p[..], @offsets[..], 5u64, 10u64);
+    patch_classify_branch(@mutable p[..], @offsets[..], 7u64, 18u64);
+    patch_classify_branch(@mutable p[..], @offsets[..], 9u64, 25u64);
+    patch_classify_branch(@mutable p[..], @offsets[..], 13u64, 16u64);
+    patch_classify_branch(@mutable p[..], @offsets[..], 15u64, 25u64);
+    patch_classify_branch(@mutable p[..], @offsets[..], 17u64, 25u64);
+    patch_classify_branch(@mutable p[..], @offsets[..], 21u64, 24u64);
+    patch_classify_branch(@mutable p[..], @offsets[..], 23u64, 25u64);
     transition op == IFA_CLASSIFY {
         true -> {
-            patch_classify_branch(@mutable p, @offsets, 26u64, 32u64);
+            patch_classify_branch(@mutable p[..], @offsets[..], 26u64, 32u64);
             emit_ops_loop(out, pos, @p[..], 0u64, 32u64)
         },
         _ -> emit_ops_loop(out, pos, @p[..], 0u64, 25u64)

@@ -245,11 +245,11 @@ public machine encode_evex_instruction(
 
 machine evex_prefix_matches(
     input_bytes: @[u8],
-    canonical_bytes: @[u8; 15],
+    canonical_bytes: @[u8],
     canonical_length: u64,
     byte_index: u64
 ) -> bool
-    requires canonical_length <= 15u64, canonical_length <= input_bytes.length, byte_index <= canonical_length
+    requires canonical_length <= input_bytes.length, canonical_length <= canonical_bytes.length, byte_index <= canonical_length
     terminates by canonical_length - byte_index
 {
     transition byte_index < canonical_length {
@@ -352,7 +352,7 @@ public machine decode_evex_instruction(
                 let canonical_length: u64 = canonical.len as u64;
                 transition canonical.ok && canonical_length > 0u64 && canonical_length <= 15u64 && canonical_length <= input_bytes.length {
                     true -> {
-                        transition evex_prefix_matches(input_bytes, @canonical.bytes, canonical_length, 0u64) {
+                        transition evex_prefix_matches(input_bytes, @canonical.bytes[..], canonical_length, 0u64) {
                             true -> |packed_types|::DecodedInsn { ok: true, insn: candidate, consumed: canonical_length },
                             _ -> |packed_types|::decoded_fail()
                         }

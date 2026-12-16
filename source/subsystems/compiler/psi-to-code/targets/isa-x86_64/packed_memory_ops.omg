@@ -904,13 +904,13 @@ public machine encode_packed_mem_shuffle_fast_i16x8(
 }
 
 machine append_mem_shuffle_general_loop(
-    lanes: @[u8; 8],
+    lanes: @[u8],
     lane_index: u64,
     scratch_gpr: u8,
     position: u64,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    requires lane_index <= 8u64 && scratch_gpr < 16u8 && position <= output.length
+    requires lanes.length >= 8u64 && lane_index <= 8u64 && scratch_gpr < 16u8 && position <= output.length
     ensures result.next_len <= output.length
     terminates by 8u64 - lane_index
 {
@@ -943,7 +943,7 @@ machine append_mem_shuffle_general_loop(
 }
 
 public machine encode_packed_mem_shuffle_general_i16x8(
-    lanes: @[u8; 8],
+    lanes: @[u8],
     left_pointer: u8,
     right_pointer: u8,
     destination_pointer: u8,
@@ -952,7 +952,7 @@ public machine encode_packed_mem_shuffle_general_i16x8(
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length
 {
-    match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 && scratch_gpr < 16u8 {
+    match lanes.length == 8u64 && left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 && scratch_gpr < 16u8 {
         false -> fail_at(0u64),
         true -> {
             let loads: [|ps|::VexSpec; 2] = [

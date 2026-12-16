@@ -259,9 +259,9 @@ public machine encode_sse_or_special(
                                     let n: u8 = match rex != 64u8 {
                                         true -> {
                                             buf[0u64] = rex;
-                                            finish_store_dword(@mutable buf, 1u64, base, src)
+                                            finish_store_dword(@mutable buf[..], 1u64, base, src)
                                         },
-                                        _ -> finish_store_dword(@mutable buf, 0u64, base, src)
+                                        _ -> finish_store_dword(@mutable buf[..], 0u64, base, src)
                                     };
                                     |pt|::EncodedInsn { ok: true, len: n, bytes: buf }
                                 },
@@ -276,12 +276,12 @@ public machine encode_sse_or_special(
     }
 
     machine finish_store_dword(
-        buf: @mutable [u8; 15],
+        buf: @mutable [u8],
         p: u64,
         base: u8,
         src: u8
     ) -> u8
-        requires p <= 1u64 && base < 16u8 && src < 16u8
+        requires buf.length >= 4u64 && p <= 1u64 && base < 16u8 && src < 16u8
     {
         let low_rm: u8 = base & 7u8;
         let mode: u8 = match low_rm == 5u8 {
@@ -364,19 +364,19 @@ public machine encode_sse_or_special(
         let n: u8 = match rex != 64u8 {
             true -> {
                 buf[1u64] = rex;
-                emit_sse_0f_tail(@mutable buf, 2u64, spec)
+                emit_sse_0f_tail(@mutable buf[..], 2u64, spec)
             },
-            _ -> emit_sse_0f_tail(@mutable buf, 1u64, spec)
+            _ -> emit_sse_0f_tail(@mutable buf[..], 1u64, spec)
         };
         |pt|::EncodedInsn { ok: true, len: n, bytes: buf }
     }
 
     machine emit_sse_0f_tail(
-        buf: @mutable [u8; 15],
+        buf: @mutable [u8],
         p: u64,
         spec: SseSpec
     ) -> u8
-        requires p <= 2u64 && spec.reg < 16u8 && spec.rm < 16u8
+        requires buf.length >= 7u64 && p <= 2u64 && spec.reg < 16u8 && spec.rm < 16u8
     {
         let low_rm: u8 = spec.rm & 7u8;
         let mode: u8 = match spec.register_operand {
@@ -410,12 +410,12 @@ public machine encode_sse_or_special(
     }
 
     machine finish_imm(
-        buf: @mutable [u8; 15],
+        buf: @mutable [u8],
         pos: u64,
         has_imm8: bool,
         imm8: u8
     ) -> u8
-        requires pos <= 6u64
+        requires pos <= 6u64 && pos < buf.length
     {
         transition has_imm8 {
             true -> {
