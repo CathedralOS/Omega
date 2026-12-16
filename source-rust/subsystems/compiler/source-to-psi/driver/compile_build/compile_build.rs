@@ -452,6 +452,14 @@ impl SideTableBuildInterval {
             })?;
         stats.record_prepared_side_table(&prepared);
 
+        let evaluated_constants = collect_evaluated_constant_reads(
+            &program.ast,
+            &program.dense_index,
+            &program.resolved,
+            &prepared,
+            files.as_ref(),
+        );
+
         let entry_specialization = prepared
             .specs
             .iter()
@@ -534,11 +542,173 @@ impl SideTableBuildInterval {
                 entry_name,
                 entry_span,
                 rejoinable_constants,
+                evaluated_constants,
             },
             declaration_usage,
             stats,
         })
     }
+
+    /// Check every user machine and conformance in this Build interval via
+    /// Stages `04 -> 05 -> 06` (`entry_specialization: None`) without
+    /// constructing legacy `TypedTrees`.
+    pub fn check_whole_subject_with_timings(
+        self,
+        timings: &mut CompileTimings,
+    ) -> Result<(Vec<ConstantRead>, crate::DeclarationUsageAdvisories), Vec<Diagnostic>> {
+        use diagnostics::DiagnosticStage;
+        use lowered_program_to_checked_program::{ProofWorkPolicy, judge_publication};
+        use prepared_typed_trees_to_lowered_program::{
+            SideTableLoweringInput, lower_from_side_tables_with_publication,
+        };
+
+        let Self {
+            program,
+            files,
+            build_sources: _,
+            entry: _,
+        } = self;
+
+        let prepared =
+            timings.record_result(artifacts::compile_timings::source::PREPARE, || {
+                let prepared =
+                    typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
+                        &program.ast,
+                        &program.dense_index,
+                        &program.resolved,
+                        &program.typed,
+                        &[],
+                    );
+                if !prepared.is_ok() {
+                    let diagnostics = prepared
+                        .refusals()
+                        .iter()
+                        .map(|refusal| {
+                            Diagnostic::error(format!(
+                                "Build side-table preparation refused ({:?})",
+                                refusal.kind
+                            ))
+                        })
+                        .collect();
+                    return Err(DiagnosticStage::Preparation.attribute(diagnostics));
+                }
+                Ok(prepared)
+            })?;
+
+        let evaluated_constants = collect_evaluated_constant_reads(
+            &program.ast,
+            &program.dense_index,
+            &program.resolved,
+            &prepared,
+            files.as_ref(),
+        );
+        let mut declaration_usage = crate::DeclarationUsageAdvisories::default();
+        declaration_usage.observe_side_tables(
+            &program.ast,
+            &program.dense_index,
+            &program.resolved,
+            &prepared,
+            files.as_ref(),
+            None,
+        );
+
+        let publication = terminal_codec::TerminalPublication::Invocation;
+        let elaboration = timings
+            .record_result(artifacts::compile_timings::source::LOWER, || {
+                lower_from_side_tables_with_publication(
+                    SideTableLoweringInput {
+                        syntax: &program.ast,
+                        dense_index: &program.dense_index,
+                        resolved: &program.resolved,
+                        typed: &program.typed,
+                        prepared: &prepared,
+                        entry_specialization: None,
+                    },
+                    publication,
+                )
+                .map_err(|refusal| {
+                    vec![Diagnostic::error(format!(
+                        "Build side-table lowering refused ({:?} at {:?}: {})",
+                        refusal.reason, refusal.site, refusal.detail
+                    ))]
+                })
+            })
+            .map_err(|rows| DiagnosticStage::Lowering.attribute(rows))?;
+
+        drop(prepared);
+        drop(program);
+
+        let lowered =
+            crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration(
+                elaboration,
+            );
+        let (_checked, _advisories) = timings
+            .record_result(artifacts::compile_timings::source::CHECK, || {
+                judge_publication(lowered, Default::default(), ProofWorkPolicy::default())
+            })
+            .map_err(|rows| DiagnosticStage::Checking.attribute(rows))?;
+
+        Ok((evaluated_constants, declaration_usage))
+    }
+}
+
+fn collect_evaluated_constant_reads(
+    ast: &syntax_trees::SyntaxTrees,
+    dense_index: &syntax_trees::DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    prepared: &prepared_source::side_table::PreparedSideTable,
+    files: &crate::source_inputs::SourceMap,
+) -> Vec<ConstantRead> {
+    use prepared_source::side_table::PreparedConstValue;
+    use syntax_trees::item::Item;
+
+    let mut reads = Vec::new();
+    for &item_handle in &ast.roots.items {
+        let Item::Const(constant) = ast.root_item(item_handle) else {
+            continue;
+        };
+        let span = constant.name.source_span();
+        let Some(source_file) = files.file_at(span) else {
+            continue;
+        };
+        if source_file.origin.is_toolchain() {
+            continue;
+        }
+        let value = resolved
+            .item_symbol(dense_index, item_handle)
+            .and_then(|symbol_id| prepared.symbol_const_id(symbol_id.raw()))
+            .and_then(|value_id| match prepared.const_value(value_id)? {
+                PreparedConstValue::Uint(v) => {
+                    Some(numeric_literals::EvaluatedConstant::from(format!("u:{v}")))
+                }
+                PreparedConstValue::Int(v) => {
+                    Some(numeric_literals::EvaluatedConstant::from(format!("i:{v}")))
+                }
+                PreparedConstValue::Bool(v) => {
+                    Some(numeric_literals::EvaluatedConstant::from(format!("b:{v}")))
+                }
+                PreparedConstValue::FloatBits(bits) => Some(
+                    numeric_literals::EvaluatedConstant::from(format!("f64bits:{bits:016x}")),
+                ),
+                PreparedConstValue::NullaryCase { symbol_id } => Some(
+                    numeric_literals::EvaluatedConstant::from(format!("case:{symbol_id}")),
+                ),
+                PreparedConstValue::EvaluatedRef { .. } => {
+                    prepared.evaluated_constant(value_id).cloned()
+                }
+            });
+        let declaration = source_admission::RetainedDeclaration::from_source_occurrence(
+            source_file.clone(),
+            span.span,
+            symbols::SymbolKind::Const,
+        );
+        reads.push(ConstantRead::from_evaluated(
+            constant.name.as_str(ast).to_owned(),
+            Some(declaration),
+            value,
+        ));
+    }
+    reads
 }
 
 /// Zero-`TypedTrees` checked Build invocation produced from a [`SideTableBuildInterval`]
@@ -549,6 +719,7 @@ pub struct SideTableBuildInvocation {
     pub entry_name: String,
     pub entry_span: source_text::SourceSpan,
     pub rejoinable_constants: Vec<(source_admission::SourceFile, Span, u64)>,
+    pub evaluated_constants: Vec<ConstantRead>,
 }
 
 /// Complete zero-`TypedTrees` Build compilation judgment carrying the published

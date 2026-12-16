@@ -141,8 +141,7 @@ impl BuildRecheck {
         // Recheck only Build-scope sources and attach file/line/column locations.
         let checked = (|| {
             let stage = self.stage?.prepare(timings)?;
-            if self.constants.read.is_empty()
-                && !self.constants.folded_under_providers
+            if !self.constants.folded_under_providers
                 && self.interpreter_providers.is_empty()
                 && self.libraries.is_empty()
             {
@@ -164,16 +163,27 @@ impl BuildRecheck {
                         declaration,
                         &mut scratch_timings,
                     )
-                    && let Ok(accounting) =
+                    && judgment
+                        .invocation
+                        .evaluated_constants
+                        .iter()
+                        .all(|read| read.value.is_some())
+                {
+                    let current_constants = BuildConstants {
+                        folded_under_providers: false,
+                        read: judgment.invocation.evaluated_constants.clone(),
+                    };
+                    if let Ok(accounting) =
                         crate::build_execution::settle_rejoined_build_slice_from_side_tables(
                             &self.constants,
-                            &BuildConstants::default(),
+                            &current_constants,
                             &judgment.invocation,
                             self.subject_validation,
                         )
-                {
-                    timings.extend(&scratch_timings);
-                    return Ok(accounting);
+                    {
+                        timings.extend(&scratch_timings);
+                        return Ok(accounting);
+                    }
                 }
             }
             let (typed, entry) = stage.rejoin_build_entry(

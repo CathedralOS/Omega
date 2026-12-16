@@ -639,7 +639,7 @@ fn try_prepare_side_table_for_entry(
         entry,
     };
     let judgment = stage.compile_side_table_with_timings(timings).ok()?;
-    admit_side_table_build_judgment(judgment, root_path, execution, None, None).ok()
+    admit_side_table_build_judgment(judgment, root_path, execution, None, None, &[]).ok()
 }
 
 #[derive(Default)]
@@ -661,6 +661,7 @@ fn admit_side_table_build_judgment(
     execution: &BuildExecutionInputs,
     package_inputs: Option<&PackageCompilationInputs>,
     anonymous_source: Option<&package_compilation::AnonymousSourceCapture>,
+    libraries: &[package_compilation::source_imports::SuppliedBuildLibrary],
 ) -> Result<AdmittedSideTableBuild, CompileFailure> {
     let module = judgment.invocation.produced.view().module();
     if module.identities.invocation_scope().is_none() {
@@ -688,14 +689,23 @@ fn admit_side_table_build_judgment(
         execution.filesystem_sponsor.clone(),
         execution.snapshot.as_ref(),
     )?;
-    let providers =
-        crate::build_execution::admission::provider_execution::BuildProviderInstallation::for_summary(
-            &judgment.invocation.produced,
-            execution.diagnostic_output_bytes,
-            &filesystem_scope,
-            &execution.network,
-            root_path,
-        )?;
+    let owner = package_inputs
+        .map(|inputs| inputs.root())
+        .or_else(|| anonymous_source.and_then(|owner| owner.build_owner()));
+    let mut provider_scope =
+        crate::build_execution::admission::provider_execution::BuildProviderScope::for_packages(
+            package_inputs,
+            libraries,
+            owner,
+        );
+    provider_scope.admit_prepared_unsafe_atoms(execution.prepared_unsafe_atoms);
+    let providers = provider_scope.admit_for_summary(
+        &judgment.invocation.produced,
+        execution.diagnostic_output_bytes,
+        &filesystem_scope,
+        &execution.network,
+        root_path,
+    )?;
     let programs = crate::build_execution::host::programs::ProgramInstallation::admit(
         &judgment.invocation.produced,
         &execution.programs,
@@ -900,6 +910,7 @@ fn finish_admitted_side_table_build_evaluation(
     let arguments = snapshot
         .map(|request| request.arguments())
         .unwrap_or_default();
+    let evaluated_constants = judgment.invocation.evaluated_constants.clone();
     let declaration_usage = judgment.declaration_usage;
     let execution = PreparedBuildExecution::prepare_side_table(
         judgment.invocation,
@@ -926,7 +937,10 @@ fn finish_admitted_side_table_build_evaluation(
         execution,
         restricted_build_requests,
         base_source_consumption_commitment,
-        constants: crate::build_evaluation_result::BuildConstants::default(),
+        constants: crate::build_evaluation_result::BuildConstants {
+            folded_under_providers: false,
+            read: evaluated_constants,
+        },
         interpreter_providers,
         source_completion_accounting: Default::default(),
         restricted_build_grants,
@@ -947,7 +961,8 @@ pub fn prepare_build_stage_evaluation(
     timings: &mut CompileTimings,
 ) -> Result<PreparedBuildEvaluation, CompileFailure> {
     let judgment = stage.compile_side_table_with_timings(timings)?;
-    let admitted = admit_side_table_build_judgment(judgment, root_path, &execution, None, None)?;
+    let admitted =
+        admit_side_table_build_judgment(judgment, root_path, &execution, None, None, &[])?;
     finish_admitted_side_table_build_evaluation(
         admitted,
         execution_purpose,
@@ -1029,6 +1044,30 @@ pub fn prepare_side_table_build_evaluation(
         artifact_only,
         default_source,
     } = request;
+    let libraries = match source_acquisition {
+        Some(stage) => {
+            let invocation_sources = invocation.accepted.source_map();
+            let capture = anonymous_source
+                .filter(|_| package_inputs.is_none())
+                .and_then(|owner| {
+                    invocation_sources.and_then(|map| owner.acquired_for_sources(map))
+                });
+            capture
+                .and_then(|capture| {
+                    invocation_sources
+                        .and_then(|map| stage.supplied_libraries_for_sources(capture, map))
+                })
+                .ok_or_else(|| {
+                    vec![
+                        Diagnostic::error(
+                            "the Build library inputs belong to another source activation",
+                        )
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+                    ]
+                })?
+        }
+        None => Arc::default(),
+    };
     let judgment = source_compiler::SideTableBuildJudgment {
         invocation,
         declaration_usage: Default::default(),
@@ -1040,6 +1079,7 @@ pub fn prepare_side_table_build_evaluation(
         &execution,
         package_inputs,
         anonymous_source,
+        &libraries,
     )?;
     finish_admitted_side_table_build_evaluation(
         admitted,
