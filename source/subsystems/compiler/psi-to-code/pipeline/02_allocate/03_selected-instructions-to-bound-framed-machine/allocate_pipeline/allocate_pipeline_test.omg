@@ -62,7 +62,8 @@ machine build_two_param_add_and_call(
         parameter_count: 2u64,
         blocks_start: 0u64,
         blocks_len: 1u64,
-        storage_id: 0u64
+        storage_id: 0u64,
+        ..
     };
     selected.blocks[0] = |selected_ir|::SelectedBlockEntry {
         block_id: 1u64,
@@ -174,7 +175,8 @@ public machine test_allocate_branch_with_crash_terminator(
         parameter_count: 1u64,
         blocks_start: 0u64,
         blocks_len: 3u64,
-        storage_id: 0u64
+        storage_id: 0u64,
+        ..
     };
     bufs.selected.blocks[0] = |selected_ir|::SelectedBlockEntry {
         block_id: 1u64,
@@ -658,6 +660,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
 {
     build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
     bufs.selected.functions[0].parameter_count = 8u64;
+    bufs.selected.functions[0].parameter_carriers[4].bits = 16;
     bufs.selected.instruction_count = 9u64;
     bufs.selected.blocks[0].instructions_len = 9u64;
     bufs.selected.vreg_count = 17u64;
@@ -672,6 +675,7 @@ public machine test_parameter_pressure_spills_distinct_incoming_values(
     bufs.selected.terminators[0].condition_vreg = 17u64;
     let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
     require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.functions[0].parameter_move_mask == 255u8);
+    require_ok(bufs.bound.parameter_moves[4].carrier.bits == 16);
     require_ok(bufs.bound.spilled_vreg_count == 4u64 && bufs.bound.callee_saved_count == 4u64);
     require_ok(bufs.bound.parameter_moves[4].spill_slot != 0u16 && bufs.bound.parameter_moves[4].spill_slot != bufs.bound.parameter_moves[7].spill_slot);
     require_ok(bufs.bound.instructions[5].source_right_spill_slot == bufs.bound.parameter_moves[4].spill_slot);

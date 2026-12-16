@@ -2064,7 +2064,7 @@ public machine test_parameter_move_precedes_first_branch_target(
     bufs.bound.functions[0].callee_saved_mask = 8u32;
     bufs.bound.functions[0].callee_saved_count = 1u64;
     bufs.bound.functions[0].frame_size_bytes = 16u64;
-    bufs.bound.parameter_moves[0] = |bound_ir|::ParameterMove { source: 7u8, destination: 3u8, spill_slot: 0u16 };
+    bufs.bound.parameter_moves[0] = |bound_ir|::ParameterMove { source: 7u8, destination: 3u8, spill_slot: 0u16, .. };
     let image: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -2074,6 +2074,40 @@ public machine test_parameter_move_precedes_first_branch_target(
     let start: u64 = bufs.workspace.state.block_offsets[0];
     require_ok(image.admitted && start >= 3u64 && start <= 4096u64);
     require_ok(bufs.workspace.text_bytes[start - 3u64] == 72u8 && bufs.workspace.text_bytes[start - 2u64] == 137u8 && bufs.workspace.text_bytes[start - 1u64] == 251u8);
+    // The seventh System V argument is read from the caller's stack.
+    // Sign-extend the low byte into its saved home before any backedge.
+    bufs.bound.functions[0].parameter_count = 7;
+    bufs.bound.functions[0].parameter_move_mask = 64;
+    bufs.bound.parameter_moves[6] = |bound_ir|::ParameterMove {
+        source: |bound_ir|::PHYS_REG_NONE,
+        destination: 3,
+        carrier: |arithmetic|::ClosedIntegerDesc {
+            carrier: |arithmetic|::CARRIER_FIXED,
+            sign: |arithmetic|::SIGN_SIGNED,
+            bits: 8
+        },
+        ..
+    };
+    let stacked: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    let entry: u64 = bufs.workspace.state.block_offsets[0];
+    require_ok(stacked.admitted && entry >= 4 && entry <= 4096);
+    let extend: [u8; 4] = [0x48, 0x0f, 0xbe, 0xdb];
+    require_ok(|target_profile_mod|::bytes_eq(@bufs.workspace.text_bytes[entry - 4..entry], @extend[..]));
+    bufs.bound.parameter_moves[6].carrier.bits = 24;
+    let unsupported: |emitter|::EmittedNativeImage = emit_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!unsupported.admitted);
+    bufs.bound.functions[0].parameter_count = 1;
+    bufs.bound.functions[0].parameter_move_mask = 1;
     bufs.bound.functions[0].callee_saved_mask = 0u32;
     let invalid: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
@@ -2086,7 +2120,7 @@ public machine test_parameter_move_precedes_first_branch_target(
     bufs.bound.abi = 3;
     bufs.bound.scalar_calls = |bound_ir|::ScalarCallLayout { register_count: 8, registers: [0, 1, 2, 3, 4, 5, 6, 7], .. };
     bufs.bound.functions[0].callee_saved_mask = 524288u32;
-    bufs.bound.parameter_moves[0] = |bound_ir|::ParameterMove { source: 0u8, destination: 19u8, spill_slot: 0u16 };
+    bufs.bound.parameter_moves[0] = |bound_ir|::ParameterMove { source: 0u8, destination: 19u8, spill_slot: 0u16, .. };
     let arm: |emitter|::EmittedNativeImage = emit_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,

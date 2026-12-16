@@ -775,27 +775,21 @@ machine translate_blocks(
     }
 }
 
-// The current stack transport reads and writes full integer words. Keep
-// narrower stack arguments closed until their exact payload widths are carried.
-machine stack_words(
-    params: @[|scalar_body|::ScalarValue],
-    first: u64,
-    count: u64,
-    i: u64
-) -> bool
-    requires i <= count
-    terminates by count - i
+// Compaction numbers the incoming registers first, in declaration order.
+machine parameter_types(
+    types: @|value_types|::ValueTypeTable,
+    output: @mutable [u8],
+    index: u64
+)
+    requires index <= output.length
+    terminates by output.length - index
 {
-    transition {
-        i == count -> true,
-        first > params.length || count > params.length - first -> false,
-        _ -> {
-            let ty: |scalar_body|::ScalarType = params[first + i].scalar_type;
-            transition is_supported_fixed_int(ty) && ty.width == 64 {
-                false -> false,
-                true -> stack_words(params, first, count, i + 1)
-            }
-        }
+    transition index < output.length {
+        true -> {
+            output[index] = map_scalar_type(|value_types|::get(types, index + 1));
+            parameter_types(types, output, index + 1)
+        },
+        false -> {}
     }
 }
 
@@ -805,7 +799,6 @@ machine translate_machines(
     ops: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
     entry_machine_id: u64,
-    register_count: u64,
     machine_index: u64,
     machine_count: u64,
     block_cursor: u64,
@@ -839,8 +832,7 @@ machine translate_machines(
                 false -> 0
             };
             let argument_end: u64 = machine_summary.body.argument_end;
-            let bad_params: bool = (machine_summary.id == entry_machine_id && param_count != 0) || param_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS
-                || (param_count > register_count && !stack_words(params, machine_param_base, param_count, register_count));
+            let bad_params: bool = (machine_summary.id == entry_machine_id && param_count != 0) || param_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS;
             let unsupported_alpha: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && ((machine_summary.body.crash_mask & |scalar_body|::CRASH_MASK_ABORT) != 0u8
                 || (machine_summary.id == entry_machine_id && !|scalar_body|::same_type(
                 machine_summary.body.result.scalar_type,
@@ -915,11 +907,14 @@ machine translate_machines(
                                         false -> 0u8
                                     };
                                     let result_scalar_type: u8 = map_scalar_type(machine_summary.body.result.scalar_type);
+                                    mutable parameters: [u8; |abstract_ir|::MAX_ABSTRACT_CALL_ARGS];
+                                    parameter_types(@types, @mutable parameters[..param_count], 0);
                                     out_input.functions[machine_index] = |abstract_ir|::AdmittedFunctionInput {
                                         machine_id: machine_summary.id,
                                         entry_block_id: machine_summary.body.entry_block,
                                         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
                                         parameter_count: param_count,
+                                        parameter_types: parameters,
                                         result_kind: result_kind,
                                         result_scalar_type: result_scalar_type,
                                         blocks_start: block_cursor,
@@ -931,7 +926,6 @@ machine translate_machines(
                                         ops,
                                         arguments,
                                         entry_machine_id,
-                                        register_count,
                                         machine_index + 1u64,
                                         machine_count,
                                         translated.total_blocks,
@@ -1020,7 +1014,6 @@ public machine compile_with_inspection(
                                                 @mutable workspace.operations[..],
                                                 @mutable workspace.arguments[..],
                                                 id,
-                                                max_reg_args,
                                                 0u64,
                                                 machine_count,
                                                 0u64,

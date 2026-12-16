@@ -735,6 +735,30 @@ machine emit_callee_saved_slots(
     }
 }
 
+// Both x86 calling conventions allocate a word per argument. Only the
+// low payload bits belong to the parameter, including for a spilled home.
+machine load_stack_parameter(
+    text: @mutable [u8],
+    destination: u8,
+    slot: u16,
+    carrier: |arithmetic|::ClosedIntegerDesc,
+    offset: u64,
+    workspace: @mutable EmitScratch
+) -> u64
+    requires destination < 16
+{
+    transition carrier.carrier == |arithmetic|::CARRIER_FIXED && carrier.sign <= |arithmetic|::SIGN_UNSIGNED {
+        false -> INVALID_OFFSET,
+        true -> {
+            let loaded: u64 = emit_spill_load(text, |bound_ir|::BOUND_ARCH_X86_64, destination, slot, offset, workspace);
+            transition carrier.bits == 64 {
+                true -> loaded,
+                false -> append_x86_integer_input(text, destination, destination, carrier.bits, carrier.sign == |arithmetic|::SIGN_SIGNED, loaded, workspace)
+            }
+        }
+    }
+}
+
 // Place incoming parameters once, outside the block offsets used for backedges.
 machine emit_parameter_moves(
     text_store: @mutable [u8],
@@ -770,11 +794,11 @@ machine emit_parameter_moves(
                                     let incoming: u16 = ((frame_bytes >> 3) + 2 + ((program.scalar_calls.shadow_bytes as u64) >> 3) + (index - program.scalar_calls.register_count)) as u16;
                                     match {
                                         destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count -> {
-                                            let loaded: u64 = emit_spill_load(text_store, program.target_arch, 10, incoming, text_len, workspace);
+                                            let loaded: u64 = load_stack_parameter(text_store, 10, incoming, move_record.carrier, text_len, workspace);
                                             emit_spill_store(text_store, program.target_arch, 10, move_record.spill_slot, loaded, workspace)
                                         },
                                         destination < 16 && move_record.spill_slot == |bound_ir|::SPILL_SLOT_NONE && (frame.callee_saved_mask & (1u32 << (destination as u32))) != 0 ->
-                                            emit_spill_load(text_store, program.target_arch, destination, incoming, text_len, workspace),
+                                            load_stack_parameter(text_store, destination, incoming, move_record.carrier, text_len, workspace),
                                         _ -> INVALID_OFFSET
                                     }
                                 }

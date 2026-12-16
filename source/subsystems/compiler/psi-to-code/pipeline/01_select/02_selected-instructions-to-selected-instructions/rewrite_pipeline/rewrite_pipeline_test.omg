@@ -551,7 +551,8 @@ public machine test_folds_constant_condition_branch_and_eliminates_dead_pure_ops
         parameter_count: 0u64,
         blocks_start: 0u64,
         blocks_len: 3u64,
-        storage_id: 0u64
+        storage_id: 0u64,
+        ..
     };
     // Block 0: v1 = 10; v2 = 10; v3 = v1 - v2 (= 0); cond_branch(NONZERO, v3, taken=1, fallthrough=2) -> JUMP 2; all 3 ops dead.
     bufs.selected_program.blocks[0u64] = |selected_ir|::SelectedBlockEntry {

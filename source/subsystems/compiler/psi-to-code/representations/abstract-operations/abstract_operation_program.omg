@@ -280,6 +280,7 @@ public data AdmittedFunctionInput [copy] {
     entry_block_id: u64;
     assembly_target_req: u8;
     parameter_count: u64;
+    parameter_types: [u8; MAX_ABSTRACT_CALL_ARGS];
     result_kind: u8;
     result_scalar_type: u8;
     blocks_start: u64;
@@ -423,11 +424,8 @@ public data AdmittedNativeInputProgram {
 
 public data AbstractFunctionEntry [copy] {
     row: |control_defs|::AbstractFunctionRow;
-    signature: |call_defs|::AbstractCallSignatureSpan;
+    signature: |call_defs|::AbstractCallSignature;
     assembly_target_req: u8;
-    parameter_count: u64;
-    result_kind: u8;
-    result_scalar_type: u8;
 }
 
 public data AbstractBlockEntry [copy] {

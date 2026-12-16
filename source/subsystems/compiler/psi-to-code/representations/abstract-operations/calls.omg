@@ -54,9 +54,9 @@ public data StructuralArgSpan [copy] {
     access: u8;
 }
 
-public data AbstractCallSignatureSpan [copy] {
+public data AbstractCallSignature [copy] {
     kind: u8;
-    scalar_params_start: u64;
+    scalar_params: [u8; 8];
     scalar_params_len: u64;
     structural_params_start: u64;
     structural_params_len: u64;
@@ -103,31 +103,23 @@ public machine structural_call_result_scalar(
 }
 
 public machine sig_scalar_parameter(
-    sig: AbstractCallSignatureSpan,
-    scalar_params: @[u8],
+    sig: AbstractCallSignature,
     position: u64
 ) -> OptScalarType {
-    let start: u64 = sig.scalar_params_start;
-    let len: u64 = sig.scalar_params_len;
-    transition position < len && start <= scalar_params.length {
-        true -> {
-            transition len <= scalar_params.length - start {
-                true -> OptScalarType { some: true, scalar_type_tag: scalar_params[start + position] },
-                _ -> OptScalarType { some: false, scalar_type_tag: 0u8 }
-            }
-        },
-        _ -> OptScalarType { some: false, scalar_type_tag: 0u8 }
+    transition position < sig.scalar_params_len && sig.scalar_params_len <= sig.scalar_params.length {
+        true -> OptScalarType { some: true, scalar_type_tag: sig.scalar_params[position] },
+        false -> OptScalarType { .. }
     }
 }
 
 public machine sig_is_unit_result(
-    sig: AbstractCallSignatureSpan
+    sig: AbstractCallSignature
 ) -> bool {
     sig.result_kind == RESULT_UNIT
 }
 
 public machine sig_scalar_result(
-    sig: AbstractCallSignatureSpan
+    sig: AbstractCallSignature
 ) -> OptScalarType {
     transition sig.result_kind == RESULT_SCALAR {
         true -> OptScalarType { some: true, scalar_type_tag: sig.result_scalar_type },

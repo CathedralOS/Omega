@@ -1279,16 +1279,16 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     bufs.publish_input.arg_count = 7;
     bufs.publish_input.ops[8].argument_count = 7;
     bufs.publish_input.ops[12].right = 2;
-    check_seven(bufs, true);
-    // A narrow stack word needs an explicit width, even when unused.
+    check_seven(bufs, 64);
+    // The incoming move retains the payload width even for an unused parameter.
     bufs.publish_input.params[6].value.scalar_type = |scalar_body|::unsigned_type(8);
     bufs.publish_input.ops[6].result.scalar_type = |scalar_body|::unsigned_type(8);
     bufs.publish_input.ops[12].left = 1;
-    check_seven(bufs, false);
+    check_seven(bufs, 8);
 
     machine check_seven(
         state_bufs: @mutable PsiartMultifuncTestBufs,
-        supported: bool
+        bits: u16
     )
         crashes? Trap
     {
@@ -1304,14 +1304,9 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
             @mutable state_bufs.bridge_workspace,
             @mutable state_bufs.image_output[..]
         );
-        match supported {
-            true -> {
-                require_ok(native.admitted && native.failed_stage == |driver|::STAGE_NONE);
-                require_ok((state_bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_move_mask & 192) == 64);
-            },
-            false ->
-                require_ok(!native.admitted && native.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && native.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE)
-        }
+        require_ok(native.admitted && native.failed_stage == |driver|::STAGE_NONE);
+        require_ok((state_bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_move_mask & 192) == 64);
+        require_ok(state_bufs.bridge_workspace.pipeline_workspace.bound_program.parameter_moves[14].carrier.bits == bits);
     }
 }
 
