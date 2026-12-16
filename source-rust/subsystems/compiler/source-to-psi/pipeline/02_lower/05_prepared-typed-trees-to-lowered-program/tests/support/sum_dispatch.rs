@@ -21,8 +21,8 @@ use semantic_vocabulary::{OperationId, PackageKeyIdentity, StructuralTypeId};
 use source_compiler::representations::source_inputs::SourceMap;
 use source_compiler::test_support::lowering::{self, Elaboration};
 use source_compiler::test_support::{
-    SourcePreparationRequest, TerminalSourceCompilation, prepare_source_for_test, resolution,
-    typing,
+    SourcePreparationRequest, TerminalSourceCompilation, preparation, prepare_source_for_test,
+    resolution, typing,
 };
 use source_provenance::DependencyScope;
 use symbols::SymbolHandle;
@@ -155,6 +155,77 @@ pub fn prepare() -> Prepared {
     }
 }
 
+/// Lower `MAIN` directly through the additive side-table pipeline
+/// (`Stages 02 -> 03 -> 04 -> 05`) without constructing legacy `TypedTrees`.
+pub fn lower_via_side_tables() -> Result<Elaboration, terminal_check_tables::Refusal> {
+    let package = PackageKeyIdentity::from_digest([0x53; 32]).unwrap();
+    let mut sources = SourceMap::default();
+    let id = sources
+        .add_checked_instance(
+            "product/main.omg".into(),
+            MAIN,
+            "product".into(),
+            Some(package),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let tokens = frontend::Lexer::new(MAIN).tokenize().unwrap();
+    let syntax = frontend::parse_syntax_trees_with_id(id, &tokens).unwrap();
+    let mut request = resolution::ResolutionRequest::new(syntax);
+    request.sources = Some(std::sync::Arc::new(sources));
+    let resolved_program = resolution::resolve_to_side_table(request);
+    assert!(
+        resolved_program.is_ok(),
+        "side-table resolution refused: {:?}",
+        resolved_program.side_table.refusals()
+    );
+    let typed_program = typing::type_resolved_syntax_program(resolved_program);
+    assert!(
+        typed_program.is_ok(),
+        "side-table typing refused: {:?}",
+        typed_program.refusals()
+    );
+    let prepared = preparation::prepare_syntax_side_table(
+        &typed_program.ast,
+        &typed_program.dense_index,
+        &typed_program.resolved,
+        &typed_program.typed,
+    );
+    assert!(
+        prepared.is_ok(),
+        "side-table preparation refused: {:?}",
+        prepared.refusals()
+    );
+    lowering::lower_from_side_tables(lowering::SideTableLoweringInput {
+        syntax: &typed_program.ast,
+        dense_index: &typed_program.dense_index,
+        resolved: &typed_program.resolved,
+        typed: &typed_program.typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+}
+
+/// Position in `lowered.module.machines` of the machine named `name` via its
+/// Terminal Psi declaration identity (zero `TypedTrees`).
+pub fn machine_position_by_name(lowered: &Elaboration, name: &str) -> usize {
+    lowered
+        .module
+        .machines
+        .iter()
+        .position(|machine| {
+            machine
+                .contract
+                .declaration
+                .as_ref()
+                .and_then(|decl| lowered.module.identities.text(decl.machine.identity()))
+                == Some(name)
+        })
+        .unwrap_or_else(|| panic!("lowered machine `{name}` not found"))
+}
+
 /// The position in `lowered.module.machines` of the machine the source
 /// names `name`.
 pub fn machine_position(prepared: &Prepared, lowered: &Elaboration, name: &str) -> usize {
@@ -177,6 +248,7 @@ pub struct Sum {
 /// The sum the source names `name`.
 pub fn sum(lowered: &Elaboration, name: &str) -> Sum {
     let named = format!(r"path\(main.omg::{name}\)");
+    let suffixed = format!("::{name}");
     let mut found = lowered.module.types.structural_types.iter().filter(
         |declared: &&StructuralTypeDeclaration| {
             matches!(declared.shape, StructuralTypeShape::Sum { .. })
@@ -184,7 +256,11 @@ pub fn sum(lowered: &Elaboration, name: &str) -> Sum {
                     .module
                     .identities
                     .text(declared.identity)
-                    .is_some_and(|identity| identity.contains(&named))
+                    .is_some_and(|identity| {
+                        identity.contains(&named)
+                            || identity == name
+                            || identity.ends_with(&suffixed)
+                    })
         },
     );
     let declared = found

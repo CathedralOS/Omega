@@ -20,7 +20,10 @@
 mod program;
 
 use prepared_source::PreparedTypedTrees;
-use program::{GUARDED, Prepared, machine, prepare_source, subjectless_matches};
+use program::{
+    GUARDED, Prepared, lower_source_via_side_tables, machine, machine_by_name, prepare_source,
+    subjectless_matches,
+};
 use source_compiler::representations::source_state::expression::{BinaryOperator, ExpressionNode};
 use terminal_psi::{OperationKind, OperationResult, TerminalMachine, Terminator};
 
@@ -86,15 +89,10 @@ fn with_operator(fixture: &Prepared, operator: BinaryOperator) -> PreparedTypedT
 
 #[test]
 fn a_condition_is_its_own_branch_and_no_subject_is_read() {
-    let fixture = fixture();
-    let lowered = fixture.lower();
-    let lowered = lowered.closure.as_ref().unwrap();
+    let lowered = lower_source_via_side_tables(GUARDED).unwrap();
     // `a > b` is `b < a`; the subject `true` the reader puts in place of the
     // missing subject is never made.
-    assert_eq!(
-        branch(machine(&fixture, lowered, "larger")),
-        ([1, 0], false)
-    );
+    assert_eq!(branch(machine_by_name(&lowered, "larger")), ([1, 0], false));
 }
 
 #[test]
