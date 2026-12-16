@@ -234,6 +234,7 @@ impl LogicalSourceInventory {
         self.find_path_position(path).is_some()
     }
 
+    #[cfg(test)]
     fn retained(&self, path: &Path) -> Option<&Arc<RetainedSourceParse>> {
         let position = self.find_path_position(path)?;
         self.units[self.by_path[position] as usize].syntax.as_ref()
@@ -275,7 +276,7 @@ fn lookup_sorted_by<T>(
 
 /// Returns the cached parse for `path` if an owner's inventory holds it.
 /// Callers reuse it only when bytes match (`SourceInput::append_reusing`).
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn retained_unit<'a>(
     owners: &'a [RegisteredPackageRoot],
     path: &Path,

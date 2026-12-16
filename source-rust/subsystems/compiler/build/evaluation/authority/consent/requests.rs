@@ -303,15 +303,6 @@ impl RestrictedBuildRequest {
         }
     }
 
-    pub fn for_datagram(
-        peer: BuildNetworkPeer,
-        call_path: String,
-        bounds: RestrictedBuildBounds,
-        profile: Option<target::TargetProfile>,
-    ) -> Self {
-        Self::for_udp(DatagramAccess::Send, peer, call_path, bounds, profile)
-    }
-
     pub fn for_udp(
         access: DatagramAccess,
         peer: BuildNetworkPeer,

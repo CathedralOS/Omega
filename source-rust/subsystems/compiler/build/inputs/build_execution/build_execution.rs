@@ -24,8 +24,7 @@ mod restricted_requests;
 mod snapshot_request;
 
 pub use build_admission::{
-    SelectedBuildMachine, admit_build_machine, admit_build_machine_with_timings,
-    select_build_machine,
+    SelectedBuildMachine, admit_build_machine_with_timings, select_build_machine,
 };
 pub use completed_outputs::RetainedBuildOutputs;
 pub use execution_inputs::{BuildExecutionContract, BuildExecutionInputs, BuildNetworkInvocation};

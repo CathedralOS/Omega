@@ -376,6 +376,7 @@ impl PartialEq for ServiceSchema {
 impl Eq for ServiceSchema {}
 
 impl ServiceSchema {
+    #[cfg(test)]
     pub fn supplies_receiver_schema(&self, demanded: &Self) -> bool {
         self.receiver_application_index(demanded).is_some()
     }

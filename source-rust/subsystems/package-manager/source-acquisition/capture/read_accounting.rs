@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static SOURCE_FILE_READS: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(test)]
 pub fn source_file_read_count() -> u64 {
     SOURCE_FILE_READS.load(Ordering::Relaxed)
 }

@@ -423,6 +423,7 @@ impl ImmutableSourceParseCheckpoint {
         &self.root_path
     }
 
+    #[cfg(test)]
     pub fn prepare_from_sources(
         root_path: &Path,
         package_sources: Option<Arc<crate::PackageCompilationSourceInputs>>,

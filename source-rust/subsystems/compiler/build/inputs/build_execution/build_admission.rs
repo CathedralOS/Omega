@@ -47,25 +47,6 @@ pub fn select_build_machine(
     }
 }
 
-pub fn admit_build_machine(
-    invocation: source_compiler::CheckedBuildInvocation,
-    machine_symbol: SymbolHandle,
-    filesystem_scope: &mut BuildMachineFilesystemScope,
-) -> Result<
-    (
-        SelectedBuildMachine,
-        source_compiler::PreparedBuildInvocation,
-    ),
-    Vec<Diagnostic>,
-> {
-    admit_build_machine_with_timings(
-        invocation,
-        machine_symbol,
-        filesystem_scope,
-        &mut artifacts::compile_timings::CompileTimings::default(),
-    )
-}
-
 pub fn admit_build_machine_with_timings(
     invocation: source_compiler::CheckedBuildInvocation,
     machine_symbol: SymbolHandle,

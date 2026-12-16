@@ -24,7 +24,7 @@ fn single_stage_receipt() -> NativeBuildEvaluation {
         .snapshot()
         .unwrap()
         .record();
-    NativeBuildEvaluation::from_observation_digest(program(9), usage, [8; 32]).unwrap()
+    NativeBuildEvaluation::from_execution(program(9), Arc::default(), usage, [8; 32]).unwrap()
 }
 
 #[test]

@@ -591,13 +591,16 @@ fn saved_effects_keep_applications_distinct_and_reject_another_declarations_rece
 #[test]
 fn a_network_review_binds_one_endpoint_and_one_payload_limit() {
     use crate::encoding::restricted_build_request_acceptance_text;
-    use build_consent::{BuildNetworkPeer, RestrictedBuildBounds, RestrictedBuildRequest};
+    use build_consent::{
+        BuildNetworkPeer, DatagramAccess, RestrictedBuildBounds, RestrictedBuildRequest,
+    };
 
     let mut policy = policy(vec![1, 3]);
     assert_eq!(recover(&policy), Ok(policy.clone()));
 
     let request_at = |peer: &str, maximum, path: &str| {
-        RestrictedBuildRequest::for_datagram(
+        RestrictedBuildRequest::for_udp(
+            DatagramAccess::Send,
             BuildNetworkPeer::new(peer.parse().unwrap(), maximum).unwrap(),
             path.to_owned(),
             RestrictedBuildBounds::from_retained(None, None, vec![], false),

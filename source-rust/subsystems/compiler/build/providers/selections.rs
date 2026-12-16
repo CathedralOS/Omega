@@ -1464,44 +1464,6 @@ impl SelectedProviderPlanFacts {
         }
         Ok(resolved)
     }
-
-    pub fn resolve_installation_requirement(
-        &self,
-        requirement_identity: &str,
-        provider_plan_report_identity: u64,
-    ) -> Result<&InstallationReachResolution, String> {
-        let selected_identity = self.selected_requirement_identity(requirement_identity);
-        let range_start =
-            first_sorted_index_by(&self.installation_reach_resolutions, |resolution| {
-                self.identity_text(resolution.requirement_identity) < selected_identity
-            });
-        let range_end = range_start
-            + self.installation_reach_resolutions[range_start..]
-                .iter()
-                .take_while(|resolution| {
-                    self.identity_text(resolution.requirement_identity) == selected_identity
-                })
-                .count();
-        if range_start == range_end {
-            return Err(format!(
-                "installation reach requirement `{requirement_identity}` remains unresolved at final admission"
-            ));
-        }
-        let matching_slice = &self.installation_reach_resolutions[range_start..range_end];
-        if let Some(exact_offset) = lookup_sorted_by(matching_slice, |resolution| {
-            resolution
-                .provider_plan_report_identity
-                .cmp(&provider_plan_report_identity)
-        }) {
-            return Ok(&matching_slice[exact_offset]);
-        }
-        if matching_slice.len() == 1 {
-            return Ok(&matching_slice[0]);
-        }
-        Err(format!(
-            "installation reach requirement `{requirement_identity}` is provided by multiple plans, none matching plan {provider_plan_report_identity:#018x}"
-        ))
-    }
 }
 
 impl SelectedProviderPlanCandidate {
@@ -1754,51 +1716,6 @@ mod installation_tests {
         assert!(!sorted_is_subset_of(&[1u64, 4, 6], &[1, 2, 3, 4, 5]));
         assert!(!sorted_is_subset_of(&[0u64, 2], &[1, 2, 3]));
         assert!(!sorted_is_subset_of(&[1u64, 2, 3, 4], &[1, 2, 3]));
-    }
-
-    #[test]
-    fn installation_dependency_selection_preserves_plan_custody() {
-        let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
-        let requirement = identities.intern("Requirement::visit");
-        let mut selected = SelectedProviderPlanFacts {
-            identities: identities.build(),
-            installation_reach_resolutions: [1, 2]
-                .map(|plan| InstallationReachResolution {
-                    requirement_identity: requirement,
-                    provider_plan_report_identity: plan,
-                    upper_bound: vec!["X".into(), "Y".into()],
-                    resolved_row: vec![if plan == 1 { "X" } else { "Y" }.into()],
-                })
-                .to_vec(),
-            ..SelectedProviderPlanFacts::default()
-        };
-        assert_eq!(
-            selected
-                .resolve_installation_requirement("Requirement::visit", 1)
-                .unwrap()
-                .resolved_row,
-            ["X"]
-        );
-        assert!(
-            selected
-                .resolve_installation_requirement("Requirement::visit", 3)
-                .unwrap_err()
-                .contains("multiple plans")
-        );
-        assert!(
-            selected
-                .resolve_installation_requirement("Missing", 1)
-                .unwrap_err()
-                .contains("unresolved")
-        );
-        selected.installation_reach_resolutions.swap_remove(0);
-        assert_eq!(
-            selected
-                .resolve_installation_requirement("Requirement::visit", 3)
-                .unwrap()
-                .resolved_row,
-            ["Y"]
-        );
     }
 
     #[test]

@@ -104,6 +104,7 @@ impl PrivateArtifactStoreRoot {
         })
     }
 
+    #[cfg(test)]
     pub fn with_max_bytes(mut self, max_bytes: u64) -> Self {
         self.max_bytes = max_bytes;
         self

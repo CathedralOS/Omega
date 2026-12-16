@@ -3,7 +3,7 @@
 mod report;
 mod request;
 
-pub use request::{PackageSourceInspectionError, PackageSourceRequest, SourceAdapter};
+pub use request::{PackageSourceRequest, SourceAdapter};
 
 use build_consent::source_acquisition::git::resolution::resolve_git_source_in_lane;
 use build_consent::source_acquisition::{
@@ -62,16 +62,4 @@ pub fn inspect_package_source(
     let result = inspect_package_source_with_resolver(request, storage, limits);
     storage.verify_path_identity()?;
     result
-}
-
-pub fn inspect_package_source_locator(
-    adapter: SourceAdapter,
-    locator: impl Into<String>,
-    rev: Option<String>,
-    storage: &SourceResolver,
-    limits: LocalSourceLimits,
-) -> Result<PackageSourceInspection, PackageSourceInspectionError> {
-    let request = PackageSourceRequest::parse(adapter, locator, rev)
-        .map_err(PackageSourceInspectionError::Parse)?;
-    inspect_package_source(request, storage, limits).map_err(PackageSourceInspectionError::Resolve)
 }
