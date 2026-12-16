@@ -3432,3 +3432,128 @@ public machine test_build_prelude_variant_constant_and_machine_lowering_twins()
         }
     }
 }
+
+public machine test_builtin_atomic_ordering_and_record_pattern_marker()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "GlobalOrder UnknownOrder";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    mutable program: |lpir|::LoweredProgram;
+    |rside|::init_side_table(@mutable resolved);
+    |tside|::init_typed_side_table(@mutable typed);
+    |pside|::init_prepared_side_table(@mutable prepared);
+    |lowerer|::init_lowered_program(@mutable program);
+
+    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "run");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 1u64);
+    let ord_name: u32 = |rside|::intern_name(@mutable resolved.names, "GlobalOrder");
+    let ord_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_CONSTANT,
+        |rside|::ROOT_SYMBOL,
+        ord_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        1u64
+    );
+    let unk_name: u32 = |rside|::intern_name(@mutable resolved.names, "UnknownOrder");
+    let unk_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_CONSTANT,
+        |rside|::ROOT_SYMBOL,
+        unk_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0u64,
+        1u64
+    );
+    let local_name: u32 = |rside|::intern_name(@mutable resolved.names, "captured");
+    let local_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, fn_sym, local_name, false, 0u32, 0u64, 1u64);
+    let marker_name: u32 = |rside|::intern_name(@mutable resolved.names, "__destructure");
+    let marker_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_LOCAL, fn_sym, marker_name, false, 1u32, 0u64, 1u64);
+
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_UNIT);
+    require_ok(fn_sym > 0u32 && (fn_sym as u64) <= typed.sym_types.length);
+    require_ok(local_sym > 0u32 && (local_sym as u64) <= typed.sym_types.length);
+    require_ok(marker_sym > 0u32 && (marker_sym as u64) <= typed.sym_types.length);
+    typed.sym_types[(fn_sym - 1u32) as u64] = fn_ty;
+    typed.sym_types[(local_sym - 1u32) as u64] = |tside|::TYPE_U8;
+    typed.sym_types[(marker_sym - 1u32) as u64] = |tside|::TYPE_NONE;
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
+
+    let global_ident: |ids|::Identifier = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |rel|::SyntaxSourceSpan {
+            source_id: 0u64,
+            span: |rel|::SyntaxSpan { start: 0u64, end: 11u64 }
+        },
+        ..
+    };
+    let unknown_ident: |ids|::Identifier = |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |rel|::SyntaxSourceSpan {
+            source_id: 0u64,
+            span: |rel|::SyntaxSpan { start: 12u64, end: 24u64 }
+        },
+        ..
+    };
+    tables.expressions.path_members[0] = global_ident;
+    tables.expressions.path_members[1] = unknown_ident;
+    tables.expressions.path_count = 2u32;
+
+    // Expr 0: GlobalOrder (resolved builtin KIND_CONSTANT, expr_ty = TYPE_U8).
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: global_ident, members: make_span(0, 1), .. };
+    resolved.expr_syms[0] = ord_sym;
+    typed.expr_types[0] = |tside|::TYPE_U8;
+
+    // Expr 1: UnknownOrder (resolved builtin KIND_CONSTANT, expr_ty = TYPE_U8, not an ordering atom).
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: unknown_ident, members: make_span(1, 1), .. };
+    resolved.expr_syms[1] = unk_sym;
+    typed.expr_types[1] = |tside|::TYPE_U8;
+    tables.expressions.count = 2u64;
+
+    // Stmt 0: ROLE_RECORD_PATTERN marker (must bind no local and emit no OP_STORE_LOCAL).
+    tables.statements.statements[0] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData {
+            role: |semantics|::ROLE_RECORD_PATTERN,
+            initial_value: make_handle(0),
+            ..
+        }
+    };
+    // Stmt 1: ordinary LocalData bound to GlobalOrder (must emit OP_CONST_UINT 4u8 + OP_STORE_LOCAL).
+    tables.statements.statements[1] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData { initial_value: make_handle(0), .. }
+    };
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handles[1] = make_handle(1);
+    tables.statements.count = 2u32;
+    tables.statements.handle_count = 2u32;
+    resolved.local_syms[0] = marker_sym;
+    resolved.local_syms[1] = local_sym;
+
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    let fn_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0, 2), .. };
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, fn_decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    // Only the ordinary local was allocated (ROLE_RECORD_PATTERN marker was skipped).
+    require_ok(program.local_count == 1u32);
+    require_ok(program.inst_count == 2u32);
+    require_ok(program.insts[0].op == |lpir|::OP_CONST_UINT && program.insts[0].type_id == |tside|::TYPE_U8 && program.insts[0].imm_u64 == 4u64);
+    require_ok(program.insts[1].op == |lpir|::OP_STORE_LOCAL && program.insts[1].arg_a == 1u32 && program.insts[1].arg_b == 1u32);
+
+    // Negative twin: UnknownOrder does NOT fabricate an OP_CONST_UINT ordering literal.
+    tables.statements.statements[1] = |flow|::StatementNode::LocalData {
+        value: |flow|::TableLocalData { initial_value: make_handle(1), .. }
+    };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, fn_decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+    require_ok(program.inst_count == 1u32 && program.insts[0].op == |lpir|::OP_STORE_LOCAL && program.insts[0].arg_b == |lpir|::VALUE_NONE);
+}
