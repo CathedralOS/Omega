@@ -3,6 +3,7 @@ use project_build/bundled_input.omg as bundled;
 use project_build/child_input.omg as acquisition;
 use project_build/path_input.omg as local_child;
 use {build_entry}/host/dependency_requests.omg as requests;
+use project_build/local_query.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {build_entry}/host/staged_children.omg as children;
 use {build_entry}/host/successor_plan.omg as joined;
@@ -72,6 +73,7 @@ public data Project {
     product: |subject|::Subject;
     children: |bundled|::Workspace;
     child: ChildWorkspace;
+    query: |local_query|::Workspace;
     execution: |activation|::InterpreterWorkspace;
     build_inputs: |build_sources|::Workspace;
     source_check: SourceCheck;
@@ -2016,42 +2018,63 @@ public machine continue_build(
 // Check Product source before requiring any target entry. Package checks
 // need no program entry. A named Application gets no implicit main binding.
 machine check_named_product(
-    product: @mutable |subject|::Subject,
-    verbose: bool
+    project: @mutable Project,
+    verbose: bool,
+    inventory: @|capture|::Inventory
 ) -> bool
-    reaches |process|::StandardError
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
     crashes? Trap
+    crashes? Abort
 {
     let command: SourceCommand = SourceCommand::Build { verbose: verbose };
-    let span: |custody|::TextSpan = product.source.files[0].source;
-    let name: |planner|::ManifestTextSpan = product.manifest.product_name;
-    let end: u64 = product.path_len;
+    let span: |custody|::TextSpan = project.product.source.files[0].source;
+    let name: |planner|::ManifestTextSpan = project.product.manifest.product_name;
+    let end: u64 = project.product.path_len;
+    let prefix: u64 = project.product.prefix_len;
     transition {
-        end == 0 || end > product.path.length || product.source.used > product.bytes.length -> failure("omega: invalid Product path"),
-        span.start > product.source.used || span.len > product.source.used - span.start -> failure("omega: invalid Product source"),
-        name.offset > product.manifest.text_pool.length || name.length > product.manifest.text_pool.length - name.offset ->
+        prefix >= end || end > project.product.path.length || project.product.source.used > project.product.bytes.length ->
+            failure("omega: invalid Product path"),
+        span.start > project.product.source.used || span.len > project.product.source.used - span.start -> failure("omega: invalid Product source"),
+        name.offset > project.product.manifest.text_pool.length || name.length > project.product.manifest.text_pool.length - name.offset ->
             failure("omega: invalid Product name"),
         _ -> {
-            let path: @[u8] = @product.path[..end];
-            let source: @[u8] = @product.bytes[span.start..span.start + span.len];
-            let owner: @[u8] = @product.manifest.text_pool[name.offset..name.offset + name.length];
+            let path: @[u8] = @project.product.path[..end];
+            let source: @[u8] = @project.product.bytes[span.start..span.start + span.len];
+            let owner: @[u8] = @project.product.manifest.text_pool[name.offset..name.offset + name.length];
             mutable roots: |planner|::EntryDeclarations;
             transition {
-                !parse_source(command, path, source, @mutable product.checked.parsed, @mutable roots) -> false,
-                product.checked.parsed.roots.import_count != 0 -> failure("omega: checking imported sources is unavailable"),
+                project.source_check in SourceCheck::Pending && !parse_source(command, path, source, @mutable project.product.checked.parsed, @mutable roots) ->
+                    false,
                 _ -> {
-                    let check: SourceCheck = check_source(source, @mutable product.checked);
+                    // Keep the Build pages intact. All targets check this same
+                    // captured main and its local imports only once per load.
+                    match project.source_check {
+                        SourceCheck::Pending -> {
+                            project.source_check = blocks? check_product(
+                                source,
+                                @path[prefix..],
+                                @path[..prefix],
+                                inventory,
+                                @mutable project.child.inputs,
+                                @mutable project.product.checked
+                            );
+                        },
+                        _ -> {}
+                    };
+                    let check: SourceCheck = project.source_check;
                     transition check {
                         SourceCheck::Finished { outcome,.. } -> {
                             let problem: @[u8] = source_check_error(outcome);
                             transition {
-                                problem.length != 0 -> report_check_failure(check, path, owner, @product.checked, problem),
-                                product.plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE -> true,
+                                problem.length != 0 -> report_check_failure(check, path, owner, @project.product.checked, problem),
+                                project.product.plan.product_kind == |planner|::PRODUCT_KIND_PACKAGE -> true,
                                 _ -> {
                                     source_error(
                                         command,
                                         "target `",
-                                        |targets|::profile_target_name(product.plan.selected_target_profile),
+                                        |targets|::profile_target_name(project.product.plan.selected_target_profile),
                                         "",
                                         "",
                                         "` has no unique checked entry contract"
@@ -2060,6 +2083,7 @@ machine check_named_product(
                                 }
                             }
                         },
+                        SourceCheck::InvalidImports -> failure("omega: cannot resolve the selected local Product sources"),
                         _ -> failure("omega: could not check the selected source")
                     }
                 }
@@ -2100,7 +2124,7 @@ public machine plan_target(
     root: @[u8],
     manifest_path: @[u8],
     logical_path: @[u8],
-    arguments: @|capture|::BuildArguments,
+    inventory: @|capture|::Inventory,
     directory: @|output|::Directory,
     request: |compile|::ProjectBuildRequest
 ) -> bool
@@ -2129,20 +2153,47 @@ public machine plan_target(
             failure(|planner|::plan_status_message(plan.status))
         },
         plan.stage_selection.has_build_root -> {
-            let outcome: BuildInputResult = evaluate_build(
+            let started: BuildInputResult = evaluate_build(
                 @plan,
                 logical_path,
-                arguments,
+                @inventory.arguments,
                 @mutable project.build_inputs,
                 @mutable project.workspace,
                 @mutable project.emission.publication,
                 @mutable project.emission.artifact[..],
                 @mutable project.execution
             );
+            let outcome: BuildInputResult = match started {
+                BuildInputResult::Activation { result } -> {
+                    match {
+                        !(result in |initial|::Invocation::Query) || !plan_request.check_only || project.build_inputs.successor_name.len != 0 -> started,
+                        logical_path.length >= manifest_path.length || |tokens|::bytes_equal(logical_path, "main.omg") -> started,
+                        _ -> {
+                            project.query.source.activation = 0;
+                            let resumed: |initial|::Invocation = blocks? |local_query|::drive(
+                                result,
+                                root,
+                                @manifest_path[..manifest_path.length - logical_path.length],
+                                inventory,
+                                @project.emission.artifact[..],
+                                @project.emission.publication,
+                                @project.workspace.parsed.roots,
+                                @project.build_inputs,
+                                @mutable project.product,
+                                @mutable project.child.inputs,
+                                @mutable project.query,
+                                @mutable project.execution
+                            );
+                            BuildInputResult::Activation { result: resumed }
+                        }
+                    }
+                },
+                _ -> started
+            };
             let selected: bool = match outcome {
                 BuildInputResult::Activation { result } ->
-                    project.execution.dependencies.call_count == 0 && !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi) && (project.product.absent
-                        || (plan_request.check_only && project.product.path_len != 0)) && select_closed_product(
+                    |installed|::closed_local_check(@project.execution.dependencies) && !(request.mode in |compile|::ProjectBuildModeKind::EmitPsi)
+                        && (project.product.absent || (plan_request.check_only && project.product.path_len != 0)) && select_closed_product(
                         result,
                         @project.execution.product_text[..],
                         @project.build_inputs,
@@ -2154,7 +2205,7 @@ public machine plan_target(
                 _ -> false
             };
             transition selected {
-                true -> project.product.absent || check_named_product(@mutable project.product, request.verbose),
+                true -> project.product.absent || blocks? check_named_product(project, request.verbose, inventory),
                 false -> {
                     let command: SourceCommand = SourceCommand::Build { verbose: false };
                     // The requested successor belongs to the manifest directory.

@@ -34,6 +34,15 @@ public data Session {
     calls: [|requests|::Site; |publish|::CANONICAL_MAX_OPS];
 }
 
+// A local check can finish after a description. Registrations and binding
+// requests still need the package planner, even after a successful query.
+public machine closed_local_check(
+    session: @Session
+) -> bool {
+    session.call_count == 0 || (session.query_length != 0 && session.host.site_count == 0 && session.host.roots.count == 0 && session.host.roots.committed == 0
+        && session.host.roots.native_count == 0 && session.host.roots.provider_count == 0 && session.host.roots.group_count == 0)
+}
+
 // A published site can stay dormant. Only executed registrations need
 // to be joined before control may pass to the next Build.
 public machine pending(

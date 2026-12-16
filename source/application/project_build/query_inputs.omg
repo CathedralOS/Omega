@@ -74,6 +74,7 @@ machine locate(
                         inputs.typed_pages[id].generation,
                         output
                     ),
+                id > inputs.additional.length -> Request::Refused,
                 _ ->
                     from_page(
                         call,

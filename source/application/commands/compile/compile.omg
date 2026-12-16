@@ -520,21 +520,7 @@ machine compile_batch(
             };
             project.loaded = loaded;
             mutable failed: [bool; 15];
-            let count: u64 = blocks? plan_targets(
-                artifact,
-                ids,
-                rows,
-                batch,
-                result,
-                entry,
-                path,
-                request,
-                @inputs.arguments,
-                project,
-                @mutable failed[..],
-                0,
-                0
-            );
+            let count: u64 = blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inputs, project, @mutable failed[..], 0, 0);
             match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);
@@ -593,7 +579,7 @@ machine plan_targets(
     entry: @[u8],
     path: @[u8],
     request: |compile|::ProjectBuildRequest,
-    arguments: @|capture|::BuildArguments,
+    inventory: @|capture|::Inventory,
     project: @mutable |build|::Project,
     failed: @mutable [bool],
     index: u64,
@@ -637,7 +623,7 @@ machine plan_targets(
                                         @path[..root_end],
                                         @path[..end],
                                         @path[name_start..end],
-                                        arguments,
+                                        inventory,
                                         @rows[index],
                                         request
                                     ),
@@ -659,8 +645,8 @@ machine plan_targets(
                 false -> {}
             };
             transition ok {
-                true -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures),
-                false -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, arguments, project, failed, index + 1, failures + 1)
+                true -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inventory, project, failed, index + 1, failures),
+                false -> blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, inventory, project, failed, index + 1, failures + 1)
             }
         }
     }

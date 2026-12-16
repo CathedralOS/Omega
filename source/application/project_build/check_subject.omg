@@ -18,6 +18,7 @@ public data Subject {
     path: [u8; 12288];
     path_len: u64;
     absent: bool;
+    prefix_len: u64;
     bytes: [u8; 1048576];
     source: |local|::Captured;
     checked: |frontend|::Stage06Workspace;
@@ -66,6 +67,8 @@ public machine retain(
     let start: u64 = |src|::append_bytes(@mutable subject.path[..], 0, prefix);
     let end: u64 = |src|::append_bytes(@mutable subject.path[..], start, name);
     subject.source.used = 0;
+    subject.source.product = true;
+    subject.prefix_len = start;
     transition start == prefix.length && end >= start && end - start == name.length {
         false -> {},
         true -> {
