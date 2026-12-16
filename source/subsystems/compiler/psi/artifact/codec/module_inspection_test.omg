@@ -74,6 +74,8 @@ data SemanticBuildSpec [copy] {
     zero_entry_digest: bool;
     safety_op_count: u8;
     safety_tag: u8;
+    parameter_sign: u8;
+    block_parameter: bool;
 }
 
 data EvidenceSpec [copy] {
@@ -240,7 +242,8 @@ machine put_minimal_machine_contract(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
     contract_id: u64,
-    with_declaration: bool
+    with_declaration: bool,
+    parameter_sign: u8
 )
     crashes? Trap
 {
@@ -263,7 +266,16 @@ machine put_minimal_machine_contract(
         false -> {}
     };
     put_bool(writer, target, false); // 3. selected_application
-    put_zero_u32_list(writer, target, 3u64); // 4..6. parameters, order, structural_parameters
+    match parameter_sign == 0 {
+        true -> put_zero_u32_list(writer, target, 3),
+        false -> {
+            put_u32(writer, target, 1);
+            put_parameter(writer, target, parameter_sign);
+            put_u32(writer, target, 1);
+            put_u8(writer, target, |callable_contract|::PARAMETER_KIND_SCALAR);
+            put_u32(writer, target, 0);
+        }
+    };
     put_u8(writer, target, |callable_contract|::MACHINE_RESULT_UNIT); // 7. result
     put_bool(writer, target, false); // 8. result_lifetimes
     put_u32(writer, target, 0u32); // 9. entry_claims
@@ -282,6 +294,19 @@ machine put_minimal_machine_contract(
     put_bool(writer, target, false); // 23. published_writes
     put_u8(writer, target, |callable_contract|::TERMINATION_NO_GUARANTEE); // 24. termination
     put_zero_u32_list(writer, target, 11u64); // 25..35. claims, crash_routes, formals, requires, ensures
+}
+
+machine put_parameter(
+    writer: @mutable |wire|::WireWriter,
+    target: @mutable [u8],
+    sign: u8
+)
+    crashes? Trap
+{
+    put_id(writer, target, 1);
+    put_u8(writer, target, 2);
+    put_u8(writer, target, sign);
+    put_bytes(writer, target, "\x20\0\0\0\0\0\0\0\0\0");
 }
 
 machine put_safety_op(
@@ -318,17 +343,22 @@ machine put_machine_body(
     target: @mutable [u8],
     machine_id: u64,
     safety_op_count: u8,
-    safety_tag: u8
+    safety_tag: u8,
+    block_parameter: bool
 )
     crashes? Trap
 {
     put_id(writer, target, machine_id);
-    // Machine fields 2..11 + block_count(1) + block_id(1) + 4 empty param lists (63 bytes)
-    put_bytes(
-        writer,
-        target,
-        "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
-    );
+    // Machine fields 2..11 + block_count(1) + block_id(1)
+    put_bytes(writer, target, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0");
+    match block_parameter {
+        true -> {
+            put_u32(writer, target, 1);
+            put_parameter(writer, target, 2);
+        },
+        false -> put_u32(writer, target, 0)
+    };
+    put_zero_u32_list(writer, target, 3);
     let op_count: u32 = match safety_op_count == 2u8 {
         true -> 3u32,
         false -> 2u32
@@ -476,14 +506,14 @@ machine build_non_scalar_semantic(
 
     // Stage 11: declaration_contracts (1 contract id=10)
     put_u32(@mutable writer, target, 1u32);
-    put_minimal_machine_contract(@mutable writer, target, 10u64, false);
+    put_minimal_machine_contract(@mutable writer, target, 10u64, false, 0);
 
     // Stage 12: machines (machine 1 has checked declaration; machine 2 is minimal)
     put_u32(@mutable writer, target, 2u32);
-    put_machine_body(@mutable writer, target, 1u64, spec.safety_op_count, spec.safety_tag);
-    put_minimal_machine_contract(@mutable writer, target, 100u64, true);
-    put_machine_body(@mutable writer, target, 2u64, 0u8, 0);
-    put_minimal_machine_contract(@mutable writer, target, 200u64, false);
+    put_machine_body(@mutable writer, target, 1u64, spec.safety_op_count, spec.safety_tag, spec.block_parameter);
+    put_minimal_machine_contract(@mutable writer, target, 100u64, true, spec.parameter_sign);
+    put_machine_body(@mutable writer, target, 2u64, 0u8, 0, false);
+    put_minimal_machine_contract(@mutable writer, target, 200u64, false, 0);
 
     // Stage 13: layouts (0 target, 0 native)
     put_zero_u32_list(@mutable writer, target, 2u64);
@@ -780,7 +810,8 @@ public machine test_module_inspection_non_scalar_populated(
         service_cycle: false,
         zero_entry_digest: false,
         safety_op_count: 0u8,
-        safety_tag: 22
+        safety_tag: 22,
+        ..
     };
     let sem_len: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], base_spec);
     require_ok(sem_len > 20u64 && sem_len < 4096u64);
@@ -936,7 +967,8 @@ public machine test_module_inspection_non_scalar_populated(
         service_cycle: true,
         zero_entry_digest: false,
         safety_op_count: 0u8,
-        safety_tag: 22
+        safety_tag: 22,
+        ..
     };
     let cycle_sem: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], cycle_spec);
     require_ok(cycle_sem <= 4096u64);
@@ -950,7 +982,8 @@ public machine test_module_inspection_non_scalar_populated(
         service_cycle: false,
         zero_entry_digest: true,
         safety_op_count: 0u8,
-        safety_tag: 22
+        safety_tag: 22,
+        ..
     };
     let zero_dig_sem: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], zero_dig_spec);
     require_ok(zero_dig_sem <= 4096u64);
@@ -964,7 +997,8 @@ public machine test_module_inspection_non_scalar_populated(
         service_cycle: false,
         zero_entry_digest: false,
         safety_op_count: 0u8,
-        safety_tag: 22
+        safety_tag: 22,
+        ..
     };
     let bad_entry_sem: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], bad_entry_spec);
     require_ok(bad_entry_sem <= 4096u64);
@@ -990,10 +1024,11 @@ public machine test_integer_seal_must_match_the_site(
     )
         crashes? Trap
     {
-        let spec: SemanticBuildSpec = SemanticBuildSpec {
+        mutable spec: SemanticBuildSpec = SemanticBuildSpec {
             entry_machine_id: 1,
             safety_op_count: 1,
             safety_tag: operation,
+            parameter_sign: 2,
             ..
         };
         let sem_len: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
@@ -1018,6 +1053,35 @@ public machine test_integer_seal_must_match_the_site(
             |si|::Inspection::RecordRefusal { reason } -> require_ok(reason in |records|::InspectionRecords::InvalidEvidence),
             _ -> require_ok(false)
         };
+        // Hold the seal, operation, IDs and result type fixed. The left
+        // operand must have exactly one u32 declaration in this machine.
+        ev.integer_rhs = 3;
+        spec.parameter_sign = 1;
+        expect_declaration(bufs, spec, ev, false);
+        spec.parameter_sign = 0;
+        expect_declaration(bufs, spec, ev, false);
+        spec.block_parameter = true;
+        expect_declaration(bufs, spec, ev, true);
+        spec.parameter_sign = 2;
+        expect_declaration(bufs, spec, ev, false);
+    }
+
+    machine expect_declaration(
+        bufs: @mutable ModuleInspectionTestBufs,
+        spec: SemanticBuildSpec,
+        evidence: EvidenceSpec,
+        valid: bool
+    )
+        crashes? Trap
+    {
+        let length: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], spec);
+        require_ok(length <= bufs.semantic.length);
+        let size: u64 = wrap_artifact(bufs, length, false, true, true, evidence);
+        require_ok(size <= bufs.artifact.length);
+        transition valid {
+            true -> require_ok(inspect_default(bufs, size) in |mi|::ModuleInspection::Module),
+            false -> require_ok(is_record_refusal(inspect_default(bufs, size), REFUSAL_INVALID_EVIDENCE))
+        }
     }
 }
 
@@ -1032,7 +1096,8 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         service_cycle: false,
         zero_entry_digest: false,
         safety_op_count: 1u8,
-        safety_tag: 22
+        safety_tag: 22,
+        ..
     };
     let sem_len: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], sealed_spec);
     require_ok(sem_len <= 4096u64);
@@ -1245,7 +1310,8 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         service_cycle: false,
         zero_entry_digest: false,
         safety_op_count: 2u8,
-        safety_tag: 22
+        safety_tag: 22,
+        ..
     };
     let dup_site_sem: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], dup_site_spec);
     require_ok(dup_site_sem <= 4096u64);
