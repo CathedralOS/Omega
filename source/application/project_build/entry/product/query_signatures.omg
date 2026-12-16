@@ -4,6 +4,7 @@
 use product/query_answers.omg as answers;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use product/query_identities.omg as identities;
+use product/query_nominal.omg as nominal_type;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_foundation}/semantic-records/source/source_records.omg as records;
 use {psi_application_identity}/encoding.omg;
@@ -91,6 +92,7 @@ machine encode(
 // retain reference access. A descriptive type records the declared region
 // as well. A named lifetime needs its own verified owner and ordinal.
 machine parameter_type(
+    file: @|custody|::SourceFile,
     parameter: |machines|::StateParameterNode,
     generation: u32,
     qualified: bool,
@@ -123,7 +125,8 @@ machine parameter_type(
                                 true -> |encoding|::append(output, writer, "ref-mut("),
                                 false -> |encoding|::append(output, writer, "ref(")
                             };
-                            let inner: |records|::ByteSpan = |identities|::builtin_type(
+                            let inner: |records|::ByteSpan = |nominal_type|::parameter(
+                                file,
                                 referee,
                                 generation,
                                 qualified,
@@ -145,7 +148,7 @@ machine parameter_type(
                         }
                     }
                 },
-                _ -> |identities|::builtin_type(reference, generation, qualified, tables, product, typed, expected, output, writer)
+                _ -> |nominal_type|::parameter(file, reference, generation, qualified, tables, product, typed, expected, output, writer)
             }
     }
 }
@@ -196,7 +199,18 @@ machine signature_parameters(
                         true -> |encoding|::append(output, writer, "const(yes),"),
                         false -> |encoding|::append(output, writer, "const(no),")
                     };
-                    let name: |records|::ByteSpan = parameter_type(parameter, span.start.generation, false, tables, product, typed, expected, output, writer);
+                    let name: |records|::ByteSpan = parameter_type(
+                        file,
+                        parameter,
+                        span.start.generation,
+                        false,
+                        tables,
+                        product,
+                        typed,
+                        expected,
+                        output,
+                        writer
+                    );
                     |encoding|::append(output, writer, ")");
                     transition name.len != 0 {
                         false -> false,
@@ -339,6 +353,7 @@ public machine prepare(
                                         ..
                                     };
                                     child.qualified_type = parameter_type(
+                                        file,
                                         parameter,
                                         first.generation,
                                         true,

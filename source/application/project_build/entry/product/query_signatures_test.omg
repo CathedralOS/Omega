@@ -1,3 +1,5 @@
+use product/query_nominal.omg as nominal_type;
+use {psi_application_identity}/encoding.omg;
 use product/query_signatures.omg as signatures;
 use product/query_answers.omg as answers;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
@@ -469,4 +471,87 @@ machine check_formal(
         @mutable rows[..],
         @mutable arena[..]
     ));
+}
+
+public machine test_parameter_uses_the_declaring_file_across_aliases(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable
+)
+    satisfies QuerySignatureTests::run
+    crashes? Trap
+{
+    mutable file: |custody|::SourceFile;
+    file.origin = |custody|::SOURCE_ORIGIN_USER;
+    file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    file.source_id.index = 4;
+    file.has_package_identity = true;
+    file.package_identity.digest[0] = 1;
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let path: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
+        start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
+        count: 1
+    };
+    tables.type_references.used = 1;
+    tables.type_references.names[0] = name(15, 21);
+    let ref_id: |syntax|::PageHandle = |types|::insert(
+        @mutable tables.type_references,
+        7,
+        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: path,.. } }
+    );
+    let scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let record: u32 = insert(product, "Header", scope, |symbols|::KIND_DATA, 0, 12);
+    mutable typed: |typing|::TypedSyntaxSideTable;
+    |typing|::init_typed_side_table(@mutable typed);
+    check(scope > |symbols|::ROOT_SYMBOL && (scope as u64) <= product.module_filename.length);
+    check(record > scope && (record as u64) <= typed.sym_types.length);
+    let slot: u64 = (scope - 1) as u64;
+    let imported: u32 = |symbols|::intern_name(@mutable product.names, "types/header.omg");
+    let alias: u32 = |symbols|::intern_name(@mutable product.names, "doc");
+    product.active_module = |symbols|::ROOT_SYMBOL;
+    product.has_file_selection = true;
+    product.file_alias_count = 1;
+    product.file_aliases[0] = |symbols|::FileAlias {
+        importer: 4,
+        name: alias,
+        scope: scope,
+        same_instance: true,
+        ..
+    };
+    product.module_filename[slot] = imported;
+    product.type_syms[0] = record;
+    let value: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, record, 0, 0);
+    typed.type_ref_types[0] = value;
+    typed.sym_types[(record - 1) as u64] = value;
+    mutable buffer: [u8; 512];
+    mutable writer: |encoding|::Writer = |encoding|::start();
+    let expected: @[u8] = "named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\)))";
+    let result: |records|::ByteSpan = |nominal_type|::parameter(@file, ref_id, 7, true, @tables, product, @typed, value, @mutable buffer[..], @mutable writer);
+    check(equal(@buffer[..], result, expected));
+    product.file_aliases[0].name = |symbols|::intern_name(@mutable product.names, "other");
+    writer = |encoding|::start();
+    let ordinary: |records|::ByteSpan = |nominal_type|::parameter(
+        @file,
+        ref_id,
+        7,
+        false,
+        @tables,
+        product,
+        @typed,
+        value,
+        @mutable buffer[..],
+        @mutable writer
+    );
+    check(equal(@buffer[..], ordinary, expected));
+
+    product.file_aliases[0].same_instance = false;
+    check(|nominal_type|::parameter(@file, ref_id, 7, true, @tables, product, @typed, value, @mutable buffer[..], @mutable writer).len == 0);
+    product.file_aliases[0].same_instance = true;
+    product.module_filename[slot] = 0;
+    check(|nominal_type|::parameter(@file, ref_id, 7, true, @tables, product, @typed, value, @mutable buffer[..], @mutable writer).len == 0);
+    product.module_filename[slot] = imported;
+    product.type_syms[0] = scope;
+    check(|nominal_type|::parameter(@file, ref_id, 7, true, @tables, product, @typed, value, @mutable buffer[..], @mutable writer).len == 0);
+    product.type_syms[0] = record;
+    file.has_package_identity = false;
+    check(|nominal_type|::parameter(@file, ref_id, 7, true, @tables, product, @typed, value, @mutable buffer[..], @mutable writer).len == 0);
 }
