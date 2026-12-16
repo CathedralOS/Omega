@@ -1159,7 +1159,7 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
     reset_scalar_arena(@mutable buffers.scalars_a);
     let unsigned: |integer_types|::IntegerType = |integer_types|::int_type_new(|integer_carrier|::SIGN_UNSIGNED, 4096u16).value;
     mutable magnitude: [u64; 64];
-    fill_maximum(@mutable magnitude, 0u64);
+    fill_maximum(@mutable magnitude[..], 0u64);
     let maximum: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @magnitude[..]);
     magnitude[0u64] = 0xfffffffffffffffeu64;
     let adjacent: u16 = push_limbs(@mutable buffers.scalars_a, unsigned, false, @magnitude[..]);
@@ -1185,13 +1185,13 @@ public machine test_wide_scalar_arena_holds_two_maximum_width_operands(
     check_order(buffers, |scalar_terms|::SCALAR_KIND_INTEGER_EQUAL, unsigned, square, one, true);
 
     machine fill_maximum(
-        limbs: @mutable [u64; 64],
+        limbs: @mutable [u64],
         position: u64
     )
-        requires position <= 64u64
-        terminates by 64u64 - position
+        requires position <= limbs.length
+        terminates by limbs.length - position
     {
-        match position < 64u64 {
+        match position < limbs.length {
             false -> {},
             true -> {
                 limbs[position] = 0xffffffffffffffffu64;

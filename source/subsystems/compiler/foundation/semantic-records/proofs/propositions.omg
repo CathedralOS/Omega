@@ -1127,29 +1127,34 @@ machine prop_same_structural(
         false -> {
             left_stack[0u64] = root_a as u16;
             right_stack[0u64] = root_b as u16;
-            step(props, @mutable left_stack, @mutable right_stack, 1u64, 1024u64)
+            step(props, @mutable left_stack[..], @mutable right_stack[..], 1u64, 1024u64)
         }
     }
 
     machine push_child_pairs(
         props: @PropArena,
-        left_stack: @mutable [u16; 64],
-        right_stack: @mutable [u16; 64],
+        left_stack: @mutable [u16],
+        right_stack: @mutable [u16],
         left_start: u64,
         right_start: u64,
         offset: u64,
         count: u64,
         sp: u64
     ) -> u64
-        requires offset <= count && count <= MAX_PROP_CHILDREN && left_start <= MAX_PROP_CHILDREN && right_start <= MAX_PROP_CHILDREN && sp <= 64u64
-        ensures result <= 64u64
+        requires offset <= count
+            && count <= MAX_PROP_CHILDREN
+            && left_start <= MAX_PROP_CHILDREN
+            && right_start <= MAX_PROP_CHILDREN
+            && left_stack.length == right_stack.length
+            && sp <= left_stack.length
+        ensures result <= left_stack.length
         terminates by count - offset
     {
         match offset < count {
             false -> sp,
             true ->
-                match sp < 64u64 {
-                    false -> 64u64,
+                match sp < left_stack.length {
+                    false -> left_stack.length,
                     true -> {
                         let lc_idx: u64 = left_start + offset;
                         let rc_idx: u64 = right_start + offset;
@@ -1163,12 +1168,12 @@ machine prop_same_structural(
 
     machine step(
         props: @PropArena,
-        left_stack: @mutable [u16; 64],
-        right_stack: @mutable [u16; 64],
+        left_stack: @mutable [u16],
+        right_stack: @mutable [u16],
         sp: u64,
         rem_steps: u64
     ) -> bool
-        requires sp <= 64u64
+        requires left_stack.length == right_stack.length && sp <= left_stack.length
         terminates by rem_steps
     {
         match sp == 0u64 {
@@ -1217,7 +1222,7 @@ machine prop_same_structural(
                                                     6u8 -> step_ordered_list(props, left_stack, right_stack, a, b, next_sp, rem_steps - 1u64),
                                                     7u8 -> step_ordered_list(props, left_stack, right_stack, a, b, next_sp, rem_steps - 1u64),
                                                     8u8 ->
-                                                        match next_sp <= 62u64 {
+                                                        match left_stack.length >= 2u64 && next_sp <= left_stack.length - 2u64 {
                                                             false -> false,
                                                             true -> {
                                                                 left_stack[next_sp] = props.nodes[a].left;
@@ -1227,35 +1232,23 @@ machine prop_same_structural(
                                                                 step(props, left_stack, right_stack, next_sp + 2u64, rem_steps - 1u64)
                                                             }
                                                         },
-                                                    9u8 ->
-                                                        match next_sp < 64u64 {
-                                                            false -> false,
-                                                            true -> {
-                                                                left_stack[next_sp] = props.nodes[a].left;
-                                                                right_stack[next_sp] = props.nodes[b].left;
-                                                                step(props, left_stack, right_stack, next_sp + 1u64, rem_steps - 1u64)
-                                                            }
-                                                        },
-                                                    10u8 ->
-                                                        match next_sp < 64u64 {
-                                                            false -> false,
-                                                            true -> {
-                                                                left_stack[next_sp] = props.nodes[a].left;
-                                                                right_stack[next_sp] = props.nodes[b].left;
-                                                                step(props, left_stack, right_stack, next_sp + 1u64, rem_steps - 1u64)
-                                                            }
-                                                        },
-                                                    11u8 ->
-                                                        match next_sp < 64u64 {
-                                                            false -> false,
-                                                            true -> {
-                                                                left_stack[next_sp] = props.nodes[a].left;
-                                                                right_stack[next_sp] = props.nodes[b].left;
-                                                                step(props, left_stack, right_stack, next_sp + 1u64, rem_steps - 1u64)
-                                                            }
-                                                        },
+                                                    9u8 -> {
+                                                        left_stack[next_sp] = props.nodes[a].left;
+                                                        right_stack[next_sp] = props.nodes[b].left;
+                                                        step(props, left_stack, right_stack, next_sp + 1u64, rem_steps - 1u64)
+                                                    },
+                                                    10u8 -> {
+                                                        left_stack[next_sp] = props.nodes[a].left;
+                                                        right_stack[next_sp] = props.nodes[b].left;
+                                                        step(props, left_stack, right_stack, next_sp + 1u64, rem_steps - 1u64)
+                                                    },
+                                                    11u8 -> {
+                                                        left_stack[next_sp] = props.nodes[a].left;
+                                                        right_stack[next_sp] = props.nodes[b].left;
+                                                        step(props, left_stack, right_stack, next_sp + 1u64, rem_steps - 1u64)
+                                                    },
                                                     12u8 ->
-                                                        match props.nodes[a].binder_place == props.nodes[b].binder_place && next_sp < 64u64 {
+                                                        match props.nodes[a].binder_place == props.nodes[b].binder_place && next_sp < left_stack.length {
                                                             false -> false,
                                                             true -> {
                                                                 left_stack[next_sp] = props.nodes[a].left;
@@ -1286,14 +1279,14 @@ machine prop_same_structural(
 
     machine step_ordered_list(
         props: @PropArena,
-        left_stack: @mutable [u16; 64],
-        right_stack: @mutable [u16; 64],
+        left_stack: @mutable [u16],
+        right_stack: @mutable [u16],
         a: u64,
         b: u64,
         next_sp: u64,
         rem_steps: u64
     ) -> bool
-        requires a < MAX_PROP_NODES && b < MAX_PROP_NODES && next_sp <= 64u64
+        requires a < MAX_PROP_NODES && b < MAX_PROP_NODES && left_stack.length == right_stack.length && next_sp <= left_stack.length
         terminates by rem_steps
     {
         match rem_steps == 0u64 {
@@ -1306,7 +1299,7 @@ machine prop_same_structural(
                 match lc == rc && valid_child_range(props.child_len, ls, lc) && valid_child_range(props.child_len, rs, rc) {
                     false -> false,
                     true ->
-                        match lc <= MAX_PROP_CHILDREN && ls <= MAX_PROP_CHILDREN && rs <= MAX_PROP_CHILDREN && lc <= 64u64 - next_sp {
+                        match lc <= MAX_PROP_CHILDREN && ls <= MAX_PROP_CHILDREN && rs <= MAX_PROP_CHILDREN && lc <= left_stack.length - next_sp {
                             false -> false,
                             true -> {
                                 let pushed_sp: u64 = push_child_pairs(props, left_stack, right_stack, ls, rs, 0u64, lc, next_sp);
@@ -1338,7 +1331,7 @@ public machine prop_same_commutative(
     b: u64
 ) -> bool {
     mutable frames: [CommFrame; 32];
-    enter_pair(props, a, b, @mutable frames, 0u64, 4096u64)
+    enter_pair(props, a, b, @mutable frames[..], 0u64, 4096u64)
 
     machine next_unmatched_right(
         mask: u64,
@@ -1363,11 +1356,11 @@ public machine prop_same_commutative(
         props: @PropArena,
         a: u64,
         b: u64,
-        frames: @mutable [CommFrame; 32],
+        frames: @mutable [CommFrame],
         frame_len: u64,
         rem_steps: u64
     ) -> bool
-        requires frame_len <= 32u64
+        requires frame_len <= frames.length
         terminates by rem_steps
     {
         match rem_steps == 0u64 {
@@ -1405,11 +1398,11 @@ public machine prop_same_commutative(
         props: @PropArena,
         a: u64,
         b: u64,
-        frames: @mutable [CommFrame; 32],
+        frames: @mutable [CommFrame],
         frame_len: u64,
         rem_steps: u64
     ) -> bool
-        requires a < MAX_PROP_NODES && b < MAX_PROP_NODES && frame_len <= 32u64
+        requires a < MAX_PROP_NODES && b < MAX_PROP_NODES && frame_len <= frames.length
         terminates by rem_steps
     {
         match rem_steps == 0u64 {
@@ -1436,7 +1429,7 @@ public machine prop_same_commutative(
                                             rem_steps - 1u64
                                         ),
                                     false ->
-                                        match frame_len < 32u64 {
+                                        match frame_len < frames.length {
                                             false -> false,
                                             true -> {
                                                 frames[frame_len] = CommFrame {
@@ -1469,11 +1462,11 @@ public machine prop_same_commutative(
     machine resume_frame(
         props: @PropArena,
         matched: bool,
-        frames: @mutable [CommFrame; 32],
+        frames: @mutable [CommFrame],
         frame_len: u64,
         rem_steps: u64
     ) -> bool
-        requires frame_len <= 32u64
+        requires frame_len <= frames.length
         terminates by rem_steps
     {
         match frame_len == 0u64 {

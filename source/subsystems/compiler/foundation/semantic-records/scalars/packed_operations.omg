@@ -677,7 +677,7 @@ public machine decode_packed_int_binary(
                             },
                         _ -> {
                             mutable lanes: [u8; 8];
-                            decode_shuffle_i16x8_lanes(bytes, offset, after_tag, @mutable lanes, 0u64)
+                            decode_shuffle_i16x8_lanes(bytes, offset, after_tag, @mutable lanes[..], 0u64)
                         }
                     }
                 }
@@ -689,10 +689,10 @@ public machine decode_packed_int_binary(
         bytes: @[u8],
         start_offset: u64,
         cursor: u64,
-        lanes: @mutable [u8; 8],
+        lanes: @mutable [u8],
         lane_index: u64
     ) -> PackedIntegerBinaryDecodeResult
-        requires start_offset <= bytes.length && cursor <= bytes.length && lane_index <= 8u64
+        requires lanes.length >= 8u64 && start_offset <= bytes.length && cursor <= bytes.length && lane_index <= 8u64
         terminates by 8u64 - lane_index
     {
         let empty_op: PackedIntegerBinaryOp = packed_int_binary_plain(0u8);
