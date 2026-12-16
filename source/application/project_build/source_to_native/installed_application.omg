@@ -1,0 +1,72 @@
+// A portable application carries the installed calling policy with it.
+// Keep the checked source projection alive until its program is appended.
+// Only the final, combined publication may supply bytes to the saved path.
+use entry_candidates.omg as installed;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
+use {psi_artifact_codec}/publication/canonical_publish.omg as canon;
+use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
+use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
+use {backend_target}/target_profile.omg as targets;
+
+public machine publish(
+    slot: |targets|::EntrySlotInfo,
+    application: |frontend|::ApplicationPublication,
+    workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
+    output: @mutable [u8]
+) -> |frontend|::ApplicationPublication
+    crashes? Trap
+{
+    let failed: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
+    let base: u64 = workspace.input.machine_count;
+    mutable selected: |selection|::EntryContractSelection;
+    mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
+    mutable sources: |seed|::EntryContractSeeds;
+    mutable bytes: [u8; 204800];
+    mutable projection: |installed|::InstalledProjection;
+    transition {
+        !application.ok || application.written == 0 || application.written > output.length -> failed,
+        application.entry_machine_id == 0 || application.entry_machine_id > base -> failed,
+        |selection|::select_entry_slot(@mutable selected, slot, false) != |selection|::SEED_OK -> failed,
+        // This projection has its own source and symbol tables, starting at one.
+        |seed|::seed_entry_contracts(@selected, @suppliers, 1, 1, @mutable bytes[..], 0, @mutable sources) != |selection|::SEED_OK -> failed,
+        !|installed|::append_installed_target(slot, @sources, @bytes[..], 1, @mutable projection, @mutable workspace.input) -> failed,
+        _ -> {
+            mutable custody: |stage|::CanonicalPublicationCustody = |stage|::default_portable_publication_custody();
+            custody.requested_target_id = slot.owner as u32;
+            custody.selection_target_id = slot.owner as u32;
+            let policy: u32 = projection.helpers.policy.entry_id;
+            transition |stage|::append_checked_callable(
+                    @projection.candidates.symbols,
+                    @projection.surface.types,
+                    @projection.helpers.policy.lowered.program,
+                    @projection.helpers.policy.verdict,
+                    @custody,
+                    policy,
+                    projection.names.realization.machine,
+                    workspace
+                ) {
+                |stage|::RetainedCallable::Refused { .. } -> failed,
+                |stage|::RetainedCallable::Appended { machine_id } -> {
+                    transition {
+                        !|canon|::publish_entry_abis(@mutable workspace.input) -> failed,
+                        !|canon|::bind_installed_policy(@mutable workspace.input, 0, base, policy, machine_id) -> failed,
+                        _ -> {
+                            let sealed: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(
+                                @mutable workspace.input,
+                                @mutable workspace.scratch,
+                                output
+                            );
+                            |frontend|::ApplicationPublication {
+                                ok: sealed.ok,
+                                written: sealed.written,
+                                fingerprint: sealed.fingerprint,
+                                entry_machine_id: application.entry_machine_id
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
