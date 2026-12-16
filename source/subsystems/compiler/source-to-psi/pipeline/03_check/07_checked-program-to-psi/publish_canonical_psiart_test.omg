@@ -498,6 +498,53 @@ public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     require_ok(!exact_shift.ok && exact_shift.written == 0 && exact_shift.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_OP);
 }
 
+public machine test_contract_types_use_their_catalog_path_only_for_installed_owners(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let scope: u32 = |resolved_table|::insert_symbol_raw(@mutable resolved, |resolved_table|::KIND_MODULE, |resolved_table|::SYMBOL_NONE, 0, false, 0, 0, 0);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, scope, "BoundaryEntryPlan");
+    require_ok(owner > 0 && (owner as u64) <= program.records.length);
+    let ty: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, owner, 0, 0);
+    program.records[(owner - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 0 };
+    _ = |lowered_ir|::append_local(@mutable program, 100, ty, true, false);
+    program.machines[0].local_count = 1;
+    program.machines[0].param_count = 1;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(!|resolved_table|::retain_contract_module(@mutable resolved, owner));
+    require_ok(!|resolved_table|::retain_contract_module(@mutable resolved, |resolved_table|::ROOT_SYMBOL));
+    require_ok(!|resolved_table|::contract_module(@resolved, scope));
+    let refused: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(!refused.ok && refused.error_code == |canonical_stage07|::CANONICAL_PUB_UNSUPPORTED_TYPE);
+    require_ok(|resolved_table|::retain_contract_module(@mutable resolved, scope));
+    require_ok(|resolved_table|::isa_module_prefix(@resolved, scope).length == 0);
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    let row: |canonical_publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[0];
+    require_ok(row.has_type_coordinate && row.name_start <= bufs.workspace.input.name_pool.length && row.name_len <= bufs.workspace.input.name_pool.length - row.name_start);
+    require_ok(slices_equal(
+        @bufs.workspace.input.name_pool[row.name_start..row.name_start + row.name_len],
+        "named(name(nominal\\(toolchain-owner\\,path\\(BoundaryEntryPlan\\)\\)))"
+    ));
+    |resolved_table|::init_side_table(@mutable resolved);
+    require_ok(!|resolved_table|::contract_module(@resolved, scope));
+}
+
 public machine test_generic_payload_publication_needs_its_own_field_application(
     bufs: @mutable CanonicalPsiartTestBufs
 )

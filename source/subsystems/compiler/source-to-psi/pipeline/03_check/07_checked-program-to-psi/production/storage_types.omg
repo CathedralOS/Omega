@@ -252,7 +252,10 @@ machine application_name(
             symbol == 0 || slot >= |resolved_table|::MAX_SYMBOLS -> false,
             _ -> {
                 let module_name: @[u8] = |resolved_table|::isa_module_prefix(resolved, resolved.symbol_parent[slot]);
-                let installed: bool = resolved.build_prelude_data[slot] || module_name.length > 0;
+                let installed: bool = resolved.build_prelude_data[slot] || module_name.length > 0 || |resolved_table|::contract_module(
+                    resolved,
+                    resolved.symbol_parent[slot]
+                );
                 transition installed && !append(input, "nominal\\(toolchain-owner\\,path\\(") {
                     true -> false,
                     false -> {
