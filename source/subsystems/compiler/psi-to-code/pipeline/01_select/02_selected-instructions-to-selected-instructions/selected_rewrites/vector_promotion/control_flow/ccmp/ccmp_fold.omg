@@ -1290,3 +1290,194 @@ machine finish_block_fold(
         }
     }
 }
+
+// =========================================================================
+// #19027 Entry-defined origins and full 5-role EdgeRegister use/def counting.
+// Mirrors `ccmp.rs::count_vreg_uses_and_multi_def`.
+// =========================================================================
+
+public const CCMP_EDGE_ROLE_ARGUMENT: u8 = 1u8;
+public const CCMP_EDGE_ROLE_PARAMETER: u8 = 2u8;
+public const CCMP_EDGE_ROLE_STRUCTURAL: u8 = 3u8;
+public const CCMP_EDGE_ROLE_CASE: u8 = 4u8;
+public const CCMP_EDGE_ROLE_CASE_PARAMETER: u8 = 5u8;
+
+public data CcmpVregOriginMeta [copy] {
+    vreg: u64;
+    is_entry_defined: bool;
+    has_entry_fixed_view: bool;
+}
+
+public data CcmpEdgeRegister [copy] {
+    role: u8;
+    vreg: u64;
+}
+
+// Counts virtual register uses and multi-def flags across entry-defined origins
+// (`is_entry_defined || has_entry_fixed_view`), instruction operand accesses,
+// and all five successor edge roles (`Argument | Structural | Case` as uses;
+// `Parameter | CaseParameter` as definitions). Unknown edge roles fail closed
+// by bumping both uses and defs.
+public machine count_ccmp_vreg_uses_and_multi_def(
+    vregs: @[CcmpVregOriginMeta],
+    insts: @[|cm|::InstRec],
+    inst_count: u64,
+    edge_regs: @[CcmpEdgeRegister],
+    use_counts: @mutable [u64],
+    def_counts: @mutable [u64],
+    is_multi_def: @mutable [bool]
+)
+    requires inst_count <= insts.length
+    requires use_counts.length == def_counts.length && def_counts.length == is_multi_def.length
+{
+    zero_all(use_counts, def_counts, is_multi_def, 0u64);
+    count_entry_origins(vregs, def_counts, 0u64);
+    count_insts(insts, inst_count, use_counts, def_counts, 0u64);
+    count_edges(edge_regs, use_counts, def_counts, 0u64);
+    finalize_multi_def(def_counts, is_multi_def, 0u64);
+
+    machine zero_all(
+        uses: @mutable [u64],
+        defs: @mutable [u64],
+        multi: @mutable [bool],
+        pos: u64
+    )
+        requires uses.length == defs.length && defs.length == multi.length && pos <= uses.length
+        terminates by uses.length - pos
+    {
+        transition pos < uses.length {
+            false -> {},
+            true -> {
+                uses[pos] = 0u64;
+                defs[pos] = 0u64;
+                multi[pos] = false;
+                zero_all(uses, defs, multi, pos + 1u64)
+            }
+        }
+    }
+
+    machine bump_u64(
+        buf: @mutable [u64],
+        vreg: u64
+    ) {
+        match vreg < buf.length {
+            true -> {
+                buf[vreg] = sat_inc_u64(buf[vreg]);
+            },
+            false -> {}
+        }
+    }
+
+    machine count_entry_origins(
+        metas: @[CcmpVregOriginMeta],
+        defs: @mutable [u64],
+        pos: u64
+    )
+        requires pos <= metas.length
+        terminates by metas.length - pos
+    {
+        transition pos < metas.length {
+            false -> {},
+            true -> {
+                let m: CcmpVregOriginMeta = metas[pos];
+                match m.is_entry_defined || m.has_entry_fixed_view {
+                    true -> bump_u64(defs, m.vreg),
+                    false -> {}
+                };
+                count_entry_origins(metas, defs, pos + 1u64)
+            }
+        }
+    }
+
+    machine count_operand(
+        active: bool,
+        vreg: u64,
+        access: u8,
+        uses: @mutable [u64],
+        defs: @mutable [u64]
+    ) {
+        match active {
+            false -> {},
+            true -> {
+                match access == |cm|::ACCESS_USE || access == |cm|::ACCESS_USE_DEF {
+                    true -> bump_u64(uses, vreg),
+                    false -> {}
+                };
+                match access == |cm|::ACCESS_DEF || access == |cm|::ACCESS_USE_DEF {
+                    true -> bump_u64(defs, vreg),
+                    false -> {}
+                };
+            }
+        }
+    }
+
+    machine count_insts(
+        rows: @[|cm|::InstRec],
+        count: u64,
+        uses: @mutable [u64],
+        defs: @mutable [u64],
+        pos: u64
+    )
+        requires count <= rows.length && pos <= count
+        terminates by count - pos
+    {
+        transition pos < count {
+            false -> {},
+            true -> {
+                let r: |cm|::InstRec = rows[pos];
+                count_operand(r.op_count >= 1u8, r.op0, r.op0_access, uses, defs);
+                count_operand(r.op_count >= 2u8, r.op1, r.op1_access, uses, defs);
+                count_operand(r.op_count >= 3u8, r.op2, r.op2_access, uses, defs);
+                count_insts(rows, count, uses, defs, pos + 1u64)
+            }
+        }
+    }
+
+    machine count_edges(
+        edges: @[CcmpEdgeRegister],
+        uses: @mutable [u64],
+        defs: @mutable [u64],
+        pos: u64
+    )
+        requires pos <= edges.length
+        terminates by edges.length - pos
+    {
+        transition pos < edges.length {
+            false -> {},
+            true -> {
+                let e: CcmpEdgeRegister = edges[pos];
+                let is_use: bool = e.role == CCMP_EDGE_ROLE_ARGUMENT || e.role == CCMP_EDGE_ROLE_STRUCTURAL || e.role == CCMP_EDGE_ROLE_CASE;
+                let is_def: bool = e.role == CCMP_EDGE_ROLE_PARAMETER || e.role == CCMP_EDGE_ROLE_CASE_PARAMETER;
+                match is_use {
+                    true -> bump_u64(uses, e.vreg),
+                    false ->
+                        match is_def {
+                            true -> bump_u64(defs, e.vreg),
+                            false -> {
+                                bump_u64(uses, e.vreg);
+                                bump_u64(defs, e.vreg);
+                            }
+                        }
+                };
+                count_edges(edges, uses, defs, pos + 1u64)
+            }
+        }
+    }
+
+    machine finalize_multi_def(
+        defs: @[u64],
+        multi: @mutable [bool],
+        pos: u64
+    )
+        requires defs.length == multi.length && pos <= defs.length
+        terminates by defs.length - pos
+    {
+        transition pos < defs.length {
+            false -> {},
+            true -> {
+                multi[pos] = defs[pos] > 1u64;
+                finalize_multi_def(defs, multi, pos + 1u64)
+            }
+        }
+    }
+}

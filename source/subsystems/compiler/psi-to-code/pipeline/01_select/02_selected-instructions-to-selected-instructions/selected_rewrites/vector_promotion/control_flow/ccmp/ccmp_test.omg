@@ -526,3 +526,60 @@ public machine test_ccmp_settlement_guard(
     );
     require_true(pos.changed && pos.kept_len == 3u64);
 }
+
+// Mirrors Rust `#19027` (`ccmp.rs::count_vreg_uses_and_multi_def`):
+// counts `is_entry_defined || has_entry_fixed_view` and all 5 EdgeRegister roles
+// (`Argument | Structural | Case` uses, `Parameter | CaseParameter` defs).
+public machine test_ccmp_entry_origins_and_all_edge_register_roles(
+    bufs: @mutable TestBufs
+)
+    satisfies CcmpTests::run
+    crashes? Trap
+{
+    let vregs: [|cf|::CcmpVregOriginMeta; 2] = [
+        |cf|::CcmpVregOriginMeta {
+            vreg: 1u64,
+            is_entry_defined: false,
+            has_entry_fixed_view: true
+        },
+        |cf|::CcmpVregOriginMeta {
+            vreg: 2u64,
+            is_entry_defined: true,
+            has_entry_fixed_view: false
+        }
+    ];
+    bufs.insts[0u64] = make_mat_i64(10u64, 1u64, 1u64);
+    bufs.insts[1u64] = make_mat_i64(11u64, 3u64, 0u64);
+    bufs.insts[2u64] = make_mat_i64(12u64, 4u64, 1u64);
+    bufs.insts[3u64] = make_mat_i64(13u64, 5u64, 0u64);
+    let edges: [|cf|::CcmpEdgeRegister; 5] = [
+        |cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_STRUCTURAL, vreg: 3u64 },
+        |cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_CASE, vreg: 4u64 },
+        |cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_ARGUMENT, vreg: 2u64 },
+        |cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_CASE_PARAMETER, vreg: 5u64 },
+        |cf|::CcmpEdgeRegister { role: |cf|::CCMP_EDGE_ROLE_PARAMETER, vreg: 6u64 }
+    ];
+    mutable use_counts: [u64; 8];
+    mutable def_counts: [u64; 8];
+    mutable is_multi: [bool; 8];
+    |cf|::count_ccmp_vreg_uses_and_multi_def(
+        @vregs[..],
+        @bufs.insts[..],
+        4u64,
+        @edges[..],
+        @mutable use_counts[..],
+        @mutable def_counts[..],
+        @mutable is_multi[..]
+    );
+    // v1: entry_fixed_view + mk_mat def => multi-def!
+    require_true(def_counts[1u64] == 2u64 && is_multi[1u64]);
+    // v2: entry_defined + Argument use => single-def, 1 use.
+    require_true(def_counts[2u64] == 1u64 && !is_multi[2u64] && use_counts[2u64] == 1u64);
+    // v3 (Structural use) & v4 (Case use): non-zero use counts prevent dead MaterializeI64 deletion!
+    require_true(use_counts[3u64] == 1u64 && !is_multi[3u64]);
+    require_true(use_counts[4u64] == 1u64 && !is_multi[4u64]);
+    // v5: mk_mat def + CaseParameter def => multi-def!
+    require_true(def_counts[5u64] == 2u64 && is_multi[5u64]);
+    // v6: single Parameter def => single-def, 0 uses.
+    require_true(def_counts[6u64] == 1u64 && !is_multi[6u64] && use_counts[6u64] == 0u64);
+}

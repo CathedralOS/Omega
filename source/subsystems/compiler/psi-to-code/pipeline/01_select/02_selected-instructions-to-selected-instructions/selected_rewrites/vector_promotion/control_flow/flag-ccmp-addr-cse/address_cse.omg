@@ -646,3 +646,196 @@ machine rewrite_cse_uses(
         }
     }
 }
+
+// =========================================================================
+// #19027 Entry-defined origins, Parameter/CaseParameter block-entry defs,
+// and Argument/Structural/Case successor edge-use guards.
+// Mirrors `address_cse.rs::{collect_protected_sets,
+// split_aarch64_large_address_offsets,
+// cse_same_block_address_offsets_and_immediates}`.
+// =========================================================================
+
+public const ADDR_EDGE_ROLE_ARGUMENT: u8 = 1u8;
+public const ADDR_EDGE_ROLE_PARAMETER: u8 = 2u8;
+public const ADDR_EDGE_ROLE_STRUCTURAL: u8 = 3u8;
+public const ADDR_EDGE_ROLE_CASE: u8 = 4u8;
+public const ADDR_EDGE_ROLE_CASE_PARAMETER: u8 = 5u8;
+
+public data AddrVregMeta [copy] {
+    vreg: u32;
+    is_entry_defined: bool;
+    has_entry_fixed_view: bool;
+}
+
+public data AddrEdgeReg [copy] {
+    role: u8;
+    vreg: u32;
+}
+
+// `EdgeRegister::Argument | Structural | Case` carry live values across a
+// successor edge and therefore disqualify both AArch64 split candidates and
+// same-block CSE elimination. Unknown roles fail closed as uses.
+public machine is_address_cse_edge_use_role(
+    role: u8
+) -> bool {
+    role != ADDR_EDGE_ROLE_PARAMETER && role != ADDR_EDGE_ROLE_CASE_PARAMETER
+}
+
+// `EdgeRegister::Parameter | CaseParameter` define block-entry virtual registers.
+public machine is_address_cse_edge_def_role(
+    role: u8
+) -> bool {
+    role == ADDR_EDGE_ROLE_PARAMETER || role == ADDR_EDGE_ROLE_CASE_PARAMETER
+}
+
+// Mirrors `address_cse.rs::collect_protected_sets` def counting (#19027):
+// counts entry-defined origins (`is_entry_defined || has_entry_fixed_view`),
+// instruction definitions, and deduplicated successor `Parameter | CaseParameter`
+// block-entry definitions.
+public machine collect_address_cse_vreg_def_counts(
+    vregs: @[AddrVregMeta],
+    inst_def_vregs: @[u32],
+    edge_regs: @[AddrEdgeReg],
+    def_counts: @mutable [u32],
+    has_block_entry_def: @mutable [bool]
+)
+    requires def_counts.length == has_block_entry_def.length
+{
+    zero_def_scratch(def_counts, has_block_entry_def, 0u64);
+    count_entries(vregs, def_counts, 0u64);
+    count_inst_defs(inst_def_vregs, def_counts, 0u64);
+    count_edge_defs(edge_regs, def_counts, has_block_entry_def, 0u64);
+
+    machine zero_def_scratch(
+        counts: @mutable [u32],
+        entry_flags: @mutable [bool],
+        pos: u64
+    )
+        requires counts.length == entry_flags.length && pos <= counts.length
+        terminates by counts.length - pos
+    {
+        transition pos < counts.length {
+            false -> {},
+            true -> {
+                counts[pos] = 0u32;
+                entry_flags[pos] = false;
+                zero_def_scratch(counts, entry_flags, pos + 1u64)
+            }
+        }
+    }
+
+    machine bump_def(
+        counts: @mutable [u32],
+        vreg: u32
+    ) {
+        let idx: u64 = vreg as u64;
+        match idx < counts.length && counts[idx] < 4294967295u32 {
+            true -> {
+                counts[idx] = counts[idx] + 1u32;
+            },
+            false -> {}
+        }
+    }
+
+    machine count_entries(
+        metas: @[AddrVregMeta],
+        counts: @mutable [u32],
+        pos: u64
+    )
+        requires pos <= metas.length
+        terminates by metas.length - pos
+    {
+        transition pos < metas.length {
+            false -> {},
+            true -> {
+                let m: AddrVregMeta = metas[pos];
+                match m.is_entry_defined || m.has_entry_fixed_view {
+                    true -> bump_def(counts, m.vreg),
+                    false -> {}
+                };
+                count_entries(metas, counts, pos + 1u64)
+            }
+        }
+    }
+
+    machine count_inst_defs(
+        defs: @[u32],
+        counts: @mutable [u32],
+        pos: u64
+    )
+        requires pos <= defs.length
+        terminates by defs.length - pos
+    {
+        transition pos < defs.length {
+            false -> {},
+            true -> {
+                bump_def(counts, defs[pos]);
+                count_inst_defs(defs, counts, pos + 1u64)
+            }
+        }
+    }
+
+    machine count_edge_defs(
+        edges: @[AddrEdgeReg],
+        counts: @mutable [u32],
+        entry_flags: @mutable [bool],
+        pos: u64
+    )
+        requires counts.length == entry_flags.length && pos <= edges.length
+        terminates by edges.length - pos
+    {
+        transition pos < edges.length {
+            false -> {},
+            true -> {
+                let e: AddrEdgeReg = edges[pos];
+                let idx: u64 = e.vreg as u64;
+                match is_address_cse_edge_def_role(e.role) && idx < entry_flags.length {
+                    true ->
+                        match !entry_flags[idx] {
+                            true -> {
+                                entry_flags[idx] = true;
+                                bump_def(counts, e.vreg);
+                            },
+                            false -> {}
+                        },
+                    false -> {}
+                };
+                count_edge_defs(edges, counts, entry_flags, pos + 1u64)
+            }
+        }
+    }
+}
+
+// Marks virtual registers consumed on any `Argument | Structural | Case`
+// successor edge as non-local, preventing both AArch64 large-offset splitting
+// and same-block pure CSE from altering or eliminating their definitions.
+public machine mark_address_cse_edge_uses(
+    edge_regs: @[AddrEdgeReg],
+    is_nonlocal: @mutable [bool]
+) {
+    walk(edge_regs, is_nonlocal, 0u64);
+
+    machine walk(
+        edges: @[AddrEdgeReg],
+        nonlocal: @mutable [bool],
+        pos: u64
+    )
+        requires pos <= edges.length
+        terminates by edges.length - pos
+    {
+        transition pos < edges.length {
+            false -> {},
+            true -> {
+                let e: AddrEdgeReg = edges[pos];
+                let idx: u64 = e.vreg as u64;
+                match is_address_cse_edge_use_role(e.role) && idx < nonlocal.length {
+                    true -> {
+                        nonlocal[idx] = true;
+                    },
+                    false -> {}
+                };
+                walk(edges, nonlocal, pos + 1u64)
+            }
+        }
+    }
+}

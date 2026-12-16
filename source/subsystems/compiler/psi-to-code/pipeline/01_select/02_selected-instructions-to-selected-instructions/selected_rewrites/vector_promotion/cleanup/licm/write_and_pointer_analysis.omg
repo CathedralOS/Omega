@@ -1107,3 +1107,141 @@ public machine prune_cse_deleted_memory_accesses_into(
         }
     }
 }
+
+// =========================================================================
+// #18960 Terminator calls/writes, successor structural-binding local writes,
+// and structural_case.cleanup_actions in LICM write and def analysis.
+// Mirrors `licm.rs::{analyze_loop_writes, hoist_loop_invariants}`.
+// =========================================================================
+
+public const OP_CALL_TERMINATOR: u8 = 15u8;
+
+public const EDGE_WRITE_NONE: u8 = 0u8;
+public const EDGE_WRITE_STRUCTURAL_LOCAL: u8 = 1u8;
+public const EDGE_WRITE_CLEANUP_ACTION: u8 = 2u8;
+
+public data LoopEdgeWriteRecord [copy] {
+    in_loop: bool;
+    kind: u8;
+    local_slot_id: u32;
+}
+
+machine scan_loop_edge_writes_loop(
+    edge_writes: @[LoopEdgeWriteRecord],
+    edge_index: u64,
+    summary: @mutable LoopWriteSummary
+)
+    requires edge_index <= edge_writes.length
+    terminates by edge_writes.length - edge_index
+{
+    transition edge_index < edge_writes.length {
+        false -> {},
+        true -> {
+            let ew: LoopEdgeWriteRecord = edge_writes[edge_index];
+            match ew.in_loop && ew.kind != EDGE_WRITE_NONE {
+                false -> {},
+                true -> {
+                    summary.has_any_write = true;
+                    match ew.kind == EDGE_WRITE_STRUCTURAL_LOCAL {
+                        true -> {
+                            let sid: u64 = ew.local_slot_id as u64;
+                            match sid < 64u64 {
+                                true -> {
+                                    summary.written_locals_mask = summary.written_locals_mask | bit_if_small(sid);
+                                },
+                                false -> {
+                                    summary.has_unknown_write = true;
+                                }
+                            };
+                        },
+                        false -> {
+                            // `EDGE_WRITE_CLEANUP_ACTION` and any unknown edge write fail closed.
+                            summary.has_unknown_write = true;
+                        }
+                    };
+                }
+            };
+            scan_loop_edge_writes_loop(edge_writes, edge_index + 1u64, summary)
+        }
+    }
+}
+
+// Mirrors `licm.rs::analyze_loop_writes` (#18960): scans loop body instructions,
+// loop terminator instructions (including Invoke/OperationInvoke calls), rostered
+// memory accesses on both body and terminator instructions, successor structural
+// bindings targeting local slots, and non-empty `structural_case.cleanup_actions`.
+public machine analyze_loop_writes_with_edges(
+    insts: @[PtrAnalysisInst],
+    terminator_insts: @[PtrAnalysisInst],
+    edge_writes: @[LoopEdgeWriteRecord],
+    origins: @[PtrOrigin],
+    accesses: @[MemoryAccessEntry]
+) -> LoopWriteSummary {
+    mutable summary: LoopWriteSummary;
+    scan_loop_inst_writes_loop(insts, 0u64, origins, accesses, @mutable summary);
+    scan_loop_inst_writes_loop(terminator_insts, 0u64, origins, accesses, @mutable summary);
+    scan_loop_mem_accesses_loop(insts, accesses, 0u64, @mutable summary);
+    scan_loop_mem_accesses_loop(terminator_insts, accesses, 0u64, @mutable summary);
+    scan_loop_edge_writes_loop(edge_writes, 0u64, @mutable summary);
+    summary
+}
+
+// Mirrors `licm.rs::hoist_loop_invariants` `has_call` across `block_instructions` (#18960):
+// detects call instructions in both loop bodies AND `Invoke`/`OperationInvoke` terminators.
+public machine loop_has_call_in_body_or_terminators(
+    insts: @[PtrAnalysisInst],
+    terminator_insts: @[PtrAnalysisInst]
+) -> bool {
+    scan_calls(insts, 0u64) || scan_calls(terminator_insts, 0u64)
+
+    machine scan_calls(
+        rows: @[PtrAnalysisInst],
+        pos: u64
+    ) -> bool
+        requires pos <= rows.length
+        terminates by rows.length - pos
+    {
+        transition pos < rows.length {
+            false -> false,
+            true -> {
+                let r: PtrAnalysisInst = rows[pos];
+                match r.in_loop && r.kind_tag == OP_CALL_TERMINATOR {
+                    true -> true,
+                    false -> scan_calls(rows, pos + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `licm.rs::hoist_loop_invariants` `loop_defs` across `block_instructions` (#18960):
+// records destination virtual registers defined by both loop body instructions and
+// loop call/branch terminators.
+public machine collect_loop_def_mask_with_terminators(
+    insts: @[PtrAnalysisInst],
+    terminator_insts: @[PtrAnalysisInst]
+) -> u64 {
+    let body_defs: u64 = scan_defs(insts, 0u64, 0u64);
+    scan_defs(terminator_insts, 0u64, body_defs)
+
+    machine scan_defs(
+        rows: @[PtrAnalysisInst],
+        pos: u64,
+        acc: u64
+    ) -> u64
+        requires pos <= rows.length
+        terminates by rows.length - pos
+    {
+        transition pos < rows.length {
+            false -> acc,
+            true -> {
+                let r: PtrAnalysisInst = rows[pos];
+                let next_acc: u64 = match r.in_loop && r.has_dst {
+                    true -> acc | bit_if_small(r.dst_vreg as u64),
+                    false -> acc
+                };
+                scan_defs(rows, pos + 1u64, next_acc)
+            }
+        }
+    }
+}
