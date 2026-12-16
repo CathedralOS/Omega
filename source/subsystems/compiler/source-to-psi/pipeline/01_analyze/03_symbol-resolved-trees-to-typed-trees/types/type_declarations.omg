@@ -1196,8 +1196,68 @@ machine type_callable(
         true -> {
             let slot: u64 = (signature.arena_index - 1u32) as u64;
             transition slot < (signatures.used as u64) && slot < signatures.items.length {
-                true -> type_machine_signature(tables, resolved, parameters, signatures.items[slot], scope, typed),
+                true -> {
+                    let declaration: |machines|::Machine = signatures.items[slot];
+                    type_machine_signature(tables, resolved, parameters, declaration, scope, typed);
+                    match |tside|::is_ok(typed) && (scope as u64) <= typed.callable_contracts.length {
+                        true -> {
+                            typed.callable_contracts[(scope - 1) as u64] = |tside|::CallableContract {
+                                signature: scope,
+                                service_reach_is_explicit: declaration.service_reach_is_explicit
+                            };
+                        },
+                        false -> {}
+                    };
+                },
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
+            }
+        }
+    }
+}
+
+// Alias declarations may leave the ceiling open. Check it at the runtime
+// destination, even if that destination is never called. Results have no
+// binding symbol and must not replace the returning machine's own contract.
+public machine bind_callable(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    ty: u32,
+    binding_symbol: u32,
+    require_closed: bool,
+    span: |rel|::SyntaxSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let id: u64 = reference.arena_index as u64;
+    let destination: u64 = binding_symbol as u64;
+    transition {
+        !|tside|::is_ok(typed) || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_MACHINE -> {},
+        id == 0 || id > resolved.type_syms.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+        _ -> {
+            let source_id: u64 = resolved.type_syms[id - 1] as u64;
+            let source: u64 = source_id -| 1;
+            transition source_id != 0 && source < typed.callable_contracts.length && source < typed.sym_types.length && source < typed.waiting.length {
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+                true -> {
+                    let contract: |tside|::CallableContract = typed.callable_contracts[source];
+                    let waiting: |tside|::WaitingContract = typed.waiting[source];
+                    transition {
+                        typed.sym_types[source] != ty || contract.signature == 0 ->
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+                        require_closed && !contract.service_reach_is_explicit ->
+                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start, span.end, 0, ty),
+                        destination == 0 -> {},
+                        _ -> {
+                            let slot: u64 = destination - 1;
+                            transition slot < typed.callable_contracts.length && slot < typed.waiting.length {
+                                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start, span.end, 0, ty),
+                                true -> {
+                                    typed.callable_contracts[slot] = contract;
+                                    typed.waiting[slot] = waiting;
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1270,6 +1330,7 @@ public machine type_type_alias(
                             match |tside|::is_ok(typed) {
                                 true -> {
                                     set_sym_type(typed, alias_sym, target_ty);
+                                    bind_callable(resolved, definition.expansion, target_ty, alias_sym, false, definition.name.source_span.span, typed);
                                     match alias_sym > 0 && (alias_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS {
                                         true -> {
                                             let target: u32 = scalar_alias_target(tables, resolved, definition, target_ty, typed);
@@ -1685,6 +1746,7 @@ public machine type_data_definition(
                         let field_ty: u32 = lower_type_reference(tables, resolved, value.type_reference, typed);
                         let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, member_slot as u32, |rside|::KIND_FIELD);
                         set_sym_type(typed, field_sym, field_ty);
+                        bind_callable(resolved, value.type_reference, field_ty, field_sym, !value.is_erased, value.name.source_span.span, typed);
                         match field_sym > 0 && (field_sym as u64) <= typed.byte_field_domains.length {
                             true -> {
                                 typed.byte_field_domains[(field_sym - 1) as u64] = byte_field_domain(tables, resolved, value.type_reference);
@@ -1754,10 +1816,14 @@ public machine type_data_definition(
             transition offset < count && |tside|::is_ok(typed) {
                 true -> {
                     let field_slot: u64 = base + offset;
-                    let field_ty: u32 = lower_type_reference(tables, resolved, tables.payload_fields[field_slot].type_reference, typed);
+                    let field: |decl|::DataField = tables.payload_fields[field_slot];
+                    let field_ty: u32 = lower_type_reference(tables, resolved, field.type_reference, typed);
                     let field_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, variant_sym, field_slot as u32, |rside|::KIND_FIELD);
                     match field_sym > variant_sym && ((field_sym - variant_sym) as u64) == offset + 1 {
-                        true -> set_sym_type(typed, field_sym, field_ty),
+                        true -> {
+                            set_sym_type(typed, field_sym, field_ty);
+                            bind_callable(resolved, field.type_reference, field_ty, field_sym, !field.is_erased, field.name.source_span.span, typed)
+                        },
                         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
                     };
                     field_loop(tables, resolved, variant_sym, base, offset + 1u64, count, typed)
@@ -2256,6 +2322,15 @@ machine lower_state_parameters(
                     false -> {
                         set_sym_type(typed, symbol, ty);
                         bind_scalar_domain(tables, resolved, parameter.type_reference, symbol, ty, typed);
+                        bind_callable(
+                            resolved,
+                            parameter.type_reference,
+                            ty,
+                            symbol,
+                            destination in ParameterDestination::MachineArguments && !parameter.is_const && !parameter.is_erased,
+                            parameter.name.source_span.span,
+                            typed
+                        )
                     }
                 };
                 store_argument(destination, offset, ty, typed);
@@ -2310,6 +2385,7 @@ public machine type_machine_header(
                 true -> |tside|::TYPE_UNIT,
                 false -> lower_type_reference(tables, resolved, declaration.return_type, typed)
             };
+            bind_callable(resolved, declaration.return_type, ret, |rside|::SYMBOL_NONE, true, declaration.span.span, typed);
             transition |tside|::is_ok(typed) {
                 true -> {
                     let ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, start as u32, span.count, ret);

@@ -4859,6 +4859,20 @@ machine drain_expr_worklist(
                                                     };
                                                     let binding: u32 = |rside|::local_symbol(resolved, stmt_slot);
                                                     |type_declarations|::bind_scalar_domain(tables, resolved, value.type_reference, binding, ann_ty, typed);
+                                                    match value.role == |semantics|::ROLE_VALUE && value.relevance == |semantics|::RELEVANCE_RELEVANT
+                                                            && ann_ty != |tside|::TYPE_NONE {
+                                                        true ->
+                                                            |type_declarations|::bind_callable(
+                                                                resolved,
+                                                                value.type_reference,
+                                                                ann_ty,
+                                                                binding,
+                                                                true,
+                                                                value.name.source_span.span,
+                                                                typed
+                                                            ),
+                                                        false -> {}
+                                                    };
                                                     match value.initial_value.arena_index != 0u32 {
                                                         true -> {
                                                             push_expr_work(stack, WORK_CHECK_LOCAL, value.initial_value, ann_ty, stmt_slot as u32, typed);
