@@ -2479,7 +2479,10 @@ machine type_build_selection(
                     let selecting: bool = !root && route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION;
                     let service: bool = !root && route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION;
                     let paired: bool = selecting || (facet && site.machine_arguments.count == 2);
-                    let designated: bool = selecting || service || facet;
+                    // The activation, target and locator are evaluated. The native
+                    // requirement or export belongs to the eventual Product.
+                    let native: bool = plan.protocol_op == |build_ops|::SEL_PROTO_BIND_NATIVE || plan.protocol_op == |build_ops|::SEL_PROTO_EXPORT_NATIVE;
+                    let designated: bool = selecting || service || facet || native;
                     let operands: |tside|::ProductOperands = match designated {
                         true -> |build_root_operands|::retain_product(source, expressions, site, paired, @mutable typed.selection_names),
                         false -> |tside|::ProductOperands { .. }

@@ -251,6 +251,40 @@ public machine test_applied_provider_keeps_the_authored_arguments()
     product("machine f(b: @mutable Plan) { Build::select_provider::<|app|::Contract, |impl|::Service<u64>>(b); }", "select", 0);
 }
 
+public trait NativeSelectionOperandsTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_native_product_names_survive_the_target_and_locator_calls()
+    satisfies NativeSelectionOperandsTests::run
+    crashes? Trap
+{
+    native_product("machine f(b: @mutable Plan, t: Target, l: Locator) { Build::bind_native::<|io|::Channel::read>(b, t, l); }", "bind_native", 0);
+    native_product("machine f(b: @mutable Plan, t: Target, l: Locator) { Build::bind_native::<|io|::Channel<u64>::read>(b, t, l); }", "bind_native", 0);
+    native_product("machine f(b: @mutable Plan, t: Target, l: Locator) { Build::export_native::<|app|::start>(b, t, l); }", "export_native", 0);
+}
+
+public machine test_native_product_names_cannot_replace_runtime_operands()
+    satisfies NativeSelectionOperandsTests::run
+    crashes? Trap
+{
+    native_product("machine f(b: @mutable Plan, t: Target) { Build::bind_native::<|io|::Channel::read>(b, t); }", "", |types|::TYPE_REFUSAL_ARITY_MISMATCH);
+    native_product("machine f(b: @mutable Plan, l: Locator) { Build::export_native::<|app|::start>(b, 0u64, l); }", "", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
+    native_product("machine f(b: @mutable Plan, t: Target, l: Locator) { Build::bind_native::<1u64>(b, t, l); }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
+}
+
+machine native_product(
+    entry: @[u8],
+    operation: @[u8],
+    error: u8
+)
+    crashes? Trap
+{
+    let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan {} public data Target {} public data Locator {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine bind_native<Value>(activation: u64, target: u64, locator: Value) reaches none; machine export_native<Value>(activation: u64, target: u64, locator: Value) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 }";
+    verify_pages(entry, true, operation, error, bytes, 50, true, 0);
+}
+
 public machine test_enable_unsafe_refuses_a_user_boundary_with_the_core_name()
     satisfies BuildSelectionProtocolTests::run
     crashes? Trap
@@ -609,7 +643,7 @@ machine verify_pages(
                                         false ->
                                             match row.receiver in |types|::SelectionReceiver::Tests {
                                                 true -> check(|types|::valid_test_group(@typed, row)),
-                                                false -> check(row.operands.subject.name == 0 && row.operands.provider.name == 0)
+                                                false -> check_other_operands(@typed, row, entry)
                                             }
                                     }
                             };
@@ -669,6 +703,45 @@ machine verify_pages(
         },
         _ -> {
             crash Trap;
+        }
+    }
+}
+
+machine check_other_operands(
+    typed: @|types|::TypedSyntaxSideTable,
+    row: |types|::BuildSelection,
+    entry: @[u8]
+)
+    crashes? Trap
+{
+    let subject: |types|::ProductOperand = row.operands.subject;
+    let binding: bool = row.protocol == |build_ops|::SEL_PROTO_BIND_NATIVE;
+    transition binding || row.protocol == |build_ops|::SEL_PROTO_EXPORT_NATIVE {
+        false -> check(subject.name == 0 && row.operands.provider.name == 0),
+        true -> {
+            check(row.route.kind == |side|::CALL_PRODUCT && row.names.count == 1 && row.values.count == 2 && row.target != 0);
+            check(row.operands.provider.name == 0 && row.operands.source_span.source_id == 0);
+            let start: u64 = subject.written.start;
+            let end: u64 = subject.written.end;
+            check(row.operands.source_span.span.end < start && start < end && end <= entry.length);
+            match binding {
+                true ->
+                    check(row.route.operation == |build_ops|::BUILD_OP_NATIVE_BINDING && |side|::name_equals(
+                        @typed.selection_names,
+                        subject.name,
+                        "|io|::Channel::read"
+                    )),
+                false ->
+                    check(row.route.operation == |build_ops|::BUILD_OP_NATIVE_EXPORT && !subject.applied && |side|::name_equals(
+                        @typed.selection_names,
+                        subject.name,
+                        "|app|::start"
+                    ))
+            };
+            match subject.applied {
+                true -> check(end - start == "|io|::Channel<u64>::read".length),
+                false -> check(|side|::name_equals(@typed.selection_names, subject.name, @entry[start..end]))
+            }
         }
     }
 }
