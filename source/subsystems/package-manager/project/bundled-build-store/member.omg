@@ -1,0 +1,284 @@
+// dependencies/source/bundled.rs and source-acquisition/local/frozen_package.rs.
+// The catalog, filenames, executable bits and payload bytes all come from
+// the same complete, symlink-free toolchain capture. Never reopen a member.
+use catalog.omg;
+use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as tree;
+use {package_manager_local_capture_policy_and_identity}/local_capture_policy_and_identity.omg as policy;
+use {package_manager_source_acquisition_local}/local_lineage_and_digests.omg as paths;
+use {wire}/record_views.omg as views;
+use {wire}/hashes/digest_encoder.omg as digest;
+
+public data Entry [copy] {
+    start: u64;
+    end: u64;
+    body: u64;
+    limit: u64;
+    directory: bool;
+    executable: bool;
+}
+
+public data Limits [copy] {
+    entries: u64;
+    bytes: u64;
+    depth: u64;
+}
+
+// Member paths are spans in the original pool with the directory removed.
+// Scratch rows are consumable only on Acquired and only below count.
+public data Result [copy] {
+    case InvalidLibrary;
+    case InvalidCatalog;
+    case MissingPackage;
+    case MissingDirectory;
+    case Capacity;
+    case Acquired(directory: u64, count: u64, byte_count: u64, content: [u8; 32]);
+}
+
+machine equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    |views|::view_bytes_equal(left, |views|::FieldSpan { offset: 0, length: left.length }, right)
+}
+
+machine before(
+    left: @[u8],
+    right: @[u8],
+    index: u64
+) -> bool
+    requires index <= left.length
+    terminates by left.length - index
+{
+    transition {
+        index >= right.length -> false,
+        index == left.length -> true,
+        left[index] != right[index] -> left[index] < right[index],
+        _ -> before(left, right, index + 1)
+    }
+}
+
+machine observe(
+    entry: Entry,
+    bytes: @[u8],
+    state: @mutable |tree|::TreeIdentity
+) -> bool {
+    transition {
+        entry.start >= entry.end || entry.end > bytes.length || entry.body > entry.limit || entry.limit > bytes.length -> false,
+        entry.directory && (entry.executable || entry.body != entry.limit) -> false,
+        entry.directory -> {
+            |tree|::add_directory(state, @bytes[entry.start..entry.end]);
+            true
+        },
+        _ -> {
+            |tree|::add_file(state, @bytes[entry.start..entry.end], entry.executable, @bytes[entry.body..entry.limit]);
+            true
+        }
+    }
+}
+
+machine inventory(
+    bytes: @[u8],
+    entries: @[Entry],
+    state: @mutable |tree|::TreeIdentity,
+    index: u64,
+    catalog_index: u64,
+    used: u64
+) -> u64
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    transition index == entries.length {
+        true -> catalog_index,
+        false -> {
+            let row: Entry = entries[index];
+            let prior: Entry = entries[index -| 1];
+            transition {
+                row.start >= row.end || row.end > bytes.length || row.limit < row.body -> entries.length,
+                prior.start >= prior.end || prior.end > bytes.length -> entries.length,
+                index > 0 && !before(@bytes[prior.start..prior.end], @bytes[row.start..row.end], 0) -> entries.length,
+                !|paths|::valid_source_relative_path(@bytes[row.start..row.end]) || !fits(@bytes[row.start..row.end], 256, 0) -> entries.length,
+                used > 536870912 || row.limit - row.body > 536870912 - used -> entries.length,
+                !observe(row, bytes, state) -> entries.length,
+                _ -> {
+                    let next: u64 = match !row.directory && equal(@bytes[row.start..row.end], "packages.tsv") {
+                        true -> index,
+                        false -> catalog_index
+                    };
+                    inventory(bytes, entries, state, index + 1, next, used +| (row.limit - row.body))
+                }
+            }
+        }
+    }
+}
+
+machine first_component(
+    path: @[u8],
+    at: u64
+) -> u64
+    requires at <= path.length
+    terminates by path.length - at
+{
+    transition {
+        at == path.length || path[at] == 47 -> at,
+        _ -> first_component(path, at + 1)
+    }
+}
+
+machine fits(
+    path: @[u8],
+    depth: u64,
+    index: u64
+) -> bool
+    requires index <= path.length
+    terminates by path.length - index
+{
+    transition {
+        depth == 0 -> false,
+        index == path.length -> true,
+        path[index] == 47 -> fits(path, depth - 1, index + 1),
+        _ -> fits(path, depth, index + 1)
+    }
+}
+
+machine select(
+    path: @[u8],
+    directory: @[u8]
+) -> bool {
+    transition {
+        directory.length >= path.length || path[directory.length] != 47 -> false,
+        !equal(@path[..directory.length], directory) -> false,
+        _ -> {
+            let start: u64 = directory.length + 1;
+            let end: u64 = first_component(path, start);
+            end > start && end <= path.length && !|policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, 0, @path[start..end])
+        }
+    }
+}
+
+machine collect(
+    bytes: @[u8],
+    entries: @[Entry],
+    directory: @[u8],
+    limits: Limits,
+    output: @mutable [Entry],
+    index: u64,
+    root: u64,
+    count: u64,
+    used: u64
+) -> Result
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    transition {
+        index == entries.length && root >= entries.length -> Result::MissingDirectory,
+        index == entries.length && count <= output.length -> finish(bytes, @output[..count], root, used),
+        index == entries.length -> Result::Capacity,
+        _ -> {
+            mutable row: Entry = entries[index];
+            transition {
+                row.start >= row.end || row.end > bytes.length || row.body > row.limit -> Result::InvalidLibrary,
+                row.directory && equal(@bytes[row.start..row.end], directory) ->
+                    collect(bytes, entries, directory, limits, output, index + 1, index, count, used),
+                !select(@bytes[row.start..row.end], directory) -> collect(bytes, entries, directory, limits, output, index + 1, root, count, used),
+                root >= entries.length -> Result::MissingDirectory,
+                count >= output.length || count >= limits.entries || used > limits.bytes || row.limit - row.body > limits.bytes - used -> Result::Capacity,
+                _ -> {
+                    row.start = row.start +| directory.length +| 1;
+                    transition row.start < row.end && row.end <= bytes.length && fits(@bytes[row.start..row.end], limits.depth, 0) {
+                        false -> Result::Capacity,
+                        true -> {
+                            output[count] = row;
+                            collect(bytes, entries, directory, limits, output, index + 1, root, count + 1, used +| (row.limit - row.body))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish(
+    bytes: @[u8],
+    entries: @[Entry],
+    root: u64,
+    used: u64
+) -> Result {
+    mutable member: |tree|::TreeIdentity;
+    |tree|::begin(@mutable member, entries.length);
+    transition feed(bytes, entries, @mutable member, 0) {
+        false -> Result::InvalidLibrary,
+        true -> {
+            let identity: [u8; 32] = |tree|::finish(@member);
+            let hex: [u8; 64] = |paths|::encode_domain_digest_hex(@identity);
+            mutable encoder: |digest|::DomainDigestEncoder;
+            |digest|::dde_init(@mutable encoder, "");
+            |digest|::dde_bytes(@mutable encoder, "omega-source-content-v1");
+            |digest|::dde_bytes(@mutable encoder, @hex[..]);
+            Result::Acquired {
+                directory: root,
+                count: entries.length,
+                byte_count: used,
+                content: |digest|::dde_finish(@encoder)
+            }
+        }
+    }
+
+    machine feed(
+        bytes: @[u8],
+        entries: @[Entry],
+        state: @mutable |tree|::TreeIdentity,
+        index: u64
+    ) -> bool
+        requires index <= entries.length
+        terminates by entries.length - index
+    {
+        transition {
+            index == entries.length -> true,
+            !observe(entries[index], bytes, state) -> false,
+            _ -> feed(bytes, entries, state, index + 1)
+        }
+    }
+}
+
+public machine acquire(
+    library: @[u8; 32],
+    bytes: @[u8],
+    entries: @[Entry],
+    name: @[u8],
+    limits: Limits,
+    scratch: @mutable [|catalog|::Entry],
+    output: @mutable [Entry]
+) -> Result {
+    mutable state: |tree|::TreeIdentity;
+    |tree|::begin(@mutable state, entries.length);
+    let slot: u64 = match entries.length <= 65536 {
+        true -> inventory(bytes, entries, @mutable state, 0, entries.length, 0),
+        false -> entries.length
+    };
+    let observed: [u8; 32] = |tree|::finish(@state);
+    transition {
+        slot >= entries.length || !equal(@observed[..], @library [..]) -> Result::InvalidLibrary,
+        _ -> {
+            let row: Entry = entries[slot];
+            transition row.body <= row.limit && row.limit <= bytes.length {
+                false -> Result::InvalidLibrary,
+                true -> {
+                    let text: @[u8] = @bytes[row.body..row.limit];
+                    let count: u64 = |catalog|::index_catalog(text, scratch);
+                    transition {
+                        count == 0 || count > scratch.length -> Result::InvalidCatalog,
+                        _ -> {
+                            let span: |views|::FieldSpan = |catalog|::directory_for(text, @scratch[..count], name);
+                            let first: u64 = span.offset;
+                            let end: u64 = first +| span.length;
+                            transition {
+                                first >= end || end > text.length || end - first != span.length -> Result::MissingPackage,
+                                _ -> collect(bytes, entries, @text[first..end], limits, output, 0, entries.length, 0, 0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
