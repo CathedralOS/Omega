@@ -1,0 +1,109 @@
+// A Product declaration has no Build-side value. Preserve the operation,
+// origin and path until the host can ask the selecting package for an answer.
+use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use production/root_bindings.omg as roots;
+
+public data Query [copy] {
+    occurrence: u32;
+    operation: u8;
+    selecting_machine: |syntax|::SyntaxSourceSpan;
+    operand: |types|::ProductOperands;
+    result_type: u64;
+}
+
+machine matches_core(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    operation: u8,
+    declaration: u32,
+    record: u32
+) -> bool {
+    let machine_role: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, declaration);
+    let result_role: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, record);
+    transition {
+        !machine_role.found || !result_role.found || machine_role.vocab.tag != |vocabulary|::CV_REFLECTION || result_role.vocab.tag != |vocabulary|::CV_REFLECTION ->
+            false,
+        operation == |ops|::BUILD_OP_PARAMETER_DESCRIPTION ->
+            machine_role.vocab.sub == |vocabulary|::REFL_PARAMETER && result_role.vocab.sub == |vocabulary|::REFL_PARAMETER_INFO,
+        operation == |ops|::BUILD_OP_FIELD_DESCRIPTION ->
+            machine_role.vocab.sub == |vocabulary|::REFL_FIELD && result_role.vocab.sub == |vocabulary|::REFL_FIELD_INFO,
+        operation == |ops|::BUILD_OP_CASE_DESCRIPTION ->
+            machine_role.vocab.sub == |vocabulary|::REFL_CASE_OF && result_role.vocab.sub == |vocabulary|::REFL_CASE_INFO,
+        _ -> false
+    }
+}
+
+machine author_of(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    caller: u32
+) -> |syntax|::SyntaxSourceSpan {
+    let slot: u64 = (caller as u64) -| 1;
+    transition {
+        caller == 0 || caller > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |syntax|::SyntaxSourceSpan { .. },
+        resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE -> |syntax|::SyntaxSourceSpan { .. },
+        _ -> resolved.machine_name_spans[slot]
+    }
+}
+
+// The emitter already checked the applied signature, closed service owner
+// and structural result. Rejoin the exact installed member and its call.
+public machine retain(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    inst: |ir|::LoweredInst,
+    machine_id: u64,
+    result_type: u64,
+    names: @mutable |symbols|::NamePool
+) -> Query {
+    let absent: Query = Query { .. };
+    let occurrence: u64 = inst.selection as u64;
+    let application: u64 = inst.arg_a as u64;
+    transition {
+        inst.op != |ir|::OP_BOUNDARY_CALL || inst.imm_u64 != 0 || result_type == 0 -> absent,
+        occurrence == 0 || occurrence > typed.selection_count || occurrence > typed.selections.length -> absent,
+        application == 0 || application > typed.boundary_applications.length || machine_id == 0 || machine_id > program.machines.length || machine_id >(program.machine_count as u64) ->
+            absent,
+        _ -> {
+            let row: |types|::BuildSelection = typed.selections[occurrence - 1];
+            let app: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
+            let caller: u32 = program.machines[machine_id - 1].sym_id;
+            let member: u64 = app.symbol as u64;
+            let record: u32 = |types|::type_data_a(@typed.pool, inst.type_id);
+            transition {
+                inst.arg_a != row.commit || !|types|::valid_description(typed, row) || row.names.start.generation == 0 -> absent,
+                resolved.selection_protocol == 0 || member == 0 || member > resolved.symbol_name.length || member >(resolved.symbol_count as u64) -> absent,
+                resolved.symbol_parent[member - 1] != resolved.selection_protocol || !|symbols|::name_equals(@resolved.names, resolved.symbol_name[member - 1], |ops|::selection_protocol_requirement_name(row.protocol)) ->
+                    absent,
+                !matches_core(resolved, row.route.operation, app.description_declaration, record) -> absent,
+                _ -> {
+                    let author: |syntax|::SyntaxSourceSpan = author_of(resolved, caller);
+                    mutable saved: |types|::ProductOperands = row.operands;
+                    transition {
+                        author.source_id != saved.source_span.source_id || author.span.start >= author.span.end || author.span.end > saved.source_span.span.start ->
+                            absent,
+                        saved.source_span.span.start >= saved.source_span.span.end -> absent,
+                        _ -> {
+                            saved.subject.name = |roots|::keep(@typed.selection_names, saved.subject.name, names);
+                            transition saved.subject.name == 0 {
+                                true -> absent,
+                                false ->
+                                    Query {
+                                        occurrence: inst.selection,
+                                        operation: row.route.operation,
+                                        selecting_machine: author,
+                                        operand: saved,
+                                        result_type: result_type
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

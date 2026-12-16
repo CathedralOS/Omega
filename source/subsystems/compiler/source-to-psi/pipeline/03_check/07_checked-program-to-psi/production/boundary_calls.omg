@@ -11,6 +11,7 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use production/call_arguments.omg as args;
 use production/build_requests.omg as requests;
+use production/product_queries.omg as queries;
 use production/root_bindings.omg as roots;
 use production/provider_bindings.omg as providers;
 use production/machine_results.omg;
@@ -194,6 +195,21 @@ public machine emit(
             let selected: bool = owner != 0 && owner == resolved.selection_protocol;
             let binding: bool = selected && catalog.collect_requests && |requests|::path_binding(resolved, typed, inst.selection, inst.arg_a);
             let request: |requests|::Request = match {
+                selected && catalog.collect_requests && row.description_protocol != 0 -> {
+                    let query: |queries|::Query = |queries|::retain(
+                        resolved,
+                        typed,
+                        program,
+                        inst,
+                        machine_id,
+                        shape.storage,
+                        @mutable catalog.requests.service_names
+                    );
+                    match query.occurrence != 0 {
+                        true -> |requests|::Request::ProductQuery { query: query },
+                        false -> |requests|::Request::Unsupported
+                    }
+                },
                 binding || selecting -> |requests|::Request::Unsupported,
                 selected -> selection_request(resolved, typed, inst.selection, inst.arg_a, catalog, input),
                 catalog.collect_requests -> |requests|::classify(resolved, typed, row.symbol, signature),
@@ -225,6 +241,7 @@ public machine emit(
                 _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
             transition {
+                row.description_protocol != 0 && (binding || selecting || !(request in |requests|::Request::ProductQuery)) -> |args|::Emitted { .. },
                 selected && !binding && !selecting && (request in |requests|::Request::Unsupported) -> |args|::Emitted { .. },
                 !selected && inst.selection != 0 -> |args|::Emitted { .. },
                 owner == 0 || !|args|::append(typed, program, values, carriers, places, moves, input, rows, 0) -> |args|::Emitted { .. },
