@@ -1,0 +1,90 @@
+// statements/statement_lowering/statement/root_bindings.rs. A Product path
+// belongs to the successor. Retain its spelling without looking it up as
+// an identifier in the Build program.
+use {syntax_trees_text}/expressions/values.omg as exprs;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+public machine retain(
+    source: @[u8],
+    table: @|exprs|::ExpressionTable,
+    site: |exprs|::TableCallExpression,
+    description: bool,
+    names: @mutable |symbols|::NamePool
+) -> |types|::RootBindingRequest {
+    // The first expression handle belongs to the evaluated builder.
+    let index: u64 = site.arguments.start.arena_index as u64;
+    transition {
+        site.arguments.count != 3 || index == 0 || index + 1 >= table.expression_handles.length || index + 1 >= table.handle_count as u64 ->
+            |types|::RootBindingRequest { .. },
+        _ -> {
+            let slot: u32 = product_path(source, table, table.expression_handles[index], names);
+            let implementation: u32 = match description {
+                true -> 0,
+                false -> product_path(source, table, table.expression_handles[index + 1], names)
+            };
+            |types|::RootBindingRequest {
+                source_span: site.target.source_span,
+                slot: slot,
+                implementation: implementation
+            }
+        }
+    }
+}
+
+machine product_path(
+    source: @[u8],
+    table: @|exprs|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    names: @mutable |symbols|::NamePool
+) -> u32 {
+    let id: u64 = handle.arena_index as u64;
+    transition {
+        id == 0 || id > table.count || id > table.nodes.length -> 0,
+        _ ->
+            match table.nodes[id - 1] {
+                |exprs|::ExpressionNode::Name { members,.. } -> {
+                    let first: u64 = members.start.arena_index as u64;
+                    let count: u64 = members.count as u64;
+                    let base: u64 = first -| 1;
+                    let end: u64 = base + count;
+                    transition {
+                        first == 0 || count == 0 || base >= end || end > table.path_members.length || end > table.path_count as u64 -> 0,
+                        _ -> {
+                            mutable arena: |ids|::IdentifierTextArena = |ids|::IdentifierTextArena {
+                                owned_len: table.path_text.owned_len,
+                                owned_bytes: table.path_text.owned_bytes
+                            };
+                            let fragment: @[|ids|::Identifier] = @table.path_members[base..end];
+                            let path: |ids|::Identifier = match fragment.length >= 1 {
+                                true -> |ids|::ident_from_path(source, @mutable arena, fragment),
+                                false -> |ids|::ident_missing()
+                            };
+                            transition path.kind {
+                                |ids|::IDENT_KIND_SOURCE_BACKED -> {
+                                    let start: u64 = path.source_span.span.start;
+                                    let limit: u64 = path.source_span.span.end;
+                                    transition start < limit && limit <= source.length {
+                                        true -> |symbols|::intern_name(names, @source[start..limit]),
+                                        false -> 0
+                                    }
+                                },
+                                |ids|::IDENT_KIND_OWNED -> {
+                                    let start: u64 = path.owned_start;
+                                    let length: u64 = path.owned_len;
+                                    transition length > 0 && start <= arena.owned_bytes.length && length <= arena.owned_bytes.length - start {
+                                        true -> |symbols|::intern_name(names, @arena.owned_bytes[start..start + length]),
+                                        false -> 0
+                                    }
+                                },
+                                _ -> 0
+                            }
+                        }
+                    }
+                },
+                _ -> 0
+            }
+    }
+}
