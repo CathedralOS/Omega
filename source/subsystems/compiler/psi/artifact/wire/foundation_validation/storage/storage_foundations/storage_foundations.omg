@@ -209,7 +209,9 @@ public machine validate_establish_reference(
                                                 false -> {
                                                     let valid_mult: bool = res.multiplicity == MULT_AFFINE || (res.multiplicity == MULT_UNRESTRICTED
                                                         && dest_access == ACCESS_SHARED_BORROW && carrier_copyable);
-                                                    match !valid_mult || res.has_quals || res.has_claims || dest_access != source_access || source_access == ACCESS_OWNED {
+                                                    let valid_borrow: bool = source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW
+                                                        || source_access == ACCESS_WRITE_ONLY_BORROW;
+                                                    match !valid_mult || res.has_quals || res.has_claims || dest_access != source_access || !valid_borrow {
                                                         true -> ERR_EST_REF_OWNERSHIP,
                                                         false -> ERR_OK
                                                     }
@@ -397,7 +399,7 @@ public machine validate_descriptor_operation(
                         }
                     },
                 false ->
-                    match entries < 2u16 || entries > 8192u16 || gdt_access != ACCESS_MUTABLE_BORROW || scratch_access != ACCESS_MUTABLE_BORROW
+                    match kind != DESC_ACTIVATE_TASK || entries < 2u16 || entries > 8192u16 || gdt_access != ACCESS_MUTABLE_BORROW || scratch_access != ACCESS_MUTABLE_BORROW
                             || (task_state_access != ACCESS_SHARED_BORROW && task_state_access != ACCESS_MUTABLE_BORROW) || !selector_is_u16 {
                         true -> ERR_DESC_ACTIVATE_ARGS,
                         false -> {

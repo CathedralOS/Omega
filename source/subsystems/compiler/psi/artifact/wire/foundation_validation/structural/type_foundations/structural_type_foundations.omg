@@ -31,6 +31,8 @@ public const ERR_UNKNOWN_FIELD_TYPE: u32 = 22u32;
 public const ERR_ERASED_EMPTY_TYPE_ID: u32 = 23u32;
 public const ERR_INCOMPLETE_ATTACHMENT_ERASED: u32 = 24u32;
 public const ERR_ERASED_RELEVANCE_MISMATCH: u32 = 25u32;
+public const ERR_INVALID_SHAPE: u32 = 26u32;
+public const ERR_INVALID_FIELD_KIND: u32 = 27u32;
 
 public const SHAPE_TYPE_PARAM: u32 = 0u32;
 public const SHAPE_OPAQUE: u32 = 1u32;
@@ -57,6 +59,7 @@ public const MULT_LINEAR: u32 = 2u32;
 public const ACCESS_OWNED: u32 = 0u32;
 public const ACCESS_SHARED_BORROW: u32 = 1u32;
 public const ACCESS_MUTABLE_BORROW: u32 = 2u32;
+public const ACCESS_WRITE_ONLY_BORROW: u32 = 3u32;
 
 public const FIELD_SCALAR: u32 = 0u32;
 public const FIELD_ATOMIC: u32 = 1u32;
@@ -344,7 +347,7 @@ public machine validate_catalog_type_shape(
     match decl.shape_kind == SHAPE_TARGET_SUM && decl.target_sum_resolved {
         true -> ERR_RESOLVED_TARGET_SUM,
         false ->
-            match decl.owns_linear_claim && decl.multiplicity != MULT_LINEAR {
+            match decl.multiplicity > MULT_LINEAR || (decl.owns_linear_claim && decl.multiplicity != MULT_LINEAR) {
                 true -> ERR_LINEAR_CLAIM_MULT,
                 false -> {
                     let can_have_erased_lt: bool = decl.shape_kind == SHAPE_RECORD || decl.shape_kind == SHAPE_SUM || decl.shape_kind == SHAPE_MIXED
@@ -386,6 +389,12 @@ public machine validate_catalog_type_shape(
             }
     }
 
+    machine is_valid_borrow_access(
+        access: u32
+    ) -> bool {
+        access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
+    }
+
     machine dispatch_shape(
         decl: TypeDeclSpec,
         sorted_type_ids: @[u64],
@@ -417,7 +426,7 @@ public machine validate_catalog_type_shape(
                     false ->
                         match decl.shape_kind == SHAPE_REFERENCE {
                             true ->
-                                match decl.access == ACCESS_OWNED {
+                                match !is_valid_borrow_access(decl.access) {
                                     true -> ERR_REFERENCE_INVALID,
                                     false ->
                                         match contains_u64_sorted(sorted_type_ids, decl.referent_or_element_id) || contains_u64_sorted(
@@ -445,7 +454,7 @@ public machine validate_catalog_type_shape(
                                             false ->
                                                 match decl.shape_kind == SHAPE_ELEMENT_VIEW {
                                                     true ->
-                                                        match decl.has_access && decl.access == ACCESS_OWNED {
+                                                        match decl.has_access && !is_valid_borrow_access(decl.access) {
                                                             true -> ERR_ELEMENT_VIEW_OWNED,
                                                             false ->
                                                                 match contains_u64_sorted(sorted_type_ids, decl.referent_or_element_id) {
@@ -467,7 +476,11 @@ public machine validate_catalog_type_shape(
                                                                             cases,
                                                                             case_fields
                                                                         ),
-                                                                    false -> ERR_OK
+                                                                    false ->
+                                                                        match decl.shape_kind == SHAPE_PRIMITIVE_SCALAR || decl.shape_kind == SHAPE_BYTE_SEQUENCE {
+                                                                            true -> ERR_OK,
+                                                                            false -> ERR_INVALID_SHAPE
+                                                                        }
                                                                 }
                                                         }
                                                 }
@@ -565,21 +578,25 @@ public machine validate_catalog_type_shape(
         f: FieldDeclSpec,
         allow_attachment_erased: bool
     ) -> u32 {
-        match f.field_kind == FIELD_ATOMIC && !f.has_valid_atomic_scalar {
-            true -> ERR_ATOMIC_FIELD_TYPE,
+        match f.field_kind > FIELD_ERASED {
+            true -> ERR_INVALID_FIELD_KIND,
             false ->
-                match f.field_kind == FIELD_STRUCTURAL && !contains_u64_sorted(sorted_type_ids, f.structural_type_id) {
-                    true -> ERR_UNKNOWN_FIELD_TYPE,
+                match f.field_kind == FIELD_ATOMIC && !f.has_valid_atomic_scalar {
+                    true -> ERR_ATOMIC_FIELD_TYPE,
                     false ->
-                        match f.field_kind == FIELD_ERASED && f.erased_type_identity == 0u32 {
-                            true -> ERR_ERASED_EMPTY_TYPE_ID,
+                        match f.field_kind == FIELD_STRUCTURAL && !contains_u64_sorted(sorted_type_ids, f.structural_type_id) {
+                            true -> ERR_UNKNOWN_FIELD_TYPE,
                             false ->
-                                match f.field_kind == FIELD_ERASED && !f.is_erased_relevance && !allow_attachment_erased {
-                                    true -> ERR_INCOMPLETE_ATTACHMENT_ERASED,
+                                match f.field_kind == FIELD_ERASED && f.erased_type_identity == 0u32 {
+                                    true -> ERR_ERASED_EMPTY_TYPE_ID,
                                     false ->
-                                        match f.field_kind != FIELD_ERASED && f.is_erased_relevance {
-                                            true -> ERR_ERASED_RELEVANCE_MISMATCH,
-                                            false -> ERR_OK
+                                        match f.field_kind == FIELD_ERASED && !f.is_erased_relevance && !allow_attachment_erased {
+                                            true -> ERR_INCOMPLETE_ATTACHMENT_ERASED,
+                                            false ->
+                                                match f.field_kind != FIELD_ERASED && f.is_erased_relevance {
+                                                    true -> ERR_ERASED_RELEVANCE_MISMATCH,
+                                                    false -> ERR_OK
+                                                }
                                         }
                                 }
                         }
@@ -594,51 +611,56 @@ public machine validate_catalog_type_shape(
         fields: @[FieldDeclSpec],
         scratch_bits: @mutable [BitRangeSpec]
     ) -> u32 {
-        let is_authored: bool = decl.record_storage_kind == REC_STORAGE_AUTHORED;
-        match is_authored && !valid_authored_alignment(decl.record_byte_alignment) {
-            true -> ERR_AUTHORED_ALIGNMENT,
-            false ->
-                match !unique_nonempty_field_ids(fields, 0u64, fields.length, 0u64) {
-                    true -> ERR_DUPLICATE_OR_EMPTY_ID,
-                    false -> {
-                        // Hoisted outside the field loop (1:1 with Rust optimization).
-                        let allow_att: bool = sorted_attachment_storage.length > 0u64 && contains_u64_sorted(sorted_attachment_storage, decl.id);
-                        let record_bits: u64 = match decl.record_byte_size > 2305843009213693951u64 {
-                            true -> 18446744073709551615u64,
-                            false -> decl.record_byte_size * 8u64
-                        };
-                        mutable dest_count: [u64; 1] = [0u64];
-                        let f_err: u32 = check_record_fields(
-                            is_authored,
-                            decl.record_byte_size,
-                            record_bits,
-                            allow_att,
-                            sorted_type_ids,
-                            fields,
-                            scratch_bits,
-                            @mutable dest_count,
-                            0u64
-                        );
-                        match f_err != ERR_OK {
-                            true -> f_err,
+        match decl.record_storage_kind > REC_STORAGE_ACCESS_VIEW {
+            true -> ERR_FIELD_STORAGE_ENVELOPE,
+            false -> {
+                let is_authored: bool = decl.record_storage_kind == REC_STORAGE_AUTHORED;
+                match is_authored && !valid_authored_alignment(decl.record_byte_alignment) {
+                    true -> ERR_AUTHORED_ALIGNMENT,
+                    false ->
+                        match !unique_nonempty_field_ids(fields, 0u64, fields.length, 0u64) {
+                            true -> ERR_DUPLICATE_OR_EMPTY_ID,
                             false -> {
-                                let dc: u64 = dest_count[0u64];
-                                match dc <= 1u64 {
-                                    true -> ERR_OK,
-                                    false ->
-                                        match dc > scratch_bits.length {
-                                            true -> ERR_AUTHORED_BITS_CONFLICT,
+                                // Hoisted outside the field loop (1:1 with Rust optimization).
+                                let allow_att: bool = sorted_attachment_storage.length > 0u64 && contains_u64_sorted(sorted_attachment_storage, decl.id);
+                                let record_bits: u64 = match decl.record_byte_size > 2305843009213693951u64 {
+                                    true -> 18446744073709551615u64,
+                                    false -> decl.record_byte_size * 8u64
+                                };
+                                mutable dest_count: [u64; 1] = [0u64];
+                                let f_err: u32 = check_record_fields(
+                                    is_authored,
+                                    decl.record_byte_size,
+                                    record_bits,
+                                    allow_att,
+                                    sorted_type_ids,
+                                    fields,
+                                    scratch_bits,
+                                    @mutable dest_count,
+                                    0u64
+                                );
+                                match f_err != ERR_OK {
+                                    true -> f_err,
+                                    false -> {
+                                        let dc: u64 = dest_count[0u64];
+                                        match dc <= 1u64 {
+                                            true -> ERR_OK,
                                             false ->
-                                                match has_conflicting_bit_ranges(scratch_bits, dc) {
+                                                match dc > scratch_bits.length {
                                                     true -> ERR_AUTHORED_BITS_CONFLICT,
-                                                    false -> ERR_OK
+                                                    false ->
+                                                        match has_conflicting_bit_ranges(scratch_bits, dc) {
+                                                            true -> ERR_AUTHORED_BITS_CONFLICT,
+                                                            false -> ERR_OK
+                                                        }
                                                 }
                                         }
+                                    }
                                 }
                             }
                         }
-                    }
                 }
+            }
         }
     }
 
