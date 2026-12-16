@@ -295,9 +295,10 @@ public machine ieee_float_compare(
                     let slt: bool = signed_lt_u64(lhs_signed, rhs_signed);
                     let raw_less: bool = slt != both_neg;
                     let less: bool = ordered && raw_less && !eq_val;
-                    match relation == FLOAT_REL_LE || relation == FLOAT_REL_GE {
-                        true -> less || eq_val,
-                        false -> less
+                    match {
+                        relation == FLOAT_REL_LE || relation == FLOAT_REL_GE -> less || eq_val,
+                        relation == FLOAT_REL_LT || relation == FLOAT_REL_GT -> less,
+                        _ -> false
                     }
                 }
             }

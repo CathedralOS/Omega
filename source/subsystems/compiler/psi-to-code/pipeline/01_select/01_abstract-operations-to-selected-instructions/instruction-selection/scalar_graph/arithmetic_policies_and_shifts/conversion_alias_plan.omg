@@ -256,20 +256,16 @@ public machine analyze_conversion_alias_plan(
         states: @mutable [u8],
         offset: u64
     )
+        requires start <= pool.length
+        requires count <= pool.length - start
         requires offset <= count
         terminates by count - offset
     {
         transition (offset < count) {
             false -> {},
             true -> {
-                let in_bounds: bool = start < pool.length && offset < pool.length - start;
-                transition in_bounds {
-                    false -> {},
-                    true -> {
-                        reject_cross_type(states, pool[start + offset]);
-                        reject_cross_type_operands(pool, start, count, states, offset + 1u64)
-                    }
-                }
+                reject_cross_type(states, pool[start + offset]);
+                reject_cross_type_operands(pool, start, count, states, offset + 1u64)
             }
         }
     }
@@ -282,20 +278,16 @@ public machine analyze_conversion_alias_plan(
         offset: u64,
         remaining: u64
     ) -> u64
+        requires start <= pool.length
+        requires count <= pool.length - start
         requires offset <= count
         terminates by count - offset
     {
         transition (offset < count && remaining > 0u64) {
             false -> remaining,
             true -> {
-                let in_bounds: bool = start < pool.length && offset < pool.length - start;
-                transition in_bounds {
-                    false -> remaining,
-                    true -> {
-                        let next_remaining: u64 = reject_both_and_count(states, pool[start + offset], remaining);
-                        reject_both_operands(pool, start, count, states, offset + 1u64, next_remaining)
-                    }
-                }
+                let next_remaining: u64 = reject_both_and_count(states, pool[start + offset], remaining);
+                reject_both_operands(pool, start, count, states, offset + 1u64, next_remaining)
             }
         }
     }
@@ -326,21 +318,31 @@ public machine analyze_conversion_alias_plan(
                                         apply_consumers(rows, pool, states, consumer_index + 1u64, remaining)
                                     },
                                     false -> {
-                                        transition (row.consumer_policy == CONSUMER_REJECT_CROSS_TYPE_ALL_OPERANDS) {
-                                            true -> {
-                                                reject_cross_type_operands(pool, row.operand_start, row.operand_count, states, 0u64);
-                                                apply_consumers(rows, pool, states, consumer_index + 1u64, remaining)
-                                            },
+                                        // An out-of-bounds operand span on a rejecting consumer hides
+                                        // operands that must be rejected; fail closed for all candidates.
+                                        transition (row.operand_start <= pool.length && row.operand_count <= pool.length - row.operand_start) {
                                             false -> {
-                                                let next_remaining: u64 = reject_both_operands(
-                                                    pool,
-                                                    row.operand_start,
-                                                    row.operand_count,
-                                                    states,
-                                                    0u64,
-                                                    remaining
-                                                );
-                                                apply_consumers(rows, pool, states, consumer_index + 1u64, next_remaining)
+                                                clear_states(states, 0u64);
+                                                0u64
+                                            },
+                                            true -> {
+                                                transition (row.consumer_policy == CONSUMER_REJECT_CROSS_TYPE_ALL_OPERANDS) {
+                                                    true -> {
+                                                        reject_cross_type_operands(pool, row.operand_start, row.operand_count, states, 0u64);
+                                                        apply_consumers(rows, pool, states, consumer_index + 1u64, remaining)
+                                                    },
+                                                    false -> {
+                                                        let next_remaining: u64 = reject_both_operands(
+                                                            pool,
+                                                            row.operand_start,
+                                                            row.operand_count,
+                                                            states,
+                                                            0u64,
+                                                            remaining
+                                                        );
+                                                        apply_consumers(rows, pool, states, consumer_index + 1u64, next_remaining)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
