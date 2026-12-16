@@ -196,6 +196,8 @@ public data ParameterComparison [copy] {
 
 public data LoweredLocal [copy] {
     entry_range: EntryRange;
+    // Nonzero divisors require an unsigned parameter with zero remainder.
+    entry_multiple: u64;
     // Only a successful store synthesized for an omitted initializer sets this.
     defaulted: bool;
     sym_id: u32;
@@ -285,6 +287,10 @@ public data LoweredCrashRoute [copy] {
 public const MAX_FIELD_BOUNDS: u64 = 128;
 public data FieldBound [copy] {
     owner: u32;
+    // A nonzero divisor requires this field to have zero remainder.
+    multiple: u64;
+    // One-based sibling offset for equal integer fields. Zero means absent.
+    equal_field: u64;
     // A depth-zero obligation can hold on a particular case alone.
     // This evidence establishes a default. It never authorizes a write.
     sufficient_case: u32;
@@ -320,8 +326,8 @@ public machine field_range_holds(
     low: i128,
     high: i128
 ) -> bool {
-    low >= 0 && low <= high && (!bound.lower || low > bound.endpoint || (!bound.strict && low == bound.endpoint)) && (!bound.upper || high < bound.endpoint
-        || (!bound.strict && high == bound.endpoint))
+    bound.multiple == 0 && bound.equal_field == 0 && low >= 0 && low <= high && (!bound.lower || low > bound.endpoint || (!bound.strict && low == bound.endpoint))
+        && (!bound.upper || high < bound.endpoint || (!bound.strict && high == bound.endpoint))
 }
 
 // Declaration handles are module-wide. Page-local member indices expire
@@ -1191,6 +1197,7 @@ public machine append_local(
             program.locals[slot] = LoweredLocal {
                 defaulted: false,
                 entry_range: EntryRange::Unrestricted,
+                entry_multiple: 0,
                 sym_id: sym_id,
                 type_id: type_id,
                 is_param: is_param,
