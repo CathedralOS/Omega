@@ -2,6 +2,7 @@ use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as str
 use {psi_wire_block_wire}/block_wire.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -288,7 +289,11 @@ machine prepare_array(
     let array: u64 = |canonical_publish|::scalar_storage_type(@mutable bufs.publish_input, word, true, 257);
     require_ok(array == 2);
     require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 1, array) == 1);
-    require_ok(|canonical_publish|::push_indexed_scalar_read(@mutable bufs.publish_input, 2, 1, |canonical_publish|::ArrayIndex::Fixed { offset: 256 }, value));
+    // Stage 07 appends the projection before publishing a read of its segment range.
+    bufs.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |selectors|::SEG_FIXED_INDEX, u64_a: 256, .. };
+    bufs.publish_input.path_seg_count = 1;
+    require_ok(!|canonical_publish|::push_indexed_scalar_read(@mutable bufs.publish_input, 2, 1, 1, value));
+    require_ok(|canonical_publish|::push_indexed_scalar_read(@mutable bufs.publish_input, 2, 1, 0, value));
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
     bufs.publish_input.blocks.rows[0] = |scalar_body|::ScalarBlock {
         id: 1,
