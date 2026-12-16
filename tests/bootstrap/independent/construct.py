@@ -2350,7 +2350,6 @@ CLI_DEPENDENCIES = {
     'cli_execution': ('backend_target', 'compiler_foundation', 'host_cpu',),
     'host_cpu': ('compiler_foundation',),
     'omega_interpreter': ('compiler_foundation', 'terminal_work',
-        'psi_wire_block_wire',
         'interpreter_atomics_and_call_args',
         'interpreter_byte_sequences', 'interpreter_host_imports', 'interpreter_host_numerics',
         'interpreter_memory_extents', 'interpreter_numeric_imports', 'interpreter_storage_access',
