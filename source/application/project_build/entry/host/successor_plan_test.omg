@@ -1,3 +1,14 @@
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as scope;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use host/successor_libraries.omg as libraries;
+use host/bundled_requests.omg as bundled;
+use {build_host_requests}/activation_handles.omg as handles;
+use {pm_bundled_build_store}/catalog.omg;
+use {pm_bundled_build_store}/member.omg;
 use host/successor_plan.omg as successor;
 use host/staged_children_test.omg as staged;
 use host/staged_children.omg as children;
@@ -170,4 +181,198 @@ public machine test_plain_registration_still_requires_valid_target_and_issued_ch
     buffers.host.issued[0].prepared = true;
     check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Children);
     check(plan.status != |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_NONE && buffers.work.pending == 0);
+}
+
+public machine test_successor_selects_only_members_of_the_returned_bundled_binding(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    check(|codec|::patch_bytes(@mutable buffers.host.text[..], 0, "clocksystem"));
+    buffers.host.used = 11;
+    buffers.host.dependencies[0].alias = |views|::FieldSpan { offset: 0, length: 5 };
+    buffers.host.dependencies[0].locator.offset = 5;
+    let marker: |handles|::MintedMarker = buffers.host.issued[0].marker;
+    // The catalog directory, declared package and importing alias differ.
+    let bytes: @[u8] = "liblib/build.omgmachine build(b: @mutable BuildPlan) { b.product = BuildProduct::Package { name: \"system\" }; }lib/time_host.omgpublic data Clock { n: u64; }lib/virtual_memory.omgpublic data Memory { n: u64; }packages.tsvsystem\tlib\n";
+    let digest: [u8; 32] = [
+        1,
+        125,
+        42,
+        76,
+        226,
+        195,
+        7,
+        94,
+        100,
+        185,
+        238,
+        26,
+        106,
+        175,
+        122,
+        140,
+        253,
+        81,
+        33,
+        187,
+        205,
+        149,
+        34,
+        41,
+        147,
+        208,
+        1,
+        2,
+        3,
+        167,
+        9,
+        172
+    ];
+    mutable inventory: [|member|::Entry; 5];
+    inventory[0] = |member|::Entry { start: 0, end: 3, body: 3, limit: 3, directory: true, .. };
+    inventory[1] = |member|::Entry { start: 3, end: 16, body: 16, limit: 110, .. };
+    inventory[2] = |member|::Entry { start: 110, end: 127, body: 127, limit: 156, .. };
+    inventory[3] = |member|::Entry { start: 156, end: 178, body: 178, limit: 208, .. };
+    inventory[4] = |member|::Entry { start: 208, end: 220, body: 220, limit: 231, .. };
+    mutable scratch: [|catalog|::Entry; 1];
+    mutable members: [|member|::Entry; 3];
+    let acquired: |bundled|::Acquisition = |bundled|::acquire(
+        @buffers.host,
+        marker.opaque_identity,
+        marker.structural_type,
+        @digest,
+        bytes,
+        @inventory[..],
+        |member|::Limits { entries: 3, bytes: 512, depth: 1 },
+        @mutable scratch[..],
+        @mutable members[..]
+    );
+    transition acquired {
+        |bundled|::Acquisition::Acquired { slot, package_key, directory, count, entry,.. } -> {
+            check(directory == 0 && count == 3 && entry in |member|::EntryPath::Build);
+            mutable plan: |planner|::ValidatedBuildPlan;
+            check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
+            mutable imports: |authored|::EntryImports;
+            check(request("use {clock}/time_host.omg as time;", 5, 21, 6, @mutable imports));
+            check(request("use {clock}/virtual_memory.omg;", 5, 26, 7, @mutable imports));
+            check(request("use {system}/time_host.omg;", 6, 22, 8, @mutable imports));
+            check(request("use {clock}/build.omg;", 5, 17, 9, @mutable imports));
+            check(request("use {clock}/missing.omg;", 5, 19, 10, @mutable imports));
+            let selected: |libraries|::Selection = |libraries|::resolve(
+                @plan,
+                @imports,
+                0,
+                25,
+                26,
+                6,
+                slot,
+                @package_key,
+                digest,
+                inventory[0],
+                bytes,
+                @members[..]
+            );
+            match selected {
+                |libraries|::Selection::Captured { slot as index, package_key as owner, file,.. } -> {
+                    supplied_file(selected, bytes, owner);
+                    check(index == 0 && file.body == inventory[2].body && file.limit == inventory[2].limit);
+                    check(|views|::view_bytes_equal(@owner[..], |views|::FieldSpan { offset: 0, length: 32 }, @package_key[..]));
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            check(|libraries|::resolve(@plan, @imports, 1, 25, 26, 7, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Captured);
+            check(|libraries|::resolve(@plan, @imports, 2, 25, 26, 8, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, 1, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 3, 25, 26, 9, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 4, 25, 26, 10, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Absent);
+            check(|libraries|::resolve(@plan, @imports, 0, 24, 26, 6, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 27, 6, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 7, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
+            mutable changed: [u8; 32] = digest;
+            changed[31] = 0;
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @package_key, changed, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
+            check(!buffers.host.issued[0].prepared);
+            |children|::reset(@mutable buffers.work);
+            check(plan_next(buffers, 3, "absent", @mutable plan) in |successor|::Result::InvalidPlan);
+            check(|libraries|::resolve(@plan, @imports, 0, 25, 26, 6, slot, @package_key, digest, inventory[0], bytes, @members[..]) in |libraries|::Selection::Refused);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine request(
+    source: @[u8],
+    length: u64,
+    end: u64,
+    ordinal: u64,
+    imports: @mutable |authored|::EntryImports
+) -> bool {
+    let part: [|ids|::Identifier; 1] = [name(7 +| length, end)];
+    |authored|::request(source, 25, 26, name(5, 5 +| length), @part[..], ordinal, imports)
+
+    machine name(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::ident_source_backed(26, |rel|::SyntaxSourceSpan { source_id: 25, span: |rel|::SyntaxSpan { start: start, end: end } })
+    }
+}
+
+machine supplied_file(
+    selected: |libraries|::Selection,
+    snapshot: @[u8],
+    key: [u8; 32]
+)
+    crashes? Trap
+{
+    mutable files: [|custody|::SourceFile; 27];
+    mutable chosen: |scope|::SourceSelection;
+    chosen.kind = |scope|::SEL_EXPLICIT;
+    chosen.flag_len = files.length;
+    chosen.flags[25] = true;
+    chosen.flags[3] = true;
+    files[25].source_id.index = 25;
+    files[25].origin = |custody|::SOURCE_ORIGIN_USER;
+    files[25].resolution_stratum = |custody|::STRATUM_BASE;
+    files[25].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[3] = files[25];
+    files[3].source_id.index = 3;
+    files[3].has_package_identity = true;
+    files[3].package_identity.digest = key;
+    files[3].package_root = |custody|::TextSpan { start: 110, len: 3 };
+    files[3].path = |custody|::TextSpan { start: 110, len: 17 };
+    files[3].source = |custody|::TextSpan { start: 127, len: 29 };
+    match |libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) {
+        |libraries|::Binding::Bound { edge } -> {
+            check(edge.importer_source_id == 25 && edge.import_ordinal == 6 && edge.declaration_source_id == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|libraries|::bind_supplied(selected, 27, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "clock", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    chosen.flags[3] = false;
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    chosen.flags[3] = true;
+    files[3].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    files[3].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    files[3].package_identity.digest[31] = key[31] ^ 1u8;
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    files[3].package_identity.digest = key;
+    files[3].source.start = 126;
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
+    files[3].source.start = 127;
+    files[4] = files[3];
+    files[4].source_id.index = 4;
+    chosen.flags[4] = true;
+    check(|libraries|::bind_supplied(selected, 26, snapshot, "lib", @files[..], @chosen, snapshot) in |libraries|::Binding::Refused);
 }
