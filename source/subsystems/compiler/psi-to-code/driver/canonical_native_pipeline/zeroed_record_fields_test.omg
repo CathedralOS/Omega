@@ -383,10 +383,9 @@ public machine test_entry_store_reaches_a_later_record_read(
     require_ok(!admit_published(bufs, true));
 }
 
-public machine test_array_snapshots_record_elements_before_a_later_store(
+machine prepare_record_array(
     bufs: @mutable RecordFieldTestBufs
 )
-    satisfies RecordFieldTests::run
     crashes? Trap
 {
     prepare_record(bufs, true);
@@ -430,6 +429,15 @@ public machine test_array_snapshots_record_elements_before_a_later_store(
     bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 3 };
     bufs.publish_input.machines[0].result.id = 3;
     bufs.publish_input.machines[0].structural_place_count = 3;
+}
+
+public machine test_array_snapshots_record_elements_before_a_later_store(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_record_array(bufs);
     require_ok(admit_published(bufs, true));
     require_ok(bufs.bridge_workspace.input_program.operations[2].operation_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE);
     require_ok(bufs.bridge_workspace.input_program.operations[2].left_value_id == 1);
@@ -443,6 +451,44 @@ public machine test_array_snapshots_record_elements_before_a_later_store(
     require_ok(!admit(bufs));
     bufs.publish_input.struct_ops[4].count_a = 1;
     bufs.publish_input.struct_ids[0] = 3;
+    require_ok(!admit(bufs));
+}
+
+public machine test_array_projection_uses_the_declared_field_identity(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_record_array(bufs);
+    let boolean: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
+    bufs.publish_input.structural_fields[0].field_type = |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
+        kind: |canonical_publish|::SCALAR_KIND_BOOL,
+        width: 0
+    });
+    bufs.publish_input.ops[0].result.scalar_type = boolean;
+    bufs.publish_input.ops[0].kind = |scalar_body|::BOOLEAN_CONSTANT;
+    bufs.publish_input.ops[0].constant = 1;
+    bufs.publish_input.ops[4].result.scalar_type = boolean;
+    bufs.publish_input.ops[4].kind = |scalar_body|::BOOLEAN_CONSTANT;
+    bufs.publish_input.ops[4].constant = 0;
+    bufs.publish_input.ops[6].result.scalar_type = boolean;
+    bufs.publish_input.machines[0].result.scalar_type = boolean;
+    bufs.publish_input.struct_ops[4].op_tag = |structural|::OP_BOOLEAN_STRUCTURAL_FIELD;
+    require_ok(admit(bufs));
+    // A primitive projection uses the interned identity, not field ID 7.
+    bufs.publish_input.path_segs[1] = |canonical_publish|::PublishedPathSeg {
+        tag: |selectors|::SEG_FIELD,
+        field_index: bufs.publish_scratch.structural_field_id_idx[0],
+        ..
+    };
+    bufs.publish_input.path_seg_count = 2;
+    bufs.publish_input.struct_ops[4].op_tag = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+    bufs.publish_input.struct_ops[4].id_b = 0;
+    bufs.publish_input.struct_ops[4].count_a = 2;
+    require_ok(admit_published(bufs, true));
+    require_ok(bufs.bridge_workspace.input_program.operations[2].left_value_id == 1);
+    bufs.publish_input.path_segs[1].field_index = 0;
     require_ok(!admit(bufs));
 }
 

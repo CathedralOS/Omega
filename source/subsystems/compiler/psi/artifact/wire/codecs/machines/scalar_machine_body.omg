@@ -1162,24 +1162,24 @@ machine read_operands(
             mutable path: |places|::StructuralPathList;
             let status: u8 = |places|::decode_structural_path(@mutable reader, bytes, @mutable path);
             transition {
-                source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || path.len != 1 -> false,
-                // Fixed scalar indices are checked against a live immutable
-                // array below. A field may come from a mutable record.
-                !entry && path.segments[0].tag == |places|::SEG_FIELD && !|local_records|::stable_record(locals, source.value) -> false,
-                path.segments[0].tag == |places|::SEG_FIELD -> {
-                    transition {
-                        source.value == 0 || source.value > locals.slots.length || locals.slots[source.value - 1].extent != 0 -> false,
-                        _ -> {
-                            let index: u64 = |local_records|::field_position(locals, source.value, path.segments[0].field_index as u64, true);
-                            pos.offset = reader.offset;
-                            op.left = source.value;
-                            op.constant = index;
-                            op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
-                            index < locals.ids.length && same_type(op.result.scalar_type, local_field_type(layout, op.left, index))
-                        }
-                    }
+                source.status != |err|::CODEC_OK || status != |err|::CODEC_OK || path.len == 0 || path.len > 2 -> false,
+                // A primitive projection names the field by identity. Use
+                // the same checked prefix as a field-ID read or leaf copy.
+                path.segments[path.len - 1].tag == |places|::SEG_FIELD -> {
+                    let field: u64 = path.segments[path.len - 1].field_index as u64;
+                    path.len = path.len - 1;
+                    let offset: u64 = |local_records|::record_offset(locals, source.value, @path);
+                    let index: u64 = offset +| |local_records|::field_position(locals, source.value, field, true);
+                    pos.offset = reader.offset;
+                    op.left = source.value;
+                    op.constant = index;
+                    op.kind = |structural|::OP_SCALAR_STRUCTURAL_FIELD;
+                    (entry || path.len != 0 || |local_records|::stable_record(locals, source.value)) && index < locals.ids.length && same_type(
+                        op.result.scalar_type,
+                        local_field_type(layout, op.left, index)
+                    )
                 },
-                path.segments[0].tag != |places|::SEG_FIXED_INDEX -> false,
+                path.len != 1 || path.segments[0].tag != |places|::SEG_FIXED_INDEX -> false,
                 _ -> {
                     pos.offset = reader.offset;
                     op.left = source.value;
