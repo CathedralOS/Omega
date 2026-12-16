@@ -264,6 +264,13 @@ public data WaitingContract [copy] {
     block_modality: u8;
 }
 
+// Aliases with the same parameter and result types share a pool entry.
+// Keep the original signature symbol when an alias is named on another page.
+public data CallableContract [copy] {
+    signature: u32;
+    service_reach_is_explicit: bool;
+}
+
 // The receiver helper returns the Build loan. Registration borrows
 // the tests field directly at the prepare_tests parameter type.
 public data SelectionReceiver [copy] {
@@ -368,6 +375,7 @@ public data TypedSyntaxSideTable {
     field_application_indexed_count: u64;
     field_application_epoch: u16;
     waiting: [WaitingContract; MAX_TYPED_SYMBOLS];
+    callable_contracts: [CallableContract; MAX_TYPED_SYMBOLS];
     selection_names: |symbols|::NamePool;
     selections: [BuildSelection; MAX_TYPES];
     selection_count: u64;
@@ -2078,6 +2086,7 @@ public machine init_typed_side_table(
     bump_boundary_epoch(typed);
     typed.boundary_indexed_count = 0u64;
     typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
+    typed.callable_contracts = zero_value::<[CallableContract; MAX_TYPED_SYMBOLS]>();
     typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.boundary_crashes = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
     typed.data_parameters = zero_value::<[DataParameters; MAX_TYPED_SYMBOLS]>();

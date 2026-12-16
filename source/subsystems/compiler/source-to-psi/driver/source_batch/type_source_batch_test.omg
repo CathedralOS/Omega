@@ -681,6 +681,75 @@ public machine test_exact_address_arithmetic_selects_address_and_count_carriers(
     }
 }
 
+public machine test_runtime_callable_uses_keep_the_alias_ceiling()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    expect(
+        "data Open = machine(x: i32) -> i32; data Closed = machine(x: i32) -> i32 reaches none; machine via(op: Closed, x: i32) -> i32 { x }",
+        true,
+        @mutable workspace
+    );
+    let open_id: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Open", |side|::KIND_TYPE_ALIAS) as u64;
+    let closed_id: u64 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "Closed", |side|::KIND_TYPE_ALIAS) as u64;
+    let via: u32 = child(@workspace.resolved, |side|::ROOT_SYMBOL, "via", |side|::KIND_MACHINE);
+    let op: u64 = child(@workspace.resolved, via, "op", |side|::KIND_PARAMETER) as u64;
+    check(open_id > 0 && open_id <= |types|::MAX_TYPED_SYMBOLS && closed_id > 0 && closed_id <= |types|::MAX_TYPED_SYMBOLS);
+    check(op > 0 && op <= |types|::MAX_TYPED_SYMBOLS);
+    check(workspace.typed.sym_types[open_id - 1] == workspace.typed.sym_types[closed_id - 1]);
+    let first: |types|::CallableContract = workspace.typed.callable_contracts[open_id - 1];
+    let second: |types|::CallableContract = workspace.typed.callable_contracts[closed_id - 1];
+    check(first.signature != 0 && second.signature != 0 && first.signature != second.signature);
+    check(!first.service_reach_is_explicit && second.service_reach_is_explicit);
+    check(workspace.typed.callable_contracts[op - 1].signature == second.signature);
+    expect(
+        "data Open = machine(x: i32) -> i32; data Closed = machine(x: i32) -> i32 reaches none; machine via(op: Open, x: i32) -> i32 { x }",
+        false,
+        @mutable workspace
+    );
+    expect("data Closed = machine(x: i32) -> i32 reaches none; data Other = Closed; machine via(op: Other, x: i32) -> i32 { x }", true, @mutable workspace);
+    expect("data Open = machine(x: i32) -> i32; data Other = Open; machine via(op: Other, x: i32) -> i32 { x }", false, @mutable workspace);
+    expect("data Open = machine(x: i32) -> i32; data Holder { op: Open; }", false, @mutable workspace);
+    expect("data Open = machine(x: i32) -> i32; data Holder { case Some(op: Open); }", false, @mutable workspace);
+    expect("data Open = machine(x: i32) -> i32; machine read(x: i32) -> i32 { x } machine give() -> Open { read }", false, @mutable workspace);
+    expect("data Open = machine(x: i32) -> i32; machine read(x: i32) -> i32 { x } machine via() { let op: Open = read; }", false, @mutable workspace);
+    expect(
+        "data Closed = machine(x: i32) -> i32 reaches none; data Holder { op: Closed; } machine read(x: i32) -> i32 { x } machine give() -> Closed { let op: Closed = read; op }",
+        true,
+        @mutable workspace
+    );
+    expect("data Open = machine(x: i32) -> i32; machine via<const op: Open>(x: i32) -> i32 { x }", true, @mutable workspace);
+
+    machine child(
+        symbols: @|side|::ResolvedSyntaxSideTable,
+        owner: u32,
+        spelling: @[u8],
+        kind: u8
+    ) -> u32 {
+        let name: u32 = |side|::lookup_name_id(@symbols.names, spelling);
+        |side|::find_child_by_name_and_kind(symbols, owner, name, kind)
+    }
+
+    machine expect(
+        source: @[u8],
+        valid: bool,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let result: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition valid {
+            true -> check(result in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> {
+                check(result in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+                check(workspace.typed.refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+                check(workspace.typed.refusal.span_start < workspace.typed.refusal.span_end);
+            }
+        }
+    }
+}
+
 public machine test_primitive_binders_and_callable_arguments_are_independent()
     satisfies TypeSourceBatchTests::run
     crashes? Trap
