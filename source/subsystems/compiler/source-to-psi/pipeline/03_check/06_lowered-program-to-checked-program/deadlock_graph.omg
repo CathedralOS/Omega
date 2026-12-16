@@ -223,17 +223,18 @@ machine inline_lock_graph_has_cycle(
     mutable color: [u8; MAX_INLINE_LOCKS];
     mutable stack_node: [u64; MAX_INLINE_LOCKS];
     mutable stack_rem: [u64; MAX_INLINE_LOCKS];
-    scan_roots(graph, limit, 0u64, @mutable color, @mutable stack_node, @mutable stack_rem)
+    scan_roots(graph, limit, 0u64, @mutable color[..], @mutable stack_node[..], @mutable stack_rem[..])
 
     machine scan_roots(
         graph: @DeadlockGraph,
         limit: u64,
         root: u64,
-        color: @mutable [u8; MAX_INLINE_LOCKS],
-        stack_node: @mutable [u64; MAX_INLINE_LOCKS],
-        stack_rem: @mutable [u64; MAX_INLINE_LOCKS]
+        color: @mutable [u8],
+        stack_node: @mutable [u64],
+        stack_rem: @mutable [u64]
     ) -> bool
         requires root <= limit && limit <= MAX_INLINE_LOCKS
+        requires limit <= color.length && MAX_INLINE_LOCKS <= stack_node.length && MAX_INLINE_LOCKS <= stack_rem.length
         terminates by limit - root
     {
         transition root >= limit {
@@ -280,12 +281,13 @@ machine inline_lock_graph_has_cycle(
         limit: u64,
         depth: u64,
         budget: u64,
-        color: @mutable [u8; MAX_INLINE_LOCKS],
-        stack_node: @mutable [u64; MAX_INLINE_LOCKS],
-        stack_rem: @mutable [u64; MAX_INLINE_LOCKS]
+        color: @mutable [u8],
+        stack_node: @mutable [u64],
+        stack_rem: @mutable [u64]
     ) -> bool
         requires limit <= MAX_INLINE_LOCKS
         requires depth <= MAX_INLINE_LOCKS
+        requires limit <= color.length && MAX_INLINE_LOCKS <= stack_node.length && MAX_INLINE_LOCKS <= stack_rem.length
         terminates by budget
     {
         transition depth == 0u64 || budget == 0u64 {
