@@ -294,6 +294,162 @@ impl BuildCompanionsSourceContext for SourceFreeBuildCompanionsContext {
     }
 }
 
+/// Side-table [`BuildCompanionsSourceContext`] backed by flat, AST-free lookup
+/// tables (zero `FrozenTypedTrees` or `SyntaxTrees`). Missing entries fail closed.
+#[derive(Default)]
+pub struct SideTableBuildCompanionsContext {
+    pub boundaries: Vec<(SymbolHandle, BuildBoundaryClassification)>,
+    pub selection_calls: Vec<(
+        arena::Handle<crate::source_state::expression::BuildSelectionCall>,
+        BuildSelectionCallSummary,
+    )>,
+    pub machine_spans: Vec<(SymbolHandle, source_text::SourceSpan)>,
+    pub static_environments: Vec<(
+        SymbolHandle,
+        Option<Arc<crate::declaration_selection::product_operands::ProductStaticEnvironment>>,
+    )>,
+    pub native_request_authors: Vec<(source_text::SourceSpan, SymbolHandle)>,
+    pub native_formations: Vec<(
+        (SymbolHandle, Option<SymbolHandle>, source_text::SourceSpan),
+        NativeBindingFormation,
+    )>,
+    pub declared_selections: Vec<DeclaredBuildSelectionOccurrence>,
+    pub prelude_operands: Vec<(SymbolHandle, BuildPreludeOperandKind)>,
+    pub native_locators: Vec<(
+        (StructuralTypeId, SymbolHandle),
+        TerminalBuildNativeLocatorKind,
+    )>,
+    pub native_export_locators: Vec<(
+        (StructuralTypeId, SymbolHandle),
+        TerminalBuildNativeLocatorKind,
+    )>,
+}
+
+impl BuildCompanionsSourceContext for SideTableBuildCompanionsContext {
+    fn classify_boundary(&self, symbol: SymbolHandle) -> Option<BuildBoundaryClassification> {
+        self.boundaries
+            .iter()
+            .find_map(|(candidate, classification)| {
+                (*candidate == symbol).then(|| classification.clone())
+            })
+    }
+
+    fn build_selection_call(
+        &self,
+        request: arena::Handle<crate::source_state::expression::BuildSelectionCall>,
+    ) -> Option<BuildSelectionCallSummary> {
+        self.selection_calls
+            .iter()
+            .find_map(|(candidate, summary)| (*candidate == request).then(|| summary.clone()))
+    }
+
+    fn authored_machine_span(
+        &self,
+        machine: SymbolHandle,
+    ) -> Result<source_text::SourceSpan, Diagnostic> {
+        self.machine_spans
+            .iter()
+            .find_map(|(candidate, span)| (*candidate == machine).then_some(*span))
+            .ok_or_else(|| refused("a Build selection lost its authored machine coordinate"))
+    }
+
+    fn capture_static_environment(
+        &self,
+        selecting: SymbolHandle,
+    ) -> Result<
+        Option<Arc<crate::declaration_selection::product_operands::ProductStaticEnvironment>>,
+        Diagnostic,
+    > {
+        self.static_environments
+            .iter()
+            .find_map(|(candidate, env)| (*candidate == selecting).then(|| env.clone()))
+            .ok_or_else(|| {
+                refused("Build static environment metadata is unavailable in side-table context")
+            })
+    }
+
+    fn resolve_native_request_author(
+        &mut self,
+        selecting_span: source_text::SourceSpan,
+    ) -> Result<SymbolHandle, Diagnostic> {
+        self.native_request_authors
+            .iter()
+            .find_map(|(span, author)| (*span == selecting_span).then_some(*author))
+            .ok_or_else(|| {
+                refused("native Build request author metadata is unavailable in side-table context")
+            })
+    }
+
+    fn form_native_binding(
+        &mut self,
+        author: SymbolHandle,
+        root: Option<SymbolHandle>,
+        request: Arc<ProductDeclarationRequest>,
+    ) -> Result<NativeBindingFormation, Diagnostic> {
+        self.native_formations
+            .iter()
+            .find_map(|((entry_author, entry_root, entry_span), formation)| {
+                (*entry_author == author
+                    && *entry_root == root
+                    && *entry_span == request.source_span)
+                    .then(|| formation.clone())
+            })
+            .ok_or_else(|| {
+                refused(
+                    "native Build binding formation metadata is unavailable in side-table context",
+                )
+            })
+    }
+
+    fn declared_selections_in_machines(
+        &self,
+        selected_machines: &arena::HandleSet<symbols::Symbol>,
+    ) -> Vec<DeclaredBuildSelectionOccurrence> {
+        self.declared_selections
+            .iter()
+            .filter(|occurrence| selected_machines.contains(&occurrence.machine))
+            .cloned()
+            .collect()
+    }
+
+    fn build_prelude_operand_kind(
+        &self,
+        declaration: SymbolHandle,
+    ) -> Option<BuildPreludeOperandKind> {
+        self.prelude_operands
+            .iter()
+            .find_map(|(candidate, kind)| (*candidate == declaration).then_some(*kind))
+    }
+
+    fn classify_native_locator(
+        &self,
+        record: StructuralTypeId,
+        declaration: SymbolHandle,
+    ) -> Result<TerminalBuildNativeLocatorKind, Diagnostic> {
+        self.native_locators
+            .iter()
+            .find_map(|((entry_record, entry_decl), kind)| {
+                (*entry_record == record && *entry_decl == declaration).then(|| kind.clone())
+            })
+            .ok_or_else(|| refused("native locator metadata is unavailable in side-table context"))
+    }
+
+    fn classify_native_export_locator(
+        &self,
+        record: StructuralTypeId,
+        declaration: SymbolHandle,
+    ) -> Result<TerminalBuildNativeLocatorKind, Diagnostic> {
+        self.native_export_locators
+            .iter()
+            .find_map(|((entry_record, entry_decl), kind)| {
+                (*entry_record == record && *entry_decl == declaration).then(|| kind.clone())
+            })
+            .ok_or_else(|| {
+                refused("native export locator metadata is unavailable in side-table context")
+            })
+    }
+}
+
 struct TypedTreesCompanionsContext<'a> {
     source: &'a TypedTrees,
     records: &'a [crate::source_state::SourceRecordCorrespondence],
@@ -1717,6 +1873,90 @@ mod tests {
         assert_eq!(
             companions.requests[0].action,
             TerminalBuildRequestOperation::ExtendWorkspace
+        );
+    }
+
+    #[test]
+    fn side_table_build_companions_context_resolves_tables_and_fails_closed() {
+        use super::{
+            BuildBoundaryClassification, BuildCompanionsSourceContext, BuildPreludeOperandKind,
+            SideTableBuildCompanionsContext,
+        };
+        use crate::TerminalBuildNativeLocatorKind;
+        use semantic_vocabulary::StructuralTypeId;
+        use symbols::SymbolHandle;
+
+        let boundary_symbol = SymbolHandle::from_parts(10, 1);
+        let machine_symbol = SymbolHandle::from_parts(11, 1);
+        let target_symbol = SymbolHandle::from_parts(12, 1);
+        let unknown_symbol = SymbolHandle::from_parts(99, 1);
+        let record_id = StructuralTypeId::new(1).unwrap();
+        let span =
+            source_text::SourceSpan::new(source_text::SourceId(1), source_text::Span::new(0, 8));
+
+        let mut context = SideTableBuildCompanionsContext {
+            boundaries: vec![(
+                boundary_symbol,
+                BuildBoundaryClassification::Request(Ok(
+                    TerminalBuildRequestOperation::ExtendWorkspace,
+                )),
+            )],
+            machine_spans: vec![(machine_symbol, span)],
+            static_environments: vec![(machine_symbol, None)],
+            native_request_authors: vec![(span, machine_symbol)],
+            prelude_operands: vec![(target_symbol, BuildPreludeOperandKind::BuildTarget)],
+            native_locators: vec![(
+                (record_id, target_symbol),
+                TerminalBuildNativeLocatorKind::FunctionFieldBinding,
+            )],
+            ..Default::default()
+        };
+
+        assert_eq!(
+            context.classify_boundary(boundary_symbol),
+            Some(BuildBoundaryClassification::Request(Ok(
+                TerminalBuildRequestOperation::ExtendWorkspace
+            )))
+        );
+        assert_eq!(context.classify_boundary(unknown_symbol), None);
+        assert_eq!(context.authored_machine_span(machine_symbol).unwrap(), span);
+        assert!(context.authored_machine_span(unknown_symbol).is_err());
+        assert!(
+            context
+                .capture_static_environment(machine_symbol)
+                .unwrap()
+                .is_none()
+        );
+        assert!(context.capture_static_environment(unknown_symbol).is_err());
+        assert_eq!(
+            context.resolve_native_request_author(span).unwrap(),
+            machine_symbol
+        );
+        assert!(
+            context
+                .resolve_native_request_author(source_text::SourceSpan::default())
+                .is_err()
+        );
+        assert_eq!(
+            context.build_prelude_operand_kind(target_symbol),
+            Some(BuildPreludeOperandKind::BuildTarget)
+        );
+        assert_eq!(context.build_prelude_operand_kind(unknown_symbol), None);
+        assert_eq!(
+            context
+                .classify_native_locator(record_id, target_symbol)
+                .unwrap(),
+            TerminalBuildNativeLocatorKind::FunctionFieldBinding
+        );
+        assert!(
+            context
+                .classify_native_locator(record_id, unknown_symbol)
+                .is_err()
+        );
+        assert!(
+            context
+                .classify_native_export_locator(record_id, target_symbol)
+                .is_err()
         );
     }
 }

@@ -409,7 +409,8 @@ pub(crate) fn empty_test_elaboration(
 pub(crate) use build::bindings::{build_filesystem, build_provider, build_queries, build_requests};
 pub use build::companions::{
     BuildBoundaryClassification, BuildCompanionsSourceContext, BuildPreludeOperandKind,
-    BuildSelectionCallSummary, DeclaredBuildSelectionOccurrence, SourceFreeBuildCompanionsContext,
+    BuildSelectionCallSummary, DeclaredBuildSelectionOccurrence, SideTableBuildCompanionsContext,
+    SourceFreeBuildCompanionsContext,
 };
 pub use build::receiver::{
     BuildReceiverParameterFact, BuildReceiverRecordSummary, BuildReceiverSourceContext,
@@ -420,6 +421,7 @@ pub use production::accepted::{
     AcceptedTerminalSource, AcceptedTerminalSummary, BoundaryRequirementSourceContext,
     BoundaryRequirementSourceSummary, BuildBackingSummary, DeclaredBoundaryRequirement,
     DeclaredRequirementApplication, PreparedTerminalPublication,
+    SideTableBoundaryRequirementContext, SideTableBoundaryRequirementEntry,
     SourceFreeBoundaryRequirementContext, SourceFreeBuildBackingSupply,
     StaticBoundaryRequirementContext, boundary_requirements_declared_for,
     boundary_requirements_declared_with_context, build_backing_supply_from_summaries,
@@ -431,11 +433,13 @@ pub use production::invocation_site::{
     StaticInvocationSiteContext, check_invocation_with_context, check_invocation_with_summary,
     issue_source_free_invocation,
 };
-pub use source::publication::{SourcePublication, check_lowered_selections};
+pub use source::publication::{
+    SourcePublication, check_lowered_selections, check_lowered_selections_with_context,
+};
 pub use source::selection_publication::{
     InvocationNodeSummary, RequirementCallValidationRequest, SelectionSourceContext,
-    SelectionSourceFileMetadata, SourceFreeSelectionContext, SourceFreeSymbolEntry,
-    ValidatedCleanupSummary,
+    SelectionSourceFileMetadata, SideTableSelectionContext, SourceFreeSelectionContext,
+    SourceFreeSymbolEntry, ValidatedCleanupSummary,
 };
 pub use source::selections::TerminalSourceSelections;
 

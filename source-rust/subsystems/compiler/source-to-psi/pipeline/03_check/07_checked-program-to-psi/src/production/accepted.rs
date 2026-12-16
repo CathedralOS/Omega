@@ -643,6 +643,75 @@ impl BoundaryRequirementSourceContext for StaticBoundaryRequirementContext {
     }
 }
 
+/// Flat, AST-free declaration row for [`SideTableBoundaryRequirementContext`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableBoundaryRequirementEntry {
+    pub symbol: symbols::SymbolHandle,
+    pub is_top_level_requirement: bool,
+    pub display_path: String,
+    pub declaring_owner: symbols::SymbolHandle,
+    pub declaring_owner_is_boundary: bool,
+    pub declaring_owner_name: String,
+    pub requirement_name: String,
+    pub application: Option<DeclaredRequirementApplication>,
+}
+
+/// Side-table [`BoundaryRequirementSourceContext`] enforcing boundary-trait
+/// ownership and `boundary_owner` override rules without `FrozenTypedTrees`.
+#[derive(Debug, Default, Clone)]
+pub struct SideTableBoundaryRequirementContext {
+    pub requirements: Vec<SideTableBoundaryRequirementEntry>,
+    /// Flat `(trait_symbol, trait_name)` rows for boundary traits eligible as `boundary_owner`.
+    pub boundary_traits: Vec<(symbols::SymbolHandle, String)>,
+}
+
+impl BoundaryRequirementSourceContext for SideTableBoundaryRequirementContext {
+    fn describe_boundary_requirement(
+        &self,
+        symbol: symbols::SymbolHandle,
+        boundary_owner: Option<symbols::SymbolHandle>,
+    ) -> Result<BoundaryRequirementSourceSummary, &'static str> {
+        let entry = self
+            .requirements
+            .iter()
+            .find(|candidate| candidate.symbol == symbol)
+            .ok_or("lost the boundary trait that owns a requirement")?;
+        if entry.is_top_level_requirement {
+            return Ok(BoundaryRequirementSourceSummary {
+                slot: entry.symbol,
+                application: None,
+                name: entry.display_path.clone(),
+            });
+        }
+        let (slot_symbol, slot_name) = boundary_owner
+            .and_then(|owner| {
+                self.boundary_traits
+                    .iter()
+                    .find(|(candidate, _)| *candidate == owner)
+                    .map(|(candidate, name)| (*candidate, name.as_str()))
+            })
+            .or_else(|| {
+                entry
+                    .declaring_owner_is_boundary
+                    .then_some((entry.declaring_owner, entry.declaring_owner_name.as_str()))
+            })
+            .ok_or("lost the boundary trait that owns a requirement")?;
+        if let Some(application) = &entry.application {
+            if application.receiving_trait.is_empty() {
+                return Err("lost the complete application of a boundary trait");
+            }
+            if application.callable.is_empty() {
+                return Err("lost the complete application of a boundary requirement");
+            }
+        }
+        Ok(BoundaryRequirementSourceSummary {
+            slot: slot_symbol,
+            application: entry.application.clone(),
+            name: format!("{slot_name}::{}", entry.requirement_name),
+        })
+    }
+}
+
 impl AcceptedTerminalSource {
     /// Receive the whole-program judgment of lowering's exact frozen input.
     /// Replacing the terminal program while keeping the original source makes
@@ -2417,5 +2486,76 @@ mod tests {
             Some(UnsafeAtom::RawMemoryRead)
         );
         assert_eq!(resolved.get(service_2).copied().flatten(), None);
+    }
+
+    #[test]
+    fn side_table_boundary_requirement_context_validates_owner_and_fails_closed() {
+        use super::{
+            BoundaryRequirementSourceContext, DeclaredRequirementApplication,
+            SideTableBoundaryRequirementContext, SideTableBoundaryRequirementEntry,
+        };
+
+        let req_symbol = symbols::SymbolHandle::from_parts(10, 1);
+        let declaring_trait = symbols::SymbolHandle::from_parts(20, 1);
+        let override_boundary = symbols::SymbolHandle::from_parts(21, 1);
+        let top_level_symbol = symbols::SymbolHandle::from_parts(30, 1);
+
+        let context = SideTableBoundaryRequirementContext {
+            requirements: vec![
+                SideTableBoundaryRequirementEntry {
+                    symbol: req_symbol,
+                    is_top_level_requirement: false,
+                    display_path: "pkg::BaseTrait::read".into(),
+                    declaring_owner: declaring_trait,
+                    declaring_owner_is_boundary: false,
+                    declaring_owner_name: "BaseTrait".into(),
+                    requirement_name: "read".into(),
+                    application: Some(DeclaredRequirementApplication {
+                        template: req_symbol,
+                        receiving_trait: "pkg::IoBoundary<1>".into(),
+                        callable: "pkg::BaseTrait::read#callable".into(),
+                    }),
+                },
+                SideTableBoundaryRequirementEntry {
+                    symbol: top_level_symbol,
+                    is_top_level_requirement: true,
+                    display_path: "pkg::top_req".into(),
+                    declaring_owner: symbols::SymbolHandle::invalid(),
+                    declaring_owner_is_boundary: false,
+                    declaring_owner_name: String::new(),
+                    requirement_name: "top_req".into(),
+                    application: None,
+                },
+            ],
+            boundary_traits: vec![(override_boundary, "IoBoundary".into())],
+        };
+
+        // Positive case 1: non-boundary declaring trait promoted via explicit boundary_owner.
+        let summary = context
+            .describe_boundary_requirement(req_symbol, Some(override_boundary))
+            .expect("explicit boundary owner must resolve");
+        assert_eq!(summary.slot, override_boundary);
+        assert_eq!(summary.name, "IoBoundary::read");
+
+        // Positive case 2: top-level requirement resolves directly.
+        let top = context
+            .describe_boundary_requirement(top_level_symbol, None)
+            .expect("top-level requirement must resolve");
+        assert_eq!(top.slot, top_level_symbol);
+        assert_eq!(top.name, "pkg::top_req");
+
+        // Negative twin 1: non-boundary declaring trait without valid boundary_owner fails closed.
+        assert!(
+            context
+                .describe_boundary_requirement(req_symbol, None)
+                .is_err()
+        );
+
+        // Negative twin 2: unknown symbol fails closed.
+        assert!(
+            context
+                .describe_boundary_requirement(symbols::SymbolHandle::from_parts(99, 1), None)
+                .is_err()
+        );
     }
 }

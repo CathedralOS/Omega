@@ -1733,6 +1733,256 @@ impl SelectionSourceContext for SourceFreeSelectionContext {
     }
 }
 
+/// Side-table [`SelectionSourceContext`] extending [`SourceFreeSelectionContext`]
+/// with flat declaration-relationship, source-map, and invocation lookup tables
+/// (zero `FrozenTypedTrees` or `SyntaxTrees`). Absent entries fail closed.
+#[derive(Default)]
+pub struct SideTableSelectionContext {
+    pub base: SourceFreeSelectionContext,
+    pub sources: Option<std::sync::Arc<crate::source_inputs::SourceMap>>,
+    pub declaring_traits: Vec<(SymbolHandle, SymbolHandle)>,
+    pub entry_state_machines: Vec<(SymbolHandle, SymbolHandle)>,
+    pub proof_parameters: Vec<SymbolHandle>,
+    pub machine_states: Vec<(SymbolHandle, SymbolHandle)>,
+    pub conformance_realization_owners: Vec<(SymbolHandle, SymbolHandle)>,
+    pub executable_application_templates: Vec<(SymbolHandle, SymbolHandle)>,
+    pub closed_requirement_templates: Vec<(SymbolHandle, SymbolHandle)>,
+    pub cast_target_boundaries: Vec<(SymbolHandle, numerics::intrinsics::NumericIntrinsic)>,
+    pub authored_partitions: Vec<(
+        source_declarations::source_selections::AuthoredDeclarationSelectionOccurrenceId,
+        Option<u64>,
+    )>,
+}
+
+impl SelectionSourceContext for SideTableSelectionContext {
+    fn symbol_arena_len(&self) -> usize {
+        self.base.symbol_arena_len()
+    }
+
+    fn is_valid_symbol(&self, symbol: SymbolHandle) -> bool {
+        self.base.is_valid_symbol(symbol)
+    }
+
+    fn symbol_kind(&self, symbol: SymbolHandle) -> SymbolKind {
+        self.base.symbol_kind(symbol)
+    }
+
+    fn symbol_parent(&self, symbol: SymbolHandle) -> SymbolHandle {
+        self.base.symbol_parent(symbol)
+    }
+
+    fn symbol_generated_from(&self, symbol: SymbolHandle) -> SymbolHandle {
+        self.base.symbol_generated_from(symbol)
+    }
+
+    fn symbol_name(&self, symbol: SymbolHandle) -> &str {
+        self.base.symbol_name(symbol)
+    }
+
+    fn symbol_display_path(&self, symbol: SymbolHandle) -> String {
+        self.base.symbol_display_path(symbol)
+    }
+
+    fn symbol_provenance_source_span(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<source_text::SourceSpan> {
+        self.base.symbol_provenance_source_span(symbol)
+    }
+
+    fn source_file_metadata(
+        &self,
+        span: source_text::SourceSpan,
+    ) -> Option<SelectionSourceFileMetadata> {
+        self.base.source_file_metadata(span).or_else(|| {
+            let file = self.sources.as_deref()?.get(span.source_id)?;
+            Some(SelectionSourceFileMetadata {
+                dependency_scope: file.dependency_scope,
+                package_identity: file.package_identity,
+                path: file.path.clone(),
+            })
+        })
+    }
+
+    fn source_map(&self) -> Option<std::sync::Arc<crate::source_inputs::SourceMap>> {
+        self.sources.clone()
+    }
+
+    fn declaring_trait_of_signature(&self, symbol: SymbolHandle) -> Option<SymbolHandle> {
+        self.declaring_traits
+            .iter()
+            .find_map(|(sig, owner)| (*sig == symbol).then_some(*owner))
+    }
+
+    fn runtime_callable_contract_entries(
+        &self,
+    ) -> Vec<(SymbolHandle, RuntimeCallableContractHandle)> {
+        self.base.runtime_callable_contract_entries()
+    }
+
+    fn callable_contract_identity(
+        &self,
+        contract: RuntimeCallableContractHandle,
+    ) -> Result<String, String> {
+        self.base.callable_contract_identity(contract)
+    }
+
+    fn runtime_callable_contract_lexical_owner(
+        &self,
+        contract: RuntimeCallableContractHandle,
+    ) -> SymbolHandle {
+        self.base.runtime_callable_contract_lexical_owner(contract)
+    }
+
+    fn package_callable_bindings(
+        &self,
+    ) -> Result<Vec<(SymbolHandle, SymbolHandle, SymbolHandle)>, Diagnostic> {
+        self.base.package_callable_bindings()
+    }
+
+    fn package_witness_scopes(&self) -> Vec<(SymbolHandle, SymbolHandle, SymbolHandle)> {
+        self.base.package_witness_scopes()
+    }
+
+    fn declaration_custody(&self, symbol: SymbolHandle) -> Result<DeclarationCustody, String> {
+        self.base.declaration_custody(symbol)
+    }
+
+    fn normalized_hermetic_symbol_identity(&self, symbol: SymbolHandle) -> Result<String, String> {
+        self.base.normalized_hermetic_symbol_identity(symbol)
+    }
+
+    fn unique_machine_by_entry_state(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Result<Option<SymbolHandle>, Diagnostic> {
+        let mut matches = self
+            .entry_state_machines
+            .iter()
+            .filter_map(|(state, machine)| (*state == symbol).then_some(*machine));
+        match (matches.next(), matches.next()) {
+            (None, None) => Ok(None),
+            (Some(machine), None) => Ok(Some(machine)),
+            _ => Err(refused(
+                "ambiguous machine entry state in side-table context",
+            )),
+        }
+    }
+
+    fn is_proof_parameter(&self, symbol: SymbolHandle) -> bool {
+        self.proof_parameters.contains(&symbol)
+    }
+
+    fn machine_contains_state(&self, machine: SymbolHandle, state: SymbolHandle) -> bool {
+        self.machine_states.contains(&(machine, state))
+    }
+
+    fn owned_conformance_realization_owner(&self, symbol: SymbolHandle) -> Option<SymbolHandle> {
+        self.conformance_realization_owners
+            .iter()
+            .find_map(|(candidate, owner)| (*candidate == symbol).then_some(*owner))
+    }
+
+    fn executable_application_template(&self, symbol: SymbolHandle) -> Option<SymbolHandle> {
+        self.executable_application_templates
+            .iter()
+            .find_map(|(candidate, template)| (*candidate == symbol).then_some(*template))
+    }
+
+    fn closed_requirement_application_template(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Option<SymbolHandle> {
+        self.closed_requirement_templates
+            .iter()
+            .find_map(|(candidate, template)| (*candidate == symbol).then_some(*template))
+    }
+
+    fn builtin_intrinsic_identity(
+        &self,
+        symbol: SymbolHandle,
+    ) -> Result<Option<String>, Diagnostic> {
+        self.base.builtin_intrinsic_identity(symbol)
+    }
+
+    fn classify_invocation_node(
+        &self,
+        node: crate::source_state::SourceNode,
+    ) -> Result<InvocationNodeSummary, Diagnostic> {
+        self.base.classify_invocation_node(node)
+    }
+
+    fn check_cast_target_boundary(
+        &self,
+        selected: SymbolHandle,
+        expected: numerics::intrinsics::NumericIntrinsic,
+    ) -> bool {
+        self.cast_target_boundaries.contains(&(selected, expected))
+    }
+
+    fn validate_requirement_call(
+        &self,
+        request: RequirementCallValidationRequest<'_>,
+    ) -> Result<SymbolHandle, Diagnostic> {
+        self.base.validate_requirement_call(request)
+    }
+
+    fn validate_cleanup_binding(
+        &self,
+        record: &crate::source_state::SourceRecordCorrespondence,
+    ) -> Result<ValidatedCleanupSummary, Diagnostic> {
+        self.base.validate_cleanup_binding(record)
+    }
+
+    fn is_machine_value_expression(
+        &self,
+        expression: crate::source_state::expression::ExpressionHandle,
+    ) -> bool {
+        self.base.is_machine_value_expression(expression)
+    }
+
+    fn has_build_selection_inputs(
+        &self,
+        expression: crate::source_state::expression::ExpressionHandle,
+    ) -> Result<bool, Diagnostic> {
+        self.base.has_build_selection_inputs(expression)
+    }
+
+    fn authored_selection_partition(
+        &self,
+        occurrence: source_declarations::source_selections::AuthoredDeclarationSelectionOccurrenceId,
+    ) -> Result<Option<u64>, Diagnostic> {
+        self.authored_partitions
+            .iter()
+            .find_map(|(candidate, partition)| (*candidate == occurrence).then_some(*partition))
+            .ok_or_else(|| {
+                refused("authored selection ledger entry is unavailable in side-table context")
+            })
+    }
+
+    fn runtime_call_contract_identity(
+        &self,
+        binding: crate::source_state::callable_values::RuntimeCallBinding,
+    ) -> Result<String, Diagnostic> {
+        self.base.runtime_call_contract_identity(binding)
+    }
+
+    fn compute_product_designation_digests(
+        &self,
+        owner_identity: &str,
+        raw_lexical_owner: SymbolHandle,
+        raw_occurrence: source_declarations::source_selections::AuthoredDeclarationSelectionOccurrenceId,
+        input: RawDesignationInput,
+    ) -> Result<([u8; 32], Option<[u8; 32]>), Diagnostic> {
+        self.base.compute_product_designation_digests(
+            owner_identity,
+            raw_lexical_owner,
+            raw_occurrence,
+            input,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{SelectionSourceFileMetadata, SourceFreeSelectionContext, SourceFreeSymbolEntry};
@@ -1852,6 +2102,44 @@ mod tests {
         assert_eq!(
             output.declarations.get(decl_id).map(|d| d.name.as_str()),
             Some("app::entry")
+        );
+
+        // SideTableSelectionContext resolves flat relationship tables and fails closed on ambiguity.
+        let side_table = super::SideTableSelectionContext {
+            base: context,
+            entry_state_machines: vec![(state_symbol, machine_symbol)],
+            machine_states: vec![(machine_symbol, state_symbol)],
+            proof_parameters: vec![witness_symbol],
+            ..Default::default()
+        };
+        assert_eq!(
+            super::SelectionSourceContext::unique_machine_by_entry_state(&side_table, state_symbol)
+                .unwrap(),
+            Some(machine_symbol)
+        );
+        assert!(super::SelectionSourceContext::machine_contains_state(
+            &side_table,
+            machine_symbol,
+            state_symbol
+        ));
+        assert!(super::SelectionSourceContext::is_proof_parameter(
+            &side_table,
+            witness_symbol
+        ));
+        assert!(!super::SelectionSourceContext::is_proof_parameter(
+            &side_table,
+            machine_symbol
+        ));
+        let ambiguous = super::SideTableSelectionContext {
+            entry_state_machines: vec![
+                (state_symbol, machine_symbol),
+                (state_symbol, callable_symbol),
+            ],
+            ..Default::default()
+        };
+        assert!(
+            super::SelectionSourceContext::unique_machine_by_entry_state(&ambiguous, state_symbol)
+                .is_err()
         );
     }
 }
