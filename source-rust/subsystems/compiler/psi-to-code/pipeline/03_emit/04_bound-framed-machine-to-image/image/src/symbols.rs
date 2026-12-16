@@ -25,7 +25,7 @@ pub fn final_image_symbol_address(
         FinalImageSection::None => return None,
     };
 
-    Some(section_address + symbol.offset as u64)
+    section_address.checked_add(u64::try_from(symbol.offset).ok()?)
 }
 
 pub fn final_image_imports_symbol(image: &FinalImage, symbol: FinalImageSymbolHandle) -> bool {

@@ -146,13 +146,14 @@ public machine patch_x86_64_relative32(
     }
 }
 
-public machine patch_aarch64_adrp(
+machine patch_aarch64_adrp_at(
     text: @mutable [u8],
     offset: u64,
+    section_offset: u64,
     instruction_addr: u64,
     symbol_addr: u64
 ) -> u8 {
-    match (offset & 3u64) != 0u64 || (instruction_addr & 3u64) != 0u64 {
+    match (section_offset & 3u64) != 0u64 || (instruction_addr & 3u64) != 0u64 {
         true -> REL_ERR_ALIGNMENT,
         _ -> {
             let inst_page: u64 = instruction_addr >> 12u64;
@@ -185,12 +186,22 @@ public machine patch_aarch64_adrp(
     }
 }
 
-public machine patch_aarch64_add_page_offset(
+public machine patch_aarch64_adrp(
     text: @mutable [u8],
     offset: u64,
+    instruction_addr: u64,
     symbol_addr: u64
 ) -> u8 {
-    match (offset & 3u64) != 0u64 {
+    patch_aarch64_adrp_at(text, offset, offset, instruction_addr, symbol_addr)
+}
+
+machine patch_aarch64_add_page_offset_at(
+    text: @mutable [u8],
+    offset: u64,
+    section_offset: u64,
+    symbol_addr: u64
+) -> u8 {
+    match (section_offset & 3u64) != 0u64 {
         true -> REL_ERR_ALIGNMENT,
         _ -> {
             let page_off: u32 = (symbol_addr & 4095u64) as u32;
@@ -207,9 +218,18 @@ public machine patch_aarch64_add_page_offset(
     }
 }
 
-public machine patch_aarch64_branch26(
+public machine patch_aarch64_add_page_offset(
     text: @mutable [u8],
     offset: u64,
+    symbol_addr: u64
+) -> u8 {
+    patch_aarch64_add_page_offset_at(text, offset, offset, symbol_addr)
+}
+
+machine patch_aarch64_branch26_at(
+    text: @mutable [u8],
+    offset: u64,
+    section_offset: u64,
     instruction_addr: u64,
     symbol_addr: u64
 ) -> u8 {
@@ -217,7 +237,7 @@ public machine patch_aarch64_branch26(
         true -> ((symbol_addr - instruction_addr) & 3u64) == 0u64,
         _ -> ((instruction_addr - symbol_addr) & 3u64) == 0u64
     };
-    match (offset & 3u64) != 0u64 || (instruction_addr & 3u64) != 0u64 || !delta_aligned {
+    match (section_offset & 3u64) != 0u64 || (instruction_addr & 3u64) != 0u64 || !delta_aligned {
         true -> REL_ERR_ALIGNMENT,
         _ -> {
             let in_range: bool = match symbol_addr >= instruction_addr {
@@ -244,6 +264,15 @@ public machine patch_aarch64_branch26(
             }
         }
     }
+}
+
+public machine patch_aarch64_branch26(
+    text: @mutable [u8],
+    offset: u64,
+    instruction_addr: u64,
+    symbol_addr: u64
+) -> u8 {
+    patch_aarch64_branch26_at(text, offset, offset, instruction_addr, symbol_addr)
 }
 
 public machine validate_relative_relocation_target(
@@ -906,13 +935,14 @@ machine apply_relocation_in_window(
         1u8 -> patch_x86_64_relative32(@mutable window[0u64..window_length], local_offset, window_vaddr, site.target_addr),
         2u8 ->
             match window_vaddr <= 18446744073709551615u64 - local_offset {
-                true -> patch_aarch64_adrp(@mutable window[0u64..window_length], local_offset, window_vaddr + local_offset, site.target_addr),
+                true -> patch_aarch64_adrp_at(@mutable window[0u64..window_length], local_offset, site.offset, window_vaddr + local_offset, site.target_addr),
                 false -> REL_ERR_RANGE
             },
-        3u8 -> patch_aarch64_add_page_offset(@mutable window[0u64..window_length], local_offset, site.target_addr),
+        3u8 -> patch_aarch64_add_page_offset_at(@mutable window[0u64..window_length], local_offset, site.offset, site.target_addr),
         4u8 ->
             match window_vaddr <= 18446744073709551615u64 - local_offset {
-                true -> patch_aarch64_branch26(@mutable window[0u64..window_length], local_offset, window_vaddr + local_offset, site.target_addr),
+                true ->
+                    patch_aarch64_branch26_at(@mutable window[0u64..window_length], local_offset, site.offset, window_vaddr + local_offset, site.target_addr),
                 false -> REL_ERR_RANGE
             },
         _ -> REL_ERR_ARCH_MISMATCH

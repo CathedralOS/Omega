@@ -79,7 +79,25 @@ pub fn apply_relocations(
                         diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                     )
                 })?;
-                let relocation_address = section_address + relocation.offset as u64 + 4;
+                let relocation_offset = u64::try_from(relocation.offset).map_err(|_| {
+                    Diagnostic::error(format!(
+                        "{output_name} {isa} relative relocation offset overflows u64"
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+                })?;
+                let relocation_address = section_address
+                    .checked_add(relocation_offset)
+                    .and_then(|address| address.checked_add(4))
+                    .ok_or_else(|| {
+                        Diagnostic::error(format!(
+                            "{output_name} {isa} relative relocation origin overflows"
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                        )
+                    })?;
                 let delta = i128::from(relocation_target) - i128::from(relocation_address);
                 let value = i32::try_from(delta).map_err(|_| {
                     Diagnostic::error(format!(
@@ -98,29 +116,78 @@ pub fn apply_relocations(
             }
             RelocationKind::Aarch64Page21 => {
                 require_text_relocation(output_name, isa, relocation.section)?;
+                let relocation_offset = u64::try_from(relocation.offset).map_err(|_| {
+                    Diagnostic::error(format!(
+                        "{output_name} {isa} ADRP relocation offset overflows u64"
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+                })?;
+                let instruction_address = layout
+                    .text_address
+                    .checked_add(relocation_offset)
+                    .ok_or_else(|| {
+                        Diagnostic::error(format!(
+                            "{output_name} {isa} ADRP instruction address overflows"
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                        )
+                    })?;
                 patch_aarch64_adrp(
                     &mut image.memory.text,
                     relocation.offset,
-                    layout.text_address + relocation.offset as u64,
+                    relocation_offset,
+                    instruction_address,
                     relocation_target,
                     isa,
                 )?;
             }
             RelocationKind::Aarch64PageOffset12 => {
                 require_text_relocation(output_name, isa, relocation.section)?;
+                let relocation_offset = u64::try_from(relocation.offset).map_err(|_| {
+                    Diagnostic::error(format!(
+                        "{output_name} {isa} page-offset relocation offset overflows u64"
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+                })?;
                 patch_aarch64_add_page_offset(
                     &mut image.memory.text,
                     relocation.offset,
+                    relocation_offset,
                     relocation_target,
                     isa,
                 )?;
             }
             RelocationKind::Aarch64Branch26 => {
                 require_text_relocation(output_name, isa, relocation.section)?;
+                let relocation_offset = u64::try_from(relocation.offset).map_err(|_| {
+                    Diagnostic::error(format!(
+                        "{output_name} {isa} branch relocation offset overflows u64"
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
+                })?;
+                let instruction_address = layout
+                    .text_address
+                    .checked_add(relocation_offset)
+                    .ok_or_else(|| {
+                        Diagnostic::error(format!(
+                            "{output_name} {isa} branch instruction address overflows"
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                        )
+                    })?;
                 patch_aarch64_branch26(
                     &mut image.memory.text,
                     relocation.offset,
-                    layout.text_address + relocation.offset as u64,
+                    relocation_offset,
+                    instruction_address,
                     relocation_target,
                     isa,
                 )?;
@@ -146,6 +213,12 @@ pub fn validate_relative_relocation_target(
             4,
         ),
         RelocationKind::Aarch64Branch26 => {
+            if (field_offset & 3) != 0 || (section_address & 3) != 0 {
+                return Err(Diagnostic::error(
+                    "AArch64 branch relocation is not instruction-aligned",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+            }
             let word = patch_bytes::read_u32(section_bytes, field_offset, "relative target")?;
             let mask = relocation_field_geometry(kind).mask as u32;
             let immediate = ((word & mask) << 6) as i32 >> 6;
@@ -247,15 +320,22 @@ fn require_text_relocation(
 pub(crate) fn patch_aarch64_adrp(
     text: &mut [u8],
     offset: usize,
+    section_offset: u64,
     instruction_address: u64,
     symbol_address: u64,
     isa: &str,
 ) -> Result<(), Diagnostic> {
+    if (section_offset & 3) != 0 || (instruction_address & 3) != 0 {
+        return Err(
+            Diagnostic::error("AArch64 ADRP relocation is not instruction-aligned")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
+        );
+    }
     let instruction_page = instruction_address & !0xfff;
     let symbol_page = symbol_address & !0xfff;
-    let page_delta = (symbol_page as i64 - instruction_page as i64) >> 12;
+    let page_delta = (i128::from(symbol_page) - i128::from(instruction_page)) >> 12;
 
-    if !(-(1 << 20)..(1 << 20)).contains(&page_delta) {
+    if !(-(1i128 << 20)..(1i128 << 20)).contains(&page_delta) {
         return Err(Diagnostic::error(format!(
             "AArch64 ADRP relocation is out of range: {page_delta} page(s)"
         ))
@@ -275,12 +355,19 @@ pub(crate) fn patch_aarch64_adrp(
 pub(crate) fn patch_aarch64_add_page_offset(
     text: &mut [u8],
     offset: usize,
+    section_offset: u64,
     symbol_address: u64,
     isa: &str,
 ) -> Result<(), Diagnostic> {
+    let mut instruction = patch_bytes::read_u32(text, offset, isa)?;
+    if (section_offset & 3) != 0 {
+        return Err(
+            Diagnostic::error("AArch64 page-offset relocation is not instruction-aligned")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
+        );
+    }
     let page_offset = (symbol_address & 0xfff) as u32;
     let mask = relocation_field_geometry(RelocationKind::Aarch64PageOffset12).mask as u32;
-    let mut instruction = patch_bytes::read_u32(text, offset, isa)?;
     instruction &= !mask;
     instruction |= page_offset << 10;
     patch_bytes::write_u32(text, offset, instruction, isa)
@@ -289,11 +376,18 @@ pub(crate) fn patch_aarch64_add_page_offset(
 pub(crate) fn patch_aarch64_branch26(
     text: &mut [u8],
     offset: usize,
+    section_offset: u64,
     instruction_address: u64,
     symbol_address: u64,
     isa: &str,
 ) -> Result<(), Diagnostic> {
-    let byte_delta = symbol_address as i64 - instruction_address as i64;
+    if (section_offset & 3) != 0 || (instruction_address & 3) != 0 {
+        return Err(
+            Diagnostic::error("AArch64 branch relocation is not instruction-aligned")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
+        );
+    }
+    let byte_delta = i128::from(symbol_address) - i128::from(instruction_address);
     if (byte_delta & 3) != 0 {
         return Err(Diagnostic::error(
             "AArch64 branch relocation target is not instruction-aligned",
@@ -301,7 +395,7 @@ pub(crate) fn patch_aarch64_branch26(
         .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     let immediate = byte_delta >> 2;
-    if !(-(1 << 25)..(1 << 25)).contains(&immediate) {
+    if !(-(1i128 << 25)..(1i128 << 25)).contains(&immediate) {
         return Err(Diagnostic::error(format!(
             "AArch64 branch relocation is out of range: {immediate} instruction(s)"
         ))
