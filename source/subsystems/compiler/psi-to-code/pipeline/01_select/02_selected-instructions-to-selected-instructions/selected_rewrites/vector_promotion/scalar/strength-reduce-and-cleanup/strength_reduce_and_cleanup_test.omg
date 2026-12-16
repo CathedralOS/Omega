@@ -414,3 +414,55 @@ public machine test_packed_bsl_and_bic()
     );
     require_true(partial.row.kind == |neon|::PACKED_AND && partial.transfer_first == |neon|::NO_TRANSFER);
 }
+
+public machine test_unsigned_div_rem_3op_and_4op_mulhi_planner()
+    satisfies StrengthReduceAndCleanupTests::run
+    crashes? Trap
+{
+    require_true(|sr|::mulhi_operand_count_supported(3u8));
+    require_true(|sr|::mulhi_operand_count_supported(4u8));
+    require_true(!|sr|::mulhi_operand_count_supported(2u8));
+    require_true(!|sr|::mulhi_operand_count_supported(5u8));
+
+    // 1. x86-64 4-operand `lhs / 3`: Materialize, MultiplyHighU64_4OP([lhs, magic, low, hi]), ShiftRight(hi, 1 -> dst).
+    let div3_x86: |sr|::DivRemPlan = |sr|::plan_unsigned_div_rem_by_const(3u64, false, 4u8, 99u32, 10u32, 11u32, 12u32, 100u32, 200u32);
+    require_true(div3_x86.ok && div3_x86.step_count == 3u64);
+    require_true(div3_x86.steps[0u64].kind == |sr|::STEP_MATERIALIZE_I64 && div3_x86.steps[0u64].imm == 12297829382473034411u64);
+    require_true(div3_x86.steps[0u64].op0 == 200u32 && !div3_x86.steps[0u64].is_final);
+    require_true(div3_x86.steps[1u64].kind == |sr|::STEP_MULTIPLY_HIGH_U64_4OP);
+    require_true(div3_x86.steps[1u64].op0 == 10u32 && div3_x86.steps[1u64].op1 == 200u32);
+    require_true(div3_x86.steps[1u64].op2 == 202u32 && div3_x86.steps[1u64].op3 == 201u32 && !div3_x86.steps[1u64].is_final);
+    require_true(div3_x86.steps[2u64].kind == |sr|::STEP_SHIFT_RIGHT_U64_IMM && div3_x86.steps[2u64].imm == 1u64);
+    require_true(div3_x86.steps[2u64].inst_id == 99u32 && div3_x86.steps[2u64].op0 == 201u32 && div3_x86.steps[2u64].op1 == 12u32 && div3_x86.steps[2u64].is_final);
+    require_true(div3_x86.next_vreg == 203u32);
+
+    // 2. AArch64 3-operand `lhs / 3`: MultiplyHighU64_3OP([lhs, magic, hi]) allocates one fewer scratch vreg.
+    let div3_arm: |sr|::DivRemPlan = |sr|::plan_unsigned_div_rem_by_const(3u64, false, 3u8, 99u32, 10u32, 11u32, 12u32, 100u32, 200u32);
+    require_true(div3_arm.ok && div3_arm.step_count == 3u64);
+    require_true(div3_arm.steps[1u64].kind == |sr|::STEP_MULTIPLY_HIGH_U64_3OP);
+    require_true(div3_arm.steps[1u64].op0 == 10u32 && div3_arm.steps[1u64].op1 == 200u32 && div3_arm.steps[1u64].op2 == 201u32);
+    require_true(div3_arm.next_vreg == 202u32);
+
+    // 3. x86-64 4-operand `lhs % 7` (add_indicator = true, shift = 3): full 8-step sequence ending in `dst = lhs - prod`.
+    let rem7_x86: |sr|::DivRemPlan = |sr|::plan_unsigned_div_rem_by_const(7u64, true, 4u8, 77u32, 10u32, 11u32, 12u32, 100u32, 200u32);
+    require_true(rem7_x86.ok && rem7_x86.step_count == 8u64);
+    require_true(rem7_x86.steps[1u64].kind == |sr|::STEP_MULTIPLY_HIGH_U64_4OP);
+    require_true(rem7_x86.steps[2u64].kind == |sr|::STEP_WRAPPING_SUB_I64);
+    require_true(rem7_x86.steps[3u64].kind == |sr|::STEP_SHIFT_RIGHT_U64_IMM && rem7_x86.steps[3u64].imm == 1u64);
+    require_true(rem7_x86.steps[4u64].kind == |sr|::STEP_WRAPPING_ADD_I64);
+    require_true(rem7_x86.steps[5u64].kind == |sr|::STEP_SHIFT_RIGHT_U64_IMM && rem7_x86.steps[5u64].imm == 2u64);
+    require_true(rem7_x86.steps[6u64].kind == |sr|::STEP_WRAPPING_MUL_I64 && rem7_x86.steps[6u64].op1 == 11u32);
+    require_true(rem7_x86.steps[7u64].kind == |sr|::STEP_WRAPPING_SUB_I64 && rem7_x86.steps[7u64].inst_id == 77u32 && rem7_x86.steps[7u64].op2 == 12u32
+        && rem7_x86.steps[7u64].is_final);
+
+    // 4. x86-64 4-operand `lhs % 10` (add_indicator = false, shift = 3): 5-step sequence.
+    let rem10_x86: |sr|::DivRemPlan = |sr|::plan_unsigned_div_rem_by_const(10u64, true, 4u8, 88u32, 10u32, 11u32, 12u32, 100u32, 200u32);
+    require_true(rem10_x86.ok && rem10_x86.step_count == 5u64);
+    require_true(rem10_x86.steps[4u64].inst_id == 88u32 && rem10_x86.steps[4u64].is_final);
+
+    // 5. Fail-closed controls: divisor < 3, power of two, invalid operand count, ID overflow.
+    require_true(!|sr|::plan_unsigned_div_rem_by_const(2u64, false, 4u8, 1u32, 1u32, 2u32, 3u32, 10u32, 20u32).ok);
+    require_true(!|sr|::plan_unsigned_div_rem_by_const(8u64, false, 4u8, 1u32, 1u32, 2u32, 3u32, 10u32, 20u32).ok);
+    require_true(!|sr|::plan_unsigned_div_rem_by_const(3u64, false, 5u8, 1u32, 1u32, 2u32, 3u32, 10u32, 20u32).ok);
+    require_true(!|sr|::plan_unsigned_div_rem_by_const(3u64, false, 4u8, 1u32, 1u32, 2u32, 3u32, 4294967290u32, 20u32).ok);
+}
