@@ -39,6 +39,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural/static_interrupts_and_foreign_abi" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural/storage_aliasing_and_leaf_copy" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "inputs/storage_and_arrival" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural/access_lifecycles" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural/records_arrays_and_runs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural/references_and_descriptors" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "structural/scalars_and_bitfields" }));
