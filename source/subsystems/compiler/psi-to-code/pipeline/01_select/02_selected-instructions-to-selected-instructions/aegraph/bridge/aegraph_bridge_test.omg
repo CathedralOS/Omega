@@ -2723,6 +2723,70 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_OK);
 
+    require_true(|pir|::verify_packed_isolated(
+        @bad_price[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_WRONG_INST_PRICE);
+
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @bad_flags[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_EFFECTS);
+
+    mutable wrong_bank: [|pir|::MixedInstRow; 4] = x86_ret;
+    wrong_bank[3u64].destination_bank = 0u16;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @wrong_bank[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_BANKS);
+
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        99u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_BANKS);
+
+    mutable missing_operand: [|pir|::MixedInstRow; 4] = x86_ret;
+    missing_operand[0u64].read_count = 1u8;
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @missing_operand[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_INVALID_ARITY);
+
     // Missing zero destination.
     require_true(|pir|::verify_packed_isolated(
         @x86_orig[..],
