@@ -246,6 +246,18 @@ pub mod source_identity {
         source: &SourceFile,
         generated: bool,
     ) -> Result<ConsumedSourceUnit, String> {
+        consumed_source_unit_with_digest(
+            source,
+            generated,
+            source_content_digest(source.source.as_bytes()),
+        )
+    }
+
+    pub fn consumed_source_unit_with_digest(
+        source: &SourceFile,
+        generated: bool,
+        content_digest: [u8; 32],
+    ) -> Result<ConsumedSourceUnit, String> {
         let (kind, package, toolchain_namespace, relative_path) = match source.origin {
             SourceOrigin::User => {
                 let package = source.package_identity.ok_or_else(|| {
@@ -339,7 +351,7 @@ pub mod source_identity {
             toolchain_namespace,
             relative_path,
             byte_count,
-            source_content_digest(source.source.as_bytes()),
+            content_digest,
         )
         .map_err(str::to_owned)
     }
@@ -390,13 +402,28 @@ pub mod source_identity {
 
     #[doc(hidden)]
     pub fn toolchain_source_identity_digest(source: &SourceFile) -> Result<[u8; 32], String> {
+        toolchain_source_identity_digest_with_digest(
+            source,
+            source_content_digest(source.source.as_bytes()),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn toolchain_source_identity_digest_with_digest(
+        source: &SourceFile,
+        content_digest: [u8; 32],
+    ) -> Result<[u8; 32], String> {
         if !source.origin.is_toolchain() {
             return Err(format!(
                 "toolchain source identity requested for non-toolchain source `{}`",
                 source.path.display(),
             ));
         }
-        let custody_entry = canonical_source_entry(source)?;
+        let custody_entry = canonical_consumed_unit_bytes(&consumed_source_unit_with_digest(
+            source,
+            false,
+            content_digest,
+        )?);
         Ok(toolchain_source_revision_digest(&custody_entry))
     }
 

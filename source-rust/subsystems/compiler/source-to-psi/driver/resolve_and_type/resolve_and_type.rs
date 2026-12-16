@@ -220,6 +220,25 @@ impl ResolveAndTypeRequest {
         )
     }
 
+    fn prechecked_selected_declaration_key(
+        &self,
+        context: &SourceContext,
+        body_demand: &BodyDemandRequest,
+    ) -> Option<[u8; 32]> {
+        let selection_digest = core_store::source_selection_digest(
+            &self.root_sources,
+            &self.source_items,
+            &self.syntax,
+        )?;
+        core_store::prechecked_selected_declaration_key(
+            &self.sources,
+            &selection_digest,
+            context,
+            &self.core_scope,
+            body_demand,
+        )
+    }
+
     fn prepare_with_body_scope(
         mut self,
         eager_scope: resolution::DeferredBodyScope,

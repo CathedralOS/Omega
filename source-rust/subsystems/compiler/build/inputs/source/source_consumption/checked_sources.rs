@@ -11,7 +11,7 @@
 
 use super::{
     PackageCompilationSubject, PackageSourceConsumptionCommitment,
-    derive_package_compilation_subject,
+    derive_package_compilation_subject, derive_package_compilation_subject_from_map,
 };
 use crate::{PackageBuildHandoff, PackageCompilationInputs};
 use diagnostics::Diagnostic;
@@ -81,6 +81,23 @@ impl BuildSourceCustody {
         target: target::TargetProfile,
         own_generated_sources: Vec<build_consent::build_output::PackageGeneratedSource>,
     ) -> Result<PackageBuildHandoff, Vec<Diagnostic>> {
+        if let Some(source_map) = program.symbols.source_map() {
+            let subject = derive_package_compilation_subject_from_map(
+                source_map.selected_files(),
+                &source_map,
+                inputs,
+                &self.generated_source_custody,
+            )?;
+            return Ok(PackageBuildHandoff::from_source_consumption(
+                subject.root(),
+                inputs.compilation_purpose(),
+                target,
+                self.build_execution_profile,
+                subject.dependency_closure().clone(),
+                subject.source_consumption_commitment(),
+                own_generated_sources,
+            ));
+        }
         self.package_build_handoff_from_source_files(
             program.symbols.source_files(),
             inputs,
@@ -128,12 +145,18 @@ impl BuildSourceCustody {
         package_inputs: Option<&PackageCompilationInputs>,
     ) -> Result<CheckedSourceCustody, Vec<Diagnostic>> {
         let package_subject = package_inputs
-            .map(|inputs| {
-                derive_package_compilation_subject(
+            .map(|inputs| match program.symbols.source_map() {
+                Some(source_map) => derive_package_compilation_subject_from_map(
+                    source_map.selected_files(),
+                    &source_map,
+                    inputs,
+                    &self.generated_source_custody,
+                ),
+                None => derive_package_compilation_subject(
                     program.symbols.source_files(),
                     inputs,
                     &self.generated_source_custody,
-                )
+                ),
             })
             .transpose()?;
         let exact_toolchain_sources = program

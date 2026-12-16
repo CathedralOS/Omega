@@ -636,6 +636,54 @@ pub(super) fn prechecked_core_key_with_sources_digest(
     Some((key, sources_digest))
 }
 
+pub(super) fn prechecked_selected_declaration_key(
+    sources: &SourceMap,
+    selection_digest: &[u8; 32],
+    context: &SourceContext,
+    scope: &PrecheckedCoreScope,
+    body_demand: &BodyDemandRequest,
+) -> Option<[u8; 32]> {
+    if !has_toolchain_sources(sources) {
+        return None;
+    }
+    let demand_bytes = encode_body_demand(body_demand, sources)?;
+    let compiler_id = core_store::compiler_binary_identity();
+    let toolchain_id = core_store::toolchain_identity()?;
+    let vocab_version = core_store::CORE_VOCABULARY_VERSION.to_le_bytes();
+    let opt_bytes = scope.optimizations.encode();
+    let targets_bytes = encode_canonical_target_profiles(&scope.target_profiles)?;
+    let purpose_byte = match context.purpose {
+        DependencyScope::Build => [0u8],
+        DependencyScope::Product => [1u8],
+    };
+    let bindings_bytes = record_storage::encode(&context.bindings, core_record_limits()).ok()?;
+    let packages = non_toolchain_packages(sources);
+    let (has_scope, scope_matrix) = snapshot_scope(context.declaration_scope.as_deref(), &packages);
+    let scope_bytes =
+        record_storage::encode(&(has_scope, scope_matrix), core_record_limits()).ok()?;
+    let encoded_sources = sources.canonical_selected_core_inputs_bytes(core_record_limits())?;
+    let files_digest = core_store::hash_domain(
+        b"omega-prechecked-core-selected-sources-v1",
+        &[&encoded_sources, selection_digest],
+    );
+    Some(core_store::hash_domain(
+        KEY_DOMAIN,
+        &[
+            compiler_id.as_bytes(),
+            toolchain_id.as_bytes(),
+            &vocab_version,
+            &opt_bytes,
+            &targets_bytes,
+            &purpose_byte,
+            context.build_helper_identity.as_bytes(),
+            &bindings_bytes,
+            &scope_bytes,
+            &demand_bytes,
+            &files_digest,
+        ],
+    ))
+}
+
 #[cfg(test)]
 pub(super) fn prechecked_core_key(
     sources: &SourceMap,

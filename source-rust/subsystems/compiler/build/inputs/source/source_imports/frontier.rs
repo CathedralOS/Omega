@@ -38,6 +38,8 @@ pub(crate) struct SourceStorage {
     // always starts with a fresh slot, never an identity supplied by the record.
     #[record(skip)]
     core_identity: crate::source_assembly::CoreSnapshotIdentity,
+    #[record(skip)]
+    build_library_capture: crate::source_assembly::SharedInstalledCapture,
     pub(crate) package_roots: Vec<RegisteredPackageRoot>, // Dense registered source-owner rows; inventories belong to their exact capture.
     core_root: Option<PathBuf>, // Installed core package used by both standalone and package builds.
     pub installed_roots: InstalledSourceRoots, // Installed import-only sources, disjoint from authored packages.
@@ -532,6 +534,7 @@ impl SourceStorage {
                 capture
             }
         };
+        storage.build_library_capture = std::sync::Arc::clone(&project_core.build_library_capture);
         storage.admit_toolchain_capture(&core)?;
         Ok(storage)
     }
@@ -846,6 +849,52 @@ impl SourceStorage {
         let canonical = self.capture_installed_tree(root)?;
         self.register_installed_sources(canonical.clone(), kind);
         Ok(canonical)
+    }
+
+    pub(super) fn admit_shared_build_library(
+        &mut self,
+        root: &Path,
+    ) -> Result<PathBuf, Vec<Diagnostic>> {
+        let kind = InstalledSourceKind::BuildLibrary;
+        let refuse = |error| {
+            vec![
+                Diagnostic::error(format!(
+                    "cannot capture installed source root {}: {error}",
+                    root.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
+        };
+        if let Some(existing) = self.check_installed_root_slot(root, kind, &refuse)? {
+            return Ok(existing);
+        }
+        let shared = std::sync::Arc::clone(&self.build_library_capture);
+        let captured = shared.get_or_init(|| {
+            let capture =
+                build_consent::source_acquisition::local::operations::capture_local_source_input(
+                    root,
+                    build_consent::source_acquisition::LocalSourceLimits::default(),
+                )
+                .map_err(|error| error.to_string())?;
+            let canonical = capture.canonical_live_root();
+            if canonical != root {
+                return Err("designated package directory is redirected".to_owned());
+            }
+            Ok((canonical.to_path_buf(), capture.tree().clone()))
+        });
+        match captured {
+            Ok((captured_root, tree)) if captured_root == root => {
+                self.admit_captured_installed_root(captured_root, std::sync::Arc::clone(tree), kind)
+            }
+            Ok(_) => self.admit_installed_root(root, kind),
+            Err(error) => Err(vec![
+                Diagnostic::error(format!(
+                    "cannot authenticate installed source tree {}: {error}",
+                    root.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]),
+        }
     }
 
     pub(super) fn admit_captured_installed_root(

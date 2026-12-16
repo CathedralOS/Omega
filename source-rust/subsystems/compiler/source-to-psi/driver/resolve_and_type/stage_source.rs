@@ -113,21 +113,23 @@ impl<'a> StageSource<'a> {
         Ok((product, request.prepare_declarations(timings)?))
     }
 
-    /// Identify the same declaration request as the prechecked core. Captured
+    /// Identify the same declaration request across selected files. Captured
     /// declarations retain paths, so relocation must invalidate a saved handoff.
     pub fn declaration_source_key(self) -> Option<[u8; 32]> {
         use record_storage::Record;
         let (product, request) = self.declaration_request().ok()?;
-        let (key, _) = request.prechecked_key(&request.source_context(), &request.body_demand)?;
+        let key = request
+            .prechecked_selected_declaration_key(&request.source_context(), &request.body_demand)?;
         let mut writer = record_storage::RecordWriter::new(Default::default());
         product.subject.write(&mut writer).ok()?;
         product.policy.activation_owner.write(&mut writer).ok()?;
-        for file in request.sources.files() {
+        for file in request.sources.selected_files() {
+            file.source_id.write(&mut writer).ok()?;
             file.path.write(&mut writer).ok()?;
             file.package_root.write(&mut writer).ok()?;
         }
         Some(crate::driver::core_store::hash_domain(
-            b"omega-declaration-source-v1",
+            b"omega-declaration-source-v2",
             &[&key, &writer.finish()],
         ))
     }
