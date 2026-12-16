@@ -2107,7 +2107,7 @@ CLI_DEPENDENCIES = {
     'native_optimization_unit_semantics': (),
     'native_optimization_unit': ('wire',),
     'backend_verified_optimization_input': ('compiler_foundation', 'wire',),
-    'backend_host_provider_inputs': ('compiler_foundation', 'wire',),
+    'backend_host_provider_inputs': ('compiler_foundation', 'psi_artifact_authorization', 'wire',),
     'backend_provider_demand': ('compiler_foundation', 'wire',),
     'bound_framed_machine': ('function_identity', 'physical_recipes', 'target_vocabulary',),
     'function_identity': (),

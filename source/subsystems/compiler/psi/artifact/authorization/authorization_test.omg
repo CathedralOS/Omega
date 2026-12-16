@@ -95,16 +95,8 @@ public machine test_host_trust_and_contained_admission(
     require_true(|auth|::host_trust_eq(@bufs.trust_a, @bufs.trust_a));
     require_true(!|auth|::host_trust_eq(@bufs.trust_a, @bufs.trust_b));
 
-    let id1: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
-        vocabulary_marker: 143u16,
-        program_fingerprint: make_id32(1u8),
-        artifact_digest: make_id32(2u8)
-    };
-    let id2: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
-        vocabulary_marker: 143u16,
-        program_fingerprint: make_id32(1u8),
-        artifact_digest: make_id32(9u8)
-    };
+    let id1: |auth|::TerminalArtifactIdentity = make_id32(2u8);
+    let id2: |auth|::TerminalArtifactIdentity = make_id32(9u8);
     let h_ok: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle { identity: id1, prep_status: |auth|::PREP_OK };
     let h_work: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle {
         identity: id1,
@@ -131,13 +123,17 @@ public machine test_host_trust_and_contained_admission(
     // Contained admission succeeds without producer trust, but `admitted_authorized` refuses it.
     let res_cont: |auth|::ContainedResult = |auth|::admit_contained_interpretation(h_ok);
     require_true(res_cont.status == |auth|::TRUST_OK);
-    let adm_cont: |auth|::AdmittedTerminalArtifact = |auth|::admitted_from_contained(res_cont.artifact);
-    require_true(|auth|::admitted_is_contained(@adm_cont));
-    require_true(|auth|::admitted_authorized(@adm_cont).status == |auth|::TRUST_ERR_PRODUCER_REQUIRED);
+    let adm_cont: |auth|::AdmittedTerminalArtifact = |auth|::AdmittedTerminalArtifact::Contained { artifact: res_cont.artifact };
+    require_true(|auth|::admitted_is_contained(adm_cont));
+    require_true(|auth|::admitted_require_artifact(adm_cont, @id1) == |auth|::TRUST_OK);
+    require_true(|auth|::admitted_require_artifact(adm_cont, @id2) == |auth|::TRUST_ERR_ARTIFACT_MISMATCH);
+    require_true(|auth|::admitted_authorized(adm_cont).status == |auth|::TRUST_ERR_PRODUCER_REQUIRED);
 
-    let adm_auth: |auth|::AdmittedTerminalArtifact = |auth|::admitted_from_authorized(res_auth.artifact);
-    require_true(!|auth|::admitted_is_contained(@adm_auth));
-    require_true(|auth|::admitted_authorized(@adm_auth).status == |auth|::TRUST_OK);
+    let adm_auth: |auth|::AdmittedTerminalArtifact = |auth|::AdmittedTerminalArtifact::Authorized { artifact: res_auth.artifact };
+    require_true(!|auth|::admitted_is_contained(adm_auth));
+    require_true(|auth|::admitted_require_artifact(adm_auth, @id1) == |auth|::TRUST_OK);
+    require_true(|auth|::admitted_require_artifact(adm_auth, @id2) == |auth|::TRUST_ERR_ARTIFACT_MISMATCH);
+    require_true(|auth|::admitted_authorized(adm_auth).status == |auth|::TRUST_OK);
 }
 
 public machine test_product_schema_custody_and_conflicts(
@@ -146,16 +142,8 @@ public machine test_product_schema_custody_and_conflicts(
     satisfies AuthorizationTests::run
     crashes? Trap
 {
-    let id1: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
-        vocabulary_marker: 143u16,
-        program_fingerprint: make_id32(4u8),
-        artifact_digest: make_id32(5u8)
-    };
-    let id_other: |auth|::TerminalArtifactIdentity = |auth|::TerminalArtifactIdentity {
-        vocabulary_marker: 143u16,
-        program_fingerprint: make_id32(4u8),
-        artifact_digest: make_id32(6u8)
-    };
+    let id1: |auth|::TerminalArtifactIdentity = make_id32(5u8);
+    let id_other: |auth|::TerminalArtifactIdentity = make_id32(6u8);
     let pkg_a: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(10u8) };
     let pkg_b: |prov|::PackageKeyIdentity = |prov|::PackageKeyIdentity { digest: make_id32(20u8) };
 

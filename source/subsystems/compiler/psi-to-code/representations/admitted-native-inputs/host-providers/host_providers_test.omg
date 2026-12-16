@@ -1,3 +1,4 @@
+use {psi_artifact_authorization}/authorization.omg as auth;
 use host_providers.omg as hp;
 
 public data Trap [copy] {}
@@ -29,8 +30,7 @@ machine require_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -43,8 +43,19 @@ machine test_installation_requires_manifest_and_target(
     satisfies HostProvidersTests::run
     crashes? Trap
 {
-    let manifest_a: |hp|::TerminalArtifactIdentity = |hp|::TerminalArtifactIdentity { w0: 11u64, w1: 22u64, w2: 33u64, w3: 44u64 };
-    let semantic_a: |hp|::TerminalArtifactIdentity = |hp|::TerminalArtifactIdentity { w0: 101u64, w1: 202u64, w2: 303u64, w3: 404u64 };
+    mutable manifest_a: |auth|::TerminalArtifactIdentity;
+    manifest_a[0] = 11u8;
+    manifest_a[31] = 44u8;
+    mutable semantic_a: [u8; 32];
+    semantic_a[0] = 101u8;
+    mutable issuer: |auth|::HostTrustIssuer;
+    mutable trust: |auth|::HostProducerTrust;
+    |auth|::trust_issuer_init(@mutable issuer);
+    require_true(|auth|::host_trust_accept(@mutable issuer, "compiler", @mutable trust));
+    let received: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle { identity: manifest_a, prep_status: |auth|::PREP_OK };
+    let result: |auth|::AuthorizeResult = |auth|::authorize_terminal_artifact(received, true, @trust);
+    require_true(result.status == |auth|::TRUST_OK);
+    let admission: |auth|::AdmittedTerminalArtifact = |auth|::AdmittedTerminalArtifact::Authorized { artifact: result.artifact };
     let program: |hp|::CanonicalArtifactHeader = |hp|::CanonicalArtifactHeader {
         manifest_identity: manifest_a,
         semantic_identity: semantic_a,
@@ -63,7 +74,7 @@ machine test_installation_requires_manifest_and_target(
     let packages: |hp|::InstalledPackageProviders = |hp|::installed_package_providers_new(profile_x86, 0u64, 1u64, scope, 0u64, 0u64);
     let fp: |hp|::ForProgramOutcome = |hp|::installed_package_providers_for_program(
         packages,
-        program.manifest_identity,
+        admission,
         @bufs.src_bindings[..],
         @mutable bufs.out_results[..],
         0u64
@@ -92,14 +103,15 @@ machine test_installation_requires_manifest_and_target(
     require_true(wrong_target.status == |hp|::HOST_PROVIDER_ERR_DIFFERENT_TARGET);
 
     // Changed debug map keeps the same semantic identity but changes manifest identity: must fail.
-    let manifest_b: |hp|::TerminalArtifactIdentity = |hp|::TerminalArtifactIdentity { w0: 11u64, w1: 22u64, w2: 33u64, w3: 99u64 };
+    mutable manifest_b: |auth|::TerminalArtifactIdentity = manifest_a;
+    manifest_b[31] = 99u8;
     let changed: |hp|::CanonicalArtifactHeader = |hp|::CanonicalArtifactHeader {
         manifest_identity: manifest_b,
         semantic_identity: semantic_a,
         has_publication_metadata: true,
         has_bound_applications: false
     };
-    let same_sem: bool = |hp|::artifact_identity_eq(program.semantic_identity, changed.semantic_identity);
+    let same_sem: bool = |auth|::artifact_identity_eq(@program.semantic_identity, @changed.semantic_identity);
     require_true(same_sem);
     let wrong_artifact: |hp|::AttachOutcome = |hp|::target_provider_installation_attach(fp.installation, changed, profile_x86);
     require_true(wrong_artifact.status == |hp|::HOST_PROVIDER_ERR_DIFFERENT_ARTIFACT)
@@ -111,7 +123,12 @@ machine test_from_inputs_and_capacity_guard(
     satisfies HostProvidersTests::run
     crashes? Trap
 {
-    let manifest_a: |hp|::TerminalArtifactIdentity = |hp|::TerminalArtifactIdentity { w0: 1u64, w1: 2u64, w2: 3u64, w3: 4u64 };
+    mutable manifest_a: |auth|::TerminalArtifactIdentity;
+    manifest_a[31] = 4u8;
+    let received: |auth|::ReceivedArtifactHandle = |auth|::ReceivedArtifactHandle { identity: manifest_a, prep_status: |auth|::PREP_OK };
+    let result: |auth|::ContainedResult = |auth|::admit_contained_interpretation(received);
+    require_true(result.status == |auth|::TRUST_OK);
+    let admission: |auth|::AdmittedTerminalArtifact = |auth|::AdmittedTerminalArtifact::Contained { artifact: result.artifact };
     let header: |hp|::CanonicalArtifactHeader = |hp|::CanonicalArtifactHeader {
         manifest_identity: manifest_a,
         semantic_identity: manifest_a,
@@ -121,14 +138,24 @@ machine test_from_inputs_and_capacity_guard(
     let origins: |hp|::ProviderExecutionOrigins = |hp|::provider_execution_origins_from_inputs(header, 3u32, |hp|::empty_inputs());
     let ok: |hp|::IntoInputsOutcome = |hp|::provider_execution_origins_into_inputs(origins, 3u32);
     require_true(ok.status == |hp|::HOST_PROVIDER_OK);
-    let same_id: bool = |hp|::artifact_identity_eq(ok.artifact.manifest_identity, manifest_a);
+    let same_id: bool = |auth|::artifact_identity_eq(@ok.artifact.manifest_identity, @manifest_a);
     require_true(same_id);
 
     // Capacity guard when out_start exceeds output buffer.
     let packages: |hp|::InstalledPackageProviders = |hp|::installed_package_providers_new(3u32, 0u64, 2u64, |hp|::empty_scope(), 0u64, 0u64);
+    let prepared: |hp|::ForProgramOutcome = |hp|::installed_package_providers_for_program(
+        packages,
+        admission,
+        @bufs.src_bindings[..],
+        @mutable bufs.out_results[..],
+        0u64
+    );
+    require_true(prepared.status == |hp|::HOST_PROVIDER_OK);
+    require_true(|auth|::artifact_identity_eq(@prepared.installation.artifact, @manifest_a));
+    require_true(|auth|::admitted_authorized(admission).status == |auth|::TRUST_ERR_PRODUCER_REQUIRED);
     let bad: |hp|::ForProgramOutcome = |hp|::installed_package_providers_for_program(
         packages,
-        manifest_a,
+        admission,
         @bufs.src_bindings[..],
         @mutable bufs.out_results[..],
         7u64

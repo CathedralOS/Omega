@@ -14,6 +14,7 @@ const HANDOFF: &str = "source-to-psi/driver/registered_tests_and_package_handoff
 const DRIVER: &str = "source-to-psi/driver/source_to_psi_driver";
 const SELECTION: &str = "build/inputs/package/selection-and-generated";
 const PUBLISH: &str = "source-to-psi/pipeline/03_check/07_checked-program-to-psi";
+const HOST_PROVIDERS: &str = "psi-to-code/representations/admitted-native-inputs/host-providers";
 const NATIVE: &str = "psi-to-code/driver/canonical_native_pipeline";
 const BRIDGE: &str = "psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/bridge";
 const CODEC: &str = "psi/artifact/codec";
@@ -158,6 +159,8 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
             "psiart_to_canonical_native.omg",
         ]),
         (NATIVE, "psi/artifact/wire/codecs/machines/block_wire") => fixture(&["block_wire.omg"]),
+        // Provider installation binds its grants to the admitted manifest.
+        (HOST_PROVIDERS, "psi/artifact/authorization") => reads(&["authorization.omg"]),
         (BRIDGE, "psi/interfaces/boundary-machines") => reads(&["boundary_machines.omg"]),
         (BRIDGE, "psi/machines/operations") => reads(&["operation_result.omg"]),
         (BRIDGE, "psi/machines/core") => reads(&["terminator.omg"]),
@@ -402,6 +405,27 @@ mod tests {
                 "{rejected}: {findings:?}"
             );
         }
+    }
+
+    #[test]
+    fn host_providers_read_admission_without_source_selection() {
+        let owner = format!("{COMPILER}{HOST_PROVIDERS}");
+        let auth = format!("{COMPILER}psi/artifact/authorization");
+        let api = Some("authorization.omg");
+        assert!(permits(&owner, &auth, "build.omg", None));
+        assert!(permits(&owner, &auth, "host_providers.omg", api));
+        assert!(!permits(
+            &owner,
+            &auth,
+            "host_providers.omg",
+            Some("selection_questions.omg")
+        ));
+        assert!(!permits(
+            &format!("{COMPILER}{NATIVE}"),
+            &auth,
+            "driver.omg",
+            api
+        ));
     }
 
     #[test]

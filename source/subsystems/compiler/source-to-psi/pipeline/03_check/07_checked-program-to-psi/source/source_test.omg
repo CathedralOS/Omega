@@ -54,9 +54,8 @@ public machine with_entry_buffers<const Test: EntryTest>()
     crashes? Trap
 {
     mutable buffers: EntryBuffers;
-    buffers.artifact.vocabulary_marker = 143;
-    buffers.artifact.program_fingerprint[0] = 7;
-    buffers.artifact.artifact_digest[31] = 9;
+    buffers.artifact[0] = 7;
+    buffers.artifact[31] = 9;
     |selections|::module_view_init(@mutable buffers.module_view, false);
     |selections|::packet_init(@mutable buffers.packet);
     |publication|::pub_init(@mutable buffers.metadata, false);
@@ -235,7 +234,7 @@ public machine foreign_and_conflicting_owners(
     crashes? Trap
 {
     prepare_owners(buffers);
-    buffers.artifact.artifact_digest[31] = 10;
+    buffers.artifact[31] = 10;
     fail_if(!issue(buffers, |ent|::OWNERS_OK, ""));
     _ = round_trip(buffers);
     let foreign: @[u8] = "source declaration custody belongs to another program or invocation";
