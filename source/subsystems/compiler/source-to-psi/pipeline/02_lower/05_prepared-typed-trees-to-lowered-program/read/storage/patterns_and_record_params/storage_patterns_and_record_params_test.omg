@@ -187,8 +187,8 @@ public machine test_static_record_parameters_and_dedup()
     nodes[3] = |rp|::ScopeParentNode { valid: true, parent: 2u64 };
     nodes[4] = |rp|::ScopeParentNode { valid: true, parent: 5u64 };
     nodes[5] = |rp|::ScopeParentNode { valid: false, parent: 0u64 };
-    assert_true(|rp|::verify_lexical_visibility(@nodes, 3u64, 1u64) == |rp|::rp_ok());
-    assert_true(|rp|::verify_lexical_visibility(@nodes, 4u64, 1u64) == |rp|::rp_err_lexical_outside());
+    assert_true(|rp|::verify_lexical_visibility(@nodes[..], 3u64, 1u64) == |rp|::rp_ok());
+    assert_true(|rp|::verify_lexical_visibility(@nodes[..], 4u64, 1u64) == |rp|::rp_err_lexical_outside());
 
     // Schema merge deduplicates matching inherited requirements and rejects competing ones.
     mutable reqs: [|rp|::TraitReqEntry; 4];
@@ -204,11 +204,11 @@ public machine test_static_record_parameters_and_dedup()
         requirement_symbol: 100u64,
         application_id: 5u64
     };
-    let ok_merge: |rp|::SchemaMergeResult = |rp|::merge_trait_requirement_members(@reqs, 2u64, false);
+    let ok_merge: |rp|::SchemaMergeResult = |rp|::merge_trait_requirement_members(@reqs[..], 2u64, false);
     assert_true(ok_merge.status == |rp|::rp_ok() && ok_merge.merged_count == 1u64);
 
     reqs[1].application_id = 6u64;
-    let bad_merge: |rp|::SchemaMergeResult = |rp|::merge_trait_requirement_members(@reqs, 2u64, false);
+    let bad_merge: |rp|::SchemaMergeResult = |rp|::merge_trait_requirement_members(@reqs[..], 2u64, false);
     assert_true(bad_merge.status == |rp|::rp_err_competing_requirement());
 
     // Requirement lookup: single binding lookup, scope hit, header dedup across scopes, and fresh creation.
