@@ -770,7 +770,7 @@ public machine test_declaration_graph_obligation_owners()
     crashes? Trap
 {
     mutable graph: |scalar_scope|::ScalarGraph;
-    mutable data: [u8; 301];
+    mutable data: [u8; 349];
     // Empty identity sentinel, "x", empty prelude and one checked declaration.
     data [4] = 1;
     data [8] = 120;
@@ -813,17 +813,17 @@ public machine test_declaration_graph_obligation_owners()
     data [269] = 1;
     data [277] = 1;
     data [281] = 1;
-    require_true(read_scope(@data [..], @mutable graph));
+    require_true(read_scope(@data [..301], @mutable graph));
     require_true(graph.count == 1 && graph.call_count == 0 && graph.obligation_owner_count == 1);
     require_true(graph.rows[0].owns_obligations && graph.rows[0].entry_requires && graph.has_entry_requirements);
     require_true(!read_scope(@data [0..272], @mutable graph));
     data [269] = 2;
-    require_true(!read_scope(@data [..], @mutable graph));
+    require_true(!read_scope(@data [..301], @mutable graph));
     data [269] = 0;
-    require_true(!read_scope(@data [..], @mutable graph));
+    require_true(!read_scope(@data [..301], @mutable graph));
     data [269] = 1;
     data [230] = 0;
-    require_true(!read_scope(@data [..], @mutable graph));
+    require_true(!read_scope(@data [..301], @mutable graph));
     // Reuse the graph without the owner or entry requirement. Shift the
     // summary up one word after removing the owner's declaration id.
     data [200] = 0;
@@ -833,6 +833,34 @@ public machine test_declaration_graph_obligation_owners()
     data [281] = 0;
     require_true(read_scope(@data [0..297], @mutable graph));
     require_true(!graph.rows[0].owns_obligations && !graph.rows[0].entry_requires && !graph.has_entry_requirements && graph.obligation_owner_count == 0);
+
+    // Add one direct self-call and a checked component for its ordinal.
+    data [281] = 1;
+    data [289] = 1;
+    data [309] = 1;
+    data [317] = 1;
+    data [321] = 1;
+    data [325] = 1;
+    data [329] = 1;
+    data [337] = 1;
+    require_true(read_scope(@data [..341], @mutable graph) && graph.progress[0]);
+    require_true(!read_scope(@data [..340], @mutable graph));
+    data [333] = 1;
+    require_true(!read_scope(@data [..341], @mutable graph));
+    data [333] = 0;
+    data [337] = 2;
+    require_true(!read_scope(@data [..341], @mutable graph));
+    data [337] = 1;
+    data [313] = 1;
+    require_true(!read_scope(@data [..341], @mutable graph));
+    data [313] = 0;
+    data [309] = 2;
+    data [341] = 1;
+    data [345] = 1;
+    require_true(!read_scope(@data [..], @mutable graph));
+    // Reusing the same site without a component must drop its evidence.
+    data [309] = 0;
+    require_true(read_scope(@data [..317], @mutable graph) && !graph.progress[0]);
 
     machine read_scope(
         input: @[u8],
