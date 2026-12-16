@@ -1,0 +1,93 @@
+// build/companions.rs::classify_native_locator and classify_native_export_locator.
+// A closed type application fixes byte widths independently of the active
+// case. The host still has to decode the value and resolve its Product name.
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as wire;
+use production/storage_types.omg as storage;
+
+public data Locator [copy] {
+    case Invalid;
+    case FunctionField;
+    case Import(object_length: u64, symbol_length: u64, version_length: u64);
+    case Export(symbol_length: u64, version_length: u64, section_length: u64);
+}
+
+public data Action [copy] {
+    case Absent;
+    case Prepare;
+    case Commit(ty: u32, locator: Locator);
+}
+
+public machine classify(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    ty: u32,
+    exporting: bool
+) -> Locator {
+    let owner: u32 = |types|::type_data_a(@typed.pool, ty);
+    let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, owner);
+    let kind: u8 = |types|::type_kind(@typed.pool, ty);
+    let first: u64 = |types|::type_data_b(@typed.pool, ty) as u64;
+    let count: u32 = |types|::type_data_c(@typed.pool, ty);
+    transition {
+        !selected.found || selected.vocab.tag != |vocabulary|::CV_EXTERNAL_BINDING -> Locator::Invalid,
+        owner == 0 || owner > resolved.symbol_kind.length || resolved.symbol_kind[(owner - 1) as u64] != |symbols|::KIND_DATA -> Locator::Invalid,
+        kind != |types|::TY_KIND_DATA && !|types|::valid_data_application(typed, ty) -> Locator::Invalid,
+        !exporting && selected.vocab.sub == |vocabulary|::EXT_BIND_FUNCTION_FIELD && count == 0 -> Locator::FunctionField,
+        kind != |types|::TY_KIND_GENERIC_INSTANCE || count != 3 || first + 3 > typed.pool.args.length -> Locator::Invalid,
+        exporting && selected.vocab.sub != |vocabulary|::EXT_BIND_FOREIGN_EXPORT -> Locator::Invalid,
+        !exporting && selected.vocab.sub != |vocabulary|::EXT_BIND_FOREIGN -> Locator::Invalid,
+        _ -> {
+            let left: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, typed.pool.args[first]);
+            let middle: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, typed.pool.args[first + 1]);
+            let right: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, typed.pool.args[first + 2]);
+            transition left {
+                |types|::FixedArrayLength::Literal { value as first_width } ->
+                    match middle {
+                        |types|::FixedArrayLength::Literal { value as second_width } ->
+                            match right {
+                                |types|::FixedArrayLength::Literal { value as third_width } ->
+                                    match exporting {
+                                        true -> Locator::Export {
+                                                symbol_length: first_width,
+                                                version_length: second_width,
+                                                section_length: third_width
+                                            },
+                                        false -> Locator::Import {
+                                                object_length: first_width,
+                                                symbol_length: second_width,
+                                                version_length: third_width
+                                            }
+                                    },
+                                _ -> Locator::Invalid
+                            },
+                        _ -> Locator::Invalid
+                    },
+                _ -> Locator::Invalid
+            }
+        }
+    }
+}
+
+public machine declared_storage(
+    input: @|codec|::CanonicalPublishInput,
+    boundary: u64,
+    map: @|storage|::TypeMap,
+    ty: u32,
+    locator: Locator
+) -> u64 {
+    let id: u64 = |storage|::owned_boundary_parameter(input, boundary, map, ty);
+    transition {
+        id == 0 || id > input.structural_types.length || locator in Locator::Invalid -> 0,
+        locator in Locator::FunctionField ->
+            match input.structural_types[id - 1].shape_tag == |wire|::TAG_RECORD_PACKED {
+                true -> id,
+                false -> 0
+            },
+        input.structural_types[id - 1].shape_tag == |wire|::TAG_SUM -> id,
+        _ -> 0
+    }
+}

@@ -4,7 +4,6 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
-use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/root_bindings.omg as roots;
 use production/provider_options.omg as options;
 use production/storage_types.omg as storage;
@@ -128,20 +127,6 @@ machine declared_option(
     ty: u32,
     target: bool
 ) -> |options|::Shape {
-    let source: u64 = ty as u64;
-    transition {
-        source == 0 || source > map.ids.length || boundary == 0 || boundary > input.boundary_machine_count || boundary > input.boundary_machines.length ->
-            |options|::Shape { .. },
-        _ -> {
-            let member: |codec|::PublishedBoundaryMachineSpec = input.boundary_machines[boundary - 1];
-            let at: u64 = member.first_struct_param;
-            transition {
-                member.id != boundary || member.struct_param_count != 1 || at >= input.boundary_struct_param_count || at >= input.boundary_struct_params.length ->
-                    |options|::Shape { .. },
-                input.boundary_struct_params[at].access != |tags|::ACCESS_OWNED || input.boundary_struct_params[at].structural_type != map.ids[source - 1] ->
-                    |options|::Shape { .. },
-                _ -> |options|::shape(input, map.ids[source - 1], target)
-            }
-        }
-    }
+    let id: u64 = |storage|::owned_boundary_parameter(input, boundary, map, ty);
+    |options|::shape(input, id, target)
 }

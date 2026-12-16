@@ -314,6 +314,31 @@ public data Declaration [copy] {
     case Full;
 }
 
+// Link the closed source argument to the actual owned wire parameter.
+public machine owned_boundary_parameter(
+    input: @|canonical_publish|::CanonicalPublishInput,
+    boundary: u64,
+    map: @TypeMap,
+    ty: u32
+) -> u64 {
+    let source: u64 = ty as u64;
+    transition {
+        source == 0 || source > map.ids.length || boundary == 0 || boundary > input.boundary_machine_count || boundary > input.boundary_machines.length -> 0,
+        _ -> {
+            let member: |canonical_publish|::PublishedBoundaryMachineSpec = input.boundary_machines[boundary - 1];
+            let at: u64 = member.first_struct_param;
+            let id: u64 = map.ids[source - 1];
+            transition {
+                member.id != boundary || member.struct_param_count != 1 || at >= input.boundary_struct_param_count || at >= input.boundary_struct_params.length ->
+                    0,
+                input.boundary_struct_params[at].access != |declaration|::ACCESS_OWNED || input.boundary_struct_params[at].structural_type != id -> 0,
+                id == 0 || id > input.structural_type_count || id > input.structural_types.length || input.structural_types[id - 1].id != id -> 0,
+                _ -> id
+            }
+        }
+    }
+}
+
 public data TypeMap {
     ids: [u64; |typed_table|::MAX_TYPES];
 }
