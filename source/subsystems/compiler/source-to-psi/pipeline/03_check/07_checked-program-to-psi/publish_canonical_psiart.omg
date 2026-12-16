@@ -3150,7 +3150,7 @@ machine translate_program(
         width: u16
     ) -> bool {
         transition clause {
-            |lowered_ir|::ScalarGuarantee::Relation { strict, upper, literal } -> {
+            |lowered_ir|::ScalarGuarantee::Relation { strict, upper, equal, literal } -> {
                 let ceiling: i128 = |bits|::bit_width_mask_u64(width as u64) as i128;
                 let value: i128 = literal as i128;
                 let step: i128 = match strict {
@@ -3159,9 +3159,10 @@ machine translate_program(
                 };
                 transition interval {
                     |lowered_ir|::EntryRange::Bounded { minimum, maximum } ->
-                        minimum <= maximum && width > 0 && width <= 64 && value <= ceiling && match upper {
-                            true -> minimum == 0 && maximum == value -% step,
-                            false -> maximum == ceiling && minimum == value +% step
+                        minimum <= maximum && width > 0 && width <= 64 && value <= ceiling && match {
+                            equal -> upper && !strict && minimum == value && maximum == value,
+                            upper -> minimum == 0 && maximum == value -% step,
+                            _ -> maximum == ceiling && minimum == value +% step
                         },
                     _ -> false
                 }
@@ -3360,7 +3361,7 @@ machine translate_program(
                                                                 match emitted_contract.use_legacy_guarantee {
                                                                     true ->
                                                                         match program.guarantees[machine_slot] {
-                                                                            |lowered_ir|::ScalarGuarantee::Relation { strict, upper, literal } -> {
+                                                                            |lowered_ir|::ScalarGuarantee::Relation { strict, upper, equal, literal } -> {
                                                                                 |canonical_publish|::record_guarantee(
                                                                                     @mutable workspace.input,
                                                                                     destination,
@@ -3368,6 +3369,7 @@ machine translate_program(
                                                                                     return_scalar_type.width,
                                                                                     strict,
                                                                                     upper,
+                                                                                    equal,
                                                                                     literal
                                                                                 );
                                                                             },

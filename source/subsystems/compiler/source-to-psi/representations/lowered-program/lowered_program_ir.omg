@@ -475,7 +475,7 @@ public data ScalarGuarantee [copy] {
     case Precondition;
     case Pending;
     case Other;
-    case Relation(strict: bool, upper: bool, literal: u64);
+    case Relation(strict: bool, upper: bool, equal: bool, literal: u64);
 }
 
 // Indexed by the resolved domain symbol. A partially read predicate cannot

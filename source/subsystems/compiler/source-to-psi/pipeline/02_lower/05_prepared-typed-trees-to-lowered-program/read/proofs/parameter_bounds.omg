@@ -2523,13 +2523,14 @@ machine compare(
                                         true -> {
                                             let ty: u32 = machine_row.return_type;
                                             let retained: |ir|::ScalarGuarantee = match {
-                                                !(program.guarantees[machine_index] in |ir|::ScalarGuarantee::Pending) || equal || scalar_ne || |tside|::type_data_a(@typed.pool, ty) != 0 ->
+                                                !(program.guarantees[machine_index] in |ir|::ScalarGuarantee::Pending) || scalar_ne || |tside|::type_data_a(@typed.pool, ty) != 0 ->
                                                     |ir|::ScalarGuarantee::Other,
                                                 constant >= tables.expressions.nodes.length || !(tables.expressions.nodes[constant] in |exprs|::ExpressionNode::Integer) || constant >= typed.expr_types.length || typed.expr_types[constant] != ty || prepared.expr_const[constant].kind != |pside|::CONST_UINT ->
                                                     |ir|::ScalarGuarantee::Other,
                                                 _ ->
                                                     |ir|::ScalarGuarantee::Relation {
                                                         upper: upper,
+                                                        equal: equal,
                                                         strict: strict,
                                                         literal: prepared.expr_const[constant].u64_val
                                                     }

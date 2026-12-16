@@ -2524,6 +2524,7 @@ machine crash_promise(
 // MachineContract::ensures in callable-encoding/src/contracts.rs. Retain
 // only a single result comparison. The caller checks its actual witness.
 public data ResultBound [copy] {
+    equal: bool;
     present: bool;
     upper: bool;
     strict: bool;
@@ -2590,12 +2591,18 @@ machine normal_clauses(
                 !obligation.ok || obligation.value != 1 || !count_is(bytes, pos, 1) -> false,
                 _ -> {
                     let op: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
-                    // LessThan or LessOrEqual. The first scalar term tag
+                    // Equal, LessThan or LessOrEqual. The first scalar term tag
                     // selects the order and both terms must match it.
                     transition {
-                        !op.ok || (op.value != 5 && op.value != 6) -> false,
+                        !op.ok || (op.value != 4 && op.value != 5 && op.value != 6) -> false,
                         _ -> {
-                            body.result_bound = ResultBound { present: true, upper: false, strict: op.value == 5, limit: 0 };
+                            body.result_bound = ResultBound {
+                                equal: op.value == 4,
+                                present: true,
+                                upper: false,
+                                strict: op.value == 5,
+                                limit: 0
+                            };
                             bound_term(bytes, pos, result, true, @mutable body.result_bound) && bound_term(
                                 bytes,
                                 pos,
@@ -2631,6 +2638,7 @@ machine proves_normal_bound(
             let ty: ScalarType = body.result.scalar_type;
             transition {
                 row.id != body.entry_block || row.param_count != 0 || returned == 0 || returned == body.result.id -> false,
+                bound.equal && (!bound.upper || row.op_count == 0) -> false,
                 row.op_count == 0 -> {
                     let endpoint: u64 = match bound.upper {
                         true -> 18446744073709551615u64 >>((64u64 -| (ty.width as u64)) & 63u64),
@@ -2647,6 +2655,7 @@ machine proves_normal_bound(
                     transition {
                         op.kind != INTEGER_CONSTANT || op.obligation != 0 || op.constant_high != 0 || op.result.id != returned || !same_type(op.result.scalar_type, ty) ->
                             false,
+                        bound.equal -> op.constant == bound.limit,
                         op.constant == bound.limit -> !bound.strict,
                         bound.upper -> op.constant < bound.limit,
                         _ -> bound.limit < op.constant

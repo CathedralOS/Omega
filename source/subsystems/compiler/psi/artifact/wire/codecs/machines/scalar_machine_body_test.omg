@@ -1293,6 +1293,13 @@ public machine test_rust_ensures_result_bound()
     let decoded: |body|::ScalarBodyResult = decode_row(2, @encoded[..]);
     require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
     require_true(decoded.result_bound.upper && decoded.result_bound.limit == 4 && !decoded.result_bound.strict);
+    // Equal uses the same term order as LessOrEqual but an exact witness.
+    encoded[425] = 4;
+    let equal: |body|::ScalarBodyResult = decode_row(2, @encoded[..]);
+    require_true(equal.ok && equal.result_bound.equal);
+    encoded[171] = 3;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[425] = 6;
     // Changing only the returned constant invalidates the proof.
     encoded[171] = 5;
     require_true(!decode_row(2, @encoded[..]).ok);
@@ -1417,6 +1424,10 @@ public machine test_rust_identity_result_bound()
     let decoded: |body|::ScalarBodyResult = decode_row(2, @encoded[..]);
     require_true(decoded.ok && decoded.next_offset == encoded.length && decoded.result_bound.present);
     require_true(decoded.result_bound.upper && decoded.result_bound.limit == 255 && !decoded.result_bound.strict);
+    // A returned parameter need not equal its maximum.
+    encoded[375] = 4;
+    require_true(!decode_row(2, @encoded[..]).ok);
+    encoded[375] = 6;
     // Both a narrower inclusive limit and a strict limit reject 255.
     encoded[402] = 254;
     require_true(!decode_row(2, @encoded[..]).ok);

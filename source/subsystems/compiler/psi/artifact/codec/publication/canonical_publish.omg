@@ -547,6 +547,7 @@ public machine record_guarantee(
     width: u16,
     strict: bool,
     upper: bool,
+    equal: bool,
     literal: u64
 )
     requires slot < CANONICAL_MAX_MACHINES
@@ -556,6 +557,7 @@ public machine record_guarantee(
         width: width,
         strict: strict,
         literal_first: !upper,
+        equal: equal,
         literal: literal
     };
 }
@@ -1506,6 +1508,27 @@ machine call_args_satisfy_callee_requires(
     }
 }
 
+// Use the same result identity check for Stage 07 eligibility and
+// interval propagation through a scalar call.
+machine has_result_bound(
+    input: @CanonicalPublishInput,
+    slot: u64,
+    result: u64
+) -> bool {
+    slot < input.guarantees.length && result != 0 && input.guarantees[slot].value_id == result
+}
+
+public machine callee_has_wire_ensures(
+    input: @CanonicalPublishInput,
+    callee_id: u64
+) -> bool {
+    let slot: u64 = find_machine_index_by_id(input, callee_id, 0);
+    transition slot < input.machine_count && slot < input.machines.length {
+        false -> false,
+        true -> input.machines[slot].contract_ensure_count > 0 || has_result_bound(input, slot, input.machines[slot].result.id)
+    }
+}
+
 machine apply_callee_ensures_to_result(
     input: @CanonicalPublishInput,
     callee_idx: u64,
@@ -1519,33 +1542,10 @@ machine apply_callee_ensures_to_result(
 {
     transition offset == count {
         true -> {
-            transition callee_idx < CANONICAL_MAX_MACHINES && input.guarantees[callee_idx].value_id != 0u64 && input.guarantees[callee_idx].value_id == callee.result.id {
+            transition callee_idx < CANONICAL_MAX_MACHINES && has_result_bound(input, callee_idx, callee.result.id) {
                 true -> {
                     let bound: |bounds|::UnsignedBound = input.guarantees[callee_idx];
-                    let leg_prop: |evidence|::ScalarContractProp = |evidence|::ScalarContractProp {
-                        relation_tag: match bound.strict {
-                            true -> |evidence|::SCALAR_PROP_LESS_THAN,
-                            false -> |evidence|::SCALAR_PROP_LESS_OR_EQUAL
-                        },
-                        left_value_id: match bound.literal_first {
-                            true -> 0u64,
-                            false -> callee.result.id
-                        },
-                        right_value_id: match bound.literal_first {
-                            true -> callee.result.id,
-                            false -> 0u64
-                        },
-                        left_literal: match bound.literal_first {
-                            true -> bound.literal as i128,
-                            false -> 0i128
-                        },
-                        right_literal: match bound.literal_first {
-                            true -> 0i128,
-                            false -> bound.literal as i128
-                        },
-                        carrier: |scalar|::unsigned_type(bound.width)
-                    };
-                    narrow_interval_by_prop(initial, callee.result.id, leg_prop)
+                    narrow_interval_by_prop(initial, callee.result.id, legacy_bound_to_prop(bound))
                 },
                 false -> initial
             }
@@ -1914,9 +1914,10 @@ machine legacy_bound_to_prop(
     bound: |bounds|::UnsignedBound
 ) -> |evidence|::ScalarContractProp {
     |evidence|::ScalarContractProp {
-        relation_tag: match bound.strict {
-            true -> |evidence|::SCALAR_PROP_LESS_THAN,
-            false -> |evidence|::SCALAR_PROP_LESS_OR_EQUAL
+        relation_tag: match {
+            bound.equal -> |evidence|::SCALAR_PROP_EQUAL,
+            bound.strict -> |evidence|::SCALAR_PROP_LESS_THAN,
+            _ -> |evidence|::SCALAR_PROP_LESS_OR_EQUAL
         },
         left_value_id: match bound.literal_first {
             true -> 0u64,
@@ -1961,7 +1962,7 @@ machine validate_machine_contract_clauses(
                 false -> {
                     let req_ok: bool = rc == 0u64 || validate_requires_slice(input, spec, rc, 0u64);
                     transition {
-                        !req_ok -> false,
+                        !req_ok || (bound.equal && (bound.literal_first || bound.strict)) -> false,
                         ec > 0u64 -> validate_ensures_slice(input, m_idx, spec, ec, 0u64),
                         legacy_ok -> true,
                         _ ->
@@ -9468,7 +9469,7 @@ machine validate_machine_effects_and_ranks(
     ) -> bool {
         let result: |scalar|::ScalarType = spec.result.scalar_type;
         transition {
-            bound.value_id == 0 || bound.strict || bound.width == 0 || bound.width > 64 -> false,
+            bound.value_id == 0 || bound.strict || bound.equal || bound.width == 0 || bound.width > 64 -> false,
             spec.block_count != 1 || spec.block_ext_count != 0 || spec.first_block >= input.blocks.rows.length -> false,
             spec.structural_param_count != 0 || bound.value_id != spec.param_count +| 1 || spec.result.id != bound.value_id -> false,
             result.tag != |places|::SCALAR_INTEGER || result.signed || result.width != bound.width -> false,
@@ -10025,7 +10026,7 @@ machine validate_machine_effects_and_ranks(
         bound: |bounds|::UnsignedBound
     ) -> bool {
         transition {
-            bound.value_id == 0 -> bound.width == 0 && bound.literal == 0 && !bound.literal_first && !bound.strict,
+            bound.value_id == 0 -> bound.width == 0 && bound.literal == 0 && !bound.literal_first && !bound.strict && !bound.equal,
             bound.width == 0 || bound.width > 64 || spec.block_ext_count != 0 -> false,
             spec.result.id != bound.value_id || !|scalar|::same_type(spec.result.scalar_type, |scalar|::unsigned_type(bound.width)) -> false,
             spec.first_block > input.blocks.rows.length || spec.block_count > input.blocks.rows.length - spec.first_block -> false,
@@ -10120,7 +10121,7 @@ machine validate_machine_effects_and_ranks(
                                 false -> 0
                             }
                         },
-                        literal(input, bound, row, value, row.op_count) || (!bound.literal_first && proved_unsigned_upper(input, bound.literal, bound.strict, row, value, row.op_count, bound.width)) ->
+                        literal(input, bound, row, value, row.op_count) || (!bound.equal && !bound.literal_first && proved_unsigned_upper(input, bound.literal, bound.strict, row, value, row.op_count, bound.width)) ->
                             incoming(input, spec, bound, target, targets, count, index + 1, true),
                         _ -> 0
                     }
@@ -10147,6 +10148,7 @@ machine validate_machine_effects_and_ranks(
                         op.kind != |scalar|::INTEGER_CONSTANT || op.constant_high != 0 || op.obligation != 0 -> false,
                         !|scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(bound.width)) -> false,
                         bound.width < 64 && (op.constant >>((bound.width as u64) & 63u64)) != 0 -> false,
+                        bound.equal -> !bound.strict && !bound.literal_first && op.constant == bound.literal,
                         op.constant == bound.literal -> !bound.strict,
                         bound.literal_first -> bound.literal < op.constant,
                         _ -> op.constant < bound.literal
@@ -15116,7 +15118,8 @@ machine encode_semantic_module(
                                                     spec.result,
                                                     normal.literal,
                                                     !normal.literal_first,
-                                                    normal.strict
+                                                    normal.strict,
+                                                    normal.equal
                                                 ),
                                             ec > 0u64 ->
                                                 match e_end >= ef && e_end <= CANONICAL_MAX_CONTRACT_ENSURES && e_end <= input.contract_ensure_count {

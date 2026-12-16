@@ -1,5 +1,6 @@
 use {prepared_typed_trees_to_lowered_program}/read/proofs/numeric_policy.omg;
 use {wire}/hashes/blake3.omg;
+use {psi_artifact_codec}/integer_evidence.omg as facts;
 use source_to_psi_envelope.omg as pipeline;
 use driver/source_batch/lower_source_batch.omg as lower_batch;
 use {checked_program}/checked_program_verdict.omg as verdict;
@@ -669,7 +670,7 @@ public machine test_checked_literal_result_publication()
     check(first.ok && first.entry_machine_id == 2 && first.written > 0 && first.written <= bytes.length);
     check(
         match workspace.lowered.guarantees[0] {
-            |ir|::ScalarGuarantee::Relation { strict, upper, literal } -> strict && upper && literal == 69,
+            |ir|::ScalarGuarantee::Relation { strict, upper, equal, literal } -> !equal && strict && upper && literal == 69,
             _ -> false
         }
     );
@@ -682,7 +683,7 @@ public machine test_checked_literal_result_publication()
 
     // The retained comparison must describe the checked result interval.
     workspace.lowered.insts[0].imm_u64 = 68;
-    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, literal: 70 };
+    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, equal: false, literal: 70 };
     let changed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
     check(!changed.ok && changed.written == 0);
 
@@ -700,13 +701,25 @@ public machine test_checked_literal_result_publication()
         @mutable workspace
     );
     let conditional: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
-    check(!conditional.ok && conditional.written == 0);
+    check(conditional.ok && conditional.written > 0);
+    check(output.publication.input.machines[0].contract_require_count == 1 && output.publication.input.machines[0].contract_ensure_count == 1);
+    let premise: |facts|::ScalarContractProp = output.publication.input.contract_requires[0];
+    let conclusion: |facts|::ScalarContractProp = output.publication.input.contract_ensures[0];
+    check(premise.relation_tag == |facts|::SCALAR_PROP_LESS_OR_EQUAL && premise.left_value_id == 1 && premise.right_value_id == 0 && premise.right_literal == 68);
+    check(conclusion.relation_tag == |facts|::SCALAR_PROP_LESS_OR_EQUAL && conclusion.left_value_id == 2 && conclusion.right_value_id == 0 && conclusion.right_literal == 68);
+
+    // Remove just the premise. The same verdict no longer justifies
+    // returning an unrestricted parameter under this result bound.
+    workspace.lowered.locals[0].entry_range = |ir|::EntryRange::Unrestricted;
+    let unproved: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(!unproved.ok && unproved.written == 0);
 
     // Both the lowering and publication workspaces must forget the previous clause.
     expect(plain, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
     check(workspace.lowered.guarantees[0] in |ir|::ScalarGuarantee::Absent);
     let last: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
     check(last.ok && last.written > 0 && last.written < second.written);
+    check(output.publication.input.contract_require_count == 0 && output.publication.input.contract_ensure_count == 0);
 }
 
 public machine test_joined_literal_result_publication()
@@ -724,6 +737,8 @@ public machine test_joined_literal_result_publication()
     let published: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
     check(published.ok && published.written > 0 && published.written <= bytes.length);
 
+    check(output.publication.scratch.obligation_owners[0] == 1);
+
     // The false arm is never selected by this caller. It still belongs to
     // the callee's promise, even if the original admission is reused.
     let index: u64 = find_literal(@workspace.lowered, 0);
@@ -737,6 +752,16 @@ public machine test_joined_literal_result_publication()
     };
     let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
     check(!stale.ok && stale.written == 0);
+
+    // Unlike a caller choosing true, a constant condition in the callee
+    // makes the false arm unreachable for every call.
+    expect(
+        "machine pick(flag: bool) -> u64 ensures result < 69u64 { transition true { true -> 7u64, false -> 69u64 } } machine main() { let n: u64 = pick(true); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    let fixed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(fixed.ok && fixed.written > 0);
 
     machine find_literal(
         program: @|ir|::LoweredProgram,
@@ -797,6 +822,49 @@ public machine test_result_bounded_input()
     expect("machine pick(number: u64) -> u64 requires number < 69u64 ensures result < 69u64 { number }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
 }
 
+public machine test_literal_result_equality()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    mutable output: |pipeline|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    expect(
+        "machine pick(x: u8) -> u8 ensures result == 4u8 { 4u8 } machine main() { let n: u8 = pick(7u8); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    check(
+        match workspace.lowered.guarantees[0] {
+            |ir|::ScalarGuarantee::Relation { strict, upper, equal, literal } -> equal && upper && !strict && literal == 4,
+            _ -> false
+        }
+    );
+    let direct: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(direct.ok && direct.written > 0);
+
+    // Four would still prove <= 5. A consistent clause and interval
+    // cannot establish equality to five without a matching witness.
+    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: false, upper: true, equal: true, literal: 5 };
+    workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 5, maximum: 5 };
+    let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(!stale.ok && stale.written == 0);
+    expect("machine pick() -> u8 ensures 4u8 == result { 4u8 } machine main() { let n: u8 = pick(); }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    let reversed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(reversed.ok && reversed.written > 0);
+    // The caller relies on the callee's exact bound. Omitting either
+    // guarantee would leave the corresponding declaration without proof.
+    expect(
+        "machine pick() -> u8 ensures result == 4u8 { 4u8 } machine relay() -> u8 ensures result <= 4u8 { pick() } machine main() { let n: u8 = relay(); }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    let relayed: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 3, @workspace, @mutable output, @mutable bytes[..]);
+    check(relayed.ok && relayed.written > 0);
+    check(output.publication.scratch.obligation_owners[0] == 1 && output.publication.scratch.obligation_owners[1] == 1);
+    expect("machine pick() -> u8 ensures result == 4u8 { 3u8 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+}
+
 public machine test_returned_parameter_carrier_bounds()
     satisfies ParameterBoundsTests::run
     crashes? Trap
@@ -812,9 +880,15 @@ public machine test_returned_parameter_carrier_bounds()
     let high: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
     check(high.ok && high.entry_machine_id == 2 && high.written > 0);
 
+    // Returning any u8 cannot establish equality to the maximum.
+    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: false, upper: true, equal: true, literal: 255 };
+    workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 255, maximum: 255 };
+    let exact: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(!exact.ok && exact.written == 0);
+
     // Keep the clause and its interval consistent while excluding the
     // maximum. Publication must independently reject this stronger promise.
-    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, literal: 255 };
+    workspace.lowered.guarantees[0] = |ir|::ScalarGuarantee::Relation { strict: true, upper: true, equal: false, literal: 255 };
     workspace.lowered.result_ranges[0] = |ir|::EntryRange::Bounded { minimum: 0, maximum: 254 };
     let stale: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
     check(!stale.ok && stale.written == 0);

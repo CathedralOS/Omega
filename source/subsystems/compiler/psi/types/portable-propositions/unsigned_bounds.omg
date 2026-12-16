@@ -10,6 +10,7 @@ public data UnsignedBound [copy] {
     width: u16;
     strict: bool;
     literal_first: bool;
+    equal: bool;
 }
 
 public data PropositionDigest [copy] {
@@ -66,14 +67,16 @@ public machine portable_proposition_digest(
 ) -> PropositionDigest {
     let width: u64 = bound.width as u64;
     transition {
+        bound.equal && (bound.strict || bound.literal_first) -> PropositionDigest { .. },
         bound.value_id == 0 || width == 0 || width > 64 -> PropositionDigest { .. },
         width < 64 && (bound.literal >>(width & 63u64)) != 0 -> PropositionDigest { .. },
         _ -> {
             mutable enc: |digest|::DomainDigestEncoder;
             |digest|::dde_init(@mutable enc, "omega.psi.portable-proposition.v1\0");
-            let tag: u8 = match bound.strict {
-                true -> |terms|::PROP_LESS_THAN,
-                false -> 5 // Proposition::LessOrEqual
+            let tag: u8 = match {
+                bound.equal -> 3, // Proposition::Equal
+                bound.strict -> |terms|::PROP_LESS_THAN,
+                _ -> 5 // Proposition::LessOrEqual
             };
             |digest|::dde_byte(@mutable enc, tag);
             encode_scalar_term(@mutable enc, bound, bound.literal_first);
