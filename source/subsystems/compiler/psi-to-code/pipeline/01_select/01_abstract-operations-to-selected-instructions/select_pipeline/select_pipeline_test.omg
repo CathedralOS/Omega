@@ -1,3 +1,4 @@
+use {operation_operands}/integer_arithmetic.omg as integer;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_abstract_operations}/control_flow.omg as abstract_cf;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
@@ -87,7 +88,12 @@ machine seed_shifted_add_abstract(
         ..
     };
     program.operations[1u64] = |abstract_ir|::AbstractOperationEntry {
-        operation_kind: |abstract_ir|::ADMIT_OP_ADD,
+        operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        arithmetic: |integer|::IntegerArithmetic {
+            policy: |integer|::OVERFLOW_WRAPPING,
+            operator: |integer|::OP_ADD,
+            obligation: 0
+        },
         result_value_id: 3u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -139,7 +145,12 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     bufs.abstract_program.blocks[0u64].row.op_count = 3u64;
     bufs.abstract_program.blocks[0u64].operations_len = 3u64;
     bufs.abstract_program.operations[2u64] = |abstract_ir|::AbstractOperationEntry {
-        operation_kind: |abstract_ir|::ADMIT_OP_MUL,
+        operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        arithmetic: |integer|::IntegerArithmetic {
+            policy: |integer|::OVERFLOW_WRAPPING,
+            operator: |integer|::OP_MULTIPLY,
+            obligation: 0
+        },
         result_value_id: 4u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
@@ -255,35 +266,47 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     bufs.abstract_program.operation_count = 5u64;
     bufs.abstract_program.blocks[0u64].row.op_count = 5u64;
     bufs.abstract_program.blocks[0u64].operations_len = 5u64;
-    bufs.abstract_program.operations[1u64].overflow_policy = 2u8;
+    bufs.abstract_program.operations[1u64].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
     bufs.abstract_program.operations[2u64] = |abstract_ir|::AbstractOperationEntry {
-        operation_kind: |abstract_ir|::ADMIT_OP_MUL,
+        operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        arithmetic: |integer|::IntegerArithmetic {
+            policy: |integer|::OVERFLOW_SATURATING,
+            operator: |integer|::OP_MULTIPLY,
+            obligation: 0
+        },
         result_value_id: 4u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         left_value_id: 3u64,
         right_value_id: 1u64,
-        overflow_policy: 2u8,
         ..
     };
     bufs.abstract_program.operations[3u64] = |abstract_ir|::AbstractOperationEntry {
-        operation_kind: |abstract_ir|::ADMIT_OP_DIV,
+        operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        arithmetic: |integer|::IntegerArithmetic {
+            policy: |integer|::OVERFLOW_EXACT,
+            operator: |integer|::OP_DIVIDE,
+            obligation: 27
+        },
         result_value_id: 5u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_I64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         left_value_id: 4u64,
         right_value_id: 0u64,
-        overflow_policy: 1u8,
         ..
     };
     bufs.abstract_program.operations[4u64] = |abstract_ir|::AbstractOperationEntry {
-        operation_kind: |abstract_ir|::ADMIT_OP_REM,
+        operation_kind: |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+        arithmetic: |integer|::IntegerArithmetic {
+            policy: |integer|::OVERFLOW_EXACT,
+            operator: |integer|::OP_REMAINDER,
+            obligation: 39
+        },
         result_value_id: 6u64,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         left_value_id: 5u64,
         right_value_id: 1u64,
-        overflow_policy: 1u8,
         ..
     };
     bufs.abstract_program.terminators[0u64].value_id = 6u64;
@@ -301,14 +324,14 @@ public machine test_select_saturating_arithmetic_and_signed_div(
 
     // 2. Negative twin: narrow U32 saturating ADD must fail closed.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.abstract_program.operations[1u64].overflow_policy = 2u8;
+    bufs.abstract_program.operations[1u64].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
     bufs.abstract_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
     let narrow_sat: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
     require_ok(narrow_sat == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 
     // 3. Negative twin: saturating ADD with immediate must fail closed.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.abstract_program.operations[1u64].overflow_policy = 2u8;
+    bufs.abstract_program.operations[1u64].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
     bufs.abstract_program.operations[1u64].has_immediate = true;
     bufs.abstract_program.operations[1u64].immediate_magnitude = 5u64;
     let imm_sat: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
@@ -316,10 +339,55 @@ public machine test_select_saturating_arithmetic_and_signed_div(
 
     // 4. Negative twin: saturating DIV (overflow_policy = 2) must fail closed.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.abstract_program.operations[1u64].operation_kind = |abstract_ir|::ADMIT_OP_DIV;
-    bufs.abstract_program.operations[1u64].overflow_policy = 2u8;
+    bufs.abstract_program.operations[1u64].arithmetic.operator = |integer|::OP_DIVIDE;
+    bufs.abstract_program.operations[1u64].arithmetic.obligation = 7;
+    bufs.abstract_program.operations[1u64].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
     let sat_div: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
     require_ok(sat_div == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+}
+
+public machine test_immediate_count_uses_the_shifted_value_width(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
+    bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
+    bufs.abstract_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
+    bufs.abstract_program.operations[0].immediate_magnitude = 35;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[0].shift_amount == 3);
+    bufs.abstract_program.operations[0].immediate_negative = true;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[0].shift_amount == 29);
+    bufs.abstract_program.operations[0].immediate_negative = false;
+    bufs.abstract_program.operations[0].shift = |integer|::shift_policy_exact(17);
+    bufs.abstract_program.operations[0].immediate_magnitude = 32;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_SHIFT);
+    bufs.abstract_program.operations[0].immediate_magnitude = 31;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[0].shift_amount == 31);
+}
+
+public machine test_select_refuses_malformed_obligation_policies(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.operations[1].arithmetic.policy = |integer|::OVERFLOW_EXACT;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    bufs.abstract_program.operations[1].arithmetic.obligation = 99;
+    bufs.abstract_program.operations[0].shift = |integer|::shift_policy_exact(73);
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    bufs.abstract_program.operations[0].shift.obligation = 0;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
+    bufs.abstract_program.operations[0].shift = |integer|::shift_policy_wrapping();
+    bufs.abstract_program.operations[1].arithmetic.policy = |integer|::OVERFLOW_WRAPPING;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }
 
 public machine test_select_zext_and_sext_widths(

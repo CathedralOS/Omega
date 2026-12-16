@@ -3,6 +3,7 @@
 // and `slp_vectorize` to lower `representations/abstract-operations` into
 // `representations/selected-instructions` for register targets.
 
+use {operation_operands}/integer_arithmetic.omg as integer;
 use {target_vocabulary}/arithmetic.omg;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith_policy;
 use {arithmetic_policies_and_shifts}/immediate_folding.omg as imm_fold;
@@ -103,7 +104,9 @@ machine register_class_valid(
 
 machine scalar_bit_width(
     scalar_type: u8
-) -> u64 {
+) -> u64
+    ensures result >= 1 && result <= 64
+{
     match scalar_type {
         1u8 -> 8u64,
         4u8 -> 32u64,
@@ -341,7 +344,7 @@ machine select_trapping_integer(
     transition {
         target_arch != |abstract_ir|::TARGET_ARCH_X86_64 && target_arch != |abstract_ir|::TARGET_ARCH_AARCH64 ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
-        !|abstract_ir|::valid_trapping_integer(form, ty, operation.right_value_id) || !value.some || !operand.some || form.primitive == 0 || operation.has_immediate || operation.has_obligation || operation.overflow_policy != 0 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 ->
+        !|abstract_ir|::valid_trapping_integer(form, ty, operation.right_value_id) || !value.some || !operand.some || form.primitive == 0 || operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
         operation.result_value_id == 0 || operation.left_value_id == 0 || !note_vreg_use(state, operation.left_value_id, block_id, pos) || (operation.right_value_id != 0 && !note_vreg_use(state, operation.right_value_id, block_id, pos)) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
@@ -378,6 +381,21 @@ machine select_trapping_integer(
     }
 }
 
+// Reject malformed payloads at the stage boundary, before assigning registers.
+machine valid_integer_operands(
+    operation: @|abstract_ir|::AbstractOperationEntry
+) -> bool {
+    let kind: u8 = operation.operation_kind;
+    let arith: |integer|::IntegerArithmetic = operation.arithmetic;
+    let shift: |integer|::IntegerShiftPolicy = operation.shift;
+    let is_shift: bool = kind == |abstract_ir|::ADMIT_OP_SHL || kind == |abstract_ir|::ADMIT_OP_SHR_U || kind == |abstract_ir|::ADMIT_OP_SHR_S;
+    let arithmetic_valid: bool = match kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC {
+        true -> |integer|::arithmetic_policy_valid(arith.policy, arith.operator, arith.obligation != 0),
+        false -> arith.obligation == 0 && arith.policy == 0 && arith.operator == 0
+    };
+    arithmetic_valid && |integer|::shift_policy_valid(shift) && (is_shift || shift.kind == |integer|::SHIFT_POLICY_WRAPPING)
+}
+
 machine select_single_operation(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
     block_id: u64,
@@ -392,10 +410,13 @@ machine select_single_operation(
     let imm_arch: u8 = to_imm_fold_arch(target_arch);
     match {
         !register_class_valid(operation.register_class) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
+        !valid_integer_operands(@operation) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
         operation.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER ->
             select_trapping_integer(@operation, target_arch, block_id, operation_index, state, out_selected),
         _ -> {
             let op_kind: u8 = operation.operation_kind;
+            let arithmetic: |integer|::IntegerArithmetic = operation.arithmetic;
+            let is_arithmetic: bool = op_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
             let emit_pos: u64 = out_selected.instruction_count;
             match op_kind == |abstract_ir|::ADMIT_OP_CONST_INT {
                 true -> {
@@ -509,11 +530,11 @@ machine select_single_operation(
                                     }
                                 },
                                 false ->
-                                    match op_kind == |abstract_ir|::ADMIT_OP_ADD || op_kind == |abstract_ir|::ADMIT_OP_SUB {
+                                    match is_arithmetic && (arithmetic.operator == |integer|::OP_ADD || arithmetic.operator == |integer|::OP_SUBTRACT) {
                                         true -> {
-                                            let is_sat: bool = operation.overflow_policy == 2u8;
+                                            let is_sat: bool = arithmetic.policy == |integer|::OVERFLOW_SATURATING;
                                             let sat_ty_ok: bool = operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64 || operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I64;
-                                            let policy_ok: bool = operation.overflow_policy <= 2u8 && (!is_sat || (!operation.has_immediate && sat_ty_ok));
+                                            let policy_ok: bool = (!is_sat || (!operation.has_immediate && sat_ty_ok));
                                             match policy_ok {
                                                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
                                                 true -> {
@@ -541,7 +562,7 @@ machine select_single_operation(
                                                         false ->
                                                             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                                                         true -> {
-                                                            let opcode: u8 = match op_kind == |abstract_ir|::ADMIT_OP_ADD {
+                                                            let opcode: u8 = match arithmetic.operator == |integer|::OP_ADD {
                                                                 true ->
                                                                     match use_imm {
                                                                         true -> |selected_ir|::SEL_OP_ADD_RI,
@@ -583,14 +604,14 @@ machine select_single_operation(
                                             }
                                         },
                                         false ->
-                                            match op_kind == |abstract_ir|::ADMIT_OP_MUL || op_kind == |abstract_ir|::ADMIT_OP_DIV || op_kind == |abstract_ir|::ADMIT_OP_REM {
+                                            match is_arithmetic {
                                                 true -> {
-                                                    let is_mul: bool = op_kind == |abstract_ir|::ADMIT_OP_MUL;
-                                                    let is_sat_mul: bool = is_mul && operation.overflow_policy == 2u8;
+                                                    let is_mul: bool = arithmetic.operator == |integer|::OP_MULTIPLY;
+                                                    let is_sat_mul: bool = is_mul && arithmetic.policy == |integer|::OVERFLOW_SATURATING;
                                                     let sat_ty_ok: bool = operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64 || operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I64;
                                                     let policy_ok: bool = match is_mul {
-                                                        true -> operation.overflow_policy <= 2u8 && (!is_sat_mul || sat_ty_ok),
-                                                        false -> operation.overflow_policy <= 1u8
+                                                        true -> (!is_sat_mul || sat_ty_ok),
+                                                        false -> arithmetic.policy != |integer|::OVERFLOW_SATURATING
                                                     };
                                                     match policy_ok {
                                                         false ->
@@ -609,7 +630,7 @@ machine select_single_operation(
                                                                     let opcode: u8 = match is_mul {
                                                                         true -> |selected_ir|::SEL_OP_MUL_RR,
                                                                         false ->
-                                                                            match op_kind == |abstract_ir|::ADMIT_OP_DIV {
+                                                                            match arithmetic.operator == |integer|::OP_DIVIDE {
                                                                                 true -> |selected_ir|::SEL_OP_DIV_RR,
                                                                                 false -> |selected_ir|::SEL_OP_REM_RR
                                                                             }
@@ -814,10 +835,10 @@ machine select_single_operation(
                                                                             mutable shift_imm: u8 = 0u8;
                                                                             match operation.has_immediate {
                                                                                 true -> {
-                                                                                    let is_wrapping_shift: bool = operation.overflow_policy == 0u8;
+                                                                                    let is_wrapping_shift: bool = operation.shift.kind == |integer|::SHIFT_POLICY_WRAPPING;
                                                                                     let decoded_shift: |imm_fold|::DecodedImmediate = |imm_fold|::decode_shift_constant(
                                                                                         is_wrapping_shift,
-                                                                                        64u64,
+                                                                                        scalar_bit_width(operation.result_scalar_type),
                                                                                         |imm_fold|::ConstantInteger {
                                                                                             is_negative: operation.immediate_negative,
                                                                                             magnitude: operation.immediate_magnitude

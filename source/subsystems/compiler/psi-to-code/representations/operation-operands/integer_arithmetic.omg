@@ -26,7 +26,6 @@ public const SHIFT_RIGHT: u8 = 1u8;
 public data IntegerArithmetic [copy] {
     policy: u8;
     operator: u8;
-    has_obligation: bool;
     obligation: u64;
 }
 
@@ -53,40 +52,33 @@ public machine arithmetic_requires_obligation(
     policy == OVERFLOW_EXACT || operator_is_division(operator)
 }
 
+public machine arithmetic_policy_valid(
+    policy: u8,
+    operator: u8,
+    has_obligation: bool
+) -> bool {
+    policy <= OVERFLOW_SATURATING && operator <= OP_REMAINDER && arithmetic_requires_obligation(policy, operator) == has_obligation
+}
+
+// Semantic IDs are nonzero. Zero is the absent case of Rust's Option<ObligationId>.
 public machine integer_arithmetic_new(
     policy: u8,
     operator: u8,
-    has_obligation: bool,
     obligation: u64
 ) -> OptIntegerArithmetic {
-    let valid_policy: bool = policy <= OVERFLOW_SATURATING;
-    let valid_op: bool = operator <= OP_REMAINDER;
-    let obligation_matches: bool = arithmetic_requires_obligation(policy, operator) == has_obligation;
-    match valid_policy && valid_op && obligation_matches {
-        true ->
-            OptIntegerArithmetic {
+    match arithmetic_policy_valid(policy, operator, obligation != 0) {
+        true -> OptIntegerArithmetic {
                 some: true,
-                value: IntegerArithmetic {
-                    policy: policy,
-                    operator: operator,
-                    has_obligation: has_obligation,
-                    obligation: match has_obligation {
-                        true -> obligation,
-                        _ -> 0u64
-                    }
-                }
+                value: IntegerArithmetic { policy: policy, operator: operator, obligation: obligation }
             },
-        _ ->
-            OptIntegerArithmetic {
-                some: false,
-                value: IntegerArithmetic {
-                    policy: OVERFLOW_WRAPPING,
-                    operator: OP_ADD,
-                    has_obligation: false,
-                    obligation: 0u64
-                }
-            }
+        false -> OptIntegerArithmetic { .. }
     }
+}
+
+public machine shift_policy_valid(
+    policy: IntegerShiftPolicy
+) -> bool {
+    (policy.kind == SHIFT_POLICY_WRAPPING && policy.obligation == 0) || (policy.kind == SHIFT_POLICY_EXACT && policy.obligation != 0)
 }
 
 public machine integer_arithmetic_is(
@@ -100,7 +92,7 @@ public machine integer_arithmetic_is(
 public machine integer_arithmetic_obligation(
     arith: IntegerArithmetic
 ) -> |cb|::OptU64 {
-    match arith.has_obligation {
+    match arith.obligation != 0 {
         true -> |cb|::OptU64 { some: true, value: arith.obligation },
         _ -> |cb|::OptU64 { some: false, value: 0u64 }
     }

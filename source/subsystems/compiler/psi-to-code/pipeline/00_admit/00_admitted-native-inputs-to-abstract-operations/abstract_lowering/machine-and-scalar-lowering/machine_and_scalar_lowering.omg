@@ -9,15 +9,7 @@
 //    1-based direct-slot table lookup with binary-search fallback and sorted
 //    completion-claim merging.
 
-public const OVERFLOW_WRAPPING: u8 = 0u8;
-public const OVERFLOW_EXACT: u8 = 1u8;
-public const OVERFLOW_SATURATING: u8 = 2u8;
-
-public const ARITH_ADD: u8 = 0u8;
-public const ARITH_SUBTRACT: u8 = 1u8;
-public const ARITH_MULTIPLY: u8 = 2u8;
-public const ARITH_DIVIDE: u8 = 3u8;
-public const ARITH_REMAINDER: u8 = 4u8;
+use {operation_operands}/integer_arithmetic.omg as integer;
 
 public const SCALAR_APP_BOOLEAN: u8 = 0u8;
 public const SCALAR_APP_INTEGER: u8 = 1u8;
@@ -61,19 +53,15 @@ public machine admit_integer_arithmetic(
     operator_kind: u8,
     has_obligation: bool
 ) -> bool {
-    let valid_tags: bool = overflow_policy <= OVERFLOW_SATURATING && operator_kind <= ARITH_REMAINDER;
-    let requires_obligation: bool = overflow_policy == OVERFLOW_EXACT || operator_kind == ARITH_DIVIDE || operator_kind == ARITH_REMAINDER;
-    result_is_integer && valid_tags && (requires_obligation == has_obligation)
+    result_is_integer && |integer|::arithmetic_policy_valid(overflow_policy, operator_kind, has_obligation)
 }
 
-// Mirrors `scalars/shifts.rs::lower` operand and result integer checks.
 public machine admit_integer_shift(
     result_is_integer: bool,
     count_is_integer: bool,
-    is_exact_policy: bool,
-    has_obligation: bool
+    policy: |integer|::IntegerShiftPolicy
 ) -> bool {
-    result_is_integer && count_is_integer && (is_exact_policy == has_obligation)
+    result_is_integer && count_is_integer && |integer|::shift_policy_valid(policy)
 }
 
 // Mirrors `scalars/ieee_float.rs::lower` float comparison carrier checks.

@@ -253,10 +253,9 @@ public machine project_arithmetic_operation(
     let needs: bool = |integer|::arithmetic_requires_obligation(arithmetic.policy, arithmetic.operator);
     let wrapping_div: bool = arithmetic.policy == |integer|::OVERFLOW_WRAPPING && |integer|::operator_is_division(arithmetic.operator);
     transition {
-        arithmetic.operator > |integer|::OP_REMAINDER || arithmetic.policy > |integer|::OVERFLOW_SATURATING ->
+        needs && arithmetic.obligation == 0 -> ProjectionStatus { error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT, .. },
+        !|integer|::arithmetic_policy_valid(arithmetic.policy, arithmetic.operator, arithmetic.obligation != 0) ->
             ProjectionStatus { error_code: PROJECTION_ERR_CUSTODY_MISMATCH, .. },
-        needs && (!arithmetic.has_obligation || arithmetic.obligation == 0) -> ProjectionStatus { error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT, .. },
-        !needs && (arithmetic.has_obligation || arithmetic.obligation != 0) -> ProjectionStatus { error_code: PROJECTION_ERR_CUSTODY_MISMATCH, .. },
         (arithmetic.policy == |integer|::OVERFLOW_SATURATING || wrapping_div) && scalar.kind != |geometry_bindings|::SCALAR_KIND_INTEGER ->
             ProjectionStatus { error_code: PROJECTION_ERR_INVALID_CARRIER_OR_TYPE, .. },
         wrapping_div && physical_trapping_carrier(scalar.sign, scalar.bits) == CARRIER_NONE ->
