@@ -89,40 +89,6 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
     let skipped_proof_data = !skipped_data_symbols.is_empty();
-    // Pass 2 & 3: Lower all monomorphic Data declarations in topological order so every
-    // field/element/array type receives a smaller `StructuralTypeId` than its owning record
-    // (Terminal Psi requires acyclic topological StructuralTypeId ordering).
-    let mut visiting_data: Vec<u32> = Vec::new();
-    let mut lowered_monomorphic_data: Vec<(u32, ItemHandle)> = Vec::new();
-    for &(symbol_id, item_handle) in &data_items {
-        if skipped_data_symbols.contains(&symbol_id) {
-            continue;
-        }
-        lower_monomorphic_data_topological(
-            context,
-            bootstrap_machine,
-            symbol_id,
-            item_handle,
-            &data_items,
-            &skipped_data_symbols,
-            &mut visiting_data,
-            &mut lowered_monomorphic_data,
-        )?;
-    }
-    for &(symbol_id, item_handle) in &lowered_monomorphic_data {
-        let Item::Data(definition) = context.syntax.items.item(item_handle) else {
-            continue;
-        };
-        let Some(record_id) = context.record_for_symbol(symbol_id) else {
-            continue;
-        };
-        let data_requires =
-            lower_data_requires(context, bootstrap_machine, record_id, definition, &[])?;
-        if let Some(record_row) = context.records.get_mut(record_id) {
-            record_row.requires = data_requires;
-        }
-    }
-
     let effective_entry = if context.prepared.specialization_count() > 0 {
         entry_specialization.or_else(|| {
             for spec_slot in 0..context.prepared.specialization_count() {
@@ -161,6 +127,53 @@ pub(crate) fn lower_declarations_and_signatures(
         };
         sid.is_some() && sid != primary_source_id
     });
+
+    // Pass 2 & 3: Lower all monomorphic Data declarations in topological order so every
+    // field/element/array type receives a smaller `StructuralTypeId` than its owning record
+    // (Terminal Psi requires acyclic topological StructuralTypeId ordering).
+    let mut visiting_data: Vec<u32> = Vec::new();
+    let mut lowered_monomorphic_data: Vec<(u32, ItemHandle)> = Vec::new();
+    for &(symbol_id, item_handle) in &data_items {
+        if skipped_data_symbols.contains(&symbol_id) {
+            continue;
+        }
+        let is_imported_data = has_multiple_sources
+            && matches!(
+                context.syntax.items.item(item_handle),
+                Item::Data(def) if Some(def.name.source_span().source_id) != primary_source_id
+            );
+        if let Err(err) = lower_monomorphic_data_topological(
+            context,
+            bootstrap_machine,
+            symbol_id,
+            item_handle,
+            &data_items,
+            &skipped_data_symbols,
+            &mut visiting_data,
+            &mut lowered_monomorphic_data,
+        ) {
+            if is_imported_data {
+                visiting_data.clear();
+                skipped_data_symbols.push(symbol_id);
+                continue;
+            }
+            return Err(err);
+        }
+    }
+    for &(symbol_id, item_handle) in &lowered_monomorphic_data {
+        let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        let Some(record_id) = context.record_for_symbol(symbol_id) else {
+            continue;
+        };
+        let data_requires =
+            lower_data_requires(context, bootstrap_machine, record_id, definition, &[])?;
+        if let Some(record_row) = context.records.get_mut(record_id) {
+            record_row.requires = data_requires;
+        }
+    }
+
     let reachable_info = effective_entry
         .map(|entry_spec| collect_reachable_machine_sources(context, entry_spec, &machine_sources));
 
@@ -1277,7 +1290,7 @@ fn collect_reachable_machine_sources(
                 all_qualified.push(pair.clone());
             }
         }
-        for &(sym, candidate) in all_sources {
+        for &(_sym, candidate) in all_sources {
             if reachable.contains(&candidate) {
                 continue;
             }
@@ -1302,10 +1315,15 @@ fn collect_reachable_machine_sources(
                     }
                 }
                 MachineSource::Item(_) => {
-                    cand_decl.name.source_span().source_id
-                        == machine_decl.name.source_span().source_id
-                        && ((sym != 0 && referenced_names.iter().any(|name| name == cand_name))
-                            || referenced_names.iter().any(|name| name == cand_name))
+                    let same_file = cand_decl.name.source_span().source_id
+                        == machine_decl.name.source_span().source_id;
+                    let same_file_match =
+                        same_file && referenced_names.iter().any(|name| name == cand_name);
+                    let imported_alias_match = !same_file
+                        && referenced_qualified
+                            .iter()
+                            .any(|(q, m)| m == cand_name && q.starts_with('|') && q.ends_with('|'));
+                    same_file_match || imported_alias_match
                 }
             };
             if matched {
@@ -1433,6 +1451,21 @@ fn collect_machine_refs_in_expr(
             let target_name = call.target.as_str(context.syntax);
             if !target_name.is_empty() {
                 names.push(target_name.to_owned());
+                if call.target_is_static
+                    && call.receiver.is_valid()
+                    && let ExpressionNode::Name { members, .. } =
+                        context.syntax.expressions.expression(call.receiver)
+                    && let Some(recv_last) = context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(*members)
+                        .last()
+                {
+                    qualified.push((
+                        recv_last.as_str(context.syntax).to_owned(),
+                        target_name.to_owned(),
+                    ));
+                }
             }
             collect_machine_refs_in_expr(context, call.receiver, symbols, names, qualified);
             collect_machine_refs_in_expr(context, call.callee, symbols, names, qualified);
