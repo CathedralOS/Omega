@@ -3103,7 +3103,7 @@ public machine push_zeroed_storage(
                 |stype|::TAG_SUM -> {
                     let first: u64 = row.first_case;
                     let count: u64 = input.structural_case_count;
-                    transition row.case_count > 0 && first < count && count <= input.structural_cases.length && row.case_count <= count - first {
+                    match row.case_count > 0 && first < count && count <= input.structural_cases.length && row.case_count <= count - first {
                         false -> false,
                         true -> {
                             let active: PublishedStructuralCase = input.structural_cases[first];
