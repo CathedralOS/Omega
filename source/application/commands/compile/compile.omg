@@ -369,9 +369,16 @@ machine prepare_snapshot(
                         false -> |staged|::Preparation::Unavailable
                     };
                     let rows: @[|output|::Directory] = @dirs.rows[..dirs.count];
-                    let ok: bool = match blocks? |inventory|::admit(inputs, result, @path[..]) {
-                        true -> blocks? compile_batch(artifact, rows, dirs.batch, result, entry, @path[..], request, inputs, @mutable slots[0]),
-                        false -> false
+                    let admitted: |inventory|::Admission = blocks? |inventory|::admit(
+                        inputs,
+                        result,
+                        @mutable path[..],
+                        request.mode in |compile|::ProjectBuildModeKind::Check
+                    );
+                    let ok: bool = match admitted {
+                        |inventory|::Admission::Selected { entry as selected } ->
+                            blocks? compile_batch(artifact, rows, dirs.batch, selected, entry, @path[..], request, inputs, @mutable slots[0]),
+                        |inventory|::Admission::Refused -> false
                     };
                     let reported: bool = match ok && request.report_arg_index != 0 {
                         true -> blocks? |report|::write(request.report_arg_index, rows, windows),

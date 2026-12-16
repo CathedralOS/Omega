@@ -1,6 +1,3 @@
-// A standalone source consumes only its staged file. Check selected names
-// under the same canonical root before the single source read. Refuse
-// unsupported subtrees and links instead of expanding them through the host.
 use arguments/build_inputs.omg as capture;
 use project_build/staged_entry.omg as staged;
 use {source_acquisition_selection}/selection.omg;
@@ -18,45 +15,105 @@ data Member [copy] {
     case Unsupported;
 }
 
+public data Admission [copy] {
+    case Refused;
+    case Selected(entry: |staged|::Preparation);
+}
+
+// project/project.rs::open_products_with. Check first requires its requested
+// source. Only a check of main.omg can then select the captured build.omg.
+// Explicit inventories establish both facts in one pass.
 public machine admit(
     inventory: @|capture|::Inventory,
     prepared: |staged|::Preparation,
-    path: @[u8]
-) -> bool
+    path: @mutable [u8],
+    checking: bool
+) -> Admission
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
     terminates?
 {
-    transition inventory.count == 0 {
-        true -> true,
-        false -> {
-            transition prepared {
-                |staged|::Preparation::Ready { root_end, name_start, end } -> {
-                    transition root_end <= name_start && name_start <= end && end <= path.length && inventory.count <= inventory.entries.length
-                            && inventory.used <= inventory.paths.length {
-                        false -> false,
-                        true -> {
-                            mutable scratch: [u8; 12288];
-                            let prefix: u64 = |src|::append_bytes(@mutable scratch[..], 0, @path[..name_start]);
-                            transition prefix == name_start {
-                                false -> false,
-                                true ->
-                                    blocks? check_members(
-                                        @inventory.paths[..inventory.used],
-                                        @inventory.entries[..inventory.count],
-                                        @path[..end],
-                                        root_end,
-                                        name_start,
-                                        @mutable scratch[..],
-                                        0,
-                                        false
-                                    )
-                            }
-                        }
+    mutable scratch: [u8; 12288];
+    let original: Admission = Admission::Selected { entry: prepared };
+    transition prepared {
+        |staged|::Preparation::Ready { root_end, name_start, end } -> {
+            transition root_end <= name_start && name_start <= end && end <= path.length && name_start <= scratch.length && inventory.count <= inventory.entries.length
+                    && inventory.used <= inventory.paths.length {
+                false -> Admission::Refused,
+                true -> {
+                    let package_check: bool = checking && |tokens|::bytes_equal(@path[name_start..end], "main.omg");
+                    let prefix: u64 = |src|::append_bytes(@mutable scratch[..], 0, @path[..name_start]);
+                    mutable has_build: bool = false;
+                    let admitted: bool = match {
+                        prefix != name_start -> false,
+                        inventory.count == 0 -> true,
+                        _ ->
+                            blocks? check_members(
+                                @inventory.paths[..inventory.used],
+                                @inventory.entries[..inventory.count],
+                                @path[..end],
+                                root_end,
+                                name_start,
+                                @mutable scratch[..],
+                                0,
+                                false,
+                                @mutable has_build
+                            )
+                    };
+                    transition {
+                        !admitted -> Admission::Refused,
+                        !package_check -> original,
+                        _ -> blocks? select_main(path, @mutable scratch[..], root_end, name_start, original, inventory.count == 0, has_build)
                     }
-                },
-                // The staged-entry diagnostic owns absent or invalid roots.
-                _ -> true
+                }
+            }
+        },
+        // The staged-entry diagnostic owns absent or invalid roots.
+        _ -> original
+    }
+}
+
+// The scratch buffer already holds the canonical parent. Only an implicit
+// inventory needs to inspect the sibling. Preserve the requested path if absent.
+machine select_main(
+    path: @mutable [u8],
+    scratch: @mutable [u8],
+    root: u64,
+    start: u64,
+    original: Admission,
+    implicit: bool,
+    has_build: bool
+) -> Admission
+    requires start <= path.length && start <= scratch.length
+    reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
+    blocks?
+    terminates?
+{
+    let name: @[u8] = "build.omg";
+    let build: Member = match {
+        implicit -> {
+            let end: u64 = |src|::append_bytes(scratch, start, name);
+            match start <= end && end <= scratch.length && end - start == name.length {
+                true -> blocks? lookup(@scratch[..end], start, start, start),
+                false -> Member::Unsupported
+            }
+        },
+        has_build -> Member::File,
+        _ -> Member::Absent
+    };
+    transition build {
+        Member::Absent -> original,
+        Member::Unsupported -> {
+            |err|::ErrorConsole::write_line("omega: cannot capture hosted Build input `build.omg` as a regular file");
+            Admission::Refused
+        },
+        Member::File -> {
+            let size: u64 = |src|::append_bytes(path, start, name);
+            transition size >= start && size - start == name.length {
+                true -> Admission::Selected {
+                        entry: |staged|::Preparation::Ready { root_end: root, name_start: start, end: size }
+                    },
+                false -> Admission::Selected { entry: |staged|::Preparation::Unavailable }
             }
         }
     }
@@ -70,7 +127,8 @@ machine check_members(
     start: u64,
     scratch: @mutable [u8],
     index: u64,
-    selected: bool
+    selected: bool,
+    has_build: @mutable bool
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     requires root_end <= start && start <= path.length && start <= scratch.length
@@ -98,6 +156,12 @@ machine check_members(
                         true -> blocks? lookup(@scratch[..end], start, start, start),
                         false -> Member::Unsupported
                     };
+                    match member in Member::File && |tokens|::bytes_equal(name, "build.omg") {
+                        true -> {
+                            $has_build = true;
+                        },
+                        false -> {}
+                    };
                     transition {
                         member in Member::Unsupported -> {
                             |err|::ErrorConsole::write("omega: cannot capture hosted Build input `");
@@ -122,7 +186,8 @@ machine check_members(
                                 start,
                                 scratch,
                                 index + 1,
-                                selected || (member in Member::File && |tokens|::bytes_equal(name, @path[start..]))
+                                selected || (member in Member::File && |tokens|::bytes_equal(name, @path[start..])),
+                                has_build
                             )
                     }
                 }
