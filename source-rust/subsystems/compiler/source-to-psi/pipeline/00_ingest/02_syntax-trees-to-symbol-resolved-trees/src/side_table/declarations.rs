@@ -329,7 +329,14 @@ pub(crate) fn index_all_declarations(
         index_item(program, symbols, module_scope, item_handle, false);
     }
 
-    // Index nested data declarations (e.g. `Reading::Kind`) under their owning nominal type.
+    // Index nested data declarations (e.g. `Command::Operation`, `Command::Operation::Account`)
+    // outer-before-inner so deeper nested types attach cleanly to their owning nested type.
+    deferred_nested_data.sort_by_key(|&(_, item_handle)| {
+        match program.ast.root_item(item_handle) {
+            Item::Data(data) => data.name.as_str(&program.ast).matches("::").count(),
+            _ => 0,
+        }
+    });
     for (module_scope, item_handle) in deferred_nested_data {
         index_nested_data_item(program, symbols, module_scope, item_handle);
     }
@@ -896,6 +903,20 @@ fn index_nested_data_item(
             data.name.source_span(),
             Some(existing),
             None,
+        );
+        return;
+    }
+    if let Some(existing) = symbols.find_direct_child_by_name_and_kind(
+        owner_scope,
+        name_id,
+        SideTableSymbolKind::Variant,
+    ) {
+        SideTableSymbolIndex::record_refusal(
+            &mut program.side_table,
+            ResolveRefusalKind::DuplicateMember,
+            data.name.source_span(),
+            Some(existing),
+            Some(owner_scope),
         );
         return;
     }
