@@ -23,7 +23,9 @@ public const MAX_BLOCKS_INDEXED: u64 = 8192u64;
 public const MAX_CALL_DEPTH: u64 = 128u64;
 public const MAX_SCALAR_SLOTS: u64 = 16384u64;
 public const MAX_PLACE_SLOTS: u64 = 4096u64;
-public const MAX_LEAF_CELLS: u64 = 8192u64;
+// A field copy keeps its own scalar cells while the original array and
+// the enclosing record can both still be live in the same activation.
+public const MAX_LEAF_CELLS: u64 = 16384u64;
 public const MAX_CASE_CELLS: u64 = 2048u64;
 public const MAX_BYTE_FIELDS: u64 = 256u64;
 public const MAX_BYTE_ARENA: u64 = 524288u64;
@@ -219,7 +221,7 @@ public data InterpreterState {
     place_bindings: [PlaceBinding; 4096];
     place_top: u64;
 
-    cells: [LeafCell; 8192];
+    cells: [LeafCell; MAX_LEAF_CELLS];
     cell_count: u64;
 
     cases: [CaseCell; 2048];
