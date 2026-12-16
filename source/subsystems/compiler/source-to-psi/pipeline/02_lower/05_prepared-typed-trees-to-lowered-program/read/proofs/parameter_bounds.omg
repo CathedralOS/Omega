@@ -328,8 +328,26 @@ machine retain_parameters(
     program: @mutable |ir|::LoweredProgram
 ) -> bool {
     let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
-    let left: u32 = parameter(tables, resolved, typed, target, carrier, generation, lhs, program);
-    let right: u32 = parameter(tables, resolved, typed, target, carrier, generation, rhs, program);
+    let left_direct: u32 = parameter(tables, resolved, typed, target, carrier, generation, lhs, program);
+    let left_slice: u32 = match left_direct == |ir|::LOCAL_NONE && carrier == |tside|::TYPE_U64 {
+        true -> slice_length_parameter(tables, resolved, typed, target, generation, lhs, program),
+        false -> |ir|::LOCAL_NONE
+    };
+    let left_is_len: bool = left_direct == |ir|::LOCAL_NONE && left_slice != |ir|::LOCAL_NONE;
+    let left: u32 = match left_is_len {
+        true -> left_slice,
+        false -> left_direct
+    };
+    let right_direct: u32 = parameter(tables, resolved, typed, target, carrier, generation, rhs, program);
+    let right_slice: u32 = match right_direct == |ir|::LOCAL_NONE && carrier == |tside|::TYPE_U64 {
+        true -> slice_length_parameter(tables, resolved, typed, target, generation, rhs, program),
+        false -> |ir|::LOCAL_NONE
+    };
+    let right_is_len: bool = right_direct == |ir|::LOCAL_NONE && right_slice != |ir|::LOCAL_NONE;
+    let right: u32 = match right_is_len {
+        true -> right_slice,
+        false -> right_direct
+    };
     let next: u64 = program.comparison_count;
     let reverse: bool = operator in |exprs|::BinaryOperator::Greater || operator in |exprs|::BinaryOperator::GreaterOrEqual;
     let strict: bool = operator in |exprs|::BinaryOperator::Less || operator in |exprs|::BinaryOperator::Greater;
@@ -354,6 +372,14 @@ machine retain_parameters(
                     true -> left,
                     false -> right
                 },
+                left_length: match reverse {
+                    true -> right_is_len,
+                    false -> left_is_len
+                },
+                right_length: match reverse {
+                    true -> left_is_len,
+                    false -> right_is_len
+                },
                 relation: match {
                     equal -> |ir|::ParameterRelation::Equal,
                     strict -> |ir|::ParameterRelation::Less,
@@ -362,6 +388,36 @@ machine retain_parameters(
             };
             program.comparison_count = next + 1;
             true
+        }
+    }
+
+    machine slice_length_parameter(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        target: |ir|::LoweredMachine,
+        generation: u32,
+        handle: |rel|::PageHandle,
+        program: @|ir|::LoweredProgram
+    ) -> u32 {
+        let index: u64 = handle.arena_index as u64;
+        transition {
+            handle.generation != generation || index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length -> |ir|::LOCAL_NONE,
+            _ -> {
+                let recv: u64 = length_receiver(tables, typed, index - 1);
+                transition recv == 0 || recv > resolved.expr_syms.length || recv > typed.expr_types.length {
+                    true -> |ir|::LOCAL_NONE,
+                    false -> {
+                        let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, resolved.expr_syms[recv - 1]);
+                        let id: u64 = local as u64;
+                        transition id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
+                                && !program.locals[id - 1].is_mutable && program.locals[id - 1].type_id == typed.expr_types[recv - 1] {
+                            true -> local,
+                            false -> |ir|::LOCAL_NONE
+                        }
+                    }
+                }
+            }
         }
     }
 

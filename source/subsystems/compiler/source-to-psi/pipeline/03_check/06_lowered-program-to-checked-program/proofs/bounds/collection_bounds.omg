@@ -23,24 +23,29 @@ public machine window(
     program: @|ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
     instruction: |ir|::LoweredInst,
     extent: |checks|::Interval,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> |checks|::Interval {
+    let effective_extent: |checks|::Interval = match extent.known {
+        true -> extent,
+        false -> |checks|::unsigned_interval(0u64, 18446744073709551615u64)
+    };
     let length: |bounds|::Operand = |bounds|::Operand {
-        range: extent,
+        range: effective_extent,
         local: |bounds|::stable_local(program, instruction.arg_a)
     };
     let start: |bounds|::Operand = endpoint(program, typed, verdict, instruction.arg_b as u64, |bounds|::zero());
     let stop: |bounds|::Operand = endpoint(program, typed, verdict, instruction.imm_u64, length);
     transition {
-        !start.range.known || !stop.range.known || !extent.known -> |checks|::Interval { .. },
+        !start.range.known || !stop.range.known || !effective_extent.known -> |checks|::Interval { .. },
         start.range.minimum < 0 || start.range.maximum > 18446744073709551615i128 || start.range.minimum > start.range.maximum || stop.range.minimum < 0 || stop.range.maximum > 18446744073709551615i128 || stop.range.minimum > stop.range.maximum ->
             |checks|::Interval { .. },
-        !ordered(start, stop, branches, positive, negative) -> |checks|::Interval { .. },
-        instruction.imm_u64 != 0 && !ordered(stop, length, branches, positive, negative) -> |checks|::Interval { .. },
+        !ordered(program, machine_idx, start, false, stop, false, branches, positive, negative) -> |checks|::Interval { .. },
+        instruction.imm_u64 != 0 && !ordered(program, machine_idx, stop, false, length, true, branches, positive, negative) -> |checks|::Interval { .. },
         _ -> {
             let minimum: u64 = (stop.range.minimum as u64) -| (start.range.maximum as u64);
             let maximum: u64 = (stop.range.maximum as u64) -| (start.range.minimum as u64);
@@ -64,11 +69,64 @@ machine endpoint(
 }
 
 machine ordered(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
     left: |bounds|::Operand,
+    left_length: bool,
     right: |bounds|::Operand,
+    right_length: bool,
     branches: @[|bounds|::Branch],
     positive: @|bounds|::BlockSet,
     negative: @|bounds|::BlockSet
 ) -> bool {
-    left.range.maximum <= right.range.minimum || !|bounds|::relative(branches, positive, negative, left, right).greater
+    left.range.maximum <= right.range.minimum || !|bounds|::relative(branches, positive, negative, left, right).greater || param_order_le(
+        program,
+        machine_idx,
+        left.local,
+        left_length,
+        right.local,
+        right_length
+    )
+}
+
+machine param_order_le(
+    program: @|ir|::LoweredProgram,
+    machine_idx: u32,
+    left_local: u32,
+    left_length: bool,
+    right_local: u32,
+    right_length: bool
+) -> bool {
+    transition machine_idx == 0u32 || left_local == |ir|::LOCAL_NONE || right_local == |ir|::LOCAL_NONE || program.comparison_count == 0u64 || program.comparison_count > program.comparisons.length {
+        true -> false,
+        false -> scan(program, (machine_idx - 1u32) as u64, left_local, left_length, right_local, right_length, program.comparison_count)
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        owner: u64,
+        left_local: u32,
+        left_length: bool,
+        right_local: u32,
+        right_length: bool,
+        remaining: u64
+    ) -> bool
+        requires remaining <= program.comparisons.length
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let pair: |ir|::ParameterComparison = program.comparisons[remaining - 1u64];
+                let direct: bool = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && pair.left == left_local && pair.right == right_local
+                    && pair.left_length == left_length && pair.right_length == right_length;
+                let symmetric_eq: bool = pair.owner == owner && pair.carrier == |types|::TYPE_U64 && pair.relation in |ir|::ParameterRelation::Equal
+                    && pair.left == right_local && pair.right == left_local && pair.left_length == right_length && pair.right_length == left_length;
+                transition direct || symmetric_eq {
+                    true -> true,
+                    false -> scan(program, owner, left_local, left_length, right_local, right_length, remaining - 1u64)
+                }
+            }
+        }
+    }
 }
