@@ -1,7 +1,12 @@
 #[test]
 fn an_entryless_product_does_not_demand_every_library_layout() {
-    let scopes = source_compiler::test_support::layout_target_scopes(
-        &source_compiler::representations::source_state::TypedTrees::default(),
+    let syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId(0));
+    let dense_index = syntax_trees::DenseSyntaxIndex::from_trees(&syntax);
+    let scopes = source_compiler::compile_product::layout_target_scopes_from_side_tables(
+        &syntax,
+        &dense_index,
+        &Default::default(),
+        &source_compiler::representations::source_inputs::SourceMap::default(),
         &[],
         &[],
         &[],
