@@ -54,6 +54,19 @@ machine write_graph(
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
         ..
     };
+    // Synchronization scans the whole body, including the header.
+    let start: u64 = writer.offset;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 10);
     let blocks: u64 = writer.offset;
     |fixtures|::write_block_prefix(
         @mutable writer,
@@ -72,6 +85,7 @@ machine write_graph(
     };
     |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
     |fixtures|::register_entry_machine(bufs, 0, blocks, writer.offset);
+    bufs.tables.machines[0].body.start = start;
     writer.offset
 }
 
@@ -167,7 +181,11 @@ public machine test_request_retains_arguments_and_withholds_result(
     |fixtures|::require_ok(length <= bufs.semantic.length);
     let semantic: @[u8] = @bufs.semantic[..length];
     |fixtures|::require_ok(!|report|::synchronization_free(semantic, @summary, @bufs.tables));
-    |fixtures|::require_ok(|report|::synchronous_graph(semantic, @summary, @bufs.tables, true));
+    |fixtures|::require_ok(|report|::matches_sync_obligation_count(semantic, @summary, @bufs.tables, 1));
+    |fixtures|::require_ok(!|report|::matches_sync_obligation_count(semantic, @summary, @bufs.tables, 2));
+    mutable extra: |mi|::ModuleSummary = summary;
+    extra.counts.task_activation_demand_count = 1;
+    |fixtures|::require_ok(!|report|::matches_sync_obligation_count(semantic, @extra, @bufs.tables, 1));
     |fixtures|::require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind != 0);
     |fixtures|::require_ok(bufs.vm.frames[0].ops_remaining == 1);
     mutable pending: |requests|::Pending;

@@ -6993,7 +6993,7 @@ machine execute_selected(
     terminates?
 {
     transition {
-        !|report|::synchronous_graph(semantic, selected, tables, calls.length != 0) -> RunEvent::SynchronizationRefused,
+        !|report|::matches_sync_obligation_count(semantic, selected, tables, calls.length) -> RunEvent::SynchronizationRefused,
         init_with_requests(semantic, selected, tables, work_budget, input, spans, bytes, calls, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
         _ -> step_until_event(semantic, selected, tables, vm, calls, @mutable input.pending)
     }
