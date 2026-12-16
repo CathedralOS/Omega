@@ -850,9 +850,14 @@ public machine lower_type_or_application(
                                                                 push_type_work(stack, TYPE_PHASE_EXPAND, element_type, typed),
                                                             |types|::TypeReferenceNode::Generic { arguments,.. } ->
                                                                 // A literal width was consumed by resolution. Its
-                                                                // argument is a value, not a child type.
+                                                                // argument is a value, not a child type. Generic
+                                                                // builtin carriers such as `Atomic<T>` still expand.
                                                                 match lookup_symbol_kind(resolved, resolved.type_syms[slot]) == |rside|::KIND_BUILTIN_TYPE {
-                                                                    true -> {},
+                                                                    true ->
+                                                                        match get_sym_type(typed, resolved.type_syms[slot]) == |tside|::TYPE_NONE {
+                                                                            true -> type_arguments(tables, arguments, TYPE_PHASE_EXPAND, stack, typed),
+                                                                            false -> {}
+                                                                        },
                                                                     false -> {
                                                                         |implementation_values|::prepare(
                                                                             tables,
@@ -1024,7 +1029,19 @@ public machine lower_type_or_application(
                                                             arguments.count as u64
                                                         );
                                                         match {
-                                                            base_kind == |rside|::KIND_BUILTIN_TYPE -> get_sym_type(typed, base_sym),
+                                                            base_kind == |rside|::KIND_BUILTIN_TYPE -> {
+                                                                let builtin_ty: u32 = get_sym_type(typed, base_sym);
+                                                                match builtin_ty != |tside|::TYPE_NONE {
+                                                                    true -> builtin_ty,
+                                                                    false -> {
+                                                                        let arg_idx: u64 = arguments.start.arena_index as u64;
+                                                                        match arguments.count == 1u32 && arg_idx > 0u64 && arg_idx <= tables.type_references.arguments.length {
+                                                                            true -> get_type_ref_type(typed, tables.type_references.arguments[arg_idx - 1u64]),
+                                                                            false -> |tside|::TYPE_NONE
+                                                                        }
+                                                                    }
+                                                                }
+                                                            },
                                                             base_sym == |rside|::SYMBOL_NONE -> {
                                                                 |tside|::record_refusal(
                                                                     typed,
@@ -1137,6 +1154,7 @@ public machine type_type_alias(
                         false -> {
                             // A structural alias owns the same kind of signature as a machine.
                             // Its parameter symbols belong to the scope published by Stage 02.
+                            bind_const_parameters(tables, resolved, alias_sym, definition.generics.type_parameters, 0, typed);
                             match tables.type_references.nodes[target_slot] {
                                 |types|::TypeReferenceNode::Callable { signature } -> {
                                     type_callable(
@@ -1331,6 +1349,20 @@ machine bind_const_parameters(
                             match binder != 0 && value_type != 0 {
                                 true -> set_sym_type(typed, binder, value_type),
                                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, 0, 0, 0, 0)
+                            };
+                        },
+                        |decl|::TypeParameterKind::Value { type_reference } -> {
+                            let ref_idx: u64 = type_reference.arena_index as u64;
+                            match ref_idx > 0u64 && ref_idx <= resolved.type_syms.length && resolved.type_syms[ref_idx - 1u64] != |rside|::SYMBOL_NONE {
+                                true -> {
+                                    let binder: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_GENERIC_PARAM);
+                                    let value_type: u32 = lower_type_reference(tables, resolved, type_reference, typed);
+                                    match binder != 0 && value_type != 0 {
+                                        true -> set_sym_type(typed, binder, value_type),
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
                             };
                         },
                         _ -> {}
@@ -2209,7 +2241,7 @@ public machine enqueue_nested_machines(
         stack: @mutable MachineBodyStack,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires offset <= count && base <= 128u64 && count <= 128u64 - base
+        requires offset <= count && base <= |machines|::MACHINE_PAGE_CAPACITY && count <= |machines|::MACHINE_PAGE_CAPACITY - base
         terminates by count - offset
     {
         transition offset < count && |tside|::is_ok(typed) {
@@ -2287,7 +2319,16 @@ public machine type_measure_signature(
             match {
                 owner > resolved.symbol_count || lookup_symbol_kind(resolved, owner) != |rside|::KIND_MEASURE ->
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, leaf.start, leaf.end, 0, 0),
-                declaration.lexicographic -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS, leaf.start, leaf.end, 0, 0),
+                declaration.lexicographic -> {
+                    match declaration.parameter.arena_index != 0 && declaration.parameter.generation == generation {
+                        true -> {
+                            let subject: |rel|::PageHandleSpan = |rel|::PageHandleSpan { start: declaration.parameter, count: 1u32 };
+                            lower_state_parameters(tables, resolved, parameters, subject, owner, ParameterDestination::Symbols, typed);
+                        },
+                        false -> {}
+                    };
+                    set_sym_type(typed, owner, |tside|::TYPE_U64);
+                },
                 declaration.parameter.generation != generation || declaration.return_type.generation != generation || declaration.return_type.arena_index == 0 ->
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, leaf.start, leaf.end, 0, 0),
                 _ -> {

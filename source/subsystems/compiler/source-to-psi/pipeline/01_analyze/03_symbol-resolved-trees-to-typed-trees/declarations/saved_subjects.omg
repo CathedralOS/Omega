@@ -112,7 +112,19 @@ public machine select_field(
 ) -> u32 {
     transition {
         owner == 0 || owner > resolved.symbol_count || (owner as u64) > |symbols|::MAX_SYMBOLS -> 0,
-        selector.tag == |semantics|::PATTERN_SELECTOR_NAME && name != 0 -> |symbols|::find_child_by_name_and_kind(resolved, owner, name, |symbols|::KIND_FIELD),
+        selector.tag == |semantics|::PATTERN_SELECTOR_NAME && name != 0 -> {
+            let direct_field: u32 = |symbols|::find_child_by_name_and_kind(resolved, owner, name, |symbols|::KIND_FIELD);
+            match direct_field != 0 || resolved.symbol_kind[(owner - 1) as u64] != |symbols|::KIND_TRAIT {
+                true -> direct_field,
+                false -> {
+                    let state_member: u32 = |symbols|::find_child_by_name_and_kind(resolved, owner, name, |symbols|::KIND_STATE);
+                    match state_member != 0 {
+                        true -> state_member,
+                        false -> |symbols|::find_child_by_name_and_kind(resolved, owner, name, |symbols|::KIND_MACHINE)
+                    }
+                }
+            }
+        },
         selector.tag == |semantics|::PATTERN_SELECTOR_POSITION && resolved.symbol_kind[(owner - 1) as u64] == |symbols|::KIND_DATA ->
             position(resolved, owner, selector.position, owner as u64),
         _ -> 0
@@ -164,17 +176,33 @@ public machine predicate_field(
         index >= table.count || index >= table.nodes.length || index >= resolved.expr_syms.length -> 0,
         !(table.nodes[index] in |exprs|::ExpressionNode::Name) -> 0,
         _ -> {
+            let expr_sym: u32 = resolved.expr_syms[index];
             let subject: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, 0, |symbols|::KIND_PARAMETER);
-            transition subject != 0 && resolved.expr_syms[index] == subject {
+            let is_domain_subject: bool = match expr_sym > 0 && expr_sym <= resolved.symbol_count {
+                false -> false,
+                true -> {
+                    let sym_idx: u64 = (expr_sym - 1) as u64;
+                    match sym_idx < resolved.symbol_kind.length && sym_idx < typed.sym_types.length {
+                        false -> false,
+                        true ->
+                            resolved.symbol_kind[sym_idx] == |symbols|::KIND_PARAMETER && |types|::type_data_a(
+                                @typed.pool,
+                                |types|::reference_carrier(@typed.pool, typed.sym_types[sym_idx])
+                            ) == owner
+                    }
+                }
+            };
+            transition (subject != 0 && expr_sym == subject) || is_domain_subject {
                 false -> 0,
                 true -> {
+                    let active_subject: u32 = expr_sym;
                     let field: u32 = sole_payload_field(resolved, owner, name, 0, limit, 0);
                     let id: u64 = field as u64;
                     transition id > 0 && id <= resolved.symbol_parent.length {
-                        false -> guarded_variant_field(table, resolved, typed, predicate, read, owner, subject, name, 0, limit, 0),
+                        false -> guarded_variant_field(table, resolved, typed, predicate, read, owner, active_subject, name, 0, limit, 0),
                         true -> {
                             let variant: u32 = resolved.symbol_parent[id - 1];
-                            match guarded_read(table, resolved, typed, predicate, read, subject, variant) {
+                            match guarded_read(table, resolved, typed, predicate, read, active_subject, variant) {
                                 true -> field,
                                 false -> 0
                             }

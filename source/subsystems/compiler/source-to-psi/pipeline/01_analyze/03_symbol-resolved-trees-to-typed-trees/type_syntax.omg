@@ -300,6 +300,158 @@ machine is_collection_length(
     }
 }
 
+machine bytes_equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    transition left.length == right.length {
+        false -> false,
+        true -> step(left, right, 0u64)
+    }
+
+    machine step(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index
+    {
+        transition index == left.length {
+            true -> true,
+            false ->
+                match left[index] == right[index] {
+                    true -> step(left, right, index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine atomic_method_result(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    member: |ids|::Identifier,
+    recv_ty: u32
+) -> u32 {
+    let span: |rel|::SyntaxSpan = member.source_span.span;
+    let start: u64 = member.owned_start;
+    let length: u64 = member.owned_len;
+    transition {
+        member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length -> classify(@source[span.start..span.end], recv_ty),
+        member.kind == |ids|::IDENT_KIND_OWNED && start <= arena.owned_len && arena.owned_len <= arena.owned_bytes.length && length <= arena.owned_len - start ->
+            classify(@arena.owned_bytes[start..start + length], recv_ty),
+        _ -> |tside|::TYPE_NONE
+    }
+
+    machine classify(
+        spelling: @[u8],
+        recv_ty: u32
+    ) -> u32 {
+        match {
+            bytes_equal(spelling, "store") -> |tside|::TYPE_UNIT,
+            bytes_equal(spelling, "compare_exchange") || bytes_equal(spelling, "compare_exchange_once") -> |tside|::TYPE_BOOL,
+            bytes_equal(spelling, "load") || bytes_equal(spelling, "swap") || bytes_equal(spelling, "fetch_add") || bytes_equal(spelling, "fetch_sub") || bytes_equal(spelling, "fetch_and") || bytes_equal(spelling, "fetch_or") || bytes_equal(spelling, "fetch_xor") ->
+                recv_ty,
+            _ -> |tside|::TYPE_NONE
+        }
+    }
+}
+
+machine atomic_call_return_type(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    callee: |rel|::PageHandle,
+    typed: @|tside|::TypedSyntaxSideTable
+) -> u32 {
+    let idx: u64 = callee.arena_index as u64;
+    transition idx > 0u64 && idx <= tables.expressions.count && idx <= tables.expressions.nodes.length {
+        false -> |tside|::TYPE_NONE,
+        true ->
+            match tables.expressions.nodes[idx - 1u64] {
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let raw_recv: u32 = get_expr_type(typed, value.receiver);
+                    let recv: u32 = |tside|::reference_carrier(@typed.pool, raw_recv);
+                    let recv_kind: u8 = |tside|::type_kind(@typed.pool, recv);
+                    match recv_kind == |tside|::TY_KIND_INT || recv == |tside|::TYPE_BOOL {
+                        true -> atomic_method_result(source, @tables.expressions.path_text, value.member, recv),
+                        false -> |tside|::TYPE_NONE
+                    }
+                },
+                _ -> |tside|::TYPE_NONE
+            }
+    }
+}
+
+machine builtin_special_name_type(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    members: |rel|::PageHandleSpan
+) -> u32 {
+    let idx: u64 = members.start.arena_index as u64;
+    transition members.count == 1u32 && idx > 0u64 && idx <= (tables.expressions.path_count as u64) && idx <= tables.expressions.path_members.length {
+        false -> |tside|::TYPE_NONE,
+        true -> {
+            let ident: |ids|::Identifier = tables.expressions.path_members[idx - 1u64];
+            let span: |rel|::SyntaxSpan = ident.source_span.span;
+            let start: u64 = ident.owned_start;
+            let length: u64 = ident.owned_len;
+            transition {
+                ident.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
+                    classify_special(@source[span.start..span.end]),
+                ident.kind == |ids|::IDENT_KIND_OWNED && start <= tables.expressions.path_text.owned_len && tables.expressions.path_text.owned_len <= tables.expressions.path_text.owned_bytes.length && length <= tables.expressions.path_text.owned_len - start ->
+                    classify_special(@tables.expressions.path_text.owned_bytes[start..start + length]),
+                _ -> |tside|::TYPE_NONE
+            }
+        }
+    }
+
+    machine classify_special(
+        spelling: @[u8]
+    ) -> u32 {
+        match {
+            bytes_equal(spelling, "size_of") || bytes_equal(spelling, "align_of") -> |tside|::TYPE_U64,
+            bytes_equal(spelling, "NoOrdering") || bytes_equal(spelling, "Receive") || bytes_equal(spelling, "Publish") || bytes_equal(spelling, "ReceivePublish") || bytes_equal(spelling, "GlobalOrder") ->
+                |tside|::TYPE_U8,
+            _ -> |tside|::TYPE_NONE
+        }
+    }
+}
+
+machine resolve_callable_type(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    candidate: u32
+) -> u32 {
+    let kind: u8 = |tside|::type_kind(@typed.pool, candidate);
+    transition {
+        kind == |tside|::TY_KIND_MACHINE -> candidate,
+        kind == |tside|::TY_KIND_DATA -> {
+            let sym: u32 = |tside|::type_data_a(@typed.pool, candidate);
+            let target: u32 = |type_declarations|::get_sym_type(typed, sym);
+            match |tside|::type_kind(@typed.pool, target) == |tside|::TY_KIND_MACHINE {
+                true -> target,
+                false -> candidate
+            }
+        },
+        kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
+            let sym: u32 = |tside|::type_data_a(@typed.pool, candidate);
+            let target: u32 = |type_declarations|::get_sym_type(typed, sym);
+            match |tside|::type_kind(@typed.pool, target) == |tside|::TY_KIND_MACHINE {
+                true -> {
+                    let inst: u32 = |substitution|::instantiate(resolved, candidate, target, @mutable typed.pool);
+                    match |tside|::type_kind(@typed.pool, inst) == |tside|::TY_KIND_MACHINE {
+                        true -> inst,
+                        false -> target
+                    }
+                },
+                false -> candidate
+            }
+        },
+        _ -> candidate
+    }
+}
+
 // construction_destinations::land_destination retains the receiving application
 // on the occurrence. An empty case needs no field substitution. Neither does
 // a lifetime-only constructor, whose fields have already been checked.
@@ -1233,7 +1385,8 @@ machine array_destination_type(
                                         let literal: |numbers|::IntegerLiteral = value;
                                         (actual == element || (actual == |tside|::TYPE_UNTYPED_INT && !literal.has_landing)) && fits(literal, integer)
                                     },
-                                    _ -> actual == element
+                                    _ ->
+                                        actual == element || (actual == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT)
                                 };
                                 match !valid {
                                     true ->
@@ -1738,7 +1891,7 @@ machine check_call_arguments(
                 let fk: u8 = |tside|::type_kind(pool, formal);
                 let ak: u8 = |tside|::type_kind(pool, actual);
                 transition {
-                    fk == |tside|::TY_KIND_GENERIC_PARAM -> true,
+                    fk == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
                     fk == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
                         let facc: u32 = |tside|::type_data_b(pool, formal);
                         let aacc: u32 = |tside|::type_data_b(pool, actual);
@@ -2071,7 +2224,11 @@ machine check_struct_literal_fields(
             true -> {
                 let field_init: |exprs|::TableStructLiteralField = tables.expressions.fields[base + offset];
                 let fname_id: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, field_init.name);
-                let field_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, fname_id, |rside|::KIND_FIELD);
+                let direct_field_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, fname_id, |rside|::KIND_FIELD);
+                let field_sym: u32 = match direct_field_sym != 0 || |type_declarations|::lookup_symbol_kind(resolved, owner) != |rside|::KIND_TRAIT {
+                    true -> direct_field_sym,
+                    false -> |rside|::find_child_by_name_and_kind(resolved, owner, fname_id, |rside|::KIND_STATE)
+                };
                 let field_slot: u64 = field_sym as u64;
                 match field_slot == 0 || field_slot > seen.length || seen[field_slot - 1] || (field_init.qualifier.kind != |ids|::IDENT_KIND_MISSING
                         && |tside|::is_variant(typed, owner)) {
@@ -2145,7 +2302,8 @@ machine check_struct_literal_fields(
                         }
                 };
                 let actual_ty: u32 = destination_type(tables, resolved, field_init.value, expected_ty, typed);
-                match |tside|::types_compatible(@typed.pool, expected_ty, actual_ty) {
+                let resolved_expected_ty: u32 = resolve_callable_type(resolved, typed, expected_ty);
+                match types_compatible_with_generic(@typed.pool, resolved_expected_ty, actual_ty) {
                     true -> {},
                     false ->
                         |tside|::record_refusal(
@@ -2378,14 +2536,16 @@ machine check_destructure(
 machine unify_match_arms(
     tables: @|trees|::SyntaxTreeTables,
     expression: |exprs|::TableMatchExpression,
+    expected_type: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let first: u64 = expression.arms.start.arena_index as u64;
     let count: u64 = expression.arms.count as u64;
+    let generic_expected: bool = |tside|::type_kind(@typed.pool, expected_type) == |tside|::TY_KIND_GENERIC_PARAM;
     transition {
         count == 0 -> |tside|::TYPE_UNIT,
         first > 0 && first <= tables.expressions.arms.length && count <= tables.expressions.arms.length - (first - 1) ->
-            join_arms(tables, first - 1, 0, count, |tside|::TYPE_NONE, typed),
+            join_arms(tables, first - 1, 0, count, |tside|::TYPE_NONE, generic_expected, expected_type, typed),
         _ -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
             |tside|::TYPE_NONE
@@ -2398,6 +2558,8 @@ machine unify_match_arms(
         offset: u64,
         count: u64,
         joined_type: u32,
+        generic_expected: bool,
+        expected_type: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> u32
         requires offset <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base
@@ -2407,9 +2569,10 @@ machine unify_match_arms(
             true -> {
                 let arm_value: |rel|::PageHandle = tables.expressions.arms[base + offset].value;
                 let candidate: u32 = get_expr_type(typed, arm_value);
-                let unified: u32 = match offset == 0 {
-                    true -> candidate,
-                    false -> |tside|::unify_types(@typed.pool, joined_type, candidate)
+                let unified: u32 = match {
+                    generic_expected && candidate != |tside|::TYPE_NONE -> expected_type,
+                    offset == 0 -> candidate,
+                    _ -> |tside|::unify_types(@typed.pool, joined_type, candidate)
                 };
                 match unified == |tside|::TYPE_NONE {
                     true -> {
@@ -2423,7 +2586,7 @@ machine unify_match_arms(
                         );
                         |tside|::TYPE_NONE
                     },
-                    false -> join_arms(tables, base, offset + 1u64, count, unified, typed)
+                    false -> join_arms(tables, base, offset + 1u64, count, unified, generic_expected, expected_type, typed)
                 }
             },
             false -> joined_type
@@ -3297,6 +3460,15 @@ machine types_compatible_with_generic(
         |tside|::types_compatible(pool, expected, actual) -> true,
         expected == |tside|::TYPE_NONE || actual == |tside|::TYPE_NONE -> false,
         ek == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
+        ek == |tside|::TY_KIND_REFERENCE && ak == |tside|::TY_KIND_REFERENCE -> {
+            let facc: u32 = |tside|::type_data_b(pool, expected);
+            let aacc: u32 = |tside|::type_data_b(pool, actual);
+            let acc_ok: bool = facc == |tside|::REF_ACCESS_SHARED || aacc == |tside|::REF_ACCESS_MUTABLE;
+            let e_inner: u8 = |tside|::type_kind(pool, |tside|::type_data_a(pool, expected));
+            let a_inner: u8 = |tside|::type_kind(pool, |tside|::type_data_a(pool, actual));
+            acc_ok && (e_inner == |tside|::TY_KIND_GENERIC_PARAM || a_inner == |tside|::TY_KIND_GENERIC_PARAM)
+        },
+        ek == |tside|::TY_KIND_MACHINE && ak == |tside|::TY_KIND_MACHINE && |tside|::type_data_b(pool, expected) == |tside|::type_data_b(pool, actual) -> true,
         (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) && |tside|::type_data_a(pool, expected) == |tside|::type_data_a(pool, actual) ->
             true,
         _ -> false
@@ -3389,20 +3561,30 @@ machine finish_expression_type(
                                 resolved.result_owner[slot] != 0 ->
                                     |tside|::type_data_c(@typed.pool, |type_declarations|::get_sym_type(typed, resolved.result_owner[slot])),
                                 local_lookup.found -> local_lookup.type_ref,
+                                sym != |rside|::SYMBOL_NONE && |type_declarations|::lookup_symbol_kind(resolved, sym) == |rside|::KIND_BUILTIN_FUNCTION ->
+                                    |tside|::TYPE_U64,
                                 _ -> |type_declarations|::get_sym_type(typed, sym)
                             };
-                            match sym == |rside|::SYMBOL_NONE || sym_ty == |tside|::TYPE_NONE {
-                                true -> {
-                                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span_start, span_end, 0u32, 0u32);
-                                    |tside|::TYPE_NONE
-                                },
-                                false -> {
-                                    match |tside|::is_variant(typed, sym) {
-                                        true -> check_case_arity(sym, 0, false, span_start, span_end, typed),
-                                        false -> {}
-                                    };
-                                    sym_ty
-                                }
+                            let special_ty: u32 = match sym == |rside|::SYMBOL_NONE || sym_ty == |tside|::TYPE_NONE {
+                                true -> builtin_special_name_type(source, tables, members),
+                                false -> |tside|::TYPE_NONE
+                            };
+                            match special_ty != |tside|::TYPE_NONE {
+                                true -> special_ty,
+                                false ->
+                                    match sym == |rside|::SYMBOL_NONE || sym_ty == |tside|::TYPE_NONE {
+                                        true -> {
+                                            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, span_start, span_end, 0u32, 0u32);
+                                            |tside|::TYPE_NONE
+                                        },
+                                        false -> {
+                                            match |tside|::is_variant(typed, sym) {
+                                                true -> check_case_arity(sym, 0, false, span_start, span_end, typed),
+                                                false -> {}
+                                            };
+                                            sym_ty
+                                        }
+                                    }
                             }
                         },
                         |exprs|::ExpressionNode::Unary { expression } -> {
@@ -3672,8 +3854,23 @@ machine finish_expression_type(
                                     |projections|::embedding(tables, resolved, value, slot, span_start, span_end, contract_embed, typed),
                                 |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[slot]) == |rside|::KIND_BUILTIN_FUNCTION ->
                                     |tside|::TYPE_U64,
+                                atomic_call_return_type(source, tables, value.callee, typed) != |tside|::TYPE_NONE ->
+                                    atomic_call_return_type(source, tables, value.callee, typed),
                                 _ -> {
-                                    let group: u32 = resolved.expr_syms[slot];
+                                    let raw_group: u32 = resolved.expr_syms[slot];
+                                    let group: u32 = match raw_group == |rside|::SYMBOL_NONE && value.target_is_static && value.receiver.arena_index != 0u32 {
+                                        false -> raw_group,
+                                        true -> {
+                                            let recv_t: u32 = get_expr_type(typed, value.receiver);
+                                            let recv_owner: u32 = |tside|::type_data_a(@typed.pool, recv_t);
+                                            let tname_id: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, value.target);
+                                            let found_state: u32 = |rside|::find_child_by_name_and_kind(resolved, recv_owner, tname_id, |rside|::KIND_STATE);
+                                            match found_state != |rside|::SYMBOL_NONE {
+                                                true -> found_state,
+                                                false -> |rside|::find_child_by_name_and_kind(resolved, recv_owner, tname_id, |rside|::KIND_MACHINE)
+                                            }
+                                        }
+                                    };
                                     let callee_sym: u32 = match |rside|::overloaded(resolved, group) {
                                         true -> select_direct_call(tables, resolved, group, value, slot, span_start, span_end, typed),
                                         false -> group
@@ -3683,7 +3880,7 @@ machine finish_expression_type(
                                         callee_sym != |rside|::SYMBOL_NONE,
                                         map_symbol_kind_to_call_probe_kind(callee_sym_kind)
                                     );
-                                    let callee_ty: u32 = match value.callee.arena_index != 0u32 {
+                                    let raw_callee_ty: u32 = match value.callee.arena_index != 0u32 {
                                         true -> direct_signature(tables, resolved, value, callee_sym, expected_type, slot, span_start, span_end, typed),
                                         false -> {
                                             let signature: u32 = |type_declarations|::get_sym_type(typed, callee_sym);
@@ -3694,13 +3891,20 @@ machine finish_expression_type(
                                                     let owner: u32 = |tside|::type_data_a(@typed.pool, receiver);
                                                     match |tside|::type_kind(@typed.pool, receiver) == |tside|::TY_KIND_GENERIC_INSTANCE && callee_sym > 0
                                                             && (callee_sym as u64) <= resolved.symbol_parent.length && resolved.symbol_parent[(callee_sym - 1) as u64] == owner {
-                                                        true -> |substitution|::instantiate(resolved, receiver, signature, @mutable typed.pool),
-                                                        false -> |tside|::TYPE_NONE
+                                                        true -> {
+                                                            let inst: u32 = |substitution|::instantiate(resolved, receiver, signature, @mutable typed.pool);
+                                                            match inst != |tside|::TYPE_NONE {
+                                                                true -> inst,
+                                                                false -> signature
+                                                            }
+                                                        },
+                                                        false -> signature
                                                     }
                                                 }
                                             }
                                         }
                                     };
+                                    let callee_ty: u32 = resolve_callable_type(resolved, typed, raw_callee_ty);
                                     match |tside|::type_kind(@typed.pool, callee_ty) == |tside|::TY_KIND_MACHINE {
                                         false -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, span_start, span_end, 0u32, callee_ty);
@@ -3743,14 +3947,28 @@ machine finish_expression_type(
                                                 span_end,
                                                 typed
                                             );
-                                            match (value.target_is_static && callee_sym_kind == |rside|::KIND_STATE) || ((callee_sym_kind == |rside|::KIND_MACHINE
-                                                    || callee_sym_kind == |rside|::KIND_STATE) && |tside|::boundary_signature(typed, callee_sym) != |tside|::TYPE_NONE) {
+                                            let effective_callee_sym: u32 = match callee_sym == |rside|::SYMBOL_NONE && value.callee.arena_index > 0u32
+                                                    && (value.callee.arena_index as u64) <= resolved.expr_syms.length {
+                                                true -> resolved.expr_syms[(value.callee.arena_index - 1u32) as u64],
+                                                false -> callee_sym
+                                            };
+                                            let effective_callee_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, effective_callee_sym);
+                                            match (value.target_is_static && effective_callee_kind == |rside|::KIND_STATE) || ((effective_callee_kind == |rside|::KIND_MACHINE
+                                                    || effective_callee_kind == |rside|::KIND_STATE) && |tside|::boundary_signature(typed, effective_callee_sym) != |tside|::TYPE_NONE) {
                                                 true -> {
                                                     let applied: u32 = match value.receiver.arena_index != 0u32 {
                                                         true -> get_expr_type(typed, value.receiver),
                                                         false -> |tside|::TYPE_NONE
                                                     };
-                                                    _ = |tside|::retain_boundary_application(typed, callee_sym, applied, 0, callee_ty, span_start, span_end);
+                                                    _ = |tside|::retain_boundary_application(
+                                                        typed,
+                                                        effective_callee_sym,
+                                                        applied,
+                                                        0,
+                                                        callee_ty,
+                                                        span_start,
+                                                        span_end
+                                                    );
                                                 },
                                                 false -> {}
                                             };
@@ -3799,6 +4017,8 @@ machine finish_expression_type(
                                         }
                                     }
                                 },
+                                (recv_kind == |tside|::TY_KIND_INT || recv_ty == |tside|::TYPE_BOOL) && atomic_method_result(source, @tables.expressions.path_text, value.member, recv_ty) != |tside|::TYPE_NONE ->
+                                    atomic_method_result(source, @tables.expressions.path_text, value.member, recv_ty),
                                 _ -> {
                                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, span_start, span_end, recv_ty, 0u32);
                                     |tside|::TYPE_NONE
@@ -3849,7 +4069,7 @@ machine finish_expression_type(
                                 |flow|::ends_in_crash(@tables.statements, value) || |flow|::ends_in_dispatch(@tables.statements, value) -> |tside|::TYPE_NEVER,
                                 _ -> |tside|::TYPE_UNIT
                             },
-                        |exprs|::ExpressionNode::Match { value } -> unify_match_arms(tables, value, typed),
+                        |exprs|::ExpressionNode::Match { value } -> unify_match_arms(tables, value, expected_type, typed),
                         |exprs|::ExpressionNode::Membership { expression } -> {
                             let selected: u32 = membership_target(
                                 source,
@@ -4790,7 +5010,8 @@ public machine type_measure_body(
     let count: u64 = parameters.used as u64;
     transition {
         !|tside|::is_ok(typed) -> {},
-        count > parameters.items.length || declaration.body.count != 1 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        count > parameters.items.length || (!declaration.lexicographic && declaration.body.count != 1) || (declaration.lexicographic && declaration.body.count == 0) ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
             // read/clauses/rankings.rs checks the scalar result against the
             // declared return type when the ranking is applied to a subject.
