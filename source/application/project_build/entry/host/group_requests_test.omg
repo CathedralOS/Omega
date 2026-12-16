@@ -1,0 +1,405 @@
+use host/group_requests.omg as adapter;
+use activation/receiver_inputs_test.omg as fixtures;
+use activation/receiver_inputs.omg as receiver;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {omega_interpreter}/record_requests.omg as requests;
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {wire}/record_views.omg as views;
+
+public trait GroupRequestTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool
+)
+    ensures condition
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine field(
+    input: @mutable |publish|::CanonicalPublishInput,
+    id: u64,
+    name: @[u8],
+    nested: u64
+) -> |publish|::PublishedStructuralField {
+    let start: u64 = |publish|::push_name_bytes(input, name);
+    let ty: |fields|::FieldType = match nested == 0 {
+        true -> |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL, width: 1 }),
+        false -> |fields|::FieldType::Structural { type_id: nested }
+    };
+    |publish|::PublishedStructuralField {
+        id: id,
+        name_start: start,
+        name_len: name.length,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        field_type: ty,
+        ..
+    }
+}
+
+machine record(
+    input: @mutable |publish|::CanonicalPublishInput,
+    id: u64,
+    name: @[u8],
+    first: u64,
+    count: u64
+) -> |publish|::PublishedStructuralTypeSpec {
+    let start: u64 = |publish|::push_name_bytes(input, name);
+    |publish|::PublishedStructuralTypeSpec {
+        id: id,
+        name_start: start,
+        name_len: name.length,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        first_field: first,
+        field_count: count,
+        ..
+    }
+}
+
+machine declare_pair(
+    input: @mutable |publish|::CanonicalPublishInput
+) {
+    let owner: u64 = |publish|::push_name_bytes(input, "pkg::Bindings");
+    let prepare: u64 = |publish|::push_name_bytes(input, "pkg::Bindings::prepare");
+    let commit: u64 = |publish|::push_name_bytes(input, "pkg::Bindings::register");
+    input.services[0] = |publish|::PublishedServiceSpec { id: 1, name_start: owner, name_len: 13, .. };
+    input.service_count = 1;
+    input.boundary_param_order[0] = |calling|::PARAMETER_KIND_STRUCTURAL;
+    input.boundary_param_order[1] = |calling|::PARAMETER_KIND_SCALAR;
+    input.boundary_param_order_count = 2;
+    input.boundary_struct_params[0] = |publish|::PublishedBoundaryStructuralParam {
+        place_id: 1,
+        position: 0,
+        structural_type: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        access: |tags|::ACCESS_SHARED_BORROW
+    };
+    input.boundary_struct_param_count = 1;
+    let ticket: |calling|::BoundaryCallResultWire = |publish|::boundary_call_result_scalar_spec(|publish|::PublishedScalarSpec {
+        kind: |publish|::SCALAR_KIND_UNSIGNED,
+        width: 64
+    });
+    input.boundary_scalar_params[0] = ticket.scalar_type;
+    input.boundary_scalar_param_count = 1;
+    input.boundary_machines[0] = |publish|::PublishedBoundaryMachineSpec {
+        id: 7,
+        name_start: prepare,
+        name_len: 22,
+        owner_start: owner,
+        owner_len: 13,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        has_owning_service: true,
+        owning_service: 1,
+        param_order_count: 1,
+        struct_param_count: 1,
+        result: ticket,
+        ..
+    };
+    input.boundary_machines[1] = |publish|::PublishedBoundaryMachineSpec {
+        id: 8,
+        name_start: commit,
+        name_len: 23,
+        owner_start: owner,
+        owner_len: 13,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        has_owning_service: true,
+        owning_service: 1,
+        first_param_order: 1,
+        param_order_count: 1,
+        scalar_param_count: 1,
+        result: |calling|::BoundaryCallResultWire {
+            tag: |tags|::CALL_RESULT_STRUCTURAL,
+            structural_type: 5,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE,
+            ..
+        },
+        ..
+    };
+    input.boundary_machine_count = 2;
+}
+
+machine publish_plan(
+    b: @mutable |fixtures|::Buffers,
+    with_requests: bool
+) -> |publish|::CanonicalPublishResult
+    crashes? Trap
+{
+    |publish|::reset_publish_input(@mutable b.input);
+    b.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
+    let name: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::build");
+    let setting: u64 = |publish|::push_name_bytes(@mutable b.input, "pkg::SettingsRef");
+    let flag: |publish|::PublishedStructuralField = field(@mutable b.input, 61, "disabled", 0);
+    let tests: |publish|::PublishedStructuralField = field(@mutable b.input, 71, "tests", 1);
+    let private_flag: |publish|::PublishedStructuralField = field(@mutable b.input, 81, "private_filesystem", 0);
+    let inputs: |publish|::PublishedStructuralField = field(@mutable b.input, 91, "inputs", 3);
+    b.input.structural_fields[0] = flag;
+    b.input.structural_fields[1] = tests;
+    b.input.structural_fields[2] = private_flag;
+    b.input.structural_fields[3] = flag;
+    b.input.structural_fields[4] = inputs;
+    b.input.structural_field_count = 5;
+    let facet: |publish|::PublishedStructuralTypeSpec = record(@mutable b.input, 1, "pkg::Tests", 0, 1);
+    let plan: |publish|::PublishedStructuralTypeSpec = record(@mutable b.input, 2, "pkg::Plan", 1, 1);
+    let nested: |publish|::PublishedStructuralTypeSpec = record(@mutable b.input, 3, "pkg::Inputs", 2, 1);
+    let settings: |publish|::PublishedStructuralTypeSpec = record(@mutable b.input, 4, "pkg::Settings", 3, 2);
+    b.input.structural_types[0] = facet;
+    b.input.structural_types[1] = plan;
+    b.input.structural_types[2] = nested;
+    b.input.structural_types[3] = settings;
+    b.input.structural_types[4] = |publish|::PublishedStructuralTypeSpec {
+        id: 5,
+        name_start: setting,
+        name_len: 16,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        no_code_affine_cleanup: true,
+        shape_tag: |types|::TAG_REFERENCE,
+        target_type: 4,
+        target_access: |tags|::ACCESS_MUTABLE_BORROW,
+        has_target_access: true,
+        ..
+    };
+    b.input.structural_type_count = 5;
+    match with_requests {
+        true -> declare_pair(@mutable b.input),
+        false -> {}
+    };
+    check(|publish|::push_parameter_order(@mutable b.input, true));
+    check(|publish|::push_parameter_place(@mutable b.input, 0, 2, |tags|::ACCESS_MUTABLE_BORROW, false) != 0);
+    b.input.blocks.rows[0] = |scalar|::ScalarBlock { id: 1, exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }, .. };
+    b.input.blocks.count = 1;
+    mutable key: [u8; 32];
+    key[0] = 17;
+    b.input.machines[0] = |publish|::PublishedMachineSpec {
+        package_key: key,
+        promises: |publish|::ScalarPromises { termination: true, .. },
+        id: 1,
+        name_start: name,
+        name_len: 10,
+        block_count: 1,
+        entry_block: 1,
+        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+        param_order_count: 1,
+        structural_place_count: 1,
+        structural_param_count: 1,
+        ..
+    };
+    b.input.machine_count = 1;
+    |publish|::publish_canonical_psiart_v4(@b.input, @mutable b.scratch, @mutable b.artifact[..])
+}
+
+machine invoke(
+    b: @mutable |fixtures|::Buffers,
+    published: |publish|::CanonicalPublishResult
+) -> |receiver|::Invocation
+    terminates?
+    crashes? Trap
+{
+    check(published.ok && published.written > 0 && published.written <= b.artifact.length);
+    mutable empty: [|views|::FieldSpan; 1];
+    |receiver|::invoke_compiled_build(
+        @b.artifact[..published.written],
+        published.fingerprint,
+        1,
+        @empty[..0],
+        "",
+        10000,
+        @mutable b.identities[..],
+        @mutable b.declarations[..],
+        @mutable b.metadata,
+        @mutable b.tables,
+        @mutable b.vm,
+        @mutable b.product_text[..]
+    )
+}
+
+// The receiver runs without host authority when it declares no requests.
+// Adding boundary declarations does not authorize any call in the same entry.
+public machine test_group_receiver_requires_sites_only_with_the_service(
+    b: @mutable |fixtures|::Buffers
+)
+    satisfies GroupRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    let plain: |publish|::CanonicalPublishResult = publish_plan(b, false);
+    match invoke(b, plain) {
+        |receiver|::Invocation::Completed { receiver_type, root_id, tests_disabled,.. } -> {
+            check(receiver_type == 2 && root_id != 0 && !tests_disabled);
+            let identity: u32 = b.scratch.structural_field_id_idx[1];
+            check(identity != 0 && identity != 71);
+            check(|storage|::lookup_field_target_type(@b.vm, receiver_type, |storage|::empty_path(), identity) == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let declared: |publish|::CanonicalPublishResult = publish_plan(b, true);
+    match invoke(b, declared) {
+        |receiver|::Invocation::Stopped { event } -> check(event in |engine|::RunEvent::NoTargetEntry),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_group_projection_and_settings_use_the_checked_receiver_catalog(
+    b: @mutable |fixtures|::Buffers
+)
+    satisfies GroupRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    let published: |publish|::CanonicalPublishResult = publish_plan(b, true);
+    check(published.ok && published.written > 0 && published.written <= b.artifact.length);
+    let artifact: @[u8] = @b.artifact[..published.written];
+    let metadata: |inspection|::ModuleInspection = |inspection|::read_for_execution(
+        artifact,
+        |closed|::default_load_limits(),
+        @mutable b.identities[..],
+        @mutable b.declarations[..],
+        @mutable b.metadata,
+        @mutable b.tables
+    );
+    transition metadata {
+        |inspection|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let size: u64 = summary.sections.semantic_len;
+            check(start <= artifact.length && size <= artifact.length - start && summary.identity_count <= b.identities.length);
+            check(summary.counts.structural_type_count == 5 && summary.counts.boundary_machine_count == 2);
+            mutable host: |tickets|::Activation;
+            let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9, fingerprint: published.fingerprint };
+            |tickets|::begin(@mutable host, owner, |tickets|::Receiver { root: 41, record_type: 2 });
+            let semantic: @[u8] = @artifact[start..start + size];
+            let names: @[|prefix|::IdentitySlot] = @b.identities[..summary.identity_count];
+            let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
+            let commit: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
+            check(!|adapter|::install(
+                @mutable host,
+                prepare,
+                commit,
+                0,
+                @summary,
+                semantic,
+                names,
+                @b.tables.structural_types[..5],
+                @b.tables.boundary_machines[..1]
+            ));
+            let declared: @[|calling|::BoundaryMachineRow] = @b.tables.boundary_machines[..2];
+            host.owner.fingerprint[31] = owner.fingerprint[31] ^ 1u8;
+            check(!|adapter|::install(@mutable host, prepare, commit, 0, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            host.owner = owner;
+            b.tables.structural_types[4].target_access = |tags|::ACCESS_SHARED_BORROW;
+            check(!|adapter|::install(@mutable host, prepare, commit, 0, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            b.tables.structural_types[4].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+            b.tables.structural_types[4].target_type = 1;
+            check(!|adapter|::install(@mutable host, prepare, commit, 0, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            b.tables.structural_types[4].target_type = 4;
+            check(|adapter|::install(@mutable host, prepare, commit, 0, @summary, semantic, names, @b.tables.structural_types[..5], declared));
+            check(host.group_layout.tests_field == b.scratch.structural_field_id_idx[1] && host.group_layout.tests_field != 71);
+            b.vm.next_root_id = host.original.root;
+            b.vm.field_map_count = 0;
+            check(|storage|::register_field_map(@mutable b.vm, 2, 71, b.scratch.structural_field_id_idx[1], 1, |storage|::plain_layout()));
+            b.vm.waiting.summary = summary;
+            exercise(@mutable b.vm, @mutable host, owner)
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Present explicit pending calls for the inspected fixture. Publication
+// of actual selected operations and the interpreter replies are separate.
+machine exercise(
+    vm: @mutable |storage|::InterpreterState,
+    host: @mutable |tickets|::Activation,
+    owner: |tickets|::Owner
+)
+    crashes? Trap
+{
+    let root: u64 = host.original.root;
+    vm.waiting.serial = 8;
+    vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 8,
+        receiver_root: root,
+        site: |requests|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 },
+        structural_count: 1,
+        ..
+    };
+    let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, host.group_layout.tests_field as u64);
+    vm.tmp_places[0] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        root_id: root,
+        type_id: 1,
+        path: |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 71),
+        ..
+    };
+    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    vm.tmp_places[0].path = |storage|::path_append(path, |storage|::SEG_KIND_FIELD, 61);
+    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    vm.tmp_places[0].path = path;
+    vm.tmp_places[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    vm.tmp_places[0].access = |tags|::ACCESS_SHARED_BORROW;
+    check(|adapter|::dispatch(host, 10, vm) in |tickets|::Result::Refused);
+    check(host.issued == 0);
+    match |adapter|::dispatch(host, 9, vm) {
+        |tickets|::Result::Ticket { value } -> check(value == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
+    vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 9,
+        receiver_root: root,
+        site: |requests|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 },
+        scalar_count: 1,
+        result_place: 3,
+        result_type: 5,
+        ..
+    };
+    vm.tmp_scalars[0] = |values|::u64_val(0);
+    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    vm.waiting.serial = 9;
+    vm.tmp_scalars[0].width_bits = 32;
+    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    vm.tmp_scalars[0].width_bits = 64;
+    check(host.consumed == 0);
+    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Group);
+    check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
+    check(|tickets|::finish(host, owner, true) in |tickets|::Completion::Returned);
+    check(host.group_count == 1 && host.groups[0].index == 0);
+}
