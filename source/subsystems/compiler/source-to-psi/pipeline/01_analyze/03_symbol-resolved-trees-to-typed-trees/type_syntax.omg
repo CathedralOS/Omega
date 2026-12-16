@@ -1791,8 +1791,17 @@ machine check_call_arguments(
                             true -> accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1)
                         }
                     },
-                    fk == |tside|::TY_KIND_ARRAY && ak == |tside|::TY_KIND_ARRAY ->
-                        accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
+                    fk == |tside|::TY_KIND_ARRAY && ak == |tside|::TY_KIND_ARRAY -> {
+                        // intern_array gives equal extents one identity. Inferring
+                        // an element type cannot relax a fixed length.
+                        let extent: |tside|::FixedArrayLength = |tside|::array_length(pool, formal);
+                        transition {
+                            extent in |tside|::FixedArrayLength::Missing -> false,
+                            !(extent in |tside|::FixedArrayLength::ConstParameter) && |tside|::type_data_b(pool, formal) != |tside|::type_data_b(pool, actual) ->
+                                false,
+                            _ -> accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1)
+                        }
+                    },
                     fk == |tside|::TY_KIND_SLICE && ak == |tside|::TY_KIND_SLICE ->
                         accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
                     fk == |tside|::TY_KIND_GENERIC_INSTANCE && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
@@ -1826,12 +1835,7 @@ machine check_call_arguments(
                 let expected_type: u32 = typed.pool.args[parameter_base + offset];
                 // construction_destinations pairs each argument with its selected formal.
                 let argument_type: u32 = destination_type(tables, resolved, argument, expected_type, typed);
-                match |tside|::accepts_call_argument(@typed.pool, expected_type, argument_type) || accepts_generic_call_argument(
-                        @typed.pool,
-                        expected_type,
-                        argument_type,
-                        8u64
-                    ) {
+                match accepts_generic_call_argument(@typed.pool, expected_type, argument_type, 8u64) {
                     true -> {},
                     false ->
                         |tside|::record_refusal(
