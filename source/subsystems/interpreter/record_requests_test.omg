@@ -178,23 +178,29 @@ public machine test_request_retains_arguments_and_withholds_result(
     let calls: [|requests|::Site; 1] = [site()];
     let summary: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
     let length: u64 = summary.sections.semantic_len;
-    |fixtures|::require_ok(length <= bufs.semantic.length);
-    let semantic: @[u8] = @bufs.semantic[..length];
-    |fixtures|::require_ok(!|report|::synchronization_free(semantic, @summary, @bufs.tables));
-    |fixtures|::require_ok(|report|::matches_sync_obligation_count(semantic, @summary, @bufs.tables, 1));
-    |fixtures|::require_ok(!|report|::matches_sync_obligation_count(semantic, @summary, @bufs.tables, 2));
-    mutable extra: |mi|::ModuleSummary = summary;
-    extra.counts.task_activation_demand_count = 1;
-    |fixtures|::require_ok(!|report|::matches_sync_obligation_count(semantic, @extra, @bufs.tables, 1));
-    |fixtures|::require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind != 0);
-    |fixtures|::require_ok(bufs.vm.frames[0].ops_remaining == 1);
-    mutable pending: |requests|::Pending;
-    _ = |eng|::exec_with_requests(semantic, @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
-    |fixtures|::require_ok(pending.available && pending.site.machine_id == 1 && pending.site.operation_id == 202 && pending.site.boundary_id == 13);
-    |fixtures|::require_ok(pending.scalar_count == 1 && bufs.vm.tmp_scalars[0].lo == 1 && pending.structural_count == 1);
-    |fixtures|::require_ok(bufs.vm.tmp_places[0].root_id == 41 && bufs.vm.tmp_places[0].access == |tags|::ACCESS_SHARED_BORROW);
-    |fixtures|::require_ok(pending.result_place == 9 && pending.result_type == 22 && !|st|::frame_get_place(@bufs.vm, 9).found);
-    |fixtures|::require_ok(bufs.vm.frames[0].ops_remaining == 0);
+    transition length <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            |fixtures|::require_ok(!|report|::synchronization_free(semantic, @summary, @bufs.tables));
+            |fixtures|::require_ok(|report|::matches_sync_obligation_count(semantic, @summary, @bufs.tables, 1));
+            |fixtures|::require_ok(!|report|::matches_sync_obligation_count(semantic, @summary, @bufs.tables, 2));
+            mutable extra: |mi|::ModuleSummary = summary;
+            extra.counts.task_activation_demand_count = 1;
+            |fixtures|::require_ok(!|report|::matches_sync_obligation_count(semantic, @extra, @bufs.tables, 1));
+            |fixtures|::require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind != 0);
+            |fixtures|::require_ok(bufs.vm.frames[0].ops_remaining == 1);
+            mutable pending: |requests|::Pending;
+            _ = |eng|::exec_with_requests(semantic, @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
+            |fixtures|::require_ok(pending.available && pending.site.machine_id == 1 && pending.site.operation_id == 202 && pending.site.boundary_id == 13);
+            |fixtures|::require_ok(pending.scalar_count == 1 && bufs.vm.tmp_scalars[0].lo == 1 && pending.structural_count == 1);
+            |fixtures|::require_ok(bufs.vm.tmp_places[0].root_id == 41 && bufs.vm.tmp_places[0].access == |tags|::ACCESS_SHARED_BORROW);
+            |fixtures|::require_ok(pending.result_place == 9 && pending.result_type == 22 && !|st|::frame_get_place(@bufs.vm, 9).found);
+            |fixtures|::require_ok(bufs.vm.frames[0].ops_remaining == 0);
+        }
+    }
 }
 
 public machine test_invalid_request_never_yields_arguments(
