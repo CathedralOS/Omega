@@ -63,6 +63,7 @@ public const MIX_STATUS_INVALID_CHILD: u8 = 20u8;
 public const MIX_STATUS_INVALID_CLASS_SPAN: u8 = 21u8;
 public const MIX_STATUS_INVALID_PICK: u8 = 22u8;
 public const MIX_STATUS_UNPROVEN_EQUIVALENCE: u8 = 23u8;
+public const MIX_STATUS_UNBOUND_EXPRESSION: u8 = 24u8;
 
 public data MixedCostResult [copy] {
     supported: bool;
@@ -71,6 +72,7 @@ public data MixedCostResult [copy] {
 }
 
 public data MixedInstRow [copy] {
+    result_class: u32;
     instruction_id: u32;
     op_kind: u8;
     read_count: u8;
@@ -94,6 +96,7 @@ public data MixedInstRow [copy] {
 }
 
 public data MixedGraphForm [copy] {
+    input_register: u32;
     op_kind: u8;
     imm_bits: u64;
     imm_is_signed: bool;
@@ -909,9 +912,9 @@ machine same_expression(
     left: MixedGraphForm,
     right: MixedGraphForm
 ) -> bool {
-    left.op_kind == right.op_kind && left.imm_bits == right.imm_bits && left.imm_is_signed == right.imm_is_signed && left.child_count == right.child_count
-        && (left.child_count < 1u8 || left.child0 == right.child0) && (left.child_count < 2u8 || left.child1 == right.child1) && (left.child_count < 3u8
-        || left.child2 == right.child2)
+    left.input_register == right.input_register && left.op_kind == right.op_kind && left.imm_bits == right.imm_bits && left.imm_is_signed == right.imm_is_signed
+        && left.child_count == right.child_count && (left.child_count < 1u8 || left.child0 == right.child0) && (left.child_count < 2u8 || left.child1 == right.child1)
+        && (left.child_count < 3u8 || left.child2 == right.child2)
 }
 
 machine verify_class_members(
@@ -1682,6 +1685,145 @@ machine validate_mixed_streams(
     }
 }
 
+// Match each use against its actual earlier definition or an explicitly
+// named live input. A later definition cannot justify a forward read.
+machine operand_matches_class(
+    rows: @[MixedInstRow],
+    position: u64,
+    register: u32,
+    expected: u32,
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    cursor: u64
+) -> bool
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor < rows.length {
+        true ->
+            match rows[cursor].destination == register {
+                true -> cursor < position && rows[cursor].result_class == expected,
+                false -> operand_matches_class(rows, position, register, expected, classes, forms, cursor + 1u64)
+            },
+        false -> {
+            let index: u64 = expected as u64;
+            match index < classes.length {
+                false -> false,
+                true -> {
+                    let start: u64 = classes[index].forms_start as u64;
+                    start < forms.length && forms[start].op_kind == MIX_OP_INPUT && forms[start].input_register == register
+                }
+            }
+        }
+    }
+}
+
+machine row_matches_form(
+    rows: @[MixedInstRow],
+    position: u64,
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    form: MixedGraphForm
+) -> bool
+    requires position < rows.length
+{
+    let row: MixedInstRow = rows[position];
+    match row.op_kind == MIX_OP_PACKED_COPY {
+        true -> form.op_kind == MIX_OP_VECTOR_INPUT && form.input_register == row.read0,
+        false -> {
+            // The graph describes the value. Exact-operation proof IDs
+            // remain a separate obligation of the correspondence checker.
+            let kind: u8 = match row.op_kind == MIX_OP_EXACT_ADD_IMM {
+                true -> MIX_OP_ADD_IMM,
+                false ->
+                    match row.op_kind == MIX_OP_EXACT_SUB_IMM {
+                        true -> MIX_OP_SUB_IMM,
+                        false -> row.op_kind
+                    }
+            };
+            let operation: bool = row.op_kind == form.op_kind || kind == form.op_kind;
+            let first: bool = row.read_count < 1u8 || operand_matches_class(rows, position, row.read0, form.child0, classes, forms, 0u64);
+            let second: bool = row.read_count < 2u8 || operand_matches_class(rows, position, row.read1, form.child1, classes, forms, 0u64);
+            let third: bool = row.read_count < 3u8 || operand_matches_class(rows, position, row.read2, form.child2, classes, forms, 0u64);
+            operation && row.read_count == form.child_count && row.imm_bits == form.imm_bits && row.imm_is_signed == form.imm_is_signed && first
+                && second && third
+        }
+    }
+}
+
+machine class_has_row(
+    rows: @[MixedInstRow],
+    position: u64,
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    cursor: u64,
+    end: u64
+) -> bool
+    requires position < rows.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    transition cursor >= end || cursor >= forms.length {
+        true -> false,
+        false ->
+            match row_matches_form(rows, position, classes, forms, forms[cursor]) {
+                true -> true,
+                false -> class_has_row(rows, position, classes, forms, cursor + 1u64, end)
+            }
+    }
+}
+
+machine output_class_matches(
+    row: MixedInstRow,
+    demands: @[u32],
+    roots: @[u32],
+    cursor: u64
+) -> bool
+    requires cursor <= demands.length
+    terminates by demands.length - cursor
+{
+    transition cursor >= demands.length {
+        true -> true,
+        false ->
+            match row.destination == demands[cursor] {
+                true -> cursor < roots.length && roots[cursor] == row.result_class,
+                false -> output_class_matches(row, demands, roots, cursor + 1u64)
+            }
+    }
+}
+
+machine bind_stream(
+    rows: @[MixedInstRow],
+    demands: @[u32],
+    roots: @[u32],
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    position: u64
+) -> bool
+    requires position <= rows.length
+    terminates by rows.length - position
+{
+    transition position >= rows.length {
+        true -> true,
+        false -> {
+            let row: MixedInstRow = rows[position];
+            let index: u64 = row.result_class as u64;
+            match index < classes.length && has_single_definition_loop(rows, row.destination, 0u64, false) && output_class_matches(row, demands, roots, 0u64) {
+                false -> false,
+                true -> {
+                    let group: MixedGraphClass = classes[index];
+                    let start: u64 = group.forms_start as u64;
+                    let end: u64 = start + (group.forms_len as u64);
+                    match start <= end && class_has_row(rows, position, classes, forms, start, end) {
+                        false -> false,
+                        true -> bind_stream(rows, demands, roots, classes, forms, position + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine verify_packed_isolated(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
@@ -1709,7 +1851,7 @@ public machine verify_packed_isolated(
                 false -> MIX_STATUS_PACKED_ROOT_MISMATCH
             }
     };
-    match status != MIX_STATUS_OK {
+    let isolation: u8 = match status != MIX_STATUS_OK {
         true -> status,
         false ->
             match has_packed_copy_loop(original, 0u64) {
@@ -1776,6 +1918,14 @@ public machine verify_packed_isolated(
                         }
                     }
                 }
+            }
+    };
+    match isolation != MIX_STATUS_OK {
+        true -> isolation,
+        false ->
+            match bind_stream(original, demand_regs, roots, classes, forms, 0u64) && bind_stream(retained, demand_regs, roots, classes, forms, 0u64) {
+                true -> MIX_STATUS_OK,
+                false -> MIX_STATUS_UNBOUND_EXPRESSION
             }
     }
 }
