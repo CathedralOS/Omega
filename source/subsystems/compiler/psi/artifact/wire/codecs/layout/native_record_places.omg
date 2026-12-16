@@ -143,6 +143,14 @@ machine inventory_rows(
         index == records.length -> layout_index == layouts.length,
         selected && records[index].header.shape.shape_tag != |types|::TAG_RECORD_PACKED ->
             inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
+        !selected && records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
+            let row: |catalog|::StructuralRow = records[index];
+            let element: u64 = record_index(records, row.target_type, 0);
+            transition element < index && array_extent(bytes, @row, row.target_type, row.header.declaration_identity == 0) != 0 {
+                true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
+                false -> false
+            }
+        },
         layout_index >= layouts.length -> false,
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
@@ -214,7 +222,10 @@ public data Place [copy] {
     storage: u64;
     first: u64;
     count: u64;
-    // Positive only for immutable fixed-index projections. No IDs allocated.
+    // Record arrays flatten one field range per element. Scalar arrays
+    // use their argument spans without allocating field slots.
+    record_element: u64;
+    fields_per_element: u64;
     extent: u64;
     element: |places|::ScalarTypeWire;
     live: bool;
@@ -292,12 +303,32 @@ machine read_places(
                     false,
                 !read_storage(bytes, records, @mutable place, locals, 0) || locals.total < place.first -> false,
                 _ -> {
-                    place.count = locals.total - place.first;
+                    place.count = match place.record_element == 0 {
+                        true -> locals.total - place.first,
+                        false -> place.fields_per_element
+                    };
                     locals.slots[index] = place;
                     read_places(bytes, pos, records, locals, index + 1, remaining - 1)
                 }
             }
         }
+    }
+}
+
+machine record_index(
+    records: @[|catalog|::StructuralRow],
+    id: u64,
+    index: u64
+) -> u64
+    requires index <= records.length
+    terminates by records.length - index
+{
+    transition {
+        index == records.length -> records.length,
+        records[index].header.type_id != id -> record_index(records, id, index + 1),
+        records[index].header.shape.shape_tag == |types|::TAG_RECORD_PACKED && records[index].header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && plain_local(@records[index]) ->
+            index,
+        _ -> records.length
     }
 }
 
@@ -340,34 +371,77 @@ machine read_storage(
             let element: u64 = records[index].target_type;
             let anonymous: bool = records[index].header.declaration_identity == 0;
             place.extent = array_extent(bytes, @records[index], element, anonymous);
-            place.element = match anonymous {
-                true -> inline_scalar(bytes, records, element, 0),
-                false -> scalar_type(bytes, @records[0], false)
-            };
-            place.extent != 0 && (anonymous || element == records[0].header.type_id) && place.element.tag != 0
+            let target: u64 = record_index(records, element, 0);
+            transition {
+                place.extent == 0 -> false,
+                target < records.length -> {
+                    let width: u64 = records[target].field_count;
+                    let total: u64 = place.extent *| width;
+                    place.record_element = element;
+                    place.fields_per_element = width;
+                    total <= locals.ids.length && read_record(bytes, records, @records[target], locals) && repeat_fields(locals, width, total -| width)
+                },
+                _ -> {
+                    place.element = match anonymous {
+                        true -> inline_scalar(bytes, records, element, 0),
+                        false -> scalar_type(bytes, @records[0], false)
+                    };
+                    (anonymous || element == records[0].header.type_id) && place.element.tag != 0
+                }
+            }
         },
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
-            let h: |types|::DeclarationHeader = row.header;
-            place.multiplicity = h.multiplicity;
-            transition {
-                h.shape.shape_tag != |types|::TAG_RECORD_PACKED || !plain_local(@row) -> false,
-                row.payload_end > bytes.length || h.shape.offset > row.payload_end || row.field_count == 0 || row.field_count > locals.ids.length -> false,
-                _ -> {
-                    let input: @[u8] = @bytes[..row.payload_end];
-                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: h.shape.offset };
-                    let n: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
-                    n.status == |codec|::CODEC_OK && (n.value as u64) == row.field_count && read_fields(
-                        bytes,
-                        records,
-                        input,
-                        @mutable reader,
-                        locals,
-                        row.field_count,
-                        0
-                    ) && reader.offset == input.length
-                }
-            }
+            place.multiplicity = row.header.multiplicity;
+            read_record(bytes, records, @row, locals)
+        }
+    }
+}
+
+machine read_record(
+    bytes: @[u8],
+    records: @[|catalog|::StructuralRow],
+    row: @|catalog|::StructuralRow,
+    locals: @mutable Locals
+) -> bool {
+    let h: |types|::DeclarationHeader = row.header;
+    transition {
+        h.shape.shape_tag != |types|::TAG_RECORD_PACKED || !plain_local(row) -> false,
+        row.payload_end > bytes.length || h.shape.offset > row.payload_end || row.field_count == 0 || row.field_count > locals.ids.length -> false,
+        _ -> {
+            let input: @[u8] = @bytes[..row.payload_end];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: h.shape.offset };
+            let n: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, input);
+            n.status == |codec|::CODEC_OK && (n.value as u64) == row.field_count && read_fields(
+                bytes,
+                records,
+                input,
+                @mutable reader,
+                locals,
+                row.field_count,
+                0
+            ) && reader.offset == input.length
+        }
+    }
+}
+
+// Repeat only the admitted field codecs. Projections resolve the field ID
+// against the first element before adding the checked element offset.
+machine repeat_fields(
+    locals: @mutable Locals,
+    width: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    let next: u64 = locals.total;
+    transition {
+        remaining == 0 -> true,
+        next >= locals.scalars.length || width == 0 || width > next -> false,
+        _ -> {
+            locals.scalars[next] = locals.scalars[next - width];
+            locals.total = next + 1;
+            repeat_fields(locals, width, remaining - 1)
         }
     }
 }
@@ -549,9 +623,56 @@ public machine establish(
     }
 }
 
+// Resolve a record or one fixed element. No write may use an element
+// projection, and a bare array cannot stand in for its first element.
+public machine record_offset(
+    locals: @Locals,
+    source: u64,
+    path: @|places|::StructuralPathList
+) -> u64 {
+    transition {
+        source == 0 || source > locals.count || source > locals.slots.length -> locals.ids.length,
+        _ -> {
+            let row: Place = locals.slots[source - 1];
+            transition {
+                !row.live || row.count == 0 || row.case_count != 0 -> locals.ids.length,
+                row.extent == 0 && path.len == 0 -> 0,
+                row.record_element == 0 || path.len != 1 || path.segments[0].tag != |places|::SEG_FIXED_INDEX || path.segments[0].u64_a >= row.extent ->
+                    locals.ids.length,
+                _ -> path.segments[0].u64_a *| row.fields_per_element
+            }
+        }
+    }
+}
+
+public machine read_record_elements(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    locals: @Locals,
+    home: Place,
+    sources: @mutable [u8],
+    element: u64
+) -> bool
+    requires element <= home.extent
+    terminates by home.extent - element
+{
+    let slot: u64 = home.first +| element;
+    mutable source: |operands|::StructuralArgument;
+    transition {
+        element == home.extent -> true,
+        slot >= sources.length || |operands|::decode_structural_argument(reader, bytes, @mutable source) != |codec|::CODEC_OK -> false,
+        source.access != |tags|::ACCESS_OWNED || source.path.len != 0 || !stable_record(locals, source.place) -> false,
+        source.place == 0 || source.place > locals.slots.length || locals.slots[source.place - 1].storage != home.record_element -> false,
+        _ -> {
+            sources[slot] = source.place as u8;
+            read_record_elements(bytes, reader, locals, home, sources, element + 1)
+        }
+    }
+}
+
 // A whole-record copy reads a live unrestricted place and establishes
-// a distinct place of the same declared type. Arrays, alternatives and
-// projections need their own layout and lifetime proofs.
+// a distinct place of the same declared type. The caller checks the
+// source path before asking about the selected record type.
 public machine can_copy_record(
     locals: @Locals,
     source: u64,
@@ -563,7 +684,11 @@ public machine can_copy_record(
         source == 0 || source == destination || source > locals.count || source > locals.slots.length -> false,
         _ -> {
             let value: Place = locals.slots[source - 1];
-            value.live && value.storage == home.storage && value.multiplicity == home.multiplicity && value.count == home.count
+            let selected: u64 = match value.record_element != 0 {
+                true -> value.record_element,
+                false -> value.storage
+            };
+            value.live && selected == home.storage && value.multiplicity == home.multiplicity && value.count == home.count
         }
     }
 }
