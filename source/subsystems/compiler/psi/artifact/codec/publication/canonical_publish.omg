@@ -837,7 +837,7 @@ public machine append_toolchain_entry(
                     let data_start: u64 = push_name_bytes(input, surface);
                     input.interfaces.schemas[index] = |interfaces|::ServiceSchema {
                         entry_signatures: signatures,
-                        policy_body: 0,
+                        policy: |interfaces|::PolicyProgram { .. },
                         policy_machine: |entry_wire|::ByteSpan { start: machine_name, len: policy_machine.length },
                         policy_entry: |entry_wire|::ByteSpan { start: entry_name, len: policy_entry.length },
                         policy_declaration: |entry_wire|::ByteSpan { start: proof_name, len: policy_declaration.length },
@@ -877,7 +877,14 @@ public machine bind_installed_policy(
             transition {
                 body.id != retained || body.block_count == 0 || body.entry_block == 0 || input.blocks.count > input.blocks.rows.length -> false,
                 body.first_block > input.blocks.count || body.block_count > input.blocks.count - body.first_block -> false,
-                _ -> |interfaces|::bind_policy(@mutable input.interfaces, input.name_len, schema, entry, retained)
+                _ ->
+                    |interfaces|::bind_policy(
+                        @mutable input.interfaces,
+                        input.name_len,
+                        schema,
+                        entry,
+                        |interfaces|::PolicyProgram { base: base, selected: retained, end: input.machine_count }
+                    )
             }
         }
     }
@@ -4167,8 +4174,8 @@ machine intern_policy(
             let schema: |interfaces|::ServiceSchema = input.interfaces.schemas[ordinal];
             let instance: |policies|::Instance = input.interfaces.calling.instances[ordinal];
             transition {
-                schema.policy_body != index + 1 || !|interfaces|::valid_policy(@input.interfaces, input.name_len, ordinal) -> false,
-                instance.machine_id != schema.policy_body || instance.declaration as u64 != schema.policy_body -> false,
+                schema.policy.selected != index + 1 || !|interfaces|::valid_policy(@input.interfaces, input.name_len, ordinal) -> false,
+                instance.machine_id != schema.policy.selected || instance.declaration as u64 != schema.policy.selected -> false,
                 instance.application.start != schema.application.start || instance.application.len != schema.application.len -> false,
                 instance.signatures.first != ordinal * 2 || instance.signatures.count != 2 -> false,
                 _ -> {
@@ -4361,6 +4368,7 @@ machine intern_schemas(
             let dl: u64 = row.declaration.len;
             let al: u64 = row.application.len;
             transition {
+                !|interfaces|::valid_program(@input.interfaces, index, row.policy, input.machine_count) -> false,
                 d > input.name_len || dl > input.name_len - d || a > input.name_len || al > input.name_len - a -> false,
                 _ -> {
                     let declaration: u32 = intern_identity(scratch, @input.name_pool[d..d + dl]);
@@ -8817,7 +8825,7 @@ machine encode_semantic_module(
                             _ -> w1
                         };
                         let count: u64 = input.interfaces.schema_count;
-                        let installed: bool = |interfaces|::policy_schema(@input.interfaces, machine_index + 1, count) < count;
+                        let installed: bool = |interfaces|::policy_member(@input.interfaces, machine_index + 1, count);
                         let package: u8 = match installed {
                             true -> 0,
                             false -> 1
