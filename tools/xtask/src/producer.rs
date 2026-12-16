@@ -311,6 +311,30 @@ fn artifact_receipt(artifact: &Value) -> Result<Value, String> {
     )
 }
 
+/// A later mbx build can evict a target directory while the hosted compiler
+/// is building. Keep the Cargo paths in the receipt, but execute and verify
+/// the exact bytes retained by this run. Copying also isolates in-place writes.
+fn retain_artifact(directory: &Path, artifact: &Value) -> Result<(PathBuf, Value), String> {
+    let mut receipt = artifact_receipt(artifact)?;
+    let source = Path::new(receipt["path"].as_str().ok_or("producer path missing")?);
+    let retained = directory.join(source.file_name().ok_or("producer filename missing")?);
+    fs::copy(source, &retained).map_err(|error| {
+        format!(
+            "retain {} as {}: {error}",
+            source.display(),
+            retained.display()
+        )
+    })?;
+    if execution::digest(&retained)? != receipt["sha256"] {
+        return Err(format!(
+            "producer changed while retaining {}",
+            source.display()
+        ));
+    }
+    receipt["path"] = json!(retained);
+    Ok((retained, receipt))
+}
+
 fn build(
     root: &Path,
     directory: &Path,
@@ -379,13 +403,9 @@ pub(super) fn fixture_host(root: &Path, directory: &Path) -> Result<PathBuf, Str
         .iter()
         .find(|row| row["target"]["name"] == name && row["executable"].is_string())
         .ok_or("missing fixture host executable")?;
-    let receipt = artifact_receipt(artifact)?;
+    let (host, receipt) = retain_artifact(directory, artifact)?;
     execution::write_json(&directory.join("fixture-host.json"), &receipt)?;
-    Ok(PathBuf::from(
-        artifact["executable"]
-            .as_str()
-            .ok_or("missing fixture host path")?,
-    ))
+    Ok(host)
 }
 
 /// Build the `omega` CLI and record its bytes with the Cargo options that
@@ -452,12 +472,9 @@ pub fn prepare(root: &Path, directory: &Path) -> Result<Producer, String> {
                 })
         })
         .ok_or("build lacks compiler library profile")?;
-    let cli = PathBuf::from(
-        artifact["executable"]
-            .as_str()
-            .ok_or("missing executable")?,
-    );
-    let executables = vec![artifact_receipt(artifact)?, artifact_receipt(compiler)?];
+    let (cli, executable) = retain_artifact(directory, artifact)?;
+    let (_, library) = retain_artifact(directory, compiler)?;
+    let executables = vec![executable, library];
     let after = source_identity(root)?;
     execution::write_json(&directory.join("source-after.json"), &after)?;
     if before != after {
@@ -664,7 +681,17 @@ mod tests {
             br#"{"rustflags":[]}"#,
         )
         .unwrap();
-        assert!(artifact_receipt(&json!({"executable": null, "filenames": [library], "target": {"name": "compiler"}, "profile": {"opt_level": "1"}})).is_ok());
+        let compiler = json!({"executable": null, "filenames": [library], "target": {"name": "compiler"}, "profile": {"opt_level": "1"}});
+        let evidence = root.join("producer");
+        fs::create_dir(&evidence).unwrap();
+        let (cli, program) = retain_artifact(&evidence, &artifact).unwrap();
+        let (retained, compiler) = retain_artifact(&evidence, &compiler).unwrap();
+        let producer = Producer {
+            cli,
+            executables: vec![program, compiler],
+            source: Value::Null,
+        };
+        assert_eq!(producer.executables[0]["cargo_artifact"], artifact);
         let other = profile.join("build/omega/another");
         fs::create_dir_all(other.join("out")).unwrap();
         fs::create_dir_all(other.join("fingerprint")).unwrap();
@@ -679,6 +706,14 @@ mod tests {
         )
         .unwrap();
         assert!(artifact_receipt(&artifact).is_err());
+        // An unrelated build may replace the executable or evict the
+        // entire target. Only the retained files may supply run evidence.
+        fs::write(&executable, b"replacement image").unwrap();
+        fs::remove_dir_all(&profile).unwrap();
+        assert_eq!(fs::read(&producer.cli).unwrap(), b"same compiler bytes");
+        producer.verify().unwrap();
+        fs::write(retained, b"changed library").unwrap();
+        assert!(producer.verify().is_err());
         fs::remove_dir_all(root).unwrap();
     }
 
