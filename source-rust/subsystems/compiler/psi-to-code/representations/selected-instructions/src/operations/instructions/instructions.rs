@@ -1317,15 +1317,6 @@ pub enum SelectedInstructionKind {
 }
 
 impl SelectedInstructionKind {
-    pub const fn from_wide_indexed_load_bytes(bytes: u8) -> Option<Self> {
-        match bytes {
-            2 => Some(Self::Load16Indexed),
-            4 => Some(Self::Load32Indexed),
-            8 => Some(Self::Load64Indexed),
-            _ => None,
-        }
-    }
-
     pub const fn indexed_load_bytes(self) -> Option<u16> {
         match self {
             Self::Load8Indexed => Some(1),

@@ -95,43 +95,6 @@ fn abstract_graph_with_slots<'function, 'boundary>(
     )
 }
 
-pub fn abstract_reference_catalog_graph_with_boundary_preservation<'function, 'boundary>(
-    functions: impl IntoIterator<Item = &'function AbstractFunction>,
-    boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,
-    types: &[StructuralTypeDeclaration],
-    callables: &terminal_psi::TerminalCallableCatalog,
-    operation: impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>
-    + Sync,
-    preserves_boundary: impl Fn(&PsiOptimizationFunction, &OptimizationNode) -> bool + Sync,
-) -> Option<Vec<DescriptorMachine>> {
-    let raw_functions = functions.into_iter().collect::<Vec<_>>();
-    let functions = if worker_budget::current_workers() > 1 && raw_functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        raw_functions
-            .par_iter()
-            .map(|f| reconstruct_psi_optimization_function_seed(f))
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?
-    } else {
-        raw_functions
-            .into_iter()
-            .map(reconstruct_psi_optimization_function_seed)
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?
-    };
-    optimized_reference_catalog_graph_with_boundary_preservation(
-        functions.iter(),
-        boundaries,
-        types,
-        callables,
-        operation,
-        preserves_boundary,
-    )
-}
-
 pub fn optimized_catalog_graph<'function, 'boundary>(
     functions: impl IntoIterator<Item = &'function PsiOptimizationFunction>,
     boundaries: impl IntoIterator<Item = &'boundary BoundaryMachineDeclaration>,

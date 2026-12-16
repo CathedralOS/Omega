@@ -61,15 +61,6 @@ pub fn is_owned_bounded_byte_parameter<'a>(
             .is_some_and(|declaration| declaration.shape.is_bounded_owned_byte_sequence())
 }
 
-pub fn is_owned_bounded_byte_parameter_in(
-    parameter: &StructuralParameterDeclaration,
-    types: &[StructuralTypeDeclaration],
-) -> bool {
-    is_owned_bounded_byte_parameter(parameter, |identity| {
-        unique_structural_type(types.iter(), identity)
-    })
-}
-
 pub fn is_shared_view_carrier_loan<'a>(
     parameter: &StructuralParameterDeclaration,
     lookup: impl Fn(StructuralTypeId) -> Option<&'a StructuralTypeDeclaration> + Copy,
@@ -81,15 +72,6 @@ pub fn is_shared_view_carrier_loan<'a>(
             let mut active = ActiveTypeStack::new();
             view_carrier_shape(declaration, lookup, &mut active)
         })
-}
-
-pub fn is_shared_view_carrier_loan_in(
-    parameter: &StructuralParameterDeclaration,
-    types: &[StructuralTypeDeclaration],
-) -> bool {
-    is_shared_view_carrier_loan(parameter, |identity| {
-        unique_structural_type(types.iter(), identity)
-    })
 }
 
 const ACTIVE_STACK_INLINE: usize = 8;

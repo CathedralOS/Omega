@@ -383,38 +383,6 @@ impl VerifiedPsiOptimizationInput {
         native_behavior_exclusions::verify_behavior_exclusions(&inputs, exclusions)
     }
 
-    pub fn validate_behavior_exclusions(
-        &self,
-        exclusions: &native_behavior_exclusions::BehaviorExclusions,
-        providers: &build_providers::selections::SelectedProviderPlanFacts,
-        profile: target::TargetProfile,
-    ) -> Result<(), Vec<diagnostics::Diagnostic>> {
-        if !exclusions.has_semantic_exclusions() {
-            return Ok(());
-        }
-        let machines =
-            match self.native_execution_scope.as_deref() {
-                Some(scope) => {
-                    if scope.selected_provider_closure() != *providers.identity_digest().as_bytes()
-                        || scope.reach().target_context().target() != profile.target_name()
-                    {
-                        return Err(vec![diagnostics::Diagnostic::error(
-                        "behavior exclusions belong to another target or selected provider closure",
-                    ).with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid)]);
-                    }
-                    Some(scope.reach().machines())
-                }
-                None => None,
-            };
-        exclusions.validate_semantic_scope(
-            self.context.module(),
-            self.plan.entry,
-            machines,
-            providers,
-            profile.target_name(),
-        )
-    }
-
     pub fn retain_admitted_native_callbacks(
         &mut self,
         callbacks: provider_admission::AdmittedNativeCallbackCohort,

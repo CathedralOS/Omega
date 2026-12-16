@@ -43,25 +43,6 @@ impl VirtualInterferences {
     }
 
     #[inline]
-    pub fn push_lower_run(
-        &mut self,
-        lower: VirtualRegisterId,
-        highers: impl IntoIterator<Item = VirtualRegisterId>,
-    ) {
-        let before = self.higher_ids.len();
-        self.higher_ids.extend(highers);
-        let end = self.higher_ids.len();
-        if end > before {
-            if self.lower_ids.last() == Some(&lower) {
-                *self.run_ends.last_mut().expect("lower run has an end") = end;
-            } else {
-                self.lower_ids.push(lower);
-                self.run_ends.push(end);
-            }
-        }
-    }
-
-    #[inline]
     pub fn extend_lower_run_from_slice(
         &mut self,
         lower: VirtualRegisterId,

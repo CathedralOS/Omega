@@ -226,13 +226,6 @@ impl IntegerShiftPolicy {
         }
     }
 
-    pub const fn overflow_policy(self) -> IntegerOverflowPolicy {
-        match self {
-            Self::Wrapping => IntegerOverflowPolicy::Wrapping,
-            Self::Exact { .. } => IntegerOverflowPolicy::Exact,
-        }
-    }
-
     pub fn evaluate(
         self,
         direction: IntegerShiftDirection,

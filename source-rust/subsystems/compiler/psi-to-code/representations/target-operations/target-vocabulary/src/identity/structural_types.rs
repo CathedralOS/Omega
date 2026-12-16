@@ -552,35 +552,6 @@ pub fn encode_string(bytes: &mut Vec<u8>, value: &str) {
     bytes.extend_from_slice(value.as_bytes());
 }
 
-pub fn encode_record_initializers(
-    bytes: &mut Vec<u8>,
-    fields: &[terminal_psi::RecordFieldInitializer],
-) {
-    encode_len(bytes, fields.len());
-    for field in fields {
-        crate::codec_bytes::push_encoded(bytes, field.field.get().to_le_bytes());
-        match &field.value {
-            terminal_psi::RecordFieldValue::Uninitialized => bytes.push(2),
-            terminal_psi::RecordFieldValue::PendingScalar { value } => {
-                bytes.push(3);
-                crate::codec_bytes::push_encoded(bytes, value.get().to_le_bytes());
-            }
-            terminal_psi::RecordFieldValue::Scalar {
-                value,
-                range_obligation,
-            } => {
-                bytes.push(0);
-                crate::codec_bytes::push_encoded(bytes, value.get().to_le_bytes());
-                wire::codec_bytes::encode_option_u64(bytes, range_obligation.map(|id| id.get()));
-            }
-            terminal_psi::RecordFieldValue::Structural(argument) => {
-                bytes.push(1);
-                encode_structural_argument(bytes, argument);
-            }
-        }
-    }
-}
-
 fn encode_scalar_restriction(bytes: &mut Vec<u8>, field_type: &StructuralFieldType) {
     match field_type {
         StructuralFieldType::RefinedScalar(refinement) => {
