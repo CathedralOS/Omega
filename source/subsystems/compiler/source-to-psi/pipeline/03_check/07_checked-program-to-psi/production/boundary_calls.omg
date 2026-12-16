@@ -26,6 +26,29 @@ public data Catalog {
     owners: [u32; |codec|::CANONICAL_MAX_SERVICES];
 }
 
+// Called with a freshly reset publish input. Its service and boundary
+// counts delimit owners and applications. All dense rows and names are
+// overwritten before becoming live. Instruction keys allow sparse lookup,
+// so both pending maps must be cleared even after a refused publication.
+public machine reset(
+    catalog: @mutable Catalog,
+    collect_requests: bool
+) {
+    catalog.collect_requests = collect_requests;
+    catalog.requests.entry_id = 0;
+    catalog.requests.fingerprint = zero_value::<[u8; 32]>();
+    catalog.requests.refused = false;
+    catalog.requests.count = 0;
+    catalog.requests.roots.count = 0;
+    catalog.requests.roots.names.count = 0;
+    catalog.requests.roots.names.byte_len = 0;
+    catalog.requests.providers.count = 0;
+    catalog.requests.providers.names.count = 0;
+    catalog.requests.providers.names.byte_len = 0;
+    catalog.pending_roots = zero_value::<|roots|::Pending>();
+    catalog.pending_providers = zero_value::<|roots|::Pending>();
+}
+
 machine find(
     rows: @[u32],
     key: u32,

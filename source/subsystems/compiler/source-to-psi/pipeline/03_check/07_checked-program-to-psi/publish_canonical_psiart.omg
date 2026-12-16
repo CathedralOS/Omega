@@ -1497,8 +1497,7 @@ machine publish_selected(
                                         false -> {
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                                             workspace.storage_types = zero_value::<|storage|::TypeMap>();
-                                            workspace.boundaries = zero_value::<|boundary_calls|::Catalog>();
-                                            workspace.boundaries.collect_requests = receiver_type != |typed_table|::TYPE_NONE;
+                                            |boundary_calls|::reset(@mutable workspace.boundaries, receiver_type != |typed_table|::TYPE_NONE);
                                             reset_value_remap(@mutable workspace.value_places, @mutable workspace.val_remap, @mutable workspace.val_types, 0u64);
                                             workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
                                             mark_value_uses(program, @mutable workspace.needs_value[..], 0);

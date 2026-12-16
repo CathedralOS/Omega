@@ -288,6 +288,57 @@ public machine test_publish_selected_build_receiver_before_main(
     }
 }
 
+public machine test_reuse_workspace_after_unpaired_build_requests(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+
+    bufs.workspace.boundaries.collect_requests = true;
+    bufs.workspace.boundaries.requests.entry_id = 1;
+    bufs.workspace.boundaries.requests.fingerprint[31] = 7;
+    bufs.workspace.boundaries.requests.refused = true;
+    bufs.workspace.boundaries.requests.count = 1;
+    bufs.workspace.boundaries.requests.roots.count = 1;
+    bufs.workspace.boundaries.requests.roots.names.count = 1;
+    bufs.workspace.boundaries.requests.roots.names.byte_len = 5;
+    bufs.workspace.boundaries.requests.providers.count = 1;
+    bufs.workspace.boundaries.requests.providers.names.count = 2;
+    bufs.workspace.boundaries.requests.providers.names.byte_len = 8;
+    bufs.workspace.boundaries.pending_roots.by_instruction[19] = 1;
+    bufs.workspace.boundaries.pending_roots.count = 1;
+    bufs.workspace.boundaries.pending_providers.by_instruction[31] = 1;
+    bufs.workspace.boundaries.pending_providers.count = 1;
+
+    let result: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(result.ok && result.written > 0);
+    require_ok(!bufs.workspace.boundaries.collect_requests && !bufs.workspace.boundaries.requests.refused);
+    require_ok(bufs.workspace.boundaries.requests.entry_id == 0 && bufs.workspace.boundaries.requests.fingerprint[31] == 0);
+    require_ok(bufs.workspace.boundaries.requests.count == 0);
+    require_ok(bufs.workspace.boundaries.requests.roots.count == 0);
+    require_ok(bufs.workspace.boundaries.requests.roots.names.count == 0 && bufs.workspace.boundaries.requests.roots.names.byte_len == 0);
+    require_ok(bufs.workspace.boundaries.requests.providers.count == 0);
+    require_ok(bufs.workspace.boundaries.requests.providers.names.count == 0 && bufs.workspace.boundaries.requests.providers.names.byte_len == 0);
+    require_ok(bufs.workspace.boundaries.pending_roots.count == 0 && bufs.workspace.boundaries.pending_roots.by_instruction[19] == 0);
+    require_ok(bufs.workspace.boundaries.pending_providers.count == 0 && bufs.workspace.boundaries.pending_providers.by_instruction[31] == 0);
+}
+
 public machine test_publish_canonical_psiart_v4_and_verify_closed_module(
     bufs: @mutable CanonicalPsiartTestBufs
 )
