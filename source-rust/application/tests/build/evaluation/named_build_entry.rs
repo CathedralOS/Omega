@@ -97,6 +97,30 @@ machine main(arg: UnavailableSchema) {}"#,
 }
 
 #[test]
+fn undeclared_entry_types_keep_their_source_diagnostic() {
+    let scratch = TemporaryDirectory::create("entry-undeclared-type", false).unwrap();
+    let root = scratch.path();
+    for (source, site) in [
+        ("machine main(x: Missing) {}", "main.omg:1:17"),
+        (
+            "public data Item = Missing;\nmachine main(x: Item) {}",
+            "main.omg:1:20",
+        ),
+    ] {
+        std::fs::write(root.join("main.omg"), source).unwrap();
+        for command in ["--check", "build"] {
+            let output = project::omega(root, &[command, "--target", "linux_x86_64", "main.omg"]);
+            let reason = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{command}: {reason}");
+            assert!(
+                reason.contains("`Missing`") && reason.contains(site),
+                "{command}: {reason}"
+            );
+        }
+    }
+}
+
+#[test]
 fn hosted_entry_takes_no_synthetic_storage_argument() {
     let scratch = TemporaryDirectory::create("hosted-entry-storage", false).unwrap();
     let root = scratch.path();

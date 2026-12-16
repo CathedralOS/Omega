@@ -598,15 +598,13 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
         demanded: demanded.clone(),
         reading: ClosureReading::Unformed(program),
     };
-    match crate::check_bound_callable_shapes(typed, compilation.bindings) {
+    let formation_defect = match crate::check_bound_callable_shapes(typed, compilation.bindings) {
         Ok(failures) if !failures.is_empty() => {
             return Ok(unformed(TerminalCompilation::FormationFailures(failures)));
         }
-        Ok(_) => {}
-        Err(defect) => {
-            return Ok(unformed(TerminalCompilation::FormationDefect(defect)));
-        }
-    }
+        Ok(_) => None,
+        Err(defect) => Some(defect),
+    };
     let captures = crate::shared::shared_reading_with_cpu_policies(typed, cpu_feature_policies);
     let build_arrivals = || {
         compilation
@@ -670,12 +668,26 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
             deferred_subject_machines,
         )
     };
-    let (arrivals, elaborated_primary) =
-        if worker_budget::current_workers() > 1 && !compilation.bindings.is_empty() {
-            worker_budget::join(build_arrivals, elaborate_primary)
-        } else {
-            (build_arrivals(), elaborate_primary())
-        };
+    let (arrivals, elaborated_primary) = if let Some(defect) = formation_defect {
+        // A source violation can leave an unresolved type in the entry
+        // signature. Let the ordinary reader report it at the declaration.
+        // Never construct arrival witnesses for an unformed binding.
+        match elaborate_primary() {
+            Err(refusals)
+                if refusals.first().is_some_and(|refusal| {
+                    refusal.reason == terminal_check_tables::RefusalReason::Violation
+                        && refusal.source_span.is_some()
+                }) =>
+            {
+                (Vec::new(), Err(refusals))
+            }
+            _ => return Ok(unformed(TerminalCompilation::FormationDefect(defect))),
+        }
+    } else if worker_budget::current_workers() > 1 && !compilation.bindings.is_empty() {
+        worker_budget::join(build_arrivals, elaborate_primary)
+    } else {
+        (build_arrivals(), elaborate_primary())
+    };
     // Report every read refusal: the first as the closure verdict, the rest in
     // `PreparedCompilation::further`.
     let mut further = Vec::new();
