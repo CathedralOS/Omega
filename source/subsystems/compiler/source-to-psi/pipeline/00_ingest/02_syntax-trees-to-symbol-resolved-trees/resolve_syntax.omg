@@ -2600,10 +2600,12 @@ machine resolve_name_expression(
                                 true -> SYMBOL_NONE,
                                 false -> {
                                     let start: u64 = name.source_span.span.start;
+                                    let next: u64 = start_slot + 1;
                                     let variant: u32 = match {
-                                        count != 2 || (start < source.length && source[start] == 124u8) -> SYMBOL_NONE,
+                                        count != 2 || next >= tables.expressions.path_members.length || (start < source.length && source[start] == 124u8) ->
+                                            SYMBOL_NONE,
                                         _ -> {
-                                            let member: |ids|::Identifier = tables.expressions.path_members[start_slot + 1];
+                                            let member: |ids|::Identifier = tables.expressions.path_members[next];
                                             let leaf: u32 = |declarations|::identifier_name(source, @tables.expressions.path_text, member, false, resolved);
                                             local_case(resolved, scope_symbol, head_name, leaf)
                                         }
