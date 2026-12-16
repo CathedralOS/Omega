@@ -113,6 +113,91 @@ public machine init_prepared_side_table(
     |pside|::init_prepared_side_table(prepared);
 }
 
+machine is_synthetic_build_prelude_machine(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let slot: u64 = (symbol -| 1u32) as u64;
+    transition {
+        !resolved.module_in_build_scope[0] || resolved.build_plan == |rside|::SYMBOL_NONE -> false,
+        symbol == |rside|::SYMBOL_NONE || slot >= |rside|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
+        resolved.symbol_kind[slot] != |rside|::KIND_MACHINE || resolved.symbol_decl_index[slot] != |rside|::NO_ROOT_DECLARATION -> false,
+        |tside|::type_kind(@typed.pool, typed.sym_types[slot]) != |tside|::TY_KIND_MACHINE -> false,
+        _ -> {
+            let parent: u32 = resolved.symbol_parent[slot];
+            let parent_slot: u64 = (parent -| 1u32) as u64;
+            parent == |rside|::ROOT_SYMBOL || (parent != |rside|::SYMBOL_NONE && parent_slot < |rside|::MAX_SYMBOLS && resolved.symbol_kind[parent_slot] == |rside|::KIND_MODULE
+                && resolved.module_is_toolchain[parent_slot] && resolved.module_in_build_scope[parent_slot])
+        }
+    }
+}
+
+machine ensure_build_prelude_spec(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> u32 {
+    let existing: u32 = |pside|::find_monomorphic_spec(@prepared.specs, symbol);
+    transition existing != |pside|::SPEC_NONE {
+        true -> existing,
+        false -> {
+            let slot: u64 = (symbol -| 1u32) as u64;
+            transition symbol == |rside|::SYMBOL_NONE || slot >= typed.sym_types.length {
+                true -> |pside|::SPEC_NONE,
+                false -> {
+                    let fn_ty: u32 = typed.sym_types[slot];
+                    let arity: u32 = |tside|::type_data_b(@typed.pool, fn_ty);
+                    |pside|::set_sym_flag_bits(prepared, symbol, |pside|::SYM_FLAG_PARAM_COUNT_KNOWN | |pside|::SYM_FLAG_BODYLESS);
+                    |pside|::set_sym_param_count(prepared, symbol, arity);
+                    let spec: u32 = |pside|::register_monomorphic_spec(prepared, symbol, |rside|::NO_ROOT_DECLARATION, false);
+                    let empty: [u32; 0] = [];
+                    |pside|::set_spec_hash(prepared, spec, compute_specialization_key_hash(symbol, @empty[..]));
+                    spec
+                }
+            }
+        }
+    }
+}
+
+public machine seed_build_prelude_specs(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let limit: u64 = resolved.symbol_count as u64;
+    transition resolved.module_in_build_scope[0] && resolved.build_plan != |rside|::SYMBOL_NONE && limit <= |rside|::MAX_SYMBOLS && |pside|::is_ok(prepared) {
+        false -> {},
+        true -> walk(resolved, typed, 0u64, limit, prepared)
+    }
+
+    machine walk(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        slot: u64,
+        limit: u64,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+        terminates by limit - slot
+    {
+        transition slot < limit && |pside|::is_ok(prepared) {
+            false -> {},
+            true -> {
+                let sym: u32 = (slot + 1u64) as u32;
+                match is_synthetic_build_prelude_machine(resolved, typed, sym) {
+                    true -> {
+                        _ = ensure_build_prelude_spec(resolved, typed, sym, prepared);
+                    },
+                    false -> {}
+                };
+                walk(resolved, typed, slot + 1u64, limit, prepared)
+            }
+        }
+    }
+}
+
 machine increment_u32_saturating(
     current_value: u32
 ) -> u32 {
@@ -730,9 +815,10 @@ machine register_closed_machine(
         true -> typed.sym_types[(symbol - 1u32) as u64],
         false -> |tside|::TYPE_NONE
     };
-    let proof_only: bool = |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE &&
-        (mathematical(typed, |tside|::type_data_c(@typed.pool, signature)) ||
-            mathematical_input(typed, |tside|::type_data_a(@typed.pool, signature) as u64, |tside|::type_data_b(@typed.pool, signature) as u64));
+    let proof_only: bool = |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE && (mathematical(
+        typed,
+        |tside|::type_data_c(@typed.pool, signature)
+    ) || mathematical_input(typed, |tside|::type_data_a(@typed.pool, signature) as u64, |tside|::type_data_b(@typed.pool, signature) as u64));
     match !proof_only {
         true -> {
             let spec: u32 = |pside|::register_monomorphic_spec(prepared, symbol, declaration, nested);
@@ -742,11 +828,18 @@ machine register_closed_machine(
         false -> {}
     };
 
-    machine mathematical(typed: @|tside|::TypedSyntaxSideTable, ty: u32) -> bool {
+    machine mathematical(
+        typed: @|tside|::TypedSyntaxSideTable,
+        ty: u32
+    ) -> bool {
         |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER
     }
 
-    machine mathematical_input(typed: @|tside|::TypedSyntaxSideTable, index: u64, remaining: u64) -> bool
+    machine mathematical_input(
+        typed: @|tside|::TypedSyntaxSideTable,
+        index: u64,
+        remaining: u64
+    ) -> bool
         terminates by remaining
     {
         transition {
@@ -2286,10 +2379,27 @@ machine prepare_call_expression(
                         false -> |tside|::TYPE_NONE
                     };
                     let runtime_callable_binding: bool = spec_id == |pside|::SPEC_NONE && callable_fn_ty != |tside|::TYPE_NONE;
+                    let prelude_machine: bool = spec_id == |pside|::SPEC_NONE && is_synthetic_build_prelude_machine(resolved, typed, body_sym);
                     match {
                         spec_id != |pside|::SPEC_NONE -> {
                             prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: spec_id };
                             prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                        },
+                        prelude_machine -> {
+                            let expected_prelude_arity: u32 = |tside|::type_data_b(@typed.pool, body_sym_ty);
+                            match call_value.arity != expected_prelude_arity {
+                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, body_sym),
+                                false -> {
+                                    let prelude_spec: u32 = ensure_build_prelude_spec(resolved, typed, body_sym, prepared);
+                                    match prelude_spec != |pside|::SPEC_NONE {
+                                        true -> {
+                                            prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: prelude_spec };
+                                            prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                                        },
+                                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, body_sym)
+                                    };
+                                }
+                            };
                         },
                         runtime_callable_binding -> {
                             let expected_callable_arity: u32 = |tside|::type_data_b(@typed.pool, callable_fn_ty);

@@ -746,7 +746,9 @@ public machine test_only_runtime_signatures_receive_closed_specializations()
             |prep|::prepare_machine_spec(@tables, @resolved, @typed, one, owner, 0, @mutable prepared);
             require_ok(|pside|::is_ok(@prepared) && |pside|::find_monomorphic_spec(@prepared.specs, owner) != |pside|::SPEC_NONE);
         },
-        false -> { crash Trap; }
+        false -> {
+            crash Trap;
+        }
     };
 }
 
@@ -2373,6 +2375,190 @@ public machine test_boundary_generic_call_and_const_value_spec_args()
     |prep|::init_prepared_side_table(@mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, bound_decl, bound_sym, 0u32, @mutable prepared);
     |prep|::prepare_machine_spec(@tables, @resolved, @typed, fwd_decl, fwd_sym, 1u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+}
+
+public machine test_build_prelude_machine_and_selection_preparation_twins()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    resolved.has_file_selection = true;
+    resolved.module_in_build_scope[0] = true;
+
+    let plan_name: u32 = |rside|::intern_name(@mutable resolved.names, "BuildPlan");
+    let plan_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        plan_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    resolved.build_plan = plan_sym;
+
+    let build_mod_name: u32 = |rside|::intern_name(@mutable resolved.names, "Build");
+    let build_mod: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_MODULE,
+        |rside|::ROOT_SYMBOL,
+        build_mod_name,
+        false,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    let mod_slot: u64 = (build_mod -| 1u32) as u64;
+    require_ok(build_mod > 0u32 && mod_slot < resolved.module_is_toolchain.length);
+    match mod_slot < resolved.module_is_toolchain.length && mod_slot < resolved.module_in_build_scope.length {
+        true -> {
+            resolved.module_is_toolchain[mod_slot] = true;
+            resolved.module_in_build_scope[mod_slot] = true;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let art_name: u32 = |rside|::intern_name(@mutable resolved.names, "artifact_only");
+    let art_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, build_mod, art_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+
+    let proto_name: u32 = |rside|::intern_name(@mutable resolved.names, "BuildBindingOperations");
+    let proto_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_TRAIT,
+        |rside|::ROOT_SYMBOL,
+        proto_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    let bind_name: u32 = |rside|::intern_name(@mutable resolved.names, "bind");
+    let bind_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, proto_sym, bind_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+
+    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "build");
+    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, false, 0u32, 0, 5);
+    let builder_name: u32 = |rside|::intern_name(@mutable resolved.names, "builder");
+    let builder_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, main_sym, builder_name, false, 0u32, 6, 13);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let plan_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, plan_sym, 0u32, 0u32);
+    let plan_mut_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, plan_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, plan_mut_ty));
+    let art_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_UNIT);
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, |tside|::TYPE_U64));
+    let bind_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 1u32, 1u32, |tside|::TYPE_UNIT);
+    let main_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_UNIT);
+    let art_slot: u64 = (art_sym -| 1u32) as u64;
+    let bind_slot: u64 = (bind_sym -| 1u32) as u64;
+    let main_slot: u64 = (main_sym -| 1u32) as u64;
+    let builder_slot: u64 = (builder_sym -| 1u32) as u64;
+    match art_slot < typed.sym_types.length && bind_slot < typed.sym_types.length && main_slot < typed.sym_types.length && builder_slot < typed.sym_types.length
+            && bind_slot < typed.boundary_owner.length {
+        true -> {
+            typed.sym_types[art_slot] = art_ty;
+            typed.sym_types[bind_slot] = bind_ty;
+            typed.boundary_owner[bind_slot] = proto_sym;
+            typed.sym_types[main_slot] = main_ty;
+            typed.sym_types[builder_slot] = plan_mut_ty;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    let commit_app: u32 = |tside|::retain_boundary_application(@mutable typed, bind_sym, 0u32, 0u32, bind_ty, 0u64, 0u64);
+    require_ok(commit_app != 0u32);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    // Expr 0: builder, Expr 1: Build::artifact_only(builder), Expr 2: Build::bind(builder, ...)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { .. };
+    tables.expressions.expression_handles[0] = make_handle(0u64);
+    tables.expressions.handle_count = 1u32;
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 1u64), .. }
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 1u64), .. }
+    };
+    tables.expressions.count = 3u64;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(2u64) };
+    tables.statements.count = 2u32;
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.handle_count = 2u32;
+
+    resolved.expr_syms[0] = builder_sym;
+    resolved.expr_syms[1] = art_sym;
+    resolved.call_routes[2] = |rside|::CallRoute { kind: |rside|::CALL_ROOT_PATH, operation: 0u8 };
+    typed.expr_types[0] = plan_mut_ty;
+    typed.expr_types[1] = |tside|::TYPE_UNIT;
+    typed.expr_types[2] = |tside|::TYPE_UNIT;
+    typed.call_targets[1] = art_sym;
+    typed.call_targets[2] = bind_sym;
+    typed.selections[0] = |tside|::BuildSelection {
+        commit: commit_app,
+        builder: make_handle(0u64),
+        receiver: |tside|::SelectionReceiver::Helper { symbol: art_sym },
+        ..
+    };
+    typed.selection_count = 1u64;
+    typed.selection_ids[2] = 1u32;
+
+    mutable clauses: |machines|::ClausePage;
+    clauses.used = 0u32;
+    let main_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0u64, 2u64), .. };
+
+    // Positive twin 1: `Build::artifact_only(builder)` + `Build::bind(builder, ...)` prepare cleanly.
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, main_decl, main_sym, 0u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::machine_spec(prepared.calls[1]) != |pside|::SPEC_NONE);
+    match prepared.calls[2].target {
+        |pside|::CallTarget::Selection { request } -> require_ok(request == 1u32),
+        _ -> require_ok(false)
+    };
+
+    // Positive twin 2: `seed_build_prelude_specs` pre-registers `<build-prelude>` machines with arity flags.
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::seed_build_prelude_specs(@resolved, @typed, @mutable prepared);
+    require_ok(|prep|::is_ok(@prepared));
+    require_ok(|pside|::find_monomorphic_spec(@prepared.specs, art_sym) != |pside|::SPEC_NONE);
+    require_ok(|pside|::get_sym_param_count(@prepared, art_sym) == 1u32);
+
+    // Negative twin 1: wrong runtime arity (0 instead of 1) on `Build::artifact_only` fails closed.
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 0u64), .. }
+    };
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, main_decl, main_sym, 0u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH);
+
+    // Negative twin 2: ordinary non-build scope refuses synthetic prelude machine with UNRESOLVED_CALL_TARGET.
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { target_is_static: true, arguments: make_span(0u64, 1u64), .. }
+    };
+    resolved.module_in_build_scope[0] = false;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, main_decl, main_sym, 0u32, @mutable prepared);
+    |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
+    require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
+
+    // Negative twin 3: `Build::bind` selection with missing selection id fails closed with UNRESOLVED_CALL_TARGET.
+    resolved.module_in_build_scope[0] = true;
+    typed.selection_ids[2] = 0u32;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    |prep|::prepare_machine_spec(@tables, @resolved, @typed, main_decl, main_sym, 0u32, @mutable prepared);
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
     require_ok(!|prep|::is_ok(@prepared) && prepared.refusal.kind == |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET);
 }
