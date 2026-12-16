@@ -23,7 +23,26 @@ const SUITES: &[&Suite] = &[
     &SELECTED_INSTRUCTIONS,
     &SELECTOR,
     &SHIFT_IMAGES,
+    &PUBLISHED_OBJECTS,
 ];
+
+const PUBLISHED_OBJECTS: Suite = Suite {
+    label: "optimizer-published-object-evidence",
+    build: "source/subsystems/compiler/psi-to-code/verification/published-objects/build.omg",
+    group: "PublishedObjectsTests::run",
+    required: &[
+        "test_allocation_and_source_sites",
+        "test_backing_geometry_and_cleanup_sites",
+        "test_exact_word_operations_preserve_signedness",
+        "test_fact_transport_classification_and_exact_tokens",
+        "test_fact_transport_entry_lengths_and_widening",
+        "test_fact_transport_provenance_and_sealed_index_orders",
+        "test_fact_transport_reused_field_reads_and_slice_lengths",
+        "test_replay_archive_and_opt_policy",
+        "test_verify_published_objects_abis_and_gates",
+    ],
+    filter_group: false,
+};
 
 const SELECTIONS: Suite = Suite {
     label: "optimizer-selections",
@@ -270,6 +289,7 @@ mod tests {
         }
         for name in [
             "optimization-selections::test_every_rule_phase_projection",
+            "test_exact_word_operations_preserve_signedness",
             "test_packed_extraction_byte_minima",
             "test_byte_placement_minimum_and_replay_verifier",
             "test_byte_oracle_solve_verify_and_errors",

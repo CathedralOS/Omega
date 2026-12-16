@@ -2278,7 +2278,7 @@ public machine collect_reused_parameter_lengths(
 }
 
 // =========================================================================
-// Exact 64-bit word signedness auditing (`fact_transport.rs`, `#18828`).
+// Exact word signedness auditing (`fact_transport.rs`, `#18828`).
 // A proof key identifies the source operation; its arithmetic family alone
 // cannot distinguish signed 64-bit division, remainder, or right shift from
 // unsigned when the high bit is set.
@@ -2298,6 +2298,7 @@ public const EXACT_DEF_ERR_AMBIGUOUS: u8 = 2u8;
 public const EXACT_DEF_ERR_NON_INTEGER: u8 = 3u8;
 public const EXACT_DEF_ERR_SIGNEDNESS_CHANGED: u8 = 4u8;
 public const EXACT_DEF_ERR_INVALID_KIND: u8 = 5u8;
+public const EXACT_DEF_ERR_WIDTH: u8 = 6u8;
 
 public data ExactDefinitionRecord [copy] {
     machine_id: u64;
@@ -2306,7 +2307,7 @@ public data ExactDefinitionRecord [copy] {
     operator_kind: u8;
     value_id: u64;
     scalar_type_id: u32;
-    is_integer: bool;
+    is_fixed_integer: bool;
     is_signed: bool;
     bit_width: u16;
 }
@@ -2370,8 +2371,7 @@ machine exact_def_lower_bound(
 
 // Mirrors `fact_transport.rs::checked_exact_definition` over `definitions[0..count]`
 // sorted by `(machine_id, obligation_id, accepted_fact)`.
-// Narrow unsigned operands (`bit_width != 64`) may use signed word operations after
-// zero extension; full 64-bit words must match the typed exact definition's signedness.
+// Only zero-extended unsigned inputs narrower than a word fit both signed and unsigned instructions.
 public machine checked_exact_definition(
     definitions: @[ExactDefinitionRecord],
     count: u64,
@@ -2403,17 +2403,23 @@ public machine checked_exact_definition(
                                 true -> CheckedExactDefinitionResult { status: EXACT_DEF_MATCH, definition_index: start },
                                 false -> {
                                     let def_row: ExactDefinitionRecord = definitions[start];
-                                    match !def_row.is_integer {
+                                    match !def_row.is_fixed_integer {
                                         true -> CheckedExactDefinitionResult { status: EXACT_DEF_ERR_NON_INTEGER, definition_index: 0u64 },
                                         false -> {
-                                            let selected_signed: bool = selected_kind == SELECTED_EXACT_DIVIDE_I64 || selected_kind == SELECTED_EXACT_REMAINDER_I64
-                                                || selected_kind == SELECTED_EXACT_SHIFT_RIGHT_I64;
-                                            match def_row.bit_width == 64u16 && def_row.is_signed != selected_signed {
-                                                true -> CheckedExactDefinitionResult {
-                                                        status: EXACT_DEF_ERR_SIGNEDNESS_CHANGED,
-                                                        definition_index: 0u64
-                                                    },
-                                                false -> CheckedExactDefinitionResult { status: EXACT_DEF_MATCH, definition_index: start }
+                                            match def_row.bit_width == 0u16 || def_row.bit_width > 64u16 {
+                                                true -> CheckedExactDefinitionResult { status: EXACT_DEF_ERR_WIDTH, definition_index: 0u64 },
+                                                false -> {
+                                                    let selected_signed: bool = selected_kind == SELECTED_EXACT_DIVIDE_I64 || selected_kind == SELECTED_EXACT_REMAINDER_I64
+                                                        || selected_kind == SELECTED_EXACT_SHIFT_RIGHT_I64;
+                                                    match (def_row.is_signed || def_row.bit_width == 64u16) && def_row.is_signed != selected_signed {
+                                                        true ->
+                                                            CheckedExactDefinitionResult {
+                                                                status: EXACT_DEF_ERR_SIGNEDNESS_CHANGED,
+                                                                definition_index: 0u64
+                                                            },
+                                                        false -> CheckedExactDefinitionResult { status: EXACT_DEF_MATCH, definition_index: start }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -2455,7 +2461,7 @@ public machine temporary_exact_result(
 // Mirrors `fact_transport.rs::audit_selected_word` (`#18828`).
 // Returns `true` when the selected word operation is valid (or backed by a non-exact
 // origin) and `false` after recording a `SilentSubstitution` violation when an exact
-// definition is ambiguous, non-integer, has a mismatched 64-bit signedness, or has
+// definition is ambiguous, not a fixed integer word, has incompatible signedness, or has
 // an invalid selected opcode tag.
 public machine audit_selected_word(
     definitions: @[ExactDefinitionRecord],
