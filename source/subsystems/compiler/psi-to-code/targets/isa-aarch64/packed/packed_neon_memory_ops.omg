@@ -742,12 +742,12 @@ public machine encode_packed_mem_shuffle_fast_i16x8(
 }
 
 machine append_mem_shuffle_general_loop(
-    lanes: @[u8; 8],
+    lanes: @[u8],
     lane_index: u64,
     position: u64,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    requires lane_index <= 8u64 && position <= output.length
+    requires lanes.length >= 8u64 && lane_index <= 8u64 && position <= output.length
     ensures result.next_len <= output.length
     terminates by 8u64 - lane_index
 {
@@ -777,7 +777,7 @@ machine append_mem_shuffle_general_loop(
 }
 
 public machine encode_packed_mem_shuffle_general_i16x8(
-    lanes: @[u8; 8],
+    lanes: @[u8],
     left_pointer: u8,
     right_pointer: u8,
     destination_pointer: u8,
@@ -786,7 +786,7 @@ public machine encode_packed_mem_shuffle_general_i16x8(
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= output.length
 {
-    let gprs_valid: bool = left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 && scratch_gpr <= 30u8 && scratch_gpr != left_pointer
+    let gprs_valid: bool = lanes.length == 8u64 && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 && scratch_gpr <= 30u8 && scratch_gpr != left_pointer
         && scratch_gpr != right_pointer && scratch_gpr != destination_pointer;
     match gprs_valid {
         true -> {

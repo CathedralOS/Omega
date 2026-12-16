@@ -104,21 +104,23 @@ machine test_target_profile_and_app_id(
     require_true(|tp|::native_target_eq(alpha, |tp|::target_alpha_bootstrap()));
     let encoded_alpha: |tp|::WireIdentityBytesResult = |tp|::native_target_wire_identity_bytes(alpha);
     require_true(encoded_alpha.ok && encoded_alpha.bytes[0] == 5 && encoded_alpha.bytes[1] == 6);
-    let decoded_alpha: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@encoded_alpha.bytes);
+    let decoded_alpha: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@encoded_alpha.bytes[..]);
     require_true(decoded_alpha.error == |tp|::WIRE_ERR_NONE && |tp|::native_target_eq(decoded_alpha.target, alpha));
     require_true(!|tp|::profile_layout_target_facts(|tp|::PROFILE_NONE).valid);
 
     let hosted_targets: [|tp|::NativeTarget; 6] = |tp|::native_hosted_targets();
-    check_hosted_targets(@hosted_targets, 0u64);
+    check_hosted_targets(@hosted_targets[..], 0u64);
 
     // Wire identity encode/decode round-trip and error rejection.
     let win_arm: |tp|::NativeTarget = |tp|::target_windows_arm64();
     let enc_res: |tp|::WireIdentityBytesResult = |tp|::native_target_wire_identity_bytes(win_arm);
     require_true(enc_res.ok);
     let encoded: [u8; 18] = enc_res.bytes;
-    let decoded: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@encoded);
+    let decoded: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@encoded[..]);
     require_true(decoded.error == |tp|::WIRE_ERR_NONE);
     require_true(|tp|::native_target_eq(decoded.target, win_arm));
+    let short_wire_res: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@encoded[0u64..17u64]);
+    require_true(short_wire_res.error == |tp|::WIRE_ERR_INVALID_LENGTH);
 
     let bad_nt: |tp|::NativeTarget = |tp|::NativeTarget {
         architecture: 99u8,
@@ -132,12 +134,12 @@ machine test_target_profile_and_app_id(
 
     mutable bad_arch: [u8; 18] = encoded;
     bad_arch[0u64] = 99u8;
-    let bad_arch_res: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@bad_arch);
+    let bad_arch_res: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@bad_arch[..]);
     require_true(bad_arch_res.error == |tp|::WIRE_ERR_UNKNOWN_ARCH && bad_arch_res.bad_tag == 99u8);
 
     mutable bad_fmt: [u8; 18] = encoded;
     bad_fmt[1u64] = 0u8;
-    let bad_fmt_res: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@bad_fmt);
+    let bad_fmt_res: |tp|::WireTargetResult = |tp|::native_target_from_wire_identity_bytes(@bad_fmt[..]);
     require_true(bad_fmt_res.error == |tp|::WIRE_ERR_UNKNOWN_FORMAT && bad_fmt_res.bad_tag == 0u8);
 
     // Stack granules, call entry residue, and loader stack supply.
@@ -307,14 +309,14 @@ machine test_target_profile_and_app_id(
     }
 
     machine check_hosted_targets(
-        targets: @[|tp|::NativeTarget; 6],
+        targets: @[|tp|::NativeTarget],
         target_index: u64
     )
-        requires target_index <= 6u64
+        requires target_index <= targets.length
         crashes? Trap
-        terminates by 6u64 - target_index
+        terminates by targets.length - target_index
     {
-        transition target_index < 6u64 {
+        transition target_index < targets.length {
             true -> {
                 let target: |tp|::NativeTarget = targets[target_index];
                 require_true(|tp|::stack_commit_granule_bytes(target).some);

@@ -550,7 +550,7 @@ public machine encode_packed_shuffle_u32x4_reg(
 }
 
 machine append_shuffle_general_i16x8_loop(
-    lanes: @[u8; 8],
+    lanes: @[u8],
     i: u64,
     in0: u8,
     in1: u8,
@@ -558,7 +558,7 @@ machine append_shuffle_general_i16x8_loop(
     pos: u64,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    requires i <= 8u64 && in0 < 32u8 && in1 < 32u8 && dst < 32u8 && pos <= out.length
+    requires lanes.length >= 8u64 && i <= 8u64 && in0 < 32u8 && in1 < 32u8 && dst < 32u8 && pos <= out.length
     ensures result.next_len <= out.length
     terminates by 8u64 - i
 {
@@ -588,7 +588,7 @@ machine append_shuffle_general_i16x8_loop(
 }
 
 public machine encode_packed_shuffle_general_i16x8_reg(
-    lanes: @[u8; 8],
+    lanes: @[u8],
     in0: u8,
     in1: u8,
     dst: u8,
@@ -596,7 +596,7 @@ public machine encode_packed_shuffle_general_i16x8_reg(
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length
 {
-    transition in0 < 32u8 && in1 < 32u8 && dst < 32u8 && dst != in0 && dst != in1 {
+    transition lanes.length == 8u64 && in0 < 32u8 && in1 < 32u8 && dst < 32u8 && dst != in0 && dst != in1 {
         true -> append_shuffle_general_i16x8_loop(lanes, 0u64, in0, in1, dst, 0u64, out),
         _ -> fail_at(0u64)
     }

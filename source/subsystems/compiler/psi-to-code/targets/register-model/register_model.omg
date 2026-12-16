@@ -665,7 +665,7 @@ machine check_ordered_views(
         true -> false,
         false -> {
             mutable seen: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-            let bitset_state: u8 = check_bitset(ordered, @mutable seen, 0u64);
+            let bitset_state: u8 = check_bitset(ordered, @mutable seen[..], 0u64);
             match bitset_state == 0u8 {
                 true -> false,
                 false ->
@@ -684,10 +684,10 @@ machine check_ordered_views(
     // 0u8 = all < 256 and unique, 1u8 = duplicate found, 2u8 = encountered view >= 256 (fallback).
     machine check_bitset(
         vals: @[u16],
-        seen: @mutable [u64; 4],
+        seen: @mutable [u64],
         element_index: u64
     ) -> u8
-        requires element_index <= vals.length
+        requires element_index <= vals.length && seen.length >= 4u64
         terminates by vals.length - element_index
     {
         transition element_index < vals.length {
