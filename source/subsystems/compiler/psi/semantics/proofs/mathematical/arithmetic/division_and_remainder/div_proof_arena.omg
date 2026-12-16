@@ -770,11 +770,12 @@ public machine classify_div_conclusion(
 machine verify_term_closed_loop(
     arena: @DivProofArena,
     declaration_limit: u32,
-    work_handles: @mutable [u32; 128],
-    work_depths: @mutable [u32; 128],
+    work_handles: @mutable [u32],
+    work_depths: @mutable [u32],
     stack_length: u64,
     remaining_steps: u64
 ) -> u8
+    requires work_handles.length >= 4u64 && work_depths.length == work_handles.length
     terminates by remaining_steps
 {
     transition stack_length == 0u64 {
@@ -784,7 +785,7 @@ machine verify_term_closed_loop(
                 true -> DIV_STATUS_STACK_OVERFLOW,
                 false -> {
                     let top_slot: u64 = stack_length - 1u64;
-                    match top_slot >= DIV_WORK_STACK_CAPACITY {
+                    match top_slot >= work_handles.length {
                         true -> DIV_STATUS_STACK_OVERFLOW,
                         false -> {
                             let current_handle: u32 = work_handles[top_slot];
@@ -834,7 +835,7 @@ machine verify_term_closed_loop(
                                         17u8 ->
                                             verify_term_closed_loop(arena, declaration_limit, work_handles, work_depths, popped_length, remaining_steps - 1u64),
                                         3u8 ->
-                                            match popped_length + 2u64 > DIV_WORK_STACK_CAPACITY || current_depth >= 1000000u32 {
+                                            match popped_length > work_handles.length - 2u64 || current_depth >= 1000000u32 {
                                                 true -> DIV_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped_length] = node.first_child;
@@ -852,7 +853,7 @@ machine verify_term_closed_loop(
                                                 }
                                             },
                                         4u8 ->
-                                            match popped_length + 2u64 > DIV_WORK_STACK_CAPACITY || current_depth >= 1000000u32 {
+                                            match popped_length > work_handles.length - 2u64 || current_depth >= 1000000u32 {
                                                 true -> DIV_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped_length] = node.first_child;
@@ -870,7 +871,7 @@ machine verify_term_closed_loop(
                                                 }
                                             },
                                         6u8 ->
-                                            match popped_length + 2u64 > DIV_WORK_STACK_CAPACITY || current_depth >= 1000000u32 {
+                                            match popped_length > work_handles.length - 2u64 || current_depth >= 1000000u32 {
                                                 true -> DIV_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped_length] = node.first_child;
@@ -888,7 +889,7 @@ machine verify_term_closed_loop(
                                                 }
                                             },
                                         5u8 ->
-                                            match popped_length + 2u64 > DIV_WORK_STACK_CAPACITY {
+                                            match popped_length > work_handles.length - 2u64 {
                                                 true -> DIV_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped_length] = node.first_child;
@@ -906,7 +907,7 @@ machine verify_term_closed_loop(
                                                 }
                                             },
                                         7u8 ->
-                                            match popped_length + 2u64 > DIV_WORK_STACK_CAPACITY {
+                                            match popped_length > work_handles.length - 2u64 {
                                                 true -> DIV_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped_length] = node.first_child;
@@ -924,7 +925,7 @@ machine verify_term_closed_loop(
                                                 }
                                             },
                                         15u8 ->
-                                            match popped_length + 2u64 > DIV_WORK_STACK_CAPACITY {
+                                            match popped_length > work_handles.length - 2u64 {
                                                 true -> DIV_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped_length] = node.first_child;
@@ -966,7 +967,7 @@ machine verify_term_closed_loop(
                                             )
                                         },
                                         14u8 ->
-                                            match popped_length + 3u64 > DIV_WORK_STACK_CAPACITY {
+                                            match popped_length > work_handles.length - 3u64 {
                                                 true -> DIV_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped_length] = node.first_child;
@@ -986,7 +987,7 @@ machine verify_term_closed_loop(
                                                 }
                                             },
                                         13u8 ->
-                                            match popped_length + 4u64 > DIV_WORK_STACK_CAPACITY {
+                                            match popped_length > work_handles.length - 4u64 {
                                                 true -> DIV_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped_length] = node.first_child;
@@ -1008,7 +1009,7 @@ machine verify_term_closed_loop(
                                                 }
                                             },
                                         16u8 ->
-                                            match popped_length + 4u64 > DIV_WORK_STACK_CAPACITY {
+                                            match popped_length > work_handles.length - 4u64 {
                                                 true -> DIV_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped_length] = node.first_child;
@@ -1030,7 +1031,7 @@ machine verify_term_closed_loop(
                                                 }
                                             },
                                         18u8 ->
-                                            match popped_length + 2u64 > DIV_WORK_STACK_CAPACITY {
+                                            match popped_length > work_handles.length - 2u64 {
                                                 true -> DIV_STATUS_STACK_OVERFLOW,
                                                 false -> {
                                                     work_handles[popped_length] = node.first_child;
@@ -1067,20 +1068,21 @@ public machine verify_term_closed_before(
     mutable work_depths: [u32; 128];
     work_handles[0u64] = root_term;
     work_depths[0u64] = 0u32;
-    verify_term_closed_loop(arena, declaration_limit, @mutable work_handles, @mutable work_depths, 1u64, 4096u64)
+    verify_term_closed_loop(arena, declaration_limit, @mutable work_handles[..], @mutable work_depths[..], 1u64, 4096u64)
 }
 
 machine mark_reachable_from_term_loop(
     arena: @DivProofArena,
     prefix_term_cutoff: u64,
     prefix_decl_cutoff: u64,
-    visited_decls: @mutable [bool; 256],
-    decl_queue: @mutable [u32; 256],
+    visited_decls: @mutable [bool],
+    decl_queue: @mutable [u32],
     decl_queue_len: @mutable u64,
-    term_stack: @mutable [u32; 128],
+    term_stack: @mutable [u32],
     stack_length: u64,
     remaining_steps: u64
 ) -> bool
+    requires term_stack.length >= 4u64
     terminates by remaining_steps
 {
     transition stack_length == 0u64 {
@@ -1090,7 +1092,7 @@ machine mark_reachable_from_term_loop(
                 true -> false,
                 false -> {
                     let top_slot: u64 = stack_length - 1u64;
-                    match top_slot >= DIV_WORK_STACK_CAPACITY {
+                    match top_slot >= term_stack.length {
                         true -> false,
                         false -> {
                             let handle: u32 = term_stack[top_slot];
@@ -1190,7 +1192,7 @@ machine mark_reachable_from_term_loop(
                                                     ),
                                                 21u8 -> {
                                                     let decl_u64: u64 = node.payload as u64;
-                                                    match decl_u64 >= arena.declaration_count || decl_u64 >= DIV_DECL_CAPACITY {
+                                                    match decl_u64 >= arena.declaration_count || decl_u64 >= visited_decls.length {
                                                         true -> false,
                                                         false -> {
                                                             let enqueue_ok: bool = match decl_u64 >= prefix_decl_cutoff {
@@ -1200,7 +1202,7 @@ machine mark_reachable_from_term_loop(
                                                                         false -> {
                                                                             visited_decls[decl_u64] = true;
                                                                             let queue_slot: u64 = $decl_queue_len;
-                                                                            match queue_slot < DIV_DECL_CAPACITY {
+                                                                            match queue_slot < decl_queue.length {
                                                                                 true -> {
                                                                                     decl_queue[queue_slot] = node.payload;
                                                                                     $decl_queue_len = queue_slot + 1u64;
@@ -1231,7 +1233,7 @@ machine mark_reachable_from_term_loop(
                                                     }
                                                 },
                                                 3u8 ->
-                                                    match popped_length + 2u64 <= DIV_WORK_STACK_CAPACITY {
+                                                    match popped_length <= term_stack.length - 2u64 {
                                                         true -> {
                                                             term_stack[popped_length] = node.first_child;
                                                             term_stack[popped_length + 1u64] = node.second_child;
@@ -1250,7 +1252,7 @@ machine mark_reachable_from_term_loop(
                                                         false -> false
                                                     },
                                                 4u8 ->
-                                                    match popped_length + 2u64 <= DIV_WORK_STACK_CAPACITY {
+                                                    match popped_length <= term_stack.length - 2u64 {
                                                         true -> {
                                                             term_stack[popped_length] = node.first_child;
                                                             term_stack[popped_length + 1u64] = node.second_child;
@@ -1269,7 +1271,7 @@ machine mark_reachable_from_term_loop(
                                                         false -> false
                                                     },
                                                 5u8 ->
-                                                    match popped_length + 2u64 <= DIV_WORK_STACK_CAPACITY {
+                                                    match popped_length <= term_stack.length - 2u64 {
                                                         true -> {
                                                             term_stack[popped_length] = node.first_child;
                                                             term_stack[popped_length + 1u64] = node.second_child;
@@ -1288,7 +1290,7 @@ machine mark_reachable_from_term_loop(
                                                         false -> false
                                                     },
                                                 6u8 ->
-                                                    match popped_length + 2u64 <= DIV_WORK_STACK_CAPACITY {
+                                                    match popped_length <= term_stack.length - 2u64 {
                                                         true -> {
                                                             term_stack[popped_length] = node.first_child;
                                                             term_stack[popped_length + 1u64] = node.second_child;
@@ -1307,7 +1309,7 @@ machine mark_reachable_from_term_loop(
                                                         false -> false
                                                     },
                                                 7u8 ->
-                                                    match popped_length + 2u64 <= DIV_WORK_STACK_CAPACITY {
+                                                    match popped_length <= term_stack.length - 2u64 {
                                                         true -> {
                                                             term_stack[popped_length] = node.first_child;
                                                             term_stack[popped_length + 1u64] = node.second_child;
@@ -1326,7 +1328,7 @@ machine mark_reachable_from_term_loop(
                                                         false -> false
                                                     },
                                                 15u8 ->
-                                                    match popped_length + 2u64 <= DIV_WORK_STACK_CAPACITY {
+                                                    match popped_length <= term_stack.length - 2u64 {
                                                         true -> {
                                                             term_stack[popped_length] = node.first_child;
                                                             term_stack[popped_length + 1u64] = node.second_child;
@@ -1345,7 +1347,7 @@ machine mark_reachable_from_term_loop(
                                                         false -> false
                                                     },
                                                 18u8 ->
-                                                    match popped_length + 2u64 <= DIV_WORK_STACK_CAPACITY {
+                                                    match popped_length <= term_stack.length - 2u64 {
                                                         true -> {
                                                             term_stack[popped_length] = node.first_child;
                                                             term_stack[popped_length + 1u64] = node.second_child;
@@ -1392,7 +1394,7 @@ machine mark_reachable_from_term_loop(
                                                     )
                                                 },
                                                 14u8 ->
-                                                    match popped_length + 3u64 <= DIV_WORK_STACK_CAPACITY {
+                                                    match popped_length <= term_stack.length - 3u64 {
                                                         true -> {
                                                             term_stack[popped_length] = node.first_child;
                                                             term_stack[popped_length + 1u64] = node.second_child;
@@ -1412,7 +1414,7 @@ machine mark_reachable_from_term_loop(
                                                         false -> false
                                                     },
                                                 13u8 ->
-                                                    match popped_length + 4u64 <= DIV_WORK_STACK_CAPACITY {
+                                                    match popped_length <= term_stack.length - 4u64 {
                                                         true -> {
                                                             term_stack[popped_length] = node.first_child;
                                                             term_stack[popped_length + 1u64] = node.second_child;
@@ -1433,7 +1435,7 @@ machine mark_reachable_from_term_loop(
                                                         false -> false
                                                     },
                                                 16u8 ->
-                                                    match popped_length + 4u64 <= DIV_WORK_STACK_CAPACITY {
+                                                    match popped_length <= term_stack.length - 4u64 {
                                                         true -> {
                                                             term_stack[popped_length] = node.first_child;
                                                             term_stack[popped_length + 1u64] = node.second_child;
@@ -1469,8 +1471,8 @@ machine walk_assumption_queue_step(
     arena: @DivProofArena,
     prefix_term_cutoff: u64,
     prefix_decl_cutoff: u64,
-    visited_decls: @mutable [bool; 256],
-    decl_queue: @mutable [u32; 256],
+    visited_decls: @mutable [bool],
+    decl_queue: @mutable [u32],
     decl_queue_len: @mutable u64,
     read_cursor: u64,
     assumption_total: u64,
@@ -1482,7 +1484,7 @@ machine walk_assumption_queue_step(
     transition read_cursor >= $decl_queue_len {
         true -> assumption_total,
         false ->
-            match read_cursor >= DIV_DECL_CAPACITY || remaining_steps == 0u64 {
+            match read_cursor >= decl_queue.length || remaining_steps == 0u64 {
                 true -> DIV_ASSUMPTION_ERR,
                 false -> {
                     let decl_index: u32 = decl_queue[read_cursor];
@@ -1507,7 +1509,7 @@ machine walk_assumption_queue_step(
                         visited_decls,
                         decl_queue,
                         decl_queue_len,
-                        @mutable term_stack,
+                        @mutable term_stack[..],
                         initial_len,
                         2048u64
                     );
@@ -1553,8 +1555,8 @@ public machine count_reachable_assumptions_from_decl(
                         arena,
                         prefix_term_cutoff,
                         prefix_decl_cutoff,
-                        @mutable visited_decls,
-                        @mutable decl_queue,
+                        @mutable visited_decls[..],
+                        @mutable decl_queue[..],
                         @mutable decl_queue_len,
                         0u64,
                         0u64,
