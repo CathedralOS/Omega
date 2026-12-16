@@ -226,20 +226,7 @@ machine invoke(
 {
     check(published.ok && published.written > 0 && published.written <= b.artifact.length);
     mutable empty: [|views|::FieldSpan; 1];
-    |receiver|::invoke_compiled_build(
-        @b.artifact[..published.written],
-        published.fingerprint,
-        1,
-        @empty[..0],
-        "",
-        10000,
-        @mutable b.identities[..],
-        @mutable b.declarations[..],
-        @mutable b.metadata,
-        @mutable b.tables,
-        @mutable b.vm,
-        @mutable b.product_text[..]
-    )
+    |fixtures|::invoke(b, published, 1, @empty[..0], "")
 }
 
 // The receiver runs without host authority when it declares no requests.
