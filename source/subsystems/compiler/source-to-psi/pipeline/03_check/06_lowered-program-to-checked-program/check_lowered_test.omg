@@ -2096,6 +2096,39 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
     require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, |projections|::unmodified(@history, subject)) == 0);
 }
 
+public machine test_projected_payload_requires_the_tested_value_and_a_stable_root()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let shape: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 50, 0, 0);
+    let tag: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 51, 0, 0);
+    let param: u32 = |lpir|::append_local(@mutable program, 10, shape, true, false);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let root: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, shape, param, 0, 0);
+    let subject: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_READ, tag, root, 0, 0);
+    let other: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_READ, tag, root, 1, 0);
+    let test: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CASE_TEST, |tside|::TYPE_BOOL, subject, 0, 52);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_BRANCH, test, 0, 2, 3);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    mutable branches: [|bounds|::Branch; 1];
+    branches[0] = |bounds|::read(@program, @typed, @verdict, program.blocks[0], 0);
+    let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
+    let positive: |bounds|::BlockSet = |bounds|::include(empty, 0);
+    mutable read: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_FIELD_READ, arg_a: subject, imm_u64: 52, .. };
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, false) == 52);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @positive, read, false) == 0);
+    read.arg_a = other;
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, true) == 0);
+    read.arg_a = subject;
+    program.locals[0].is_param = false;
+    program.locals[0].is_mutable = true;
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read, true) == 0);
+}
+
 public machine test_reversed_guard_protects_only_its_original_operands()
     satisfies CheckLoweredTests::run
     crashes? Trap
