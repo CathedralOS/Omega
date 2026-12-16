@@ -9753,8 +9753,8 @@ machine encode_semantic_module(
                                             && rqc <= CANONICAL_MAX_BOUNDARY_REQUIRES {
                                         false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL,
                                         _ -> {
-                                            mutable wire_structs: [|acall|::BoundaryStructuralParamWire; 64];
-                                            mutable wire_reqs: [|acall|::BoundaryDomainReqWire; 64];
+                                            mutable wire_structs: [|acall|::BoundaryStructuralParamWire; CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS];
+                                            mutable wire_reqs: [|acall|::BoundaryDomainReqWire; CANONICAL_MAX_BOUNDARY_REQUIRES];
                                             collect_boundary_struct_params(input, fst, stc, 0u64, @mutable wire_structs[..]);
                                             collect_boundary_requires(input, frq, rqc, 0u64, @mutable wire_reqs[..]);
                                             let hdr: |acall|::BoundaryMachineMinimalWire = |acall|::BoundaryMachineMinimalWire {
