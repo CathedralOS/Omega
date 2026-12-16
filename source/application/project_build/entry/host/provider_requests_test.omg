@@ -1,4 +1,7 @@
 use host/provider_requests.omg as adapter;
+use host/installed_requests.omg as installed;
+use activation/returned_providers.omg as returned;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {checked_program_to_psi}/production/provider_bindings.omg as providers;
@@ -135,4 +138,66 @@ public machine test_provider_target_and_mode_use_distinct_argument_shapes(
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
     buffers.vm.waiting.call.structural_count = 0;
     check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Unsigned);
+}
+
+public machine test_returned_providers_keep_paths_and_repeated_targets_until_reset(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ProviderRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable row: |providers|::Binding = stage(@mutable buffers.vm);
+    buffers.companion.refused = false;
+    buffers.companion.providers.names.count = 0;
+    buffers.companion.providers.names.byte_len = 0;
+    row.request.source_span.source_id = 9;
+    row.request.source_span.span.start = 1;
+    row.request.source_span.span.end = 5;
+    row.request.subject.written.start = 8;
+    row.request.subject.written.end = 21;
+    row.request.subject.applied = true;
+    row.request.provider.written.start = 23;
+    row.request.provider.written.end = 36;
+    row.request.subject.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|api|::Clock");
+    row.request.provider.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|os|::Clock");
+    buffers.companion.providers.rows[0] = row;
+    buffers.companion.providers.count = 1;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 8, fingerprint: buffers.companion.fingerprint };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 7 };
+    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 8, boundary_id: 3 };
+    let select: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 9, boundary_id: 4 };
+    mutable host: |tickets|::Activation;
+    |tickets|::begin(@mutable host, owner, original);
+    check(|adapter|::install(@mutable host, 0, @row));
+    let args: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    check(|tickets|::dispatch(@mutable host, owner, prepare, args) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, select, |tickets|::Arguments::Target { ticket: 0, code: 4 }) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(@mutable host, owner, prepare, args) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, select, |tickets|::Arguments::Target { ticket: 1, code: 1 }) in |tickets|::Result::Unit);
+    check(!|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    check(!|returned|::retain(@buffers.companion, @host, 8, 3, 7, @mutable buffers.session.providers));
+    check(!|returned|::retain(@buffers.companion, @host, 9, 2, 7, @mutable buffers.session.providers));
+    check(|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
+    check(buffers.session.providers.count == 2 && buffers.session.providers.owner.invocation == 8);
+    let first: |returned|::Selection = buffers.session.providers.rows[0];
+    let second: |returned|::Selection = buffers.session.providers.rows[1];
+    check(first.target == 4 && second.target == 1 && second.mode == 0);
+    check(first.request.source_span.source_id == 9 && first.request.subject.applied && second.request.provider.written.start == 23);
+    buffers.companion.providers.names.bytes[0] = 0;
+    check(|symbols|::name_equals(@buffers.session.providers.names, first.request.subject.name, "|api|::Clock"));
+    check(|symbols|::name_equals(@buffers.session.providers.names, second.request.provider.name, "|os|::Clock"));
+    buffers.companion.providers.names.bytes[0] = 124;
+    host.providers[1].index = 1;
+    check(!|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
+    check(buffers.session.providers.count == 0 && buffers.session.providers.names.count == 0);
+    host.providers[1].index = 0;
+    buffers.companion.providers.rows[0].request.provider.name = 3;
+    check(!|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
+    check(buffers.session.providers.count == 0 && buffers.session.providers.names.byte_len == 0);
+    buffers.companion.providers.rows[0] = row;
+    check(|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
+    |installed|::clear(@mutable buffers.session);
+    check(buffers.session.providers.count == 0 && buffers.session.providers.owner.invocation == 0);
 }

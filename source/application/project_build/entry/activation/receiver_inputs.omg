@@ -22,6 +22,7 @@ use activation/returned_product.omg as product;
 use activation/returned_tests.omg as tests;
 use activation/returned_native.omg as native;
 use activation/returned_groups.omg as groups;
+use activation/returned_providers.omg as providers;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use host/installed_requests.omg as installed;
 
@@ -392,6 +393,8 @@ machine advance(
                     );
                     transition {
                         !(completed in Invocation::Completed) -> completed,
+                        !|providers|::retain(companion, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.providers) ->
+                            Invocation::InvalidPublication,
                         !|groups|::retain(companion, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.groups) ->
                             Invocation::InvalidPublication,
                         !|native|::retain(companion, @session.host.roots, @session.host.native_bindings, session.last_activation, invocation.root_id, receiver, @mutable session.native) -> {
