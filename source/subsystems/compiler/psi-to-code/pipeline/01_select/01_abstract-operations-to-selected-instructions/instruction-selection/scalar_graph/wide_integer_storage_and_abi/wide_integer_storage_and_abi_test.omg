@@ -166,4 +166,28 @@ public machine test_wide_entry_call_return_and_edge_abi()
     assert_true(edge_ok.limb_copies == 4u64);
     let edge_bad: |w|::WideEdgeCopyPlan = |w|::plan_wide_edge_copy(128u64, 256u64);
     assert_true(!edge_bad.valid);
+
+    // Undersized tail-chunk buffer must fail closed instead of dropping tail chunks.
+    let zero_chunk: |w|::WideTailChunk = |w|::WideTailChunk { byte_offset: 0u64, shift_bits: 0u64, width_bytes: 0u64 };
+    mutable small_chunks: [|w|::WideTailChunk; 2] = [zero_chunk, zero_chunk];
+    let overflow_plan: |w|::WideMemoryTransferPlan = |w|::plan_wide_memory_transfer(120u64, 0u64, false, @mutable small_chunks[..]);
+    assert_true(!overflow_plan.valid && overflow_plan.tail_chunk_count == 0u64);
+
+    // Split layouts that under-cover the wide integer or include zero-sized fragments must be rejected.
+    let short_split: [|w|::WideLocationSpec; 2] = [reg0, stack1];
+    assert_true(|w|::plan_wide_entry_parameter(192u64, 24u64, @short_split[..]).mode == |w|::ENTRY_MODE_INVALID);
+    assert_true(|w|::plan_wide_call_argument(192u64, 24u64, 8u64, @short_split[..]).mode == |w|::CALL_ARG_INVALID);
+
+    let zero_frag: |w|::WideLocationSpec = |w|::WideLocationSpec {
+        kind: |w|::LOC_KIND_REGISTER,
+        stack_byte_offset: 0u64,
+        value_byte_offset: 0u64,
+        byte_size: 0u64,
+        alignment: 8u64,
+        has_copy_stack: false,
+        copy_stack_byte_offset: 0u64
+    };
+    let with_zero_frag: [|w|::WideLocationSpec; 4] = [reg0, stack1, stack2, zero_frag];
+    assert_true(|w|::plan_wide_entry_parameter(192u64, 24u64, @with_zero_frag[..]).mode == |w|::ENTRY_MODE_INVALID);
+    assert_true(|w|::plan_wide_call_argument(192u64, 24u64, 8u64, @with_zero_frag[..]).mode == |w|::CALL_ARG_INVALID);
 }
