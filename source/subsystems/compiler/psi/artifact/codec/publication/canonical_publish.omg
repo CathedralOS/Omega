@@ -54,7 +54,10 @@ use envelope.omg;
 
 public const CANONICAL_MAX_MACHINES: u64 = 128u64;
 public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
-public const CANONICAL_MAX_OPS: u64 = 2048u64;
+// The system Build lowers 8,690 instructions across 28 machines. Its
+// fixed byte operands add up to 801 distinct u8 values within blocks.
+// Reserve the full 10,240-row lowering budget for a published module.
+public const CANONICAL_MAX_OPS: u64 = 10240u64;
 // Count arguments across the whole module. The system Build's 775 native
 // and 213 provider selections each pass an activation and a target.
 public const CANONICAL_MAX_ARGS: u64 = 2048u64;
@@ -62,7 +65,7 @@ public const CANONICAL_MAX_ARGS: u64 = 2048u64;
 public const CANONICAL_MAX_NAMES: u64 = 49152u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = 1024u64;
 public const CANONICAL_MAX_ID_TEXT: u64 = 262144u64;
-public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 524288u64;
+public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 1048576u64;
 public const CANONICAL_MAX_META_BYTES: u64 = 16384u64;
 public const CANONICAL_MAX_PUB_BYTES: u64 = 49152u64;
 public const CANONICAL_MAX_EVIDENCE_SEALS: u64 = 128u64;
@@ -662,7 +665,7 @@ public data CanonicalPublishScratch {
     ext_exit_count: [u64; 128];
     decl_start: [u64; 128];
     decl_end: [u64; 128];
-    semantic_bytes: [u8; 524288];
+    semantic_bytes: [u8; CANONICAL_MAX_SEMANTIC_BYTES];
     meta_bytes: [u8; 16384];
     evidence_bytes: [u8; 24576];
     pub_bytes: [u8; 49152];
