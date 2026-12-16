@@ -3019,6 +3019,68 @@ fn inferred_array_equation_call_positive_and_negative_twins() {
 }
 
 #[test]
+fn trailing_unit_tail_call_signed_rank_and_address_of_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for rel in [
+        "samples/programs/scientific/exact_contingency_inference/controls/recursive_unit/main.omg",
+        "samples/spec/language/nested_machine_signed_rank/local/main.omg",
+    ] {
+        let _ = publish_sample_entry_with_imports(&root, rel, &library_root)
+            .unwrap_or_else(|err| panic!("expected positive sample {rel} to publish: {err:?}"));
+    }
+    let neg_rel = "samples/spec/language/nested_machine_signed_rank/invalid_local/main.omg";
+    assert!(
+        publish_sample_entry_with_imports(&root, neg_rel, &library_root).is_err(),
+        "expected {neg_rel} to fail closed on unproved signed rank"
+    );
+
+    let address_of_positive = r#"
+data Pair { before: u64; count: u64; }
+machine main() crashes? Trap {
+    mutable value: Pair = Pair { before: 11, count: 73 };
+    let whole: address = address_of(@value);
+    let member: address = address_of(@value.count);
+    transition whole == address_of(@value) && member == address_of(@value.count) {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    let _ = publish_additive_portable(address_of_positive, false)
+        .unwrap_or_else(|err| panic!("expected address_of(@place) sample to publish: {err:?}"));
+
+    let non_tail_recursive_unit_negative = r#"
+machine countdown(remaining: u64, sink: @mutable u64)
+terminates by remaining in 0..=10
+requires remaining <= 10
+{
+    transition remaining > 0 {
+        true -> step(remaining, sink),
+        false -> done()
+    }
+    machine step(remaining: u64, sink: @mutable u64)
+    requires remaining > 0 && remaining <= 10
+    {
+        countdown(remaining - 1, sink);
+        $sink = 1;
+    }
+    machine done() {}
+}
+machine main() {
+    mutable sink: u64 = 0;
+    countdown(2, @mutable sink);
+}
+"#;
+    assert!(
+        publish_additive_portable(non_tail_recursive_unit_negative, false).is_err(),
+        "expected non-tail recursive unit call followed by another statement to fail closed"
+    );
+}
+
+#[test]
 fn pure_no_use_invokes_service_and_domain_pattern_match_twins() {
     let root = repo_root();
     let product_inputs = standalone_product_inputs();

@@ -456,11 +456,22 @@ fn lower_single_machine(
                 }]
             }
             _ => {
-                let mut lowered = Vec::with_capacity(scratch.ranking_subject_handles.len());
-                for &measure_handle in &scratch.ranking_subject_handles {
-                    lowered.push(lowerer.lower_expression(measure_handle)?);
+                if let Some(view_name) = ranking_view_name.as_deref()
+                    && scratch.ranking_subject_handles.len() == 1
+                    && let Some(measure_expr) = lower_user_measure_ranking(
+                        &mut lowerer,
+                        view_name,
+                        scratch.ranking_subject_handles[0],
+                    )?
+                {
+                    vec![measure_expr]
+                } else {
+                    let mut lowered = Vec::with_capacity(scratch.ranking_subject_handles.len());
+                    for &measure_handle in &scratch.ranking_subject_handles {
+                        lowered.push(lowerer.lower_expression(measure_handle)?);
+                    }
+                    lowered
                 }
-                lowered
             }
         };
         let range = if ranking_range_handle.is_valid()
@@ -470,8 +481,18 @@ fn lower_single_machine(
                 .expressions
                 .expression(ranking_range_handle)
         {
-            let lower = lowerer.lower_expression(range_node.start)?;
-            let upper = lowerer.lower_expression(range_node.end)?;
+            let mut lower = lowerer.lower_expression(range_node.start)?;
+            let mut upper = lowerer.lower_expression(range_node.end)?;
+            if measures.len() == 1
+                && let Some(measure_ty) = measures[0].result
+            {
+                if lower.result != Some(measure_ty) {
+                    lowerer.coerce_literal_expression(range_node.start, &mut lower, measure_ty);
+                }
+                if upper.result != Some(measure_ty) {
+                    lowerer.coerce_literal_expression(range_node.end, &mut upper, measure_ty);
+                }
+            }
             Some(Box::new(RankRange {
                 lower,
                 upper,
@@ -1378,7 +1399,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Ok(());
                 }
                 let expression = self.lower_expression(call.expression)?;
-                if is_tail && !call.discards_result && self.has_result {
+                let is_tail_unit_call = is_tail
+                    && !self.has_result
+                    && expression.result.is_none()
+                    && matches!(expression.kind, ExpressionKind::Call { .. });
+                if (is_tail && !call.discards_result && self.has_result) || is_tail_unit_call {
                     let source = expression.source;
                     out.push(Statement::Arm {
                         guard: ArmGuard::Always,
@@ -2033,10 +2058,28 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 source,
             }),
             ExpressionNode::Integer(literal) => {
-                let effective_type = result_type.unwrap_or_else(|| {
-                    let default_u64 = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
-                    ValueType::plain(ScalarType::Integer(default_u64))
-                });
+                let effective_type = match result_type {
+                    Some(ty)
+                        if !(literal.is_negative()
+                            && ty
+                                .scalar()
+                                .and_then(|scalar| scalar.as_integer())
+                                .is_some_and(|int_type| {
+                                    int_type.sign() == IntegerSign::Unsigned
+                                })) =>
+                    {
+                        ty
+                    }
+                    _ => {
+                        let sign = if literal.is_negative() {
+                            IntegerSign::Signed
+                        } else {
+                            IntegerSign::Unsigned
+                        };
+                        let default_int = IntegerType::new(sign, 64).expect("i64/u64");
+                        ValueType::plain(ScalarType::Integer(default_int))
+                    }
+                };
                 let integer_value = integer_value_from_literal(&literal, effective_type)
                     .ok_or_else(|| {
                         refuse(
@@ -3570,6 +3613,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             ExpressionNode::Call(call) => {
                 if let Some(atomic_expr) = self.try_lower_atomic_call(&call, result_type, source)? {
                     return Ok(atomic_expr);
+                }
+                if let Some(loc_expr) =
+                    self.try_lower_storage_location_call(&call, result_type, source)?
+                {
+                    return Ok(loc_expr);
                 }
                 let target_name = call.target.as_str(self.context.syntax).to_owned();
                 let call_path = extract_call_path(self.context, call.receiver, &target_name);
@@ -6780,6 +6828,79 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         Ok(true)
     }
 
+    fn try_lower_storage_location_call(
+        &mut self,
+        call: &syntax_trees::expression::TableCallExpression,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        if call.receiver.is_valid()
+            || !call.machine_arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+        {
+            return Ok(None);
+        }
+        let target_name = call.target.as_str(self.context.syntax);
+        let query = match target_name {
+            "address_of" => terminal_psi::StorageLocationQuery::Address,
+            _ => return Ok(None),
+        };
+        let arg_handles: Vec<ExpressionHandle> = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .to_vec();
+        let [operand] = arg_handles.as_slice() else {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Expression("address_of requires one storage reference operand"),
+            ));
+        };
+        let mut place = match self.context.syntax.expressions.expression(*operand).clone() {
+            ExpressionNode::Borrow(borrow) => self.lower_expression(borrow.target)?,
+            _ => self.lower_expression(*operand)?,
+        };
+        if let Some(ValueType::Record(record_id, _, _)) = place.result
+            && let Some(crate::body::StorageShape::Reference { referent, .. }) =
+                self.context.records.get(record_id).map(|row| &row.shape)
+        {
+            let referent_ty = ValueType::record(*referent);
+            place = Expression {
+                call_context: None,
+                source: place.source,
+                result: Some(referent_ty),
+                kind: ExpressionKind::Referent(Box::new(place)),
+            };
+        }
+        let home = match place.result {
+            Some(ValueType::Record(record_id, _, _)) => self
+                .context
+                .records
+                .get(record_id)
+                .map(|row| row.identity.clone()),
+            _ => None,
+        };
+        let addr_ty = result_type.unwrap_or_else(|| {
+            ValueType::plain(ScalarType::Integer(
+                IntegerType::address(64).expect("64-bit address type"),
+            ))
+        });
+        Ok(Some(Expression {
+            call_context: None,
+            source,
+            result: Some(addr_ty),
+            kind: ExpressionKind::StorageLocation {
+                query,
+                place: Box::new(place),
+                home,
+                first_element: None,
+                first_element_contract: None,
+            },
+        }))
+    }
+
     fn try_lower_atomic_call(
         &mut self,
         call: &syntax_trees::expression::TableCallExpression,
@@ -7422,6 +7543,100 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             Unserved::Transition("unresolved sum case pattern in dispatch"),
         ))
     }
+}
+
+fn lower_user_measure_ranking(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    view_name: &str,
+    subject_handle: ExpressionHandle,
+) -> Checked<Option<Expression>> {
+    let measure_def = lowerer.context.syntax.root_items().find_map(|item| {
+        let syntax_trees::declarations::Item::Measure(measure) = item else {
+            return None;
+        };
+        let last_name = lowerer
+            .context
+            .syntax
+            .items
+            .identifier_path_members(measure.name)
+            .last()
+            .map(|ident| ident.as_str(lowerer.context.syntax));
+        (last_name == Some(view_name)).then(|| measure.clone())
+    });
+    let Some(measure_def) = measure_def else {
+        return Ok(None);
+    };
+    let body_exprs: Vec<ExpressionHandle> = lowerer
+        .context
+        .syntax
+        .expressions
+        .expression_handles(measure_def.body)
+        .to_vec();
+    let [body_expr] = body_exprs.as_slice() else {
+        return Ok(None);
+    };
+    let ExpressionNode::Call(call) = lowerer
+        .context
+        .syntax
+        .expressions
+        .expression(*body_expr)
+        .clone()
+    else {
+        return Ok(None);
+    };
+    let param_name = lowerer
+        .context
+        .syntax
+        .items
+        .state_parameter(measure_def.parameter)
+        .name
+        .as_str(lowerer.context.syntax)
+        .to_owned();
+    let call_args: Vec<ExpressionHandle> = lowerer
+        .context
+        .syntax
+        .expressions
+        .expression_handles(call.arguments)
+        .to_vec();
+    if call_args.len() != 1 {
+        return Ok(None);
+    }
+    let passes_param = matches!(
+        lowerer.context.syntax.expressions.expression(call_args[0]),
+        ExpressionNode::Name { members, .. }
+            if lowerer
+                .context
+                .syntax
+                .expressions
+                .identifier_path_members(*members)
+                .last()
+                .is_some_and(|ident| ident.as_str(lowerer.context.syntax) == param_name)
+    );
+    if !passes_param {
+        return Ok(None);
+    }
+    let callee_name = call.target.as_str(lowerer.context.syntax).to_owned();
+    let Some(callee_id) = lowerer.context.machine_for_name(&callee_name) else {
+        return Ok(None);
+    };
+    let subject_expr = lowerer.lower_expression(subject_handle)?;
+    let source = subject_expr.source;
+    let callee_result = lowerer.signatures.get(callee_id).and_then(|sig| sig.result);
+    Ok(Some(Expression {
+        call_context: None,
+        source,
+        kind: ExpressionKind::Call {
+            callee: CallTarget::Machine(callee_id),
+            arguments: vec![subject_expr],
+            proof_arguments: Vec::new(),
+            required_contract: None,
+            static_reach_binding: None,
+            static_reach_arguments: Vec::new(),
+            forwarded_binders: Vec::new(),
+            designated: None,
+        },
+        result: callee_result,
+    }))
 }
 
 fn ranking_distance(lower: Expression, upper: Expression) -> Expression {
