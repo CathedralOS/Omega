@@ -13,6 +13,10 @@
 
 use source_text::SourceSpan;
 
+pub use crate::plan_laid_schema::{
+    PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind,
+};
+
 #[cfg(test)]
 mod tests;
 
