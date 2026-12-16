@@ -14,17 +14,6 @@ use types/type_declarations.omg;
 
 const INVALID: u32 = 4294967295u32;
 
-public machine installed(
-    typed: @|side|::TypedSyntaxSideTable,
-    module: u32
-) -> bool {
-    let scope: u64 = module as u64;
-    transition scope != 0 && scope <= typed.numeric_policy_modules.length {
-        true -> typed.numeric_policy_modules[scope - 1],
-        false -> false
-    }
-}
-
 // The ordinary signature already checked the generic binder. Retain the
 // authored domain on each operand before leaving its source page.
 public machine retain(
@@ -52,7 +41,7 @@ public machine retain(
             let result: u32 = qualification(source, references, declaration.return_type, resolved);
             let signature: u32 = typed.sym_types[index - 1];
             match {
-                resolved.symbol_parent[index - 1] != resolved.active_module || !installed(typed, resolved.active_module) -> {},
+                resolved.symbol_parent[index - 1] != resolved.active_module || !|type_declarations|::installed_numeric_policy(typed, resolved.active_module) -> {},
                 lhs.is_const || lhs.is_mutable || lhs.is_erased || rhs.is_const || rhs.is_mutable || rhs.is_erased -> {},
                 result != owner || (left != owner && right != owner) || (left != 0 && left != owner) || (right != 0 && right != owner) -> {},
                 same_binder(@typed.pool, signature) -> {

@@ -5,7 +5,6 @@ use driver/source_batch/trait_arguments.omg;
 use driver/source_batch/imports/foundation_import.omg as installed;
 use {syntax_trees_to_symbol_resolved_trees}/declaration_lookup.omg as declarations;
 use {syntax_trees_text}/storage/relocation.omg as rel;
-use {syntax_trees_text}/types/types.omg as references;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
@@ -687,67 +686,6 @@ public machine load_page(
     typed.expr_result_routes = page.expr_result_routes;
 }
 
-// qualification_casts.rs selects the domain on the authored occurrence.
-// The import belongs to this page. Only the selected module can supply it.
-machine select_cast_domains(
-    source: @[u8],
-    roots: @|parser|::ParsedRootItems,
-    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-    typed: @mutable |tside|::TypedSyntaxSideTable,
-    slot: u64
-)
-    requires slot <= typed.membership_domains.length
-    terminates by typed.membership_domains.length - slot
-{
-    transition slot < roots.tables.expressions.count && slot < roots.tables.expressions.nodes.length && slot < typed.membership_domains.length {
-        false -> {},
-        true -> {
-            let node: |values|::ExpressionNode = roots.tables.expressions.nodes[slot];
-            match node {
-                |values|::ExpressionNode::Cast { expression } -> {
-                    let name: |references|::StaticName = expression.semantic_domain.name;
-                    let first: u64 = name.path.start.arena_index as u64;
-                    match name.path.count == 1 && first > 0 && first <= roots.tables.type_references.names.length {
-                        true -> {
-                            let alias: u32 = |declarations|::identifier_name(
-                                source,
-                                @roots.tables.type_references.generated_names,
-                                name.qualifier,
-                                false,
-                                resolved
-                            );
-                            let file: |rside|::FileAlias = |declarations|::imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
-                            let scope: u64 = file.scope as u64;
-                            match alias != 0 && scope > 0 && scope <= typed.numeric_policy_modules.length && typed.numeric_policy_modules[scope - 1] {
-                                true -> {
-                                    let id: u32 = |declarations|::identifier_name(
-                                        source,
-                                        @roots.tables.type_references.generated_names,
-                                        roots.tables.type_references.names[first - 1],
-                                        false,
-                                        resolved
-                                    );
-                                    let symbol: u32 = |rside|::find_child_by_name_and_kind(resolved, file.scope, id, |rside|::KIND_DOMAIN);
-                                    match symbol > 0 && (symbol as u64) <= resolved.symbol_is_public.length && resolved.symbol_is_public[(symbol - 1) as u64] {
-                                        true -> {
-                                            typed.membership_domains[slot] = symbol;
-                                        },
-                                        false -> {}
-                                    };
-                                },
-                                false -> {}
-                            }
-                        },
-                        false -> {}
-                    };
-                },
-                _ -> {}
-            };
-            select_cast_domains(source, roots, resolved, typed, slot + 1)
-        }
-    }
-}
-
 machine retain_policy_operators(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -833,14 +771,13 @@ machine visit(
                 Pass::Signatures -> {
                     load_page(page, typed);
                     type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, binding.member_owner, typed);
-                    match |policy_operators|::installed(typed, binding.module_scope) && |tside|::is_ok(typed) {
+                    match |type_declarations|::installed_numeric_policy(typed, binding.module_scope) && |tside|::is_ok(typed) {
                         true -> retain_policy_operators(source, roots, resolved, @binding.root_syms[..], typed, 0),
                         false -> {}
                     };
                 },
                 Pass::Bodies { headers_only } -> {
                     load_page(page, typed);
-                    select_cast_domains(source, roots, resolved, typed, 0);
                     type_page_bodies(source, roots, resolved, @binding.root_syms[..], count, headers_only, typed);
                 }
             };
@@ -987,9 +924,14 @@ machine type_imports(
                             false -> ModuleResult::InvalidPage { source_id: id },
                             true -> {
                                 let scope: u64 = bindings[index].module_scope as u64;
-                                match phase in Pass::Signatures && scope != 0 && scope <= typed.numeric_policy_modules.length {
+                                match phase in Pass::Aliases && scope != 0 && scope <= typed.numeric_policy_modules.length {
                                     true -> {
                                         typed.numeric_policy_modules[scope - 1] = |installed|::is_numeric_policy(bytes, additional[index].file);
+                                    },
+                                    false -> {}
+                                };
+                                match phase in Pass::Signatures && scope != 0 && scope <= typed.numeric_policy_modules.length {
+                                    true -> {
                                         let module: u32 = bindings[index].module_scope;
                                         match {
                                             |installed|::is_content(bytes, additional[index].file) -> {
