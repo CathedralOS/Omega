@@ -36,6 +36,15 @@ fn main() {
         )
     }
 
+    fn proof_exit(diagnostic: &str) -> Option<(usize, usize, usize)> {
+        let (_, rest) = diagnostic
+            .split_once("cannot prove ensures contract for exit from check_bound at statement ")?;
+        let statement = rest.split([':', '\n']).next()?.parse().ok()?;
+        let (_, location) = diagnostic.split_once("proof.omg:")?;
+        let (line, column) = location.lines().next()?.trim().split_once(':')?;
+        Some((statement, line.parse().ok()?, column.parse().ok()?))
+    }
+
     fn compare_rejection(
         dir: &Path,
         compilers: &[PathBuf],
@@ -558,6 +567,9 @@ fn main() {
         fs::create_dir(&dir).unwrap();
         failures += activation_diagnostics(&dir, &args);
     }
+    // The proof explanations can differ. Both compilers must identify the
+    // same written exit, including a value forwarded through a local.
+    let mut exits = [Vec::new(), Vec::new()];
     for (index, cli) in args.iter().enumerate() {
         let dir = root.0.join(index.to_string());
         fs::create_dir(&dir).unwrap();
@@ -586,12 +598,12 @@ fn main() {
             let ok = if valid {
                 result.status.success()
             } else {
-                result.status.code() == Some(1)
-                    && if index == 0 {
-                        diagnostic.contains("cannot prove ensures contract")
-                    } else {
-                        diagnostic.contains("CHECK_REFUSAL_POSTCONDITION")
-                    }
+                if let Some(site) = proof_exit(&diagnostic) {
+                    exits[index].push(site);
+                    result.status.code() == Some(1)
+                } else {
+                    false
+                }
             };
             if !ok {
                 failures += 1;
@@ -649,6 +661,7 @@ machine main() {{}}"
         println!("{cli:?}: {checked}/20 proof checks passed");
     }
     assert_eq!(failures, 0, "compiler parity failures");
+    assert_eq!(exits[0], exits[1], "postcondition statement and location");
     if saved {
         println!("12 saved Psi publications passed all 24 interpreter and native comparisons");
     }
