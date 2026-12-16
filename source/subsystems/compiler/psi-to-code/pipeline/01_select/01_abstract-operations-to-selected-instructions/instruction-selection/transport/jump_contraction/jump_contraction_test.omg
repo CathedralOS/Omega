@@ -457,6 +457,22 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
     let blocked_count: u64 = |ffv|::forward_fixed_views_in_block(0u32, true, true, @blocked_insts[..], @mutable vregs[..], @mutable rewrites[..]);
     require_true(blocked_count == 0u64);
 
+    // Zero-mask entry view must NOT seed a source.
+    mutable zero_mask_vregs: [|ffv|::ForwardVregInfo; 4] = vregs;
+    zero_mask_vregs[0u64].entry_fixed_mask = 0u64;
+    require_true(|ffv|::forward_fixed_views_in_block(0u32, true, true, @insts[..], @mutable zero_mask_vregs[..], @mutable rewrites[..]) == 0u64);
+
+    // Out-of-bounds single_fixed_use_inst (>= instructions.length) must block forwarding.
+    mutable oob_use_vregs: [|ffv|::ForwardVregInfo; 4] = vregs;
+    oob_use_vregs[2u64].single_fixed_use_inst = 10u32;
+    require_true(|ffv|::forward_fixed_views_in_block(0u32, true, true, @insts[..], @mutable oob_use_vregs[..], @mutable rewrites[..]) == 0u64);
+
+    // Intervening instruction with out-of-bounds def_register must fail closed (block forwarding).
+    mutable oob_def_insts: [|ffv|::ForwardInstRow; 4] = insts;
+    oob_def_insts[1u64].def_register = 99u32;
+    mutable oob_def_vregs: [|ffv|::ForwardVregInfo; 4] = vregs;
+    require_true(|ffv|::forward_fixed_views_in_block(0u32, true, true, @oob_def_insts[..], @mutable oob_def_vregs[..], @mutable rewrites[..]) == 0u64);
+
     // Settlement prefix-sum map after removing instruction 0 and instruction 2.
     let removed: [bool; 4] = [true, false, true, false];
     mutable prefix: [u32; 5];
@@ -593,6 +609,23 @@ public machine test_boolean_join_threading_and_materialized_branch_fusion()
     require_true(plan.bumped_immediate == 42u64);
     require_true(plan.fused_branch_kind == |bbf|::BRANCH_U64_GE);
     require_true(plan.remove_from_index == 1u64 && plan.dead_copy_count == 1u64 && plan.materialize_is_dead);
+
+    // invert_branch_for_fallthrough must invert BRANCH_NON_ZERO <-> BRANCH_ZERO symmetrically.
+    require_true(|bbf|::invert_branch_for_fallthrough(|bbf|::BRANCH_NON_ZERO, true) == |bbf|::BRANCH_ZERO);
+    require_true(|bbf|::invert_branch_for_fallthrough(|bbf|::BRANCH_ZERO, true) == |bbf|::BRANCH_NON_ZERO);
+
+    // Obligation-bearing cmp_zero, compare, or materialize blocks fusion or deletion.
+    mutable obl_cmp_zero: [|bbf|::BooleanChainInst; 4] = fuse_insts;
+    obl_cmp_zero[3u64].has_obligations = true;
+    require_true(!|bbf|::plan_materialized_boolean_branch_fusion(true, true, false, 0u64, @fuse_uses[..], @fuse_origins[..], @obl_cmp_zero[..]).matched);
+
+    mutable obl_cmp: [|bbf|::BooleanChainInst; 4] = fuse_insts;
+    obl_cmp[0u64].has_obligations = true;
+    require_true(!|bbf|::plan_materialized_boolean_branch_fusion(true, true, false, 0u64, @fuse_uses[..], @fuse_origins[..], @obl_cmp[..]).matched);
+
+    mutable obl_mat: [|bbf|::BooleanChainInst; 4] = fuse_insts;
+    obl_mat[1u64].has_obligations = true;
+    require_true(!|bbf|::plan_materialized_boolean_branch_fusion(true, true, false, 0u64, @fuse_uses[..], @fuse_origins[..], @obl_mat[..]).matched);
 
     // SwapCompareAndBranch for signed <= on CompareI64 (fallthrough_is_true=false => I64GreaterOrEqual).
     mutable swap_insts: [|bbf|::BooleanChainInst; 4] = fuse_insts;

@@ -207,14 +207,9 @@ public machine forward_fixed_views_in_block(
             true -> {
                 let info: ForwardVregInfo = vregs[vreg_index];
                 let reg_id: u32 = vreg_index as u32;
-                let eligible: bool = info.has_entry_fixed_view && info.total_defs == 0u32 && !info.used_in_multiple_blocks && info.has_use_block
-                    && info.use_block_index == block_index && !info.used_in_terminator && source_count < sources.length && !source_conflicts(
-                    @sources[..],
-                    source_count,
-                    reg_id,
-                    info.entry_fixed_mask,
-                    0u64
-                );
+                let eligible: bool = info.has_entry_fixed_view && info.entry_fixed_mask != 0u64 && info.total_defs == 0u32 && !info.used_in_multiple_blocks
+                    && info.has_use_block && info.use_block_index == block_index && !info.used_in_terminator && source_count < sources.length
+                    && !source_conflicts(@sources[..], source_count, reg_id, info.entry_fixed_mask, 0u64);
                 match eligible {
                     true -> {
                         sources[source_count] = FixedSourceEntry {
@@ -306,7 +301,7 @@ public machine forward_fixed_views_in_block(
                     target_mask
                 );
                 let def_slot: u64 = row.def_register as u64;
-                let def_clobbers: bool = row.has_def_reg && def_slot < vregs.length && views_overlap_mask(vregs[def_slot].all_fixed_views_mask, target_mask);
+                let def_clobbers: bool = row.has_def_reg && (def_slot >= vregs.length || views_overlap_mask(vregs[def_slot].all_fixed_views_mask, target_mask));
                 match clobbered || def_clobbers {
                     true -> false,
                     false -> path_is_clear(instructions, vregs, target_mask, mid_index + 1u64, end_index)
@@ -496,16 +491,12 @@ public machine forward_fixed_views_in_block(
                                 let max_use_ok: bool = !origin_info.has_max_non_term_use || (origin_info.max_non_term_use_index as u64) < inst_index;
                                 let pre_ok: bool = dst_info.total_uses == 1u32 && !dst_info.used_in_multiple_blocks && !dst_info.use_ambiguous
                                     && dst_info.has_single_fixed_use && dst_info.single_fixed_use_block == block_index && use_idx_u64 > inst_index
-                                    && dst_info.single_fixed_use_view == alias_entry.fixed_view && window_ok && origin_info.class_and_type_tag == dst_info.class_and_type_tag
-                                    && !origin_info.used_in_multiple_blocks && origin_info.has_use_block && origin_info.use_block_index == block_index
-                                    && !origin_info.used_in_terminator && max_use_ok;
-                                let scan_end: u64 = match use_idx_u64 < instructions.length {
-                                    true -> use_idx_u64,
-                                    false -> instructions.length
-                                };
-                                let path_ok: bool = match pre_ok && inst_index + 1u64 <= scan_end {
-                                    true -> path_is_clear(instructions, @vregs[..], alias_entry.view_mask, inst_index + 1u64, scan_end),
-                                    false -> pre_ok
+                                    && use_idx_u64 < instructions.length && dst_info.single_fixed_use_view == alias_entry.fixed_view && window_ok
+                                    && origin_info.class_and_type_tag == dst_info.class_and_type_tag && !origin_info.used_in_multiple_blocks && origin_info.has_use_block
+                                    && origin_info.use_block_index == block_index && !origin_info.used_in_terminator && max_use_ok;
+                                let path_ok: bool = match pre_ok && inst_index + 1u64 <= use_idx_u64 && use_idx_u64 <= instructions.length {
+                                    true -> path_is_clear(instructions, @vregs[..], alias_entry.view_mask, inst_index + 1u64, use_idx_u64),
+                                    false -> false
                                 };
                                 match path_ok {
                                     false -> CopyStepResult {
@@ -619,9 +610,13 @@ public machine forward_fixed_views_in_block(
                 },
             false -> {
                 let def_slot: u64 = inst.def_register as u64;
-                let def_vreg_mask: u64 = match inst.has_def_reg && def_slot < vregs.length {
-                    true -> vregs[def_slot].all_fixed_views_mask,
-                    false -> 0u64
+                let def_vreg_mask: u64 = match inst.has_def_reg {
+                    false -> 0u64,
+                    true ->
+                        match def_slot < vregs.length {
+                            true -> vregs[def_slot].all_fixed_views_mask,
+                            false -> 18446744073709551615u64
+                        }
                 };
                 let effective_def_mask: u64 = match copy_step.forwarded {
                     true -> def_vreg_mask & (~copy_step.forwarded_mask),
@@ -653,8 +648,8 @@ public machine forward_fixed_views_in_block(
         ensures result <= 32u64
     {
         let def_slot: u64 = inst.def_register as u64;
-        match !inst.is_normalized_foreign_call && inst.has_def_reg && inst.def_has_fixed_view && inst.def_is_eligible_source && def_slot < vregs.length
-                && source_count < 32u64 {
+        match !inst.is_normalized_foreign_call && inst.has_def_reg && inst.def_has_fixed_view && inst.def_fixed_view_mask != 0u64 && inst.def_is_eligible_source
+                && def_slot < vregs.length && source_count < 32u64 {
             false -> source_count,
             true -> {
                 let def_info: ForwardVregInfo = vregs[def_slot];
