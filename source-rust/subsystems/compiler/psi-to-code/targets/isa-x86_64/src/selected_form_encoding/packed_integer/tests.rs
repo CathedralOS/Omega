@@ -2014,6 +2014,41 @@ fn packed_to_gpr64_and_high_to_gpr64_encode_vex_and_reject_bad_operands() {
 }
 
 #[test]
+fn packed_float_min_max_golden_masks() {
+    let physical = crate::validated_x86_64_physical_register_model();
+    let v = |name: &str| physical.model().view_named(name).unwrap().id;
+    let ops = [v("xmm0"), v("xmm1"), v("xmm0")];
+    for (kind, family, expected) in [
+        // GNU as encodings with the destination aliasing the first operand.
+        (
+            Kind::PackedMaxF32x4Reg,
+            Family::PackedMaxF32x4Reg,
+            &[
+                0xc5, 0xf8, 0x5f, 0xd1, 0xc5, 0xf0, 0x5f, 0xd8, 0xc5, 0xf8, 0xc2, 0xc0, 3, 0xc5,
+                0xf0, 0xc2, 0xc9, 3, 0xc5, 0xf9, 0xdf, 0xc9, 0xc5, 0xf9, 0xeb, 0xdb, 0xc5, 0xf1,
+                0xeb, 0xd2, 0xc5, 0xe9, 0xdb, 0xc3,
+            ],
+        ),
+        (
+            Kind::PackedMinF64x2Reg,
+            Family::PackedMinF64x2Reg,
+            &[
+                0xc5, 0xf9, 0x5d, 0xd1, 0xc5, 0xf1, 0x5d, 0xd8, 0xc5, 0xf9, 0xc2, 0xc0, 3, 0xc5,
+                0xf1, 0xc2, 0xc9, 3, 0xc5, 0xf9, 0xdf, 0xc9, 0xc5, 0xf9, 0xdf, 0xdb, 0xc5, 0xf1,
+                0xdf, 0xd2, 0xc5, 0xe9, 0xeb, 0xc3,
+            ],
+        ),
+    ] {
+        let key = MachineAlternativeKey { family, variant: 0 };
+        let encoded = encode_x86_64_selected_form(physical, kind, key, &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected, "{kind:?}");
+        assert_every_bit_flip_rejected(encoded.bytes(), |bytes| {
+            validate_x86_64_selected_form_encoding(physical, kind, key, &ops, bytes).is_err()
+        });
+    }
+}
+
+#[test]
 fn packed_float_min_max_encode_and_validate_within_bounds() {
     let physical = crate::validated_x86_64_physical_register_model();
     let v = |name: &str| physical.model().view_named(name).unwrap().id;
@@ -2027,7 +2062,7 @@ fn packed_float_min_max_encode_and_validate_within_bounds() {
         let key = MachineAlternativeKey { family, variant: 0 };
         let encoded = encode_x86_64_selected_form(physical, kind, key, &mem_ops).unwrap();
         assert!(
-            (54..=64).contains(&encoded.bytes().len()),
+            (46..=56).contains(&encoded.bytes().len()),
             "{kind:?} len {}",
             encoded.bytes().len()
         );
@@ -2054,7 +2089,7 @@ fn packed_float_min_max_encode_and_validate_within_bounds() {
             let ops: Vec<_> = reg_names.iter().map(|n| v(n)).collect();
             let encoded = encode_x86_64_selected_form(physical, kind, key, &ops).unwrap();
             assert!(
-                (42..=56).contains(&encoded.bytes().len()),
+                (34..=48).contains(&encoded.bytes().len()),
                 "{kind:?} {reg_names:?} len {}",
                 encoded.bytes().len()
             );

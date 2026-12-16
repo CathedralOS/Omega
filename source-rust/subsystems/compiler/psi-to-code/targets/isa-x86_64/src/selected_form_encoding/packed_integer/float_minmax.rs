@@ -1,122 +1,136 @@
 use super::Insn;
 
-/// Branchless XMM-only IEEE-754 `minNum` / `maxNum` with deterministic
-/// signed-zero ordering (`-0.0 < +0.0`), matching AArch64 `fminnm` / `fmaxnm`
-/// and Psi on all inputs (normal, `±0.0`, `±inf`, single NaN, and both NaN).
-/// Inputs must be in `xmm0` (`a`) and `xmm1` (`b`); clobbers `xmm0..=xmm3`.
-pub(super) fn float_minmax_num_insns(is_max: bool, is_f64: bool, dst: u8) -> [Insn; 10] {
-    let mk_mm = |d, l, r| match (is_max, is_f64) {
-        (false, false) => Insn::Vminps {
+pub(super) const MINMAX_LEN: usize = 8;
+
+#[derive(Clone, Copy)]
+pub(super) enum FloatLanes {
+    F32x4,
+    F64x2,
+    F32x8,
+}
+
+/// IEEE minNum/maxNum with -0.0 ordered below +0.0. Inputs are registers 0 and 1,
+/// scratch is 0..=3, and the destination may alias any of them.
+///
+/// x86 returns the second operand on ties and unordered comparisons. Compute
+/// both orders and test the original inputs for NaNs in parallel. For numeric
+/// inputs the two results agree except for opposite zeros, where OR chooses
+/// -0.0 for min and AND chooses +0.0 for max.
+///
+/// If a is NaN, neutralize the result ending in a. If only b is NaN, neutralize
+/// the result ending in b. This keeps b's bits when both are NaNs, as before.
+/// The neutral value is all zero bits for OR and all one bits for AND.
+pub(super) fn float_minmax_num_insns(
+    is_max: bool,
+    lanes: FloatLanes,
+    dst: u8,
+) -> [Insn; MINMAX_LEN] {
+    use FloatLanes::*;
+    let extremum = |d, l, r| match (lanes, is_max) {
+        (F32x4, false) => Insn::Vminps {
             destination_xmm: d,
             left_xmm: l,
             right_xmm: r,
         },
-        (true, false) => Insn::Vmaxps {
+        (F32x4, true) => Insn::Vmaxps {
             destination_xmm: d,
             left_xmm: l,
             right_xmm: r,
         },
-        (false, true) => Insn::Vminpd {
+        (F64x2, false) => Insn::Vminpd {
             destination_xmm: d,
             left_xmm: l,
             right_xmm: r,
         },
-        (true, true) => Insn::Vmaxpd {
+        (F64x2, true) => Insn::Vmaxpd {
+            destination_xmm: d,
+            left_xmm: l,
+            right_xmm: r,
+        },
+        (F32x8, false) => Insn::VminpsYmm {
+            destination_ymm: d,
+            left_ymm: l,
+            right_ymm: r,
+        },
+        (F32x8, true) => Insn::VmaxpsYmm {
+            destination_ymm: d,
+            left_ymm: l,
+            right_ymm: r,
+        },
+    };
+    const UNORD_Q: u8 = 3;
+    let nan_mask = |v| match lanes {
+        F32x4 => Insn::Vcmpps {
+            destination_xmm: v,
+            left_xmm: v,
+            right_xmm: v,
+            predicate: UNORD_Q,
+        },
+        F64x2 => Insn::Vcmppd {
+            destination_xmm: v,
+            left_xmm: v,
+            right_xmm: v,
+            predicate: UNORD_Q,
+        },
+        F32x8 => Insn::VcmppsYmm {
+            destination_ymm: v,
+            left_ymm: v,
+            right_ymm: v,
+            predicate: UNORD_Q,
+        },
+    };
+    let and_not = |d, l, r| match lanes {
+        F32x8 => Insn::VpandnYmm {
+            destination_ymm: d,
+            left_ymm: l,
+            right_ymm: r,
+        },
+        _ => Insn::Vpandn {
             destination_xmm: d,
             left_xmm: l,
             right_xmm: r,
         },
     };
-    let mk_eq = |d, l, r| {
-        if is_f64 {
-            Insn::Vcmppd {
-                destination_xmm: d,
-                left_xmm: l,
-                right_xmm: r,
-                predicate: 0,
-            }
+    let or = |d, l, r| match lanes {
+        F32x8 => Insn::VporYmm {
+            destination_ymm: d,
+            left_ymm: l,
+            right_ymm: r,
+        },
+        _ => Insn::Vpor {
+            destination_xmm: d,
+            left_xmm: l,
+            right_xmm: r,
+        },
+    };
+    let neutralize = |reg, mask| {
+        if is_max {
+            or(reg, mask, reg)
         } else {
-            Insn::Vcmpps {
-                destination_xmm: d,
-                left_xmm: l,
-                right_xmm: r,
-                predicate: 0,
-            }
+            and_not(reg, mask, reg)
         }
     };
-    if !is_max {
-        [
-            mk_mm(2, 0, 1),
-            mk_mm(3, 1, 0),
-            mk_eq(0, 2, 2),
-            mk_eq(1, 3, 3),
-            Insn::Vpand {
-                destination_xmm: 3,
-                left_xmm: 3,
-                right_xmm: 1,
-            },
-            Insn::Vpor {
-                destination_xmm: 1,
-                left_xmm: 1,
-                right_xmm: 0,
-            },
-            Insn::Vpandn {
-                destination_xmm: 1,
-                left_xmm: 1,
-                right_xmm: 2,
-            },
-            Insn::Vpand {
-                destination_xmm: 2,
-                left_xmm: 2,
-                right_xmm: 0,
-            },
-            Insn::Vpor {
-                destination_xmm: 2,
-                left_xmm: 2,
-                right_xmm: 3,
-            },
-            Insn::Vpor {
-                destination_xmm: dst,
-                left_xmm: 2,
-                right_xmm: 1,
-            },
-        ]
-    } else {
-        [
-            mk_mm(2, 0, 1),
-            mk_mm(3, 1, 0),
-            mk_eq(0, 2, 2),
-            mk_eq(1, 3, 3),
-            Insn::Vpandn {
-                destination_xmm: 0,
-                left_xmm: 0,
-                right_xmm: 3,
-            },
-            Insn::Vpand {
-                destination_xmm: 3,
-                left_xmm: 3,
-                right_xmm: 2,
-            },
-            Insn::Vpor {
-                destination_xmm: 3,
-                left_xmm: 3,
-                right_xmm: 0,
-            },
-            Insn::Vpand {
-                destination_xmm: 3,
-                left_xmm: 3,
-                right_xmm: 1,
-            },
-            Insn::Vpandn {
-                destination_xmm: 2,
-                left_xmm: 1,
-                right_xmm: 2,
-            },
-            Insn::Vpor {
-                destination_xmm: dst,
-                left_xmm: 3,
-                right_xmm: 2,
-            },
-        ]
-    }
+    let merge = match (lanes, is_max) {
+        (_, false) => or(dst, 2, 3),
+        (F32x8, true) => Insn::VpandYmm {
+            destination_ymm: dst,
+            left_ymm: 2,
+            right_ymm: 3,
+        },
+        (_, true) => Insn::Vpand {
+            destination_xmm: dst,
+            left_xmm: 2,
+            right_xmm: 3,
+        },
+    };
+    [
+        extremum(2, 0, 1),
+        extremum(3, 1, 0),
+        nan_mask(0),
+        nan_mask(1),
+        and_not(1, 0, 1), // only b is NaN
+        neutralize(3, 0),
+        neutralize(2, 1),
+        merge,
+    ]
 }
