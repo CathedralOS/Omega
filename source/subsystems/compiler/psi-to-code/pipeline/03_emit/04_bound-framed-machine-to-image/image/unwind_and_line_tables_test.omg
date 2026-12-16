@@ -1,0 +1,253 @@
+// Unit tests for target-neutral `dirty`-gated `UnwindTable` and `LineMapTable`
+// (`unwind_and_line_tables.omg`).
+
+use unwind_and_line_tables.omg as udl;
+
+public data UnwindLineTestBufs {
+    unwind_entries: [|udl|::UnwindEntry; 8];
+    line_entries: [|udl|::LineMapEntry; 8];
+}
+
+public trait UnwindLineTests {
+    machine run(
+        bufs: @mutable UnwindLineTestBufs
+    )
+        crashes? Trap;
+}
+
+public data UnwindLineTestFn = machine(bufs: @mutable UnwindLineTestBufs) crashes? Trap;
+
+public machine with_unwind_line_bufs<const Test: UnwindLineTestFn>()
+    crashes? Trap
+{
+    mutable bufs: UnwindLineTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_unwind_table_push_lookup_and_dirty_reset(
+    bufs: @mutable UnwindLineTestBufs
+)
+    satisfies UnwindLineTests::run
+    crashes? Trap
+{
+    mutable state: |udl|::UnwindTableState = |udl|::unwind_table_init();
+    require_true(state.count == 0u64 && state.dirty == 0u8);
+
+    // Plant canary sentinel at index 0 and index 3; a clean reset (`dirty == 0`) must skip in O(1).
+    let canary: |udl|::UnwindEntry = |udl|::UnwindEntry {
+        function_id: 999u64,
+        code_start: 0u32,
+        code_end: 4u32,
+        frame_bytes: 0u32,
+        saved_regs_mask: 0u32,
+        prolog_bytes: 0u16,
+        flags: 0u16,
+        reserved: 0u32
+    };
+    bufs.unwind_entries[0] = canary;
+    bufs.unwind_entries[3] = canary;
+    |udl|::unwind_table_reset(@mutable state, @mutable bufs.unwind_entries[..]);
+    require_true(bufs.unwind_entries[0].function_id == 999u64 && bufs.unwind_entries[3].function_id == 999u64);
+
+    // Push 3 functions (frameless leaf, framed, LR-saving).
+    let f1: |udl|::UnwindEntry = |udl|::UnwindEntry {
+        function_id: 1u64,
+        code_start: 16u32,
+        code_end: 32u32,
+        frame_bytes: 0u32,
+        saved_regs_mask: 0u32,
+        prolog_bytes: 0u16,
+        flags: |udl|::UNWIND_FLAG_FRAMELESS_LEAF,
+        reserved: 0u32
+    };
+    let f2: |udl|::UnwindEntry = |udl|::UnwindEntry {
+        function_id: 2u64,
+        code_start: 48u32,
+        code_end: 128u32,
+        frame_bytes: 64u32,
+        saved_regs_mask: 0x0000_000Fu32,
+        prolog_bytes: 12u16,
+        flags: |udl|::UNWIND_FLAG_HAS_FP,
+        reserved: 0u32
+    };
+    let f3: |udl|::UnwindEntry = |udl|::UnwindEntry {
+        function_id: 3u64,
+        code_start: 128u32,
+        code_end: 200u32,
+        frame_bytes: 96u32,
+        saved_regs_mask: 0x0000_003Fu32,
+        prolog_bytes: 16u16,
+        flags: |udl|::UNWIND_FLAG_HAS_FP | |udl|::UNWIND_FLAG_SAVES_LR,
+        reserved: 0u32
+    };
+    require_true(|udl|::unwind_table_push(@mutable state, @mutable bufs.unwind_entries[..], f1) == |udl|::TABLE_OK);
+    require_true(|udl|::unwind_table_push(@mutable state, @mutable bufs.unwind_entries[..], f2) == |udl|::TABLE_OK);
+    require_true(|udl|::unwind_table_push(@mutable state, @mutable bufs.unwind_entries[..], f3) == |udl|::TABLE_OK);
+    require_true(state.count == 3u64 && state.dirty == 1u8);
+
+    // O(log N) PC lookups: hits inside each function, misses before/between/after.
+    let miss_before: |udl|::TableLookupResult = |udl|::unwind_table_find_pc(@state, @bufs.unwind_entries[..], 15u32);
+    let hit_f1: |udl|::TableLookupResult = |udl|::unwind_table_find_pc(@state, @bufs.unwind_entries[..], 20u32);
+    let miss_gap: |udl|::TableLookupResult = |udl|::unwind_table_find_pc(@state, @bufs.unwind_entries[..], 32u32);
+    let hit_f2: |udl|::TableLookupResult = |udl|::unwind_table_find_pc(@state, @bufs.unwind_entries[..], 48u32);
+    let hit_f3: |udl|::TableLookupResult = |udl|::unwind_table_find_pc(@state, @bufs.unwind_entries[..], 199u32);
+    let miss_after: |udl|::TableLookupResult = |udl|::unwind_table_find_pc(@state, @bufs.unwind_entries[..], 200u32);
+    require_true(!miss_before.found);
+    require_true(hit_f1.found && hit_f1.index == 0u64);
+    require_true(!miss_gap.found);
+    require_true(hit_f2.found && hit_f2.index == 1u64);
+    require_true(hit_f3.found && hit_f3.index == 2u64);
+    require_true(!miss_after.found);
+
+    // Negative twins: overlapping range, invalid prolog, unknown flags, needs growth.
+    let overlap: |udl|::UnwindEntry = |udl|::UnwindEntry {
+        function_id: 4u64,
+        code_start: 199u32,
+        code_end: 220u32,
+        frame_bytes: 0u32,
+        saved_regs_mask: 0u32,
+        prolog_bytes: 0u16,
+        flags: 0u16,
+        reserved: 0u32
+    };
+    require_true(|udl|::unwind_table_push(@mutable state, @mutable bufs.unwind_entries[..], overlap) == |udl|::TABLE_ERR_NON_MONOTONIC);
+
+    let bad_prolog: |udl|::UnwindEntry = |udl|::UnwindEntry {
+        function_id: 5u64,
+        code_start: 200u32,
+        code_end: 204u32,
+        frame_bytes: 0u32,
+        saved_regs_mask: 0u32,
+        prolog_bytes: 8u16,
+        flags: 0u16,
+        reserved: 0u32
+    };
+    require_true(|udl|::unwind_table_push(@mutable state, @mutable bufs.unwind_entries[..], bad_prolog) == |udl|::TABLE_ERR_INVALID_ENTRY);
+
+    let valid_f4: |udl|::UnwindEntry = |udl|::UnwindEntry {
+        function_id: 6u64,
+        code_start: 200u32,
+        code_end: 220u32,
+        frame_bytes: 0u32,
+        saved_regs_mask: 0u32,
+        prolog_bytes: 0u16,
+        flags: 0u16,
+        reserved: 0u32
+    };
+    require_true(|udl|::unwind_table_push(@mutable state, @mutable bufs.unwind_entries[0u64..3u64], valid_f4) == |udl|::TABLE_ERR_NEEDS_GROWTH);
+
+    // O(dirty) reset clears ONLY [0..3) and leaves untouched sentinel at index 3 intact.
+    |udl|::unwind_table_reset(@mutable state, @mutable bufs.unwind_entries[..]);
+    require_true(state.count == 0u64 && state.dirty == 0u8);
+    require_true(bufs.unwind_entries[0].function_id == 0u64 && bufs.unwind_entries[2].function_id == 0u64);
+    require_true(bufs.unwind_entries[3].function_id == 999u64);
+}
+
+public machine test_line_map_table_push_lookup_and_dirty_reset(
+    bufs: @mutable UnwindLineTestBufs
+)
+    satisfies UnwindLineTests::run
+    crashes? Trap
+{
+    mutable state: |udl|::LineMapTableState = |udl|::line_map_init();
+    require_true(state.count == 0u64 && state.dirty == 0u8);
+
+    // Plant canary sentinels at index 0 and index 3; clean reset (`dirty == 0`) skips in O(1).
+    let canary: |udl|::LineMapEntry = |udl|::LineMapEntry {
+        code_offset: 0u32,
+        file_id: 777u32,
+        line: 1u32,
+        column: 1u16,
+        flags: 0u16
+    };
+    bufs.line_entries[0] = canary;
+    bufs.line_entries[3] = canary;
+    |udl|::line_map_reset(@mutable state, @mutable bufs.line_entries[..]);
+    require_true(bufs.line_entries[0].file_id == 777u32 && bufs.line_entries[3].file_id == 777u32);
+
+    let l1: |udl|::LineMapEntry = |udl|::LineMapEntry {
+        code_offset: 16u32,
+        file_id: 1u32,
+        line: 10u32,
+        column: 5u16,
+        flags: |udl|::LINE_FLAG_IS_STMT | |udl|::LINE_FLAG_PROLOGUE_END
+    };
+    let l2: |udl|::LineMapEntry = |udl|::LineMapEntry {
+        code_offset: 24u32,
+        file_id: 1u32,
+        line: 11u32,
+        column: 9u16,
+        flags: |udl|::LINE_FLAG_IS_STMT
+    };
+    let l3: |udl|::LineMapEntry = |udl|::LineMapEntry {
+        code_offset: 64u32,
+        file_id: 2u32,
+        line: 42u32,
+        column: 1u16,
+        flags: |udl|::LINE_FLAG_EPILOGUE_BEGIN
+    };
+    require_true(|udl|::line_map_push(@mutable state, @mutable bufs.line_entries[..], l1) == |udl|::TABLE_OK);
+    require_true(|udl|::line_map_push(@mutable state, @mutable bufs.line_entries[..], l2) == |udl|::TABLE_OK);
+    require_true(|udl|::line_map_push(@mutable state, @mutable bufs.line_entries[..], l3) == |udl|::TABLE_OK);
+    require_true(state.count == 3u64 && state.dirty == 1u8);
+
+    // O(log N) greatest-offset-<=PC lookup.
+    let miss_before: |udl|::TableLookupResult = |udl|::line_map_find_pc(@state, @bufs.line_entries[..], 15u32);
+    let hit_exact_1: |udl|::TableLookupResult = |udl|::line_map_find_pc(@state, @bufs.line_entries[..], 16u32);
+    let hit_mid_1: |udl|::TableLookupResult = |udl|::line_map_find_pc(@state, @bufs.line_entries[..], 23u32);
+    let hit_mid_2: |udl|::TableLookupResult = |udl|::line_map_find_pc(@state, @bufs.line_entries[..], 60u32);
+    let hit_tail_3: |udl|::TableLookupResult = |udl|::line_map_find_pc(@state, @bufs.line_entries[..], 200u32);
+    require_true(!miss_before.found);
+    require_true(hit_exact_1.found && hit_exact_1.index == 0u64);
+    require_true(hit_mid_1.found && hit_mid_1.index == 0u64);
+    require_true(hit_mid_2.found && hit_mid_2.index == 1u64);
+    require_true(hit_tail_3.found && hit_tail_3.index == 2u64);
+
+    // Negative twins: non-monotonic code_offset, zero file_id, needs growth.
+    let backwards: |udl|::LineMapEntry = |udl|::LineMapEntry {
+        code_offset: 60u32,
+        file_id: 2u32,
+        line: 43u32,
+        column: 1u16,
+        flags: 0u16
+    };
+    require_true(|udl|::line_map_push(@mutable state, @mutable bufs.line_entries[..], backwards) == |udl|::TABLE_ERR_NON_MONOTONIC);
+
+    let zero_file: |udl|::LineMapEntry = |udl|::LineMapEntry {
+        code_offset: 80u32,
+        file_id: 0u32,
+        line: 1u32,
+        column: 1u16,
+        flags: 0u16
+    };
+    require_true(|udl|::line_map_push(@mutable state, @mutable bufs.line_entries[..], zero_file) == |udl|::TABLE_ERR_INVALID_ENTRY);
+
+    let valid_l4: |udl|::LineMapEntry = |udl|::LineMapEntry {
+        code_offset: 80u32,
+        file_id: 2u32,
+        line: 45u32,
+        column: 3u16,
+        flags: 0u16
+    };
+    require_true(|udl|::line_map_push(@mutable state, @mutable bufs.line_entries[0u64..3u64], valid_l4) == |udl|::TABLE_ERR_NEEDS_GROWTH);
+
+    // O(dirty) reset clears ONLY [0..3) and leaves untouched sentinel at index 3 intact.
+    |udl|::line_map_reset(@mutable state, @mutable bufs.line_entries[..]);
+    require_true(state.count == 0u64 && state.dirty == 0u8);
+    require_true(bufs.line_entries[0].file_id == 0u32 && bufs.line_entries[2].file_id == 0u32);
+    require_true(bufs.line_entries[3].file_id == 777u32);
+}

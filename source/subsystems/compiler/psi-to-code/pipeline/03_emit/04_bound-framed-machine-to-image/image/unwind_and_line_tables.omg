@@ -1,0 +1,331 @@
+// Target-neutral `dirty`-gated `UnwindTable` and `LineMapTable` for M22 emission.
+// Mirrors `wiki/drafts/designs/mark3/27_m22_diagnostics_unwind_parallel.md` §1 with:
+// - Caller-owned growable slices (`@mutable [UnwindEntry]`, `@mutable [LineMapEntry]`),
+//   returning `TABLE_ERR_NEEDS_GROWTH` when capacity is reached (zero hard caps).
+// - `dirty: u8`-gated O(dirty) resets: 0-work O(1) skip when `dirty == 0`, clearing only
+//   `[0..count)` when `dirty != 0`.
+// - O(log N) binary lookup by PC offset (`unwind_table_find_pc`, `line_map_find_pc`).
+
+public const TABLE_OK: u8 = 0u8;
+public const TABLE_ERR_INVALID_ENTRY: u8 = 1u8;
+public const TABLE_ERR_NON_MONOTONIC: u8 = 2u8;
+public const TABLE_ERR_NEEDS_GROWTH: u8 = 3u8;
+
+public const UNWIND_FLAG_HAS_FP: u16 = 1u16;
+public const UNWIND_FLAG_FRAMELESS_LEAF: u16 = 2u16;
+public const UNWIND_FLAG_SAVES_LR: u16 = 4u16;
+public const UNWIND_FLAG_KNOWN_MASK: u16 = 7u16;
+
+public const LINE_FLAG_IS_STMT: u16 = 1u16;
+public const LINE_FLAG_PROLOGUE_END: u16 = 2u16;
+public const LINE_FLAG_EPILOGUE_BEGIN: u16 = 4u16;
+public const LINE_FLAG_KNOWN_MASK: u16 = 7u16;
+
+const U16_ALL_ONES: u16 = 65535u16;
+
+// Target-neutral per-function unwind record (32 bytes, 2 per cache line).
+public data UnwindEntry [copy] {
+    function_id: u64;
+    code_start: u32;
+    code_end: u32;
+    frame_bytes: u32;
+    saved_regs_mask: u32;
+    prolog_bytes: u16;
+    flags: u16;
+    reserved: u32;
+}
+
+// Target-neutral PC-to-source-location record (16 bytes, 4 per cache line).
+public data LineMapEntry [copy] {
+    code_offset: u32;
+    file_id: u32;
+    line: u32;
+    column: u16;
+    flags: u16;
+}
+
+public data UnwindTableState [copy] {
+    count: u64;
+    dirty: u8;
+}
+
+public data LineMapTableState [copy] {
+    count: u64;
+    dirty: u8;
+}
+
+public data TableLookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+public machine unwind_entry_zero(
+) -> UnwindEntry {
+    UnwindEntry {
+        function_id: 0u64,
+        code_start: 0u32,
+        code_end: 0u32,
+        frame_bytes: 0u32,
+        saved_regs_mask: 0u32,
+        prolog_bytes: 0u16,
+        flags: 0u16,
+        reserved: 0u32
+    }
+}
+
+public machine line_map_entry_zero(
+) -> LineMapEntry {
+    LineMapEntry {
+        code_offset: 0u32,
+        file_id: 0u32,
+        line: 0u32,
+        column: 0u16,
+        flags: 0u16
+    }
+}
+
+public machine unwind_table_init(
+) -> UnwindTableState {
+    UnwindTableState { count: 0u64, dirty: 0u8 }
+}
+
+public machine line_map_init(
+) -> LineMapTableState {
+    LineMapTableState { count: 0u64, dirty: 0u8 }
+}
+
+// ---- UnwindTable operations ----
+
+public machine unwind_entry_valid(
+    entry: UnwindEntry
+) -> bool {
+    entry.function_id != 0u64 && entry.code_start <= entry.code_end && (entry.prolog_bytes as u32) <= (entry.code_end - entry.code_start) && (entry.flags & (UNWIND_FLAG_KNOWN_MASK ^ U16_ALL_ONES)) == 0u16
+        && entry.reserved == 0u32
+}
+
+public machine unwind_table_push(
+    state: @mutable UnwindTableState,
+    entries: @mutable [UnwindEntry],
+    entry: UnwindEntry
+) -> u8 {
+    let current_count: u64 = state.count;
+    transition {
+        !unwind_entry_valid(entry) -> TABLE_ERR_INVALID_ENTRY,
+        current_count >= entries.length -> TABLE_ERR_NEEDS_GROWTH,
+        current_count > 0u64 && entry.code_start < entries[current_count - 1u64].code_end -> TABLE_ERR_NON_MONOTONIC,
+        _ -> {
+            entries[current_count] = entry;
+            state.count = current_count + 1u64;
+            state.dirty = 1u8;
+            TABLE_OK
+        }
+    }
+}
+
+// `dirty`-gated O(dirty) reset: O(1) 0-work no-op when `state.dirty == 0`.
+public machine unwind_table_reset(
+    state: @mutable UnwindTableState,
+    entries: @mutable [UnwindEntry]
+) {
+    transition state.dirty == 0u8 {
+        true -> {},
+        _ -> {
+            let clear_end: u64 = match
+            state.count <= entries.length {
+                true -> state.count, _ -> entries.length
+            }
+            ;
+            clear_loop(entries, 0u64, clear_end);
+            state.count = 0u64;
+            state.dirty = 0u8;
+        }
+    }
+
+    machine clear_loop(
+        entries: @mutable [UnwindEntry],
+        entry_index: u64,
+        clear_end: u64
+    )
+        requires clear_end <= entries.length && entry_index <= clear_end
+        terminates by clear_end - entry_index
+    {
+        transition entry_index < clear_end {
+            true -> {
+                entries[entry_index] = unwind_entry_zero();
+                clear_loop(entries, entry_index + 1u64, clear_end)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// O(log N) binary search for the function covering `pc_offset` (`code_start <= pc_offset < code_end`).
+public machine unwind_table_find_pc(
+    state: @UnwindTableState,
+    entries: @[UnwindEntry],
+    pc_offset: u32
+) -> TableLookupResult {
+    let active: u64 = match
+    state.count <= entries.length {
+        true -> state.count, _ -> entries.length
+    }
+    ;
+    search_loop(entries, active, pc_offset, 0u64, active)
+
+    machine search_loop(
+        entries: @[UnwindEntry],
+        active: u64,
+        pc_offset: u32,
+        low_index: u64,
+        remaining_span: u64
+    ) -> TableLookupResult
+        requires active <= entries.length && low_index <= active && remaining_span <= active - low_index
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= active - low_index {
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        transition mid_index < active {
+                            true -> {
+                                let row: UnwindEntry = entries[mid_index];
+                                transition {
+                                    pc_offset < row.code_start -> search_loop(entries, active, pc_offset, low_index, half_span),
+                                    pc_offset >= row.code_end -> {
+                                        let consumed_span: u64 = half_span + 1u64;
+                                        let right_span: u64 = remaining_span - consumed_span;
+                                        search_loop(entries, active, pc_offset, mid_index + 1u64, right_span)
+                                    },
+                                    _ -> TableLookupResult { found: true, index: mid_index }
+                                }
+                            },
+                            _ -> TableLookupResult { found: false, index: 0u64 }
+                        }
+                    },
+                    _ -> TableLookupResult { found: false, index: 0u64 }
+                }
+            },
+            _ -> TableLookupResult { found: false, index: 0u64 }
+        }
+    }
+}
+
+// ---- LineMapTable operations ----
+
+public machine line_map_entry_valid(
+    entry: LineMapEntry
+) -> bool {
+    entry.file_id != 0u32 && entry.line != 0u32 && entry.column != 0u16 && (entry.flags & (LINE_FLAG_KNOWN_MASK ^ U16_ALL_ONES)) == 0u16
+}
+
+public machine line_map_push(
+    state: @mutable LineMapTableState,
+    entries: @mutable [LineMapEntry],
+    entry: LineMapEntry
+) -> u8 {
+    let current_count: u64 = state.count;
+    transition {
+        !line_map_entry_valid(entry) -> TABLE_ERR_INVALID_ENTRY,
+        current_count >= entries.length -> TABLE_ERR_NEEDS_GROWTH,
+        current_count > 0u64 && entry.code_offset < entries[current_count - 1u64].code_offset -> TABLE_ERR_NON_MONOTONIC,
+        _ -> {
+            entries[current_count] = entry;
+            state.count = current_count + 1u64;
+            state.dirty = 1u8;
+            TABLE_OK
+        }
+    }
+}
+
+// `dirty`-gated O(dirty) reset: O(1) 0-work no-op when `state.dirty == 0`.
+public machine line_map_reset(
+    state: @mutable LineMapTableState,
+    entries: @mutable [LineMapEntry]
+) {
+    transition state.dirty == 0u8 {
+        true -> {},
+        _ -> {
+            let clear_end: u64 = match
+            state.count <= entries.length {
+                true -> state.count, _ -> entries.length
+            }
+            ;
+            clear_loop(entries, 0u64, clear_end);
+            state.count = 0u64;
+            state.dirty = 0u8;
+        }
+    }
+
+    machine clear_loop(
+        entries: @mutable [LineMapEntry],
+        entry_index: u64,
+        clear_end: u64
+    )
+        requires clear_end <= entries.length && entry_index <= clear_end
+        terminates by clear_end - entry_index
+    {
+        transition entry_index < clear_end {
+            true -> {
+                entries[entry_index] = line_map_entry_zero();
+                clear_loop(entries, entry_index + 1u64, clear_end)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// O(log N) binary search finding the greatest entry with `code_offset <= pc_offset`.
+public machine line_map_find_pc(
+    state: @LineMapTableState,
+    entries: @[LineMapEntry],
+    pc_offset: u32
+) -> TableLookupResult {
+    let active: u64 = match
+    state.count <= entries.length {
+        true -> state.count, _ -> entries.length
+    }
+    ;
+    transition active == 0u64 || pc_offset < entries[0].code_offset {
+        true -> TableLookupResult { found: false, index: 0u64 },
+        _ -> upper_bound_loop(entries, active, pc_offset, 0u64, active, 0u64)
+    }
+
+    machine upper_bound_loop(
+        entries: @[LineMapEntry],
+        active: u64,
+        pc_offset: u32,
+        low_index: u64,
+        remaining_span: u64,
+        best_index: u64
+    ) -> TableLookupResult
+        requires active <= entries.length && low_index <= active && remaining_span <= active - low_index && best_index < active
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span <= active - low_index {
+                    true -> {
+                        let mid_index: u64 = low_index + half_span;
+                        transition mid_index < active {
+                            true ->
+                                match entries[mid_index].code_offset <= pc_offset {
+                                    true -> {
+                                        let consumed_span: u64 = half_span + 1u64;
+                                        let right_span: u64 = remaining_span - consumed_span;
+                                        upper_bound_loop(entries, active, pc_offset, mid_index + 1u64, right_span, mid_index)
+                                    },
+                                    _ -> upper_bound_loop(entries, active, pc_offset, low_index, half_span, best_index)
+                                },
+                            _ -> TableLookupResult { found: true, index: best_index }
+                        }
+                    },
+                    _ -> TableLookupResult { found: true, index: best_index }
+                }
+            },
+            _ -> TableLookupResult { found: true, index: best_index }
+        }
+    }
+}
