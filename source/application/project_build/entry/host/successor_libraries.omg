@@ -1,3 +1,5 @@
+use host/successor_imports.omg as supplied;
+use host/staged_children.omg as children;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
@@ -29,50 +31,48 @@ public machine resolve(
     generation: u32,
     ordinal: u64,
     slot: u64,
-    key: @[u8; 32],
+    work: @|children|::Workspace,
     library: [u8; 32],
-    directory: |member|::Entry,
     bytes: @[u8],
-    members: @[|member|::Entry]
+    inventory: @[|member|::Entry]
 ) -> Selection {
-    let used: u64 = imports.used;
-    transition {
-        imports.capture_only || imports.entry_length != 0 || generation == 0 -> Selection::Refused,
-        index >= imports.package_count || index >= imports.packages.length || imports.package_count > imports.packages.length || used > imports.paths.length ->
-            Selection::Refused,
-        _ -> {
-            let request: |authored|::PendingPackage = imports.packages[index];
-            let a: u64 = request.root.start;
-            let b: u64 = request.path.start;
-            let c: u64 = b +| request.path.len;
+    transition |supplied|::select(plan, imports, index) {
+        |supplied|::Selection::Direct { dependency, request } -> {
+            let start: u64 = request.path.start;
+            let length: u64 = request.path.len;
             transition {
+                dependency != slot || work.pending != plan.dependency_count -> Selection::Refused,
                 request.source_id != source_id || request.generation != generation || request.ordinal != ordinal -> Selection::Refused,
-                a >= b || b >= c || c > used || b > imports.paths.length || c > imports.paths.length || b - a != request.root.len || c - b != request.path.len ->
-                    Selection::Refused,
-                _ -> select(plan, request, @imports.paths[a..b], @imports.paths[b..c], slot, key, library, directory, bytes, members)
+                start > imports.paths.length || length > imports.paths.length - start -> Selection::Refused,
+                _ ->
+                    match |children|::installed(work, slot) {
+                        |children|::Member::Unavailable -> Selection::Refused,
+                        |children|::Member::Installed { directory, package_key,.. } ->
+                            select(plan, request, @imports.paths[start..start + length], slot, @package_key, library, directory, bytes, inventory)
+                    }
             }
-        }
+        },
+        _ -> Selection::Refused
     }
 }
 
 machine select(
     plan: @|planner|::ValidatedBuildPlan,
     request: |authored|::PendingPackage,
-    alias: @[u8],
     path: @[u8],
     slot: u64,
     key: @[u8; 32],
     library: [u8; 32],
-    directory: |member|::Entry,
+    directory: u64,
     bytes: @[u8],
-    members: @[|member|::Entry]
+    inventory: @[|member|::Entry]
 ) -> Selection {
     let used: u64 = plan.normalized_pool_len;
     transition {
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> Selection::Refused,
         slot >= plan.dependency_count || slot >= plan.resolved_dependencies.length || plan.dependency_count > plan.resolved_dependencies.length || used > plan.normalized_pool.length ->
             Selection::Refused,
-        !|declarations|::project_name_is_valid(alias) || !|declarations|::build_entry_is_valid(path) -> Selection::Refused,
+        !|declarations|::build_entry_is_valid(path) -> Selection::Refused,
         |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, "build.omg") -> Selection::Refused,
         _ -> {
             let row: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[slot];
@@ -80,48 +80,28 @@ machine select(
             let pool: @[u8] = @plan.normalized_pool[..used];
             transition {
                 row.source_kind != |planner|::DEP_SOURCE_BUNDLED || row.purpose != |declarations|::PURPOSE_PRODUCT -> Selection::Refused,
-                !|views|::view_bytes_equal(pool, |views|::FieldSpan { offset: row.alias.offset, length: row.alias.length }, alias) -> Selection::Refused,
                 name.offset > pool.length || name.length > pool.length - name.offset -> Selection::Refused,
-                !|identity|::matches(key, library, directory, bytes, |project|::PRODUCT_VARIANT_PACKAGE, @pool[name.offset..name.offset + name.length]) ->
+                directory >= inventory.length -> Selection::Refused,
+                !|identity|::matches(key, library, inventory[directory], bytes, |project|::PRODUCT_VARIANT_PACKAGE, @pool[name.offset..name.offset + name.length]) ->
                     Selection::Refused,
                 _ -> {
-                    transition |member|::file(bytes, members, path) {
+                    transition |member|::file_in(bytes, inventory, directory, path) {
                         |member|::FileLookup::Missing -> Selection::Absent,
                         |member|::FileLookup::Invalid -> Selection::Refused,
                         |member|::FileLookup::Found { file } -> {
-                            transition inside(directory, bytes, file) {
-                                true ->
-                                    Selection::Captured {
-                                        slot: slot,
-                                        package_key: $key,
-                                        file: file,
-                                        source_id: request.source_id,
-                                        generation: request.generation,
-                                        ordinal: request.ordinal
-                                    },
-                                false -> Selection::Refused
+                            Selection::Captured {
+                                slot: slot,
+                                package_key: $key,
+                                file: file,
+                                source_id: request.source_id,
+                                generation: request.generation,
+                                ordinal: request.ordinal
                             }
                         }
                     }
                 }
             }
         }
-    }
-}
-
-// member::acquire strips the directory and slash from each path. Check
-// their original bytes too, so a neighboring batch cannot lend its row.
-machine inside(
-    directory: |member|::Entry,
-    bytes: @[u8],
-    file: |member|::Entry
-) -> bool {
-    let length: u64 = directory.end -| directory.start;
-    let start: u64 = file.start;
-    transition {
-        length == 0 || directory.end > bytes.length || directory.start >= directory.end -> false,
-        start == 0 || start <= length || start >= bytes.length || bytes[start - 1] != 47 -> false,
-        _ -> |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: start -| 1 -| length, length: length }, @bytes[directory.start..directory.end])
     }
 }
 
