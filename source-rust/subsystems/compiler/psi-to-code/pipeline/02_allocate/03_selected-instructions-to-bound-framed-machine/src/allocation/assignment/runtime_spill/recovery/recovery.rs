@@ -2,7 +2,7 @@
 
 mod batch_loop;
 mod candidates;
-pub(crate) use candidates::compute_loop_topology;
+pub(crate) use candidates::{LoopTopologyScratch, compute_loop_depths_into};
 mod next_use;
 #[cfg(feature = "allocation-research")]
 mod retention;

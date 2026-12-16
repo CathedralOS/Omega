@@ -442,13 +442,16 @@ fn recover_single_function_pass(
         let (liveness, materialized, ranges, legality) = unsealed.into_single_function();
         let homes = match home_reuse.take_cached(0) {
             Some(homes) => homes,
-            None => crate::allocation::assignment::home_assignment::compute::compute_function(
+            None => crate::allocation::assignment::home_assignment::compute::compute_function_with_avoided_views_and_scratch(
                 0,
                 &legality,
                 &ranges,
                 Some(function.as_ref()),
                 environment.physical(),
+                0,
+                &[],
                 None,
+                home_reuse.scratch_mut(),
             )
             .map_err(|err| {
                 RuntimeSpillAllocationError::Homes(remap_home_error_function(err, func_idx))

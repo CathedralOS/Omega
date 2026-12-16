@@ -20,13 +20,18 @@ use register_homes::{FunctionAllocationLegality, FunctionRegisterHomes};
 use selected_instruction_analyses::{ValidatedAllocationLegality, ValidatedLiveRanges};
 use selected_instructions::{FunctionLiveRanges, SelectedFunction, SelectedInstructionPlan};
 
+pub(crate) use placement::PlacementScratch;
 pub(crate) use placement::compute_function;
 #[cfg(not(feature = "allocation-research"))]
 pub(crate) use placement::compute_function_with_avoided_views;
+#[cfg(not(feature = "allocation-research"))]
+pub(crate) use placement::compute_function_with_avoided_views_and_scratch;
 #[cfg(feature = "allocation-research")]
 pub(crate) mod research;
 #[cfg(feature = "allocation-research")]
 pub(crate) use research::compute_function_with_avoided_views;
+#[cfg(feature = "allocation-research")]
+pub(crate) use research::compute_function_with_avoided_views_and_scratch;
 
 #[derive(Default)]
 pub(crate) struct FunctionHomeReuse {
@@ -35,6 +40,7 @@ pub(crate) struct FunctionHomeReuse {
     failures: Vec<Option<ReusableFunctionFailure>>,
     pressure: Vec<RegisterHomeError>,
     ipra: ipra::IpraClobberTable,
+    scratch: PlacementScratch,
 }
 
 struct ReusableFunctionHomes {
@@ -57,6 +63,10 @@ impl FunctionHomeReuse {
 
     pub(crate) fn ipra_mut(&mut self) -> &mut ipra::IpraClobberTable {
         &mut self.ipra
+    }
+
+    pub(crate) fn scratch_mut(&mut self) -> &mut PlacementScratch {
+        &mut self.scratch
     }
 
     pub(crate) fn clear_all(&mut self) {
@@ -205,7 +215,7 @@ impl FunctionHomeReuse {
         }
         let mut local_pressure = Vec::new();
         let effective_legality = refined_legality.unwrap_or(legality.as_ref());
-        let homes = match compute_function_with_avoided_views(
+        let homes = match compute_function_with_avoided_views_and_scratch(
             index,
             effective_legality,
             ranges,
@@ -214,6 +224,7 @@ impl FunctionHomeReuse {
             avoid_mask,
             avoid_views,
             Some(&mut local_pressure),
+            &mut self.scratch,
         ) {
             Ok(homes) => homes,
             Err(error) => {
@@ -363,6 +374,7 @@ pub(crate) fn compute_terminal_register_homes(
             )
         })
         .flatten();
+    let mut local_scratch = PlacementScratch::default();
     let functions = if let Some(ctx) = ipra_ctx {
         let order = ipra::CallGraphOrder::compute(selected_plan);
         let mut local_ipra = ipra::IpraClobberTable::default();
@@ -421,7 +433,7 @@ pub(crate) fn compute_terminal_register_homes(
                         )
                     });
                     let effective = refined.as_deref().unwrap_or(fn_legality.as_ref());
-                    let homes = compute_function_with_avoided_views(
+                    let homes = compute_function_with_avoided_views_and_scratch(
                         index,
                         effective,
                         fn_ranges,
@@ -430,6 +442,7 @@ pub(crate) fn compute_terminal_register_homes(
                         avoid_mask,
                         avoid_views,
                         None,
+                        &mut local_scratch,
                     )?;
                     if ipra_eligible && let Some(sel) = selected {
                         local_ipra.record_function(sel, &homes, environment.physical(), &ctx);
@@ -462,7 +475,7 @@ pub(crate) fn compute_terminal_register_homes(
                     0,
                     &[],
                 )?,
-                None => compute_function_with_avoided_views(
+                None => compute_function_with_avoided_views_and_scratch(
                     index,
                     fn_legality.as_ref(),
                     fn_ranges,
@@ -471,6 +484,7 @@ pub(crate) fn compute_terminal_register_homes(
                     0,
                     &[],
                     None,
+                    &mut local_scratch,
                 )?,
             };
             functions.push(homes);

@@ -14,17 +14,25 @@ struct TwoAddressHint {
     weight: i16,
 }
 
+type RawTwoAddressEdge = (
+    VirtualRegisterId,
+    Option<usize>,
+    VirtualRegisterId,
+    Option<usize>,
+    i16,
+);
+
+#[derive(Default)]
 pub(crate) struct PreparedTwoAddressPreferences {
     offsets: Vec<u32>,
     entries: Vec<TwoAddressHint>,
+    raw_edges: Vec<RawTwoAddressEdge>,
 }
 
 impl PreparedTwoAddressPreferences {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn empty() -> Self {
-        Self {
-            offsets: Vec::new(),
-            entries: Vec::new(),
-        }
+        Self::default()
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -45,6 +53,7 @@ impl PreparedTwoAddressPreferences {
         )
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn new_weighted(
         architecture: target::Architecture,
         domain_count: usize,
@@ -53,16 +62,40 @@ impl PreparedTwoAddressPreferences {
         conflicts: &PreparedConflicts,
         block_depths: &[u32],
     ) -> Self {
+        let mut prepared = Self::default();
+        prepared.reset_weighted(
+            architecture,
+            domain_count,
+            domain_of,
+            selected,
+            conflicts,
+            block_depths,
+        );
+        prepared
+    }
+
+    pub(crate) fn reset_weighted(
+        &mut self,
+        architecture: target::Architecture,
+        domain_count: usize,
+        domain_of: &[u32],
+        selected: Option<&SelectedFunction>,
+        conflicts: &PreparedConflicts,
+        block_depths: &[u32],
+    ) {
+        self.offsets.clear();
+        self.entries.clear();
+        self.raw_edges.clear();
         if matches!(
             architecture,
             target::Architecture::Alpha
                 | target::Architecture::Wasm32
                 | target::Architecture::Wasm64
         ) {
-            return Self::empty();
+            return;
         }
         let Some(function) = selected else {
-            return Self::empty();
+            return;
         };
         let lookup = |id: VirtualRegisterId| -> Option<usize> {
             domain_of
@@ -71,13 +104,7 @@ impl PreparedTwoAddressPreferences {
                 .filter(|&d| d != u32::MAX)
                 .map(|d| d as usize)
         };
-        let mut raw_edges: Vec<(
-            VirtualRegisterId,
-            Option<usize>,
-            VirtualRegisterId,
-            Option<usize>,
-            i16,
-        )> = Vec::new();
+        let raw_edges = &mut self.raw_edges;
         let mut push_edge = |a: VirtualRegisterId, b: VirtualRegisterId, weight: i16| {
             if a == b {
                 return;
@@ -219,34 +246,34 @@ impl PreparedTwoAddressPreferences {
             }
         }
 
-        if raw_edges.is_empty() {
-            return Self::empty();
+        if self.raw_edges.is_empty() {
+            return;
         }
 
-        let mut offsets = vec![0u32; domain_count + 1];
-        for &(_, da, _, db, _) in &raw_edges {
+        self.offsets.resize(domain_count + 1, 0);
+        for &(_, da, _, db, _) in &self.raw_edges {
             if let Some(da) = da {
-                offsets[da + 1] += 1;
+                self.offsets[da + 1] += 1;
             }
             if let Some(db) = db {
-                offsets[db + 1] += 1;
+                self.offsets[db + 1] += 1;
             }
         }
         for i in 0..domain_count {
-            offsets[i + 1] += offsets[i];
+            self.offsets[i + 1] += self.offsets[i];
         }
-        let mut entries = vec![
+        self.entries.resize(
+            self.offsets[domain_count] as usize,
             TwoAddressHint {
                 partner: VirtualRegisterId(0),
                 partner_domain: None,
                 weight: 0,
-            };
-            offsets[domain_count] as usize
-        ];
-        for &(a, da, b, db, weight) in &raw_edges {
+            },
+        );
+        for &(a, da, b, db, weight) in &self.raw_edges {
             if let Some(da) = da {
-                let c = &mut offsets[da];
-                entries[*c as usize] = TwoAddressHint {
+                let c = &mut self.offsets[da];
+                self.entries[*c as usize] = TwoAddressHint {
                     partner: b,
                     partner_domain: db,
                     weight,
@@ -254,8 +281,8 @@ impl PreparedTwoAddressPreferences {
                 *c += 1;
             }
             if let Some(db) = db {
-                let c = &mut offsets[db];
-                entries[*c as usize] = TwoAddressHint {
+                let c = &mut self.offsets[db];
+                self.entries[*c as usize] = TwoAddressHint {
                     partner: a,
                     partner_domain: da,
                     weight,
@@ -263,9 +290,8 @@ impl PreparedTwoAddressPreferences {
                 *c += 1;
             }
         }
-        offsets.copy_within(0..domain_count, 1);
-        offsets[0] = 0;
-        Self { offsets, entries }
+        self.offsets.copy_within(0..domain_count, 1);
+        self.offsets[0] = 0;
     }
 
     #[inline]
@@ -598,6 +624,7 @@ mod narrow_mask_tests {
                     weight: -2,
                 },
             ],
+            raw_edges: Vec::new(),
         };
         let viable_masks = [0b1111u128, 0b0111u128];
         let active = [true, true];
@@ -626,6 +653,7 @@ mod narrow_mask_tests {
                 partner_domain: None,
                 weight: 1,
             }],
+            raw_edges: Vec::new(),
         };
         let homes = [None, Some(RegisterViewId(1))];
         assert_eq!(
@@ -641,6 +669,7 @@ mod narrow_mask_tests {
                 partner_domain: Some(1),
                 weight: 1,
             }],
+            raw_edges: Vec::new(),
         };
         assert_eq!(
             pos_compat.narrow_mask(
@@ -662,6 +691,7 @@ mod narrow_mask_tests {
                 partner_domain: Some(1),
                 weight: -2,
             }],
+            raw_edges: Vec::new(),
         };
         assert_eq!(
             neg_all_affected.narrow_mask(
