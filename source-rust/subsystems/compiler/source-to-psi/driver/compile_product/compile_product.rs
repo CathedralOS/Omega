@@ -796,6 +796,29 @@ pub fn compile_product_via_side_tables(
             semantic_vocabulary::IntegerType::supported_address_representation,
             |model| model.carrier.as_checking(),
         );
+    if entry_specialization.is_none() {
+        let user_product_sources: Vec<source_text::SourceId> = source
+            .parsed
+            .files
+            .files()
+            .filter(|file| {
+                file.origin == source_admission::SourceOrigin::User
+                    && file.dependency_scope == source_provenance::DependencyScope::Product
+            })
+            .map(|file| file.source_id)
+            .collect();
+        if !user_product_sources.is_empty() {
+            for &handle in typed.ast.root_item_handles() {
+                if let syntax_trees::item::Item::Machine(machine) = typed.ast.root_item(handle)
+                    && user_product_sources.contains(&machine.name.source_span().source_id)
+                    && let Some(sym) = typed.resolved.item_symbol(&typed.dense_index, handle)
+                    && !extra_root_symbols.contains(&sym.raw())
+                {
+                    extra_root_symbols.push(sym.raw());
+                }
+            }
+        }
+    }
     let (mut elaboration, extra_root_machines) = timings.record_result(stages::LOWER, || {
         prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots(
             prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
