@@ -29,6 +29,7 @@ impl Suite {
 }
 const SUITES: &[&Suite] = &[
     &SCALAR_PROOFS,
+    &INTEGER_PUBLICATION,
     &SCALAR_WIRE,
     &SELECTIONS,
     &BRIDGE,
@@ -40,6 +41,19 @@ const SUITES: &[&Suite] = &[
     &SHIFT_IMAGES,
     &PUBLISHED_OBJECTS,
 ];
+
+const INTEGER_PUBLICATION: Suite = Suite {
+    label: "optimizer-integer-publication",
+    build: "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build.omg",
+    group: "PublishCanonicalPsiartTests::integer_evidence",
+    required: &[
+        "test_division_seal_uses_checked_divisor",
+        "test_exact_shift_obligations",
+        "test_publish_trapping_shift_sites",
+    ],
+    filter_group: true,
+    additional_groups: &[],
+};
 
 const SCALAR_PROOFS: Suite = Suite {
     label: "optimizer-scalar-proofs",
@@ -392,8 +406,7 @@ pub(super) fn verify(root: &Path, directory: &Path, cli: &Path, host: &str) -> R
             .stdin(Stdio::null())
             .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
             .args(["build", "--target", host, "--compare-tests"]);
-        // Check entire packages by default. The foundation, wire and emitter packages contain
-        // unrelated tests, so request only their verification groups.
+        // Check whole packages unless the suite explicitly selects verification groups.
         if suite.filter_group {
             for (group, _) in suite.groups() {
                 command.args(["--group", group]);
@@ -462,6 +475,9 @@ mod tests {
             );
         }
         for name in [
+            "test_division_seal_uses_checked_divisor",
+            "test_exact_shift_obligations",
+            "test_publish_trapping_shift_sites",
             "test_canonical_goal_shift_and_division_shapes",
             "test_proof_bearing_cohort_and_trapping_dispatch",
             "codecs::machines::test_rust_trapping_shift_preserves_the_primitive",
