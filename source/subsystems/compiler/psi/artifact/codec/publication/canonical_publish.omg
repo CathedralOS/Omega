@@ -69,7 +69,9 @@ public const CANONICAL_MAX_ARGS: u64 = 2048u64;
 public const CANONICAL_MAX_NAMES: u64 = 393216u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = 1024u64;
 public const CANONICAL_MAX_ID_TEXT: u64 = 262144u64;
-public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 1048576u64;
+// The system Build's 9,421 operations and 702 identities encode to
+// 1,468,673 semantic bytes before metadata and publication records.
+public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 1572864u64;
 public const CANONICAL_MAX_META_BYTES: u64 = 16384u64;
 public const CANONICAL_MAX_PUB_BYTES: u64 = 98304u64;
 public const CANONICAL_MAX_EVIDENCE_SEALS: u64 = 256u64;
