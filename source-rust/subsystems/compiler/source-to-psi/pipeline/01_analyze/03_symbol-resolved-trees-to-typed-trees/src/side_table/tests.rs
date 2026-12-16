@@ -1571,3 +1571,75 @@ fn types_str_indexing_never_data_float_literal_unification_and_nested_shadowing(
         typed_invalid.refusals()
     );
 }
+
+#[test]
+fn types_float_type_equations_contract_separate_struct_inference_and_machine_signatures() {
+    let valid = "
+        data Seq<T> {
+            case Empty;
+            case Cons(head: T, tail: Seq<T>);
+        }
+        data Indexed<Limit: u32> { value: u32; }
+        data RowFn = machine(limit: u32) -> Indexed<limit>;
+
+        machine separate(a: u64, b: u64, c: u64, d: u64) -> u64 { a + b + c + d }
+
+        machine check_sep(x: u64, y: u64) -> u64
+        ensures separate(x, y) == x
+        { x }
+
+        machine quiet_val<T>() -> T { quiet_val::<T>() }
+        machine canonicalize<T>(value: f32) -> f32
+        requires T == f32
+        {
+            transition value != value {
+                true -> quiet_val::<T>(),
+                false -> (value)
+            }
+        }
+
+        machine make_cons(head: u64, tail: Seq<u64>) -> Seq<u64> {
+            Seq::Cons { head: head, tail: tail }
+        }
+
+        machine make_row(bound: u32) -> Indexed<bound> {
+            Indexed { value: bound }
+        }
+
+        machine accept_row(callback: RowFn, limit: u32) -> Indexed<limit> {
+            callback(limit)
+        }
+
+        machine main() -> u64 {
+            let _c: f32 = canonicalize::<f32>(1.0f32);
+            let _s: Seq<u64> = make_cons(1u64, Seq::Empty);
+            let _i: Indexed<16> = accept_row(make_row, 16u32);
+            check_sep(1u64, 2u64) + separate(1u64, 2u64, 3u64, 4u64)
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "requires T == f32, contract separate(a, b), generic StructLiteral inference, and dependent Machine signature must type cleanly, got stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+
+    // Negative twin: a machine with an incompatible parameter type must still be refused.
+    let invalid = "
+        data RowFn = machine(limit: u32) -> u32;
+        machine wrong_row(flag: bool) -> u32 { 0u32 }
+        machine accept_row(callback: RowFn) -> u32 { callback(1u32) }
+        machine main() -> u32 { accept_row(wrong_row) }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+        "passing a machine with mismatched parameter type must fail closed with TypeMismatch, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+}

@@ -751,11 +751,22 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn simple_identifier_text(&self, expr: ExpressionHandle) -> Option<&'input str> {
-        let ExpressionNode::Name { members, .. } = self.ast.expressions.expression(expr) else {
-            return None;
-        };
-        let idents = self.ast.expressions.identifier_path_members(*members);
-        (idents.len() == 1).then(|| idents[0].as_str(self.ast))
+        match self.ast.expressions.expression(expr) {
+            ExpressionNode::Name { members, .. } => {
+                let idents = self.ast.expressions.identifier_path_members(*members);
+                (idents.len() == 1).then(|| idents[0].as_str(self.ast))
+            }
+            ExpressionNode::TypeExpression(type_ref) => {
+                if let TypeReferenceNode::Named(ident) =
+                    self.ast.type_references.type_reference(*type_ref)
+                {
+                    Some(ident.as_str(self.ast))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
     }
 
     fn types_compatible_with_generic_expected(
@@ -1120,26 +1131,52 @@ impl<'input> SideTableTyper<'input> {
         type_parameters: arena::HandleSpan<syntax_trees::item::TypeParameter>,
     ) -> usize {
         let saved_depth = self.active_generic_params.len();
-        for (index, parameter) in self
-            .ast
-            .items
-            .type_parameters(type_parameters)
-            .iter()
-            .enumerate()
-        {
+        let params = self.ast.items.type_parameters(type_parameters);
+        // Pass 1: register non-const type parameters first so const generic parameters declared
+        // earlier in the same list (e.g. `<const Measure: CompactFieldMeasure<Payload>, Payload>`)
+        // resolve `Payload` to this owner's type parameter rather than an unrelated outer symbol.
+        for (index, parameter) in params.iter().enumerate() {
+            if matches!(
+                parameter.kind,
+                TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+            ) {
+                continue;
+            }
             let param_index = index as u32;
             let param_name = parameter.name.as_str(self.ast).to_owned();
-            let (is_const, const_type) = match parameter.kind {
-                TypeParameterKind::Const { type_reference }
-                | TypeParameterKind::Value { type_reference } => {
-                    let lowered = if type_reference.is_valid() {
-                        self.lower_type_reference(type_reference, parameter.name.source_span())
-                    } else {
-                        Some(TypeId::U64)
-                    };
-                    (true, lowered)
-                }
-                _ => (false, None),
+            if !self.generic_params.iter().any(|existing| {
+                existing.owner_symbol == owner_symbol && existing.param_index == param_index
+            }) {
+                self.generic_params.push(GenericParamEntry {
+                    owner_symbol,
+                    param_index,
+                    param_name: param_name.clone(),
+                    param_symbol: None,
+                    is_const: false,
+                    const_type: None,
+                });
+            }
+            self.active_generic_params.push(ActiveGenericParam {
+                owner_symbol,
+                param_index,
+                param_name,
+                is_const: false,
+                const_type: None,
+            });
+        }
+        // Pass 2: lower const/value parameter types now that all sibling type parameters are active.
+        for (index, parameter) in params.iter().enumerate() {
+            let (TypeParameterKind::Const { type_reference }
+            | TypeParameterKind::Value { type_reference }) = parameter.kind
+            else {
+                continue;
+            };
+            let param_index = index as u32;
+            let param_name = parameter.name.as_str(self.ast).to_owned();
+            let const_type = if type_reference.is_valid() {
+                self.lower_type_reference(type_reference, parameter.name.source_span())
+            } else {
+                Some(TypeId::U64)
             };
             if !self.generic_params.iter().any(|existing| {
                 existing.owner_symbol == owner_symbol && existing.param_index == param_index
@@ -1149,7 +1186,7 @@ impl<'input> SideTableTyper<'input> {
                     param_index,
                     param_name: param_name.clone(),
                     param_symbol: None,
-                    is_const,
+                    is_const: true,
                     const_type,
                 });
             }
@@ -1157,7 +1194,7 @@ impl<'input> SideTableTyper<'input> {
                 owner_symbol,
                 param_index,
                 param_name,
-                is_const,
+                is_const: true,
                 const_type,
             });
         }
@@ -2758,42 +2795,65 @@ impl<'input> SideTableTyper<'input> {
                 self.collect_active_type_equations_from_expr(binary.right, owner_symbol, depth + 1);
             }
             BinaryOperator::Equal => {
-                let left_name = self.simple_identifier_text(binary.left);
-                let right_name = self.simple_identifier_text(binary.right);
-                if let (Some(left), Some(right)) = (left_name, right_name) {
-                    if let Some(gp_ty) = self.lookup_active_type_param_id(owner_symbol, left)
-                        && let Some(concrete) =
-                            builtin_type_from_name(&mut self.typed.type_pool, right)
-                    {
-                        self.active_type_equations.push((gp_ty, concrete));
-                    } else if let Some(gp_ty) =
-                        self.lookup_active_type_param_id(owner_symbol, right)
-                        && let Some(concrete) =
-                            builtin_type_from_name(&mut self.typed.type_pool, left)
-                    {
-                        self.active_type_equations.push((gp_ty, concrete));
-                    }
+                if let Some(left) = self.simple_identifier_text(binary.left)
+                    && let Some(gp_ty) =
+                        self.lookup_active_type_param_id(owner_symbol, left, binary.left)
+                    && let Some(concrete) = self.lower_type_equation_rhs(binary.right)
+                {
+                    self.active_type_equations.push((gp_ty, concrete));
+                } else if let Some(right) = self.simple_identifier_text(binary.right)
+                    && let Some(gp_ty) =
+                        self.lookup_active_type_param_id(owner_symbol, right, binary.right)
+                    && let Some(concrete) = self.lower_type_equation_rhs(binary.left)
+                {
+                    self.active_type_equations.push((gp_ty, concrete));
                 }
             }
             _ => {}
         }
     }
 
-    fn lookup_active_type_param_id(&mut self, owner_symbol: u32, name: &str) -> Option<TypeId> {
-        let param_sym = self
-            .generic_params
-            .iter()
-            .rev()
-            .find(|entry| {
-                !entry.is_const
-                    && entry.param_name == name
-                    && (entry.owner_symbol == owner_symbol
-                        || self.active_generic_params.iter().any(|active| {
-                            active.owner_symbol == entry.owner_symbol
-                                && active.param_index == entry.param_index
-                        }))
-            })
-            .and_then(|entry| entry.param_symbol)?;
+    fn lower_type_equation_rhs(&mut self, expr: ExpressionHandle) -> Option<TypeId> {
+        if let ExpressionNode::TypeExpression(type_ref) = self.ast.expressions.expression(expr) {
+            return self.lower_type_reference(*type_ref, self.ast.expressions.source_span(expr));
+        }
+        let name = self.simple_identifier_text(expr)?;
+        builtin_type_from_name(&mut self.typed.type_pool, name)
+    }
+
+    fn lookup_active_type_param_id(
+        &mut self,
+        owner_symbol: u32,
+        name: &str,
+        expr: ExpressionHandle,
+    ) -> Option<TypeId> {
+        let entry_idx = self.generic_params.iter().rposition(|entry| {
+            !entry.is_const
+                && entry.param_name == name
+                && (entry.owner_symbol == owner_symbol
+                    || self.active_generic_params.iter().any(|active| {
+                        active.owner_symbol == entry.owner_symbol
+                            && active.param_index == entry.param_index
+                    }))
+        })?;
+        let param_sym = if let Some(existing) = self.generic_params[entry_idx].param_symbol {
+            existing
+        } else {
+            let resolved_sym = self
+                .resolved
+                .expression_symbol(self.dense_index, expr)
+                .or_else(|| {
+                    if let ExpressionNode::TypeExpression(type_ref) =
+                        self.ast.expressions.expression(expr)
+                    {
+                        self.resolved.type_symbol(self.dense_index, *type_ref)
+                    } else {
+                        None
+                    }
+                })?;
+            self.generic_params[entry_idx].param_symbol = Some(resolved_sym);
+            resolved_sym
+        };
         Some(
             self.typed
                 .type_pool
@@ -3728,6 +3788,39 @@ impl<'input> SideTableTyper<'input> {
             return Some(expected);
         }
 
+        // Machine signature compatibility when arity, parameters, and return types match
+        // (including dependent const-indexed generic return types like `Indexed<limit>`).
+        if let (Some(exp_row), Some(act_row)) = (
+            self.typed.type_pool.row(expected),
+            self.typed.type_pool.row(actual),
+        ) && exp_row.kind == TypeKind::Machine
+            && act_row.kind == TypeKind::Machine
+            && exp_row.data_second == act_row.data_second
+            && let (Some(exp_ret), Some(act_ret)) = (
+                TypeId::new(exp_row.data_third),
+                TypeId::new(act_row.data_third),
+            )
+            && self.overload_argument_compatible(exp_ret, act_ret, 0)
+        {
+            let exp_params = self
+                .typed
+                .type_pool
+                .arguments_slice(exp_row.data_first, exp_row.data_second);
+            let act_params = self
+                .typed
+                .type_pool
+                .arguments_slice(act_row.data_first, act_row.data_second);
+            let params_match = exp_params.iter().zip(act_params.iter()).all(|(&e, &a)| {
+                matches!(
+                    (TypeId::new(e), TypeId::new(a)),
+                    (Some(et), Some(at)) if self.overload_argument_compatible(et, at, 0)
+                )
+            });
+            if params_match {
+                return Some(expected);
+            }
+        }
+
         // Case-level / requires-level type equations (e.g. `requires Kind == u32 || Kind == u64`
         // or `data Owner<T> requires (self in Owner::Var) && T == Concrete`), also through matching references.
         let eq_direct = self.active_type_equations.iter().any(|&(gp, concrete)| {
@@ -4343,7 +4436,7 @@ impl<'input> SideTableTyper<'input> {
                     None
                 };
 
-                let (owner_symbol, bindings) = nominal_type
+                let (owner_symbol, mut bindings) = nominal_type
                     .and_then(|ty| self.typed.type_pool.row(ty))
                     .map(|row| match row.kind {
                         TypeKind::Data => (Some(row.data_first), Vec::new()),
@@ -4394,7 +4487,24 @@ impl<'input> SideTableTyper<'input> {
                             None,
                         );
                     }
-                    let _ = self.type_expression_with_expected(field.value, expected_field_type);
+                    if let Some(exp_ty) = expected_field_type
+                        && let Some(exp_row) = self.typed.type_pool.row(exp_ty)
+                        && exp_row.kind == TypeKind::GenericParam
+                        && owner_symbol.is_some_and(|owner| {
+                            self.generic_params.iter().any(|gp| {
+                                gp.owner_symbol == owner
+                                    && gp.param_symbol.map(SymbolId::raw)
+                                        == Some(exp_row.data_first)
+                            })
+                        })
+                    {
+                        if let Some(actual_ty) = self.type_expression(field.value, None) {
+                            bindings.push((exp_row.data_first, actual_ty));
+                        }
+                    } else {
+                        let _ =
+                            self.type_expression_with_expected(field.value, expected_field_type);
+                    }
                 }
                 nominal_type
             }
@@ -4790,7 +4900,17 @@ impl<'input> SideTableTyper<'input> {
                     "store" => Some(TypeId::UNIT),
                     "load" | "swap" | "fetch_add" | "fetch_sub" | "fetch_and" | "fetch_or"
                     | "fetch_xor" | "fetch_min" | "fetch_max" => Some(element_ty),
-                    "compare_exchange" | "compare_exchange_weak" => Some(TypeId::BOOL),
+                    "compare_exchange" | "compare_exchange_weak" => {
+                        let outcome = self
+                            .lookup_data_symbol_by_name("AtomicCompareExchangeOutcome")
+                            .map(|sym| {
+                                self.typed
+                                    .type_pool
+                                    .intern_generic_instance(sym, &[element_ty.raw()])
+                            })
+                            .unwrap_or(TypeId::BOOL);
+                        Some(outcome)
+                    }
                     "compare_exchange_once" => {
                         let outcome = self
                             .lookup_data_symbol_by_name("AtomicCompareExchangeOnceOutcome")
@@ -5104,18 +5224,22 @@ impl<'input> SideTableTyper<'input> {
                 (None, Vec::new())
             };
 
-        // Built-in contract separation predicate `separate(left, right)` always takes precedence
+        // Built-in contract separation term `separate(left, right, ...)` always takes precedence
         // inside contract clauses even when another module defines a user machine named `separate`.
         if self.in_contract
-            && !call.target_is_static
+            && !call.receiver.is_valid()
             && qualified_owner_hint.is_none()
             && callee_name == "separate"
-            && argument_handles.len() == 2
+            && argument_handles.len() >= 2
         {
-            for &arg_handle in argument_handles {
-                let _ = self.type_expression(arg_handle, None);
+            let mut first_arg_type = None;
+            for (idx, &arg_handle) in argument_handles.iter().enumerate() {
+                let arg_ty = self.type_expression(arg_handle, None);
+                if idx == 0 {
+                    first_arg_type = arg_ty;
+                }
             }
-            return Some(TypeId::BOOL);
+            return first_arg_type.or(Some(TypeId::UNIT));
         }
 
         let mut trait_call_bindings: Vec<(u32, TypeId)> = Vec::new();
