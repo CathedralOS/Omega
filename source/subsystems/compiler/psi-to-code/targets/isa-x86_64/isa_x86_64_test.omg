@@ -7,6 +7,7 @@ use {backend_target}/features/aarch64_features.omg as af;
 use {backend_target}/features/x86_features.omg as xf;
 use {backend_calling_conventions}/layout/frame_unwind.omg as fu;
 use {backend_target_x86_64}/model/form_effects.omg as x86_effects;
+use {backend_target_x86_64}/model/float_sizes.omg as sizes;
 use {backend_target_x86_64}/model/frame_protocol.omg as tfp;
 use {backend_target_x86_64}/model/physical_model.omg as pm;
 use {backend_target_x86_64}/inspection.omg as insp;
@@ -519,6 +520,37 @@ machine test_byte_loops(
     let sc_utf8: |sfe|::AppendResult = |mbl|::encode_scan_byte_sequence(|mbl|::PRED_VALID_UTF8, 7u8, 6u8, 1u8, 2u8, 0u8, @mutable bufs.scan_buf[..]);
     assert_true(sc_utf8.ok && sc_utf8.next_len > 300u64);
     assert_true(!|mbl|::encode_scan_byte_sequence(|mbl|::PRED_VALID_UTF8, 7u8, 6u8, 4u8, 2u8, 0u8, @mutable bufs.scan_buf[..]).ok);
+}
+
+machine test_trapping_convert_forms(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    let convert: u8 = |x86_effects|::TRAP_OP_CONVERT;
+    let regs: [u8; 3] = [10, 0, 11];
+    // Both changes of sign at 64 bits require bit 63 to be clear.
+    let to_unsigned: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_U64, true, @regs[..], @mutable bufs.sel_buf[..14]);
+    assert_true(to_unsigned.ok && to_unsigned.next_len == 14 && bufs.sel_buf[6] == 63);
+    assert_true(bufs.sel_buf[7] == 116 && bufs.sel_buf[8] == 2 && bufs.sel_buf[9] == 15 && bufs.sel_buf[10] == 11);
+    assert_true(bufs.sel_buf[11] == 76 && bufs.sel_buf[12] == 137 && bufs.sel_buf[13] == 208);
+    let to_signed: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I64, false, @regs[..], @mutable bufs.sel_buf[..]);
+    assert_true(to_signed.ok && to_signed.next_len == 14 && bufs.sel_buf[6] == 63);
+    let narrow: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I8, false, @regs[..], @mutable bufs.sel_buf[..]);
+    assert_true(narrow.ok && narrow.next_len == 14 && bufs.sel_buf[6] == 7);
+    let signed: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I32, true, @regs[..], @mutable bufs.sel_buf[..]);
+    assert_true(signed.ok && signed.next_len == 13 && bufs.sel_buf[1] == 99);
+    let identity: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I64, true, @regs[..], @mutable bufs.sel_buf[..3]);
+    assert_true(identity.ok && identity.next_len == 3 && bufs.sel_buf[1] == 137);
+    let alias: [u8; 3] = [10, 0, 10];
+    bufs.sel_buf[0] = 222;
+    let short: |sfe|::AppendResult = |sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I8, true, @regs[..], @mutable bufs.sel_buf[..13]);
+    assert_true(!short.ok && short.next_len == 0 && bufs.sel_buf[0] == 222);
+    assert_true(!|sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I8, true, @alias[..], @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_trapping_integer_form(convert, |sizes|::INT_CARRIER_I8, true, @regs[..2], @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_trapping_integer_form(convert, 8, true, @regs[..], @mutable bufs.sel_buf[..]).ok);
+    assert_true(bufs.sel_buf[0] == 222);
 }
 
 machine test_trapping_shift_forms(
