@@ -467,6 +467,9 @@ pub(crate) fn encode_ldp_stp(
     rn: u32,
     offset: i64,
 ) -> Option<u32> {
+    if rt1 >= 32 || rt2 >= 32 || rn >= 32 || (is_load && rt1 == rt2) {
+        return None;
+    }
     let shift = class.stride_shift();
     if (offset & ((1_i64 << shift) - 1)) != 0 {
         return None;
@@ -495,6 +498,9 @@ pub(crate) fn encode_post_index_single(
     rn: u32,
     delta: i64,
 ) -> Option<u32> {
+    if rt >= 32 || rn >= 32 || (class.is_gpr() && rn != 31 && rt == rn) {
+        return None;
+    }
     if !(-256..=255).contains(&delta) {
         return None;
     }
@@ -527,6 +533,14 @@ pub(crate) fn encode_post_index_pair(
     rn: u32,
     delta: i64,
 ) -> Option<u32> {
+    if rt1 >= 32
+        || rt2 >= 32
+        || rn >= 32
+        || (is_load && rt1 == rt2)
+        || (class.is_gpr() && rn != 31 && (rt1 == rn || rt2 == rn))
+    {
+        return None;
+    }
     let shift = class.stride_shift();
     if (delta & ((1_i64 << shift) - 1)) != 0 {
         return None;
@@ -779,8 +793,8 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         return DecodedInsn::pure(gpr_or_zr(rn) | gpr_or_zr(rm), writes, 1);
     }
 
-    // Logical immediate (`and`/`orr`/`eor`/`ands`).
-    if (word & 0x1f80_0000) == 0x1200_0000 {
+    // Logical immediate (`and`/`orr`/`eor`/`ands`; `sf == 0 && N == 1` is unallocated).
+    if (word & 0x1f80_0000) == 0x1200_0000 && (word & 0x8040_0000) != 0x0040_0000 {
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let sets_flags = ((word >> 29) & 3) == 3;
@@ -792,8 +806,8 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         return DecodedInsn::pure(gpr_or_zr(rn), writes, 1);
     }
 
-    // Move wide immediate (`movz`/`movn`/`movk`).
-    if (word & 0x1f80_0000) == 0x1280_0000 {
+    // Move wide immediate (`movz`/`movn`/`movk`; `sf == 0 && hw >= 2` is unallocated).
+    if (word & 0x1f80_0000) == 0x1280_0000 && (word & 0x8040_0000) != 0x0040_0000 {
         let rd = word & 0x1f;
         let opc = (word >> 29) & 3;
         if opc == 1 {
@@ -803,8 +817,8 @@ pub(crate) fn decode_aarch64(word: u32) -> DecodedInsn {
         return DecodedInsn::pure(reads, gpr_or_zr(rd), 1);
     }
 
-    // Bitfield (`sbfm`/`bfm`/`ubfm`, includes `lsl`/`lsr`/`asr`/`uxtb`/`sxtw`).
-    if (word & 0x1f80_0000) == 0x1300_0000 {
+    // Bitfield (`sbfm`/`bfm`/`ubfm`, includes `lsl`/`lsr`/`asr`/`uxtb`/`sxtw`; `sf != N` is unallocated).
+    if (word & 0x1f80_0000) == 0x1300_0000 && ((word >> 31) & 1) == ((word >> 22) & 1) {
         let rd = word & 0x1f;
         let rn = (word >> 5) & 0x1f;
         let opc = (word >> 29) & 3;
