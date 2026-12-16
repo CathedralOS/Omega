@@ -118,7 +118,6 @@ vocabulary! {
 
     ConstraintForm {
         ArithmeticDomain = "arithmetic-domain",
-        NamedConstraint = "named-constraint",
         DeclaredDomain = "declared-domain",
         CompilerDomain = "compiler-domain",
     }

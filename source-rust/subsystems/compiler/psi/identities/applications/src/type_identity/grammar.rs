@@ -427,11 +427,9 @@ pub(super) fn constraint(
     visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
 ) -> Result {
     match reader.production::<ConstraintForm>()? {
-        ConstraintForm::ArithmeticDomain | ConstraintForm::NamedConstraint => {
-            compound(reader, visitor, |reader, visitor| {
-                reader.opaque(Label::Name, visitor)
-            })
-        }
+        ConstraintForm::ArithmeticDomain => compound(reader, visitor, |reader, visitor| {
+            reader.opaque(Label::Name, visitor)
+        }),
         ConstraintForm::DeclaredDomain => compound(reader, visitor, declared_domain),
         ConstraintForm::CompilerDomain => compound(reader, visitor, compiler_domain),
     }
