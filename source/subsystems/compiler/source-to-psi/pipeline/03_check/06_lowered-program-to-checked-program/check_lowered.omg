@@ -4153,10 +4153,22 @@ machine proves_result(
         _ ->
             match program.result_ranges[owner - 1] {
                 |lpir|::EntryRange::Unrestricted -> true,
-                |lpir|::EntryRange::Bounded { minimum, maximum } ->
-                    // A well-typed scalar is bounded by its own carrier even
-                    // when no premise or branch further limits its range.
-                    |integer_bounds|::within(|branch_bounds|::operand(program, typed, verdict, value_id).range, minimum, maximum)
+                |lpir|::EntryRange::Bounded { minimum, maximum } -> {
+                    let value: u64 = value_id as u64;
+                    match value > 0 && value <= program.inst_count as u64 && value <= program.insts.length && value <= verdict.ranges.length {
+                        false -> false,
+                        true -> {
+                            // Boolean comparisons and logical operations already
+                            // have checked intervals. Only integer operands can
+                            // supply a fallback from the carrier width.
+                            let range: |cverdict|::Interval = match program.insts[value - 1].type_id == |tside|::TYPE_BOOL {
+                                true -> verdict.ranges[value - 1],
+                                false -> |branch_bounds|::operand(program, typed, verdict, value_id).range
+                            };
+                            |integer_bounds|::within(range, minimum, maximum)
+                        }
+                    }
+                }
             }
     }
 }
