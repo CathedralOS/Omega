@@ -25,7 +25,7 @@ use source_compiler::representations::source_state::data::{DataDefinition, DataM
 use source_compiler::representations::source_state::domain::DomainIssuance;
 use source_compiler::representations::source_state::name::Identifier;
 use source_compiler::representations::source_state::types::{
-    DomainConstraintSubject, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
+    DomainConstraintSubject, TypeReferenceHandle,
 };
 
 use super::is_exact_toolchain_build_prelude_data;
@@ -121,19 +121,7 @@ fn require_toolchain_field(
             .with_refusal_kind(diagnostics::BuildRefusalKind::BuildExecutionInvalid),
         ]);
     };
-    let carrier = match typed
-        .type_reference_table
-        .type_reference(field.type_reference)
-    {
-        TypeReferenceNode::Named { symbol, .. } if lifetimes.is_empty() => Some(*symbol),
-        TypeReferenceNode::Generic {
-            base_symbol,
-            lifetime_arguments,
-            arguments,
-            ..
-        } if arguments.is_empty() && lifetime_arguments == lifetimes => Some(*base_symbol),
-        _ => None,
-    };
+    let carrier = typed.nominal_carrier_with_lifetimes(field.type_reference, lifetimes);
     let exact = carrier
         .is_some_and(|symbol| is_exact_toolchain_build_prelude_data(typed, symbol, expected_type));
     if !exact {
@@ -153,26 +141,15 @@ fn require_toolchain_field(
 /// plans. The checker admits no source issuer for such a domain, so the only
 /// `BuildPlan` a script can hold is the one it was lent.
 fn is_issued_seal(typed: &TypedTrees, reference: TypeReferenceHandle) -> bool {
-    let types = &typed.type_reference_table;
-    let TypeReferenceNode::Constrained {
-        base_type,
-        constraints,
-    } = types.type_reference(reference)
-    else {
-        return false;
-    };
-    let TypeReferenceNode::Named { symbol, .. } = types.type_reference(*base_type) else {
+    let Some((symbol, domain)) = typed.single_domain_constrained_named(reference) else {
         return false;
     };
     let affine = typed.data_definitions().iter().any(|definition| {
-        definition.symbol == *symbol
+        definition.symbol == symbol
             && definition.properties.multiplicity != language_core::Multiplicity::Unrestricted
     });
-    let [TypeConstraintNode::Domain(domain)] = types.constraints(*constraints) else {
-        return false;
-    };
     affine
-        && is_exact_toolchain_build_prelude_data(typed, *symbol, "BuildSeal")
+        && is_exact_toolchain_build_prelude_data(typed, symbol, "BuildSeal")
         && domain.subject == DomainConstraintSubject::Declared
         && domain.arguments.is_empty()
         && typed.symbols.is_build_prelude_symbol(domain.symbol)

@@ -495,54 +495,11 @@ impl<'a> PolicySource<'a> {
             rows.push(PackagePolicyDataShape {
                 identity: self.nominal(definition.symbol)?,
                 kind: PackageReviewDataKind::Ordinary,
-                cleanup: definition
-                    .cleanup_selection
-                    .map(|selection| {
-                        let typed = self.typed();
-                        let table = &typed.expression_table;
-                        if !table.static_machine_application_is_valid(selection.application) {
-                            return Err(unavailable("the selected data cleanup application"));
-                        }
-                        let app = table.static_machine_application(selection.application);
-                        // The checked cleanup receives the whole value. Its
-                        // lifetime application may be inferred from that value,
-                        // or explicitly pass the data's lifetimes in declaration
-                        // order. Both are represented by the cleanup declaration.
-                        let bindings =
-                            table.static_machine_application_lifetimes(selection.application);
-                        let nominal_cleanup = typed
-                            .machine_by_symbol(app.registration_operation)
-                            .is_some_and(|machine| {
-                                let ordered_lifetimes = bindings.len()
-                                    == machine.lifetime_parameters.len()
-                                    && bindings.len() == definition.lifetime_parameters.len()
-                                    && bindings
-                                        .iter()
-                                        .zip(&machine.lifetime_parameters)
-                                        .zip(&definition.lifetime_parameters)
-                                        .all(|((binding, parameter), own)| {
-                                            binding.parameter == *parameter
-                                                && binding.argument == *own
-                                        });
-                                machine.type_parameters.is_empty()
-                                    && machine.conformance_bounds.is_empty()
-                                    && (bindings.is_empty() || ordered_lifetimes)
-                            });
-                        if app.lexical_owner != definition.symbol
-                            || app.registration_operation != app.binding_declaration
-                            || !app.arguments.is_empty()
-                            || !nominal_cleanup
-                            || !app.bindings.is_empty()
-                            || !app.input_selections.is_empty()
-                            || !app.selected_machine_arguments.is_empty()
-                            || app.conformance_selection.is_some()
-                        {
-                            return Err(unavailable(
-                                "a data cleanup with explicit application arguments",
-                            ));
-                        }
-                        self.nominal(app.registration_operation)
-                    })
+                cleanup: self
+                    .typed()
+                    .nominal_data_cleanup_operation(definition)
+                    .map_err(unavailable)?
+                    .map(|operation| self.nominal(operation))
                     .transpose()?,
                 supply: definition.supply_mode,
                 lifetime_parameter_count: definition.lifetime_parameters.len(),

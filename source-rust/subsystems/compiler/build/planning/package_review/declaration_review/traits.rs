@@ -205,9 +205,7 @@ impl PolicySource<'_> {
             let owner = source
                 .trait_definition_by_symbol(parent.symbol)
                 .ok_or_else(|| unavailable("a checked parent trait declaration"))?;
-            let actual = source
-                .type_reference_table
-                .type_reference_handles(parent.arguments);
+            let actual = source.type_reference_handles(parent.arguments);
             let formals = source.trait_type_parameters(owner);
             if actual.len() != formals.len()
                 || parent.lifetime_arguments.len() != owner.lifetime_parameters.len()

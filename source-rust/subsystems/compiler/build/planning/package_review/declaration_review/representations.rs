@@ -17,7 +17,6 @@ use source_compiler::representations::source_state::opaque_representations::{
     OpaqueRepresentationApplicationOrigin, OpaqueRepresentationCopyDisposition,
     OpaqueRepresentationLifecycleDisposition,
 };
-use source_compiler::representations::source_state::types::TypeReferenceNode;
 
 pub(in crate::planning::package_review) struct SelectedOpaqueRecord {
     pub selection: PackagePolicyRepresentationSelection,
@@ -63,25 +62,19 @@ impl PolicySource<'_> {
                     "a closed memberless opaque representation producer conformance",
                 ));
             }
-            let [opaque_type, carrier_type] = typed
-                .type_reference_table
-                .type_reference_handles(conformance.arguments)
+            let [opaque_type, carrier_type] = typed.type_reference_handles(conformance.arguments)
             else {
                 return Err(unavailable(
                     "an opaque representation producer's opaque and underlying type arguments",
                 ));
             };
-            let TypeReferenceNode::Named {
-                symbol: opaque_symbol,
-                ..
-            } = typed.type_reference_table.type_reference(*opaque_type)
-            else {
+            let Some(opaque_symbol) = typed.named_type_symbol(*opaque_type) else {
                 return Err(unavailable(
                     "an opaque representation producer's named opaque type",
                 ));
             };
             if typed
-                .data_definition_by_symbol(*opaque_symbol)
+                .data_definition_by_symbol(opaque_symbol)
                 .is_none_or(|data| data.supply_mode != DataSupplyMode::BoundaryOpaque)
             {
                 return Err(unavailable(
@@ -93,7 +86,7 @@ impl PolicySource<'_> {
             })?;
             let shape = self.public_conformance_shape(conformance)?;
             rows.push(PackagePolicyRepresentationAvailability {
-                opaque: self.nominal(*opaque_symbol)?,
+                opaque: self.nominal(opaque_symbol)?,
                 conformance: shape,
                 carrier: self.nominal(carrier.symbol)?,
             });

@@ -55,7 +55,7 @@ pub(super) fn multiplicity_retained(
     if multiplicity == StructuralMultiplicity::Unrestricted {
         return true;
     }
-    let table = &accepted.source().type_reference_table;
+    let table = accepted.source();
     if !table.contains_type_reference(reference) {
         return false;
     }
@@ -146,7 +146,7 @@ pub(super) fn result_multiplicity_retained(
     if let Some(declaration) = accepted.module().structural_type(result.structural_type)
         && let StructuralTypeShape::Reference { access, .. } = declaration.shape
     {
-        let table = &accepted.source().type_reference_table;
+        let table = accepted.source();
         if !table.contains_type_reference(reference) {
             return false;
         }
@@ -246,7 +246,7 @@ pub(super) fn result_domains_retained(
         return false;
     }
     let source = accepted.source();
-    let table = &source.type_reference_table;
+    let table = source;
     let mut current = reference;
     if let TypeReferenceNode::Reference { referee, .. } = table.type_reference(current)
         && accepted
@@ -270,7 +270,7 @@ pub(super) fn result_domains_retained(
         constraints,
     } = table.type_reference(current)
     {
-        for constraint in table.constraints(*constraints) {
+        for constraint in table.type_reference_constraints(*constraints) {
             if let TypeConstraintNode::Domain(domain) = constraint
                 && domain.subject == DomainConstraintSubject::Declared
             {
@@ -314,7 +314,7 @@ pub(super) fn field_domains_retained(
     reference: TypeReferenceHandle,
     private_owner: Option<PackageKeyIdentity>,
 ) -> bool {
-    let table = &accepted.source().type_reference_table;
+    let table = accepted.source();
     let mut root = root;
     let mut path = Vec::new();
     let peeled_reference = if table.contains_type_reference(reference) {
@@ -539,7 +539,7 @@ impl FieldDomains<'_> {
         substitutions: &[(symbols::SymbolHandle, TypeReferenceHandle)],
     ) -> Option<()> {
         let source = self.accepted.source();
-        let table = &source.type_reference_table;
+        let table = source;
         let module = self.accepted.module();
         let mut memberships = Vec::new();
         let mut depth = 0usize;
@@ -557,7 +557,7 @@ impl FieldDomains<'_> {
                     base_type,
                     constraints,
                 } => {
-                    for constraint in table.constraints(*constraints) {
+                    for constraint in table.type_reference_constraints(*constraints) {
                         if let TypeConstraintNode::Domain(domain) = constraint
                             && domain.subject == DomainConstraintSubject::Declared
                         {
@@ -633,7 +633,7 @@ impl FieldDomains<'_> {
         substitutions: &[(symbols::SymbolHandle, TypeReferenceHandle)],
     ) -> Option<()> {
         let source = self.accepted.source();
-        let table = &source.type_reference_table;
+        let table = source;
         let mut memberships = Vec::new();
         let mut depth = 0usize;
         loop {
@@ -650,7 +650,7 @@ impl FieldDomains<'_> {
                     base_type,
                     constraints,
                 } => {
-                    for constraint in table.constraints(*constraints) {
+                    for constraint in table.type_reference_constraints(*constraints) {
                         if let TypeConstraintNode::Domain(domain) = constraint
                             && domain.subject == DomainConstraintSubject::Declared
                         {

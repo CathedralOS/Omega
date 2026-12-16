@@ -419,14 +419,13 @@ impl<'a> InputCollector<'a> {
         match lifetime {
             Some(name) => {
                 let source = self.accepted.source();
-                let table = &source.type_reference_table;
-                let resolved = table
+                let resolved = source
                     .operand_lifetimes(reference)
                     .get(slot)
                     .copied()
                     .filter(|identity| identity.declaration.is_valid())
                     .or_else(|| {
-                        let owner = table.operand_lifetime_owner(reference);
+                        let owner = source.operand_lifetime_owner(reference);
                         owner
                             .is_valid()
                             .then(|| lifetime_parameter_identity(source, owner, name.as_str()))
@@ -468,7 +467,7 @@ impl<'a> InputCollector<'a> {
         reference: TypeReferenceHandle,
         env: &[LifetimeBinding],
     ) -> Option<()> {
-        let table = &self.accepted.source().type_reference_table;
+        let table = self.accepted.source();
         if !table.contains_type_reference(reference) {
             return None;
         }
@@ -567,7 +566,7 @@ impl<'a> InputCollector<'a> {
         env: &[LifetimeBinding],
     ) -> Option<()> {
         let source = self.accepted.source();
-        let table = &source.type_reference_table;
+        let table = source;
         if !table.contains_type_reference(reference) {
             return None;
         }
@@ -722,8 +721,7 @@ impl<'a> InputCollector<'a> {
             return false;
         }
         if let Some(instance) = data.generic_instance {
-            let TypeReferenceNode::Generic { base_symbol, .. } =
-                source.type_reference_table.type_reference(instance)
+            let TypeReferenceNode::Generic { base_symbol, .. } = source.type_reference(instance)
             else {
                 return false;
             };
@@ -740,12 +738,7 @@ impl<'a> InputCollector<'a> {
         reference: TypeReferenceHandle,
         env: &[LifetimeBinding],
     ) -> Option<Vec<LifetimeBinding>> {
-        let lifetime_arguments = match self
-            .accepted
-            .source()
-            .type_reference_table
-            .type_reference(reference)
-        {
+        let lifetime_arguments = match self.accepted.source().type_reference(reference) {
             TypeReferenceNode::Generic {
                 lifetime_arguments, ..
             } => lifetime_arguments.as_slice(),
