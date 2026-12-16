@@ -567,3 +567,95 @@ fn side_table_resolves_ensures_result_and_unqualified_domain_names() {
     }
     assert_eq!(membership_symbols, vec![domain_sym, domain_sym]);
 }
+
+#[test]
+fn side_table_resolves_named_conformance_members_and_discard_assignments() {
+    let source = "
+        data CombineOp = machine(left: u64, right: u64) -> u64;
+
+        trait WeightedCombine {
+            machine combine(left: u64, right: u64) -> u64;
+        }
+
+        UnitCombine satisfies WeightedCombine {
+            machine combine(left: u64, right: u64) -> u64 {
+                left + right
+            }
+        }
+
+        OtherCombine satisfies WeightedCombine {
+            machine combine(left: u64, right: u64) -> u64 {
+                right + left
+            }
+        }
+
+        machine helper(value: u64) -> u64 { value }
+
+        machine main() -> u64 {
+            let first: CombineOp = UnitCombine::combine;
+            let second: CombineOp = OtherCombine::combine;
+            _ = helper(first(1u64, 2u64));
+            second(3u64, 4u64)
+        }
+    ";
+
+    let program = resolve_to_side_table(source_request(source));
+    assert!(
+        program.is_ok(),
+        "named conformance members and discard assignments should resolve cleanly: {:?}",
+        program.side_table.refusals()
+    );
+}
+
+#[test]
+fn side_table_resolves_toolchain_proof_foundation_fixed_core_declarations() {
+    let foundation_text = "// Proof kernel foundation.\n";
+    let consumer_text = "
+        use proof/foundation.omg as proof;
+
+        machine reflexive(value: u64) -> u64
+        ensures |proof|::Identity::<u64>(result, value)
+        {
+            value
+        }
+    ";
+
+    let mut sources = SourceMap::default();
+    let core_root = PathBuf::from("core");
+    let foundation_id = sources
+        .add_with_metadata(
+            core_root.join("proof/foundation.omg"),
+            foundation_text.to_owned(),
+            core_root.clone(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+        )
+        .source_id;
+    let consumer_id = sources
+        .add_with_metadata(
+            core_root.join("math/sample.omg"),
+            consumer_text.to_owned(),
+            core_root,
+            None,
+            source_admission::SourceOrigin::Toolchain,
+        )
+        .source_id;
+
+    let consumer_tokens = Lexer::new(consumer_text).tokenize().expect("lex consumer");
+    let foundation_tokens = Lexer::new(foundation_text)
+        .tokenize()
+        .expect("lex foundation");
+    let mut syntax = parse_syntax_trees_with_id(consumer_id, &consumer_tokens).unwrap();
+    let foundation_trees = parse_syntax_trees_with_id(foundation_id, &foundation_tokens).unwrap();
+    syntax.begin_page(2);
+    syntax.extend_from(&foundation_trees);
+
+    let mut request = ResolutionRequest::new(syntax);
+    request.sources = Some(Arc::new(sources));
+    let program = resolve_to_side_table(request);
+    assert!(
+        program.is_ok(),
+        "toolchain proof/foundation.omg declarations should resolve via |proof|::Identity: {:?}",
+        program.side_table.refusals()
+    );
+}

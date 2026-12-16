@@ -149,6 +149,7 @@ pub fn type_resolved_syntax(
         local_bindings: Vec::new(),
         trait_schemas: Vec::new(),
         conformance_keys: Vec::new(),
+        conformance_member_types: Vec::new(),
         owner_lifetime_counts: Vec::new(),
         active_lifetimes: Vec::new(),
         state_parameter_lifetimes: Vec::new(),
@@ -254,6 +255,7 @@ struct TraitSchemaEntry {
 #[derive(Debug, Clone)]
 struct ConformanceKeyEntry {
     trait_name: String,
+    alias_name: Option<String>,
     argument_types: Vec<TypeId>,
 }
 
@@ -281,6 +283,7 @@ struct SideTableTyper<'input> {
     local_bindings: Vec<LocalBindingEntry>,
     trait_schemas: Vec<TraitSchemaEntry>,
     conformance_keys: Vec<ConformanceKeyEntry>,
+    conformance_member_types: Vec<(String, String, TypeId)>,
     owner_lifetime_counts: Vec<(u32, u32)>,
     active_lifetimes: Vec<String>,
     state_parameter_lifetimes: Vec<(String, Option<String>)>,
@@ -289,6 +292,28 @@ struct SideTableTyper<'input> {
 }
 
 impl<'input> SideTableTyper<'input> {
+    fn is_generic_parameter_type(&self, type_id: TypeId) -> bool {
+        self.typed
+            .type_pool
+            .row(type_id)
+            .is_some_and(|row| row.kind == TypeKind::GenericParam)
+    }
+
+    fn is_discard_assignment_target(&self, target: ExpressionHandle) -> bool {
+        if !target.is_valid() {
+            return false;
+        }
+        let ExpressionNode::Name {
+            members,
+            application: None,
+        } = self.ast.expressions.expression(target)
+        else {
+            return false;
+        };
+        let path_members = self.ast.expressions.identifier_path_members(*members);
+        path_members.len() == 1 && path_members[0].as_str(self.ast) == "_"
+    }
+
     fn record_refusal(
         &mut self,
         kind: TypeRefusalKind,
@@ -1036,9 +1061,17 @@ impl<'input> SideTableTyper<'input> {
             .unwrap_or(conformance.trait_name.as_str(self.ast))
             .to_owned();
 
-        // Trait coherence: refuse duplicate / overlapping conformances for the same trait + arguments.
+        let alias_name = conformance
+            .alias
+            .as_ref()
+            .map(|alias| alias.as_str(self.ast).to_owned());
+
+        // Trait coherence: unnamed conformances must be unique per trait + arguments;
+        // named conformances (`Alias satisfies Trait`) are distinct unless they share the same alias.
         if self.conformance_keys.iter().any(|existing| {
-            existing.trait_name == trait_leaf && existing.argument_types == lowered_trait_args
+            existing.trait_name == trait_leaf
+                && existing.alias_name == alias_name
+                && existing.argument_types == lowered_trait_args
         }) {
             self.record_refusal(
                 TypeRefusalKind::ContractMismatch,
@@ -1049,6 +1082,7 @@ impl<'input> SideTableTyper<'input> {
         } else {
             self.conformance_keys.push(ConformanceKeyEntry {
                 trait_name: trait_leaf.clone(),
+                alias_name: alias_name.clone(),
                 argument_types: lowered_trait_args.clone(),
             });
         }
@@ -1092,6 +1126,13 @@ impl<'input> SideTableTyper<'input> {
                     let sig_ty = self.lower_machine_signature(machine, conf_sym);
                     let method_name = machine.name.as_str(self.ast).to_owned();
                     provided_methods.push(method_name.clone());
+                    if let Some(conf_alias) = &alias_name {
+                        self.conformance_member_types.push((
+                            conf_alias.clone(),
+                            method_name.clone(),
+                            sig_ty,
+                        ));
+                    }
 
                     if let Some(schema) = &trait_schema
                         && let Some(expected_method) = schema
@@ -1998,8 +2039,12 @@ impl<'input> SideTableTyper<'input> {
                 }
             }
             StatementNode::Assignment(assignment) => {
-                let target_type = self.type_expression(assignment.target, None);
-                let _ = self.type_expression_with_expected(assignment.value, target_type);
+                if self.is_discard_assignment_target(assignment.target) {
+                    let _ = self.type_expression(assignment.value, None);
+                } else {
+                    let target_type = self.type_expression(assignment.target, None);
+                    let _ = self.type_expression_with_expected(assignment.value, target_type);
+                }
             }
             StatementNode::Call(call) => {
                 let _ = self.type_expression(call.expression, None);
@@ -2500,6 +2545,21 @@ impl<'input> SideTableTyper<'input> {
                         .find(|(state_name, _)| state_name == name_text)
                     {
                         Some(*state_sig)
+                    } else if let Some(conf_member_ty) = (idents.len() >= 2)
+                        .then(|| {
+                            let owner_name = idents[idents.len() - 2].as_str(self.ast);
+                            self.conformance_member_types
+                                .iter()
+                                .rev()
+                                .find(|(alias, method, _)| {
+                                    alias == owner_name && method == name_text
+                                })
+                                .map(|(_, _, sig)| *sig)
+                        })
+                        .flatten()
+                    {
+                        self.bind_symbol_type(symbol, conf_member_ty);
+                        Some(conf_member_ty)
                     } else if let Some(const_param) = self
                         .active_generic_params
                         .iter()
@@ -2587,11 +2647,30 @@ impl<'input> SideTableTyper<'input> {
                         REFERENCE_ACCESS_MUTABLE
                     }
                 };
-                Some(
-                    self.typed
-                        .type_pool
-                        .intern_reference(referent_type, access_tag),
-                )
+                // Range slicing (`@records[..]`) already produces a slice reference;
+                // apply the borrow's access mode to the slice instead of double-wrapping.
+                if let ExpressionNode::Indexed(indexed) =
+                    self.ast.expressions.expression(borrow.target)
+                    && matches!(
+                        self.ast.expressions.expression(indexed.index),
+                        ExpressionNode::Range(_)
+                    )
+                    && let Some(row) = self.typed.type_pool.row(referent_type)
+                    && row.kind == TypeKind::Reference
+                    && let Some(inner_slice) = TypeId::new(row.data_first)
+                {
+                    Some(
+                        self.typed
+                            .type_pool
+                            .intern_reference(inner_slice, access_tag),
+                    )
+                } else {
+                    Some(
+                        self.typed
+                            .type_pool
+                            .intern_reference(referent_type, access_tag),
+                    )
+                }
             }
             ExpressionNode::Cast(cast) => {
                 let value_type = self.type_expression(cast.value, None);
@@ -2623,6 +2702,12 @@ impl<'input> SideTableTyper<'input> {
             }
             ExpressionNode::Indexed(indexed) => {
                 let collection_type = self.type_expression(indexed.collection, None)?;
+                let reference_access = self
+                    .typed
+                    .type_pool
+                    .row(collection_type)
+                    .filter(|row| row.kind == TypeKind::Reference)
+                    .map_or(REFERENCE_ACCESS_SHARED, |row| row.data_second);
                 let carrier = self.typed.type_pool.peel_references(collection_type);
                 let element_type = match self.typed.type_pool.row(carrier) {
                     Some(row) if matches!(row.kind, TypeKind::Array | TypeKind::Slice) => {
@@ -2638,18 +2723,32 @@ impl<'input> SideTableTyper<'input> {
                         None
                     }
                 };
-                if let Some(index_type) = self.type_expression(indexed.index, Some(TypeId::U64))
-                    && !self.typed.type_pool.is_integer(index_type)
-                    && index_type != TypeId::NEVER
-                {
-                    self.record_refusal(
-                        TypeRefusalKind::TypeMismatch,
-                        self.ast.expressions.source_span(indexed.index),
-                        Some(TypeId::U64),
-                        Some(index_type),
-                    );
+                if matches!(
+                    self.ast.expressions.expression(indexed.index),
+                    ExpressionNode::Range(_)
+                ) {
+                    let _ = self.type_expression(indexed.index, Some(TypeId::U64));
+                    element_type.map(|elem| {
+                        let slice_type = self.typed.type_pool.intern_slice(elem);
+                        self.typed
+                            .type_pool
+                            .intern_reference(slice_type, reference_access)
+                    })
+                } else {
+                    if let Some(index_type) = self.type_expression(indexed.index, Some(TypeId::U64))
+                        && !self.typed.type_pool.is_integer(index_type)
+                        && !self.is_generic_parameter_type(index_type)
+                        && index_type != TypeId::NEVER
+                    {
+                        self.record_refusal(
+                            TypeRefusalKind::TypeMismatch,
+                            self.ast.expressions.source_span(indexed.index),
+                            Some(TypeId::U64),
+                            Some(index_type),
+                        );
+                    }
+                    element_type
                 }
-                element_type
             }
             ExpressionNode::Member(member) => {
                 let receiver_type = self.type_expression(member.receiver, None)?;
@@ -2928,9 +3027,11 @@ impl<'input> SideTableTyper<'input> {
                 unified_result
             }
             ExpressionNode::Range(range) => {
-                let start_type = self.type_expression(range.start, None);
-                let end_type = self.type_expression_with_expected(range.end, start_type);
-                start_type.or(end_type)
+                let bound_expected = expected_type.or(Some(TypeId::U64));
+                let start_type = self.type_expression_with_expected(range.start, bound_expected);
+                let end_type =
+                    self.type_expression_with_expected(range.end, start_type.or(bound_expected));
+                start_type.or(end_type).or(bound_expected)
             }
             ExpressionNode::Membership(membership) => {
                 let _ = self.type_expression(membership.value, None);
@@ -3229,11 +3330,14 @@ impl<'input> SideTableTyper<'input> {
         };
 
         let Some(signature_type) = callee_type else {
-            // If Stage 02 resolved the call to a builtin function symbol (not a user Machine),
+            // If Stage 02 resolved the call to a builtin / proof-kernel symbol (not a user Machine),
             // type its arguments cleanly without emitting a spurious NotCallable refusal.
             if target_symbol.is_some() {
                 for &arg in argument_handles {
                     let _ = self.type_expression(arg, None);
+                }
+                if callee_name.rsplit("::").next() == Some("Identity") {
+                    return Some(TypeId::BOOL);
                 }
                 return Some(TypeId::UNIT);
             }
@@ -3395,6 +3499,10 @@ impl<'input> SideTableTyper<'input> {
                 if let Some(unified) = self.typed.type_pool.unify_types(left_type, right_type) {
                     let _ = self.apply_expected_type(left_handle, unified, left_type);
                     let _ = self.apply_expected_type(right_handle, unified, right_type);
+                    Some(TypeId::BOOL)
+                } else if self.is_generic_parameter_type(left_type)
+                    || self.is_generic_parameter_type(right_type)
+                {
                     Some(TypeId::BOOL)
                 } else {
                     self.record_refusal(

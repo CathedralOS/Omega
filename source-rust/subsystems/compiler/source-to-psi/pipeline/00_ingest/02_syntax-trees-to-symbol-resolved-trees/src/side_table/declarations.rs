@@ -46,6 +46,48 @@ pub(crate) fn index_file_aliases(
         symbols.ensure_source_module(*source_id);
     }
 
+    // Seed compiler-supplied proof-kernel declarations (`Level`, `Type`, `Strict`, `Squash`,
+    // `Box`, `Identity`) into any toolchain `proof/foundation.omg` module scope so qualified
+    // imports such as `|proof|::Identity::<T>(...)` resolve cleanly.
+    if let Some(source_map) = sources {
+        const PROOF_FOUNDATION_DECLARATIONS: &[&str] =
+            &["Level", "Type", "Strict", "Squash", "Box", "Identity"];
+        for file in source_map.files() {
+            if file.origin != source_admission::SourceOrigin::Toolchain {
+                continue;
+            }
+            let relative = file
+                .path
+                .strip_prefix(&file.package_root)
+                .unwrap_or(file.path.as_path())
+                .to_string_lossy()
+                .replace('\\', "/");
+            if relative == "proof/foundation.omg" || relative.ends_with("/proof/foundation.omg") {
+                let module_scope = symbols.ensure_source_module(file.source_id);
+                for &declaration_name in PROOF_FOUNDATION_DECLARATIONS {
+                    let name_id = symbols.names.intern(declaration_name);
+                    if symbols
+                        .find_direct_child_by_name_and_kind(
+                            module_scope,
+                            name_id,
+                            SideTableSymbolKind::FixedCore,
+                        )
+                        .is_none()
+                    {
+                        symbols.insert_symbol(
+                            SideTableSymbolKind::FixedCore,
+                            Some(module_scope),
+                            name_id,
+                            file.source_id,
+                            true,
+                            None,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     // 1. Recover explicit file-import bindings supplied via `top_level_bindings`.
     if !top_level_bindings.is_empty() {
         register_explicit_top_level_file_aliases(
