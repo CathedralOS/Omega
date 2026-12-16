@@ -2956,6 +2956,68 @@ machine valid_machine_value(
     }
 }
 
+// A call has to establish each normalized comparison at entry. Reuse
+// it only for immutable loads of those same two formal parameters.
+// Subtraction asks about the minuend first, opposite to a lower bound.
+machine difference_order(
+    program: @|lpir|::LoweredProgram,
+    machine_id: u32,
+    carrier: u32,
+    left: u32,
+    right: u32,
+    prior: |branch_bounds|::Order
+) -> |branch_bounds|::Order {
+    let machine_slot: u64 = machine_id as u64;
+    let a: u64 = left as u64;
+    let b: u64 = right as u64;
+    transition {
+        !prior.less || program.comparison_count == 0 || program.comparison_count > program.comparisons.length -> prior,
+        machine_slot == 0 || machine_slot > program.machine_count as u64 || machine_slot > program.machines.length -> prior,
+        a == 0 || b == 0 || a > program.locals.length || b > program.locals.length -> prior,
+        _ -> {
+            let target: |lpir|::LoweredMachine = program.machines[machine_slot - 1];
+            let start: u64 = target.param_start as u64;
+            let limit: u64 = start + (target.param_count as u64);
+            transition {
+                a <= start || b <= start || a > limit || b > limit || limit > program.local_count as u64 -> prior,
+                !program.locals[a - 1].is_param || !program.locals[b - 1].is_param -> prior,
+                program.locals[a - 1].type_id != carrier || program.locals[b - 1].type_id != carrier -> prior,
+                _ -> find(program, machine_slot - 1, carrier, left, right, prior, program.comparison_count)
+            }
+        }
+    }
+
+    machine find(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        carrier: u32,
+        left: u32,
+        right: u32,
+        prior: |branch_bounds|::Order,
+        remaining: u64
+    ) -> |branch_bounds|::Order
+        requires remaining <= program.comparisons.length
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            false -> prior,
+            true -> {
+                let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1];
+                let equal: bool = pair.relation in |lpir|::ParameterRelation::Equal;
+                transition {
+                    pair.owner == owner && pair.carrier == carrier && ((pair.left == right && pair.right == left) || (equal && pair.left == left && pair.right == right)) ->
+                        |branch_bounds|::Order {
+                            equal: !(pair.relation in |lpir|::ParameterRelation::Less),
+                            greater: !equal,
+                            ..
+                        },
+                    _ -> find(program, owner, carrier, left, right, prior, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -3287,7 +3349,17 @@ machine check_instruction(
                                 inst.arg_a == inst.arg_b -> |branch_bounds|::Order { equal: true, .. },
                                 _ -> {
                                     let dominators: Dominators = workspace.dominators[block_local_slot];
-                                    |branch_bounds|::relative(@workspace.branches[..], @dominators.positive, @dominators.negative, left, right)
+                                    let edge: |branch_bounds|::Order = |branch_bounds|::relative(
+                                        @workspace.branches[..],
+                                        @dominators.positive,
+                                        @dominators.negative,
+                                        left,
+                                        right
+                                    );
+                                    match is_signed {
+                                        true -> edge,
+                                        false -> difference_order(program, machine_idx, inst.type_id, left.local, right.local, edge)
+                                    }
                                 }
                             };
                             let result: |cverdict|::Interval = |integer_bounds|::exact(op, a, b, relation, effective_width, is_signed);

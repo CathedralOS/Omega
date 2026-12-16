@@ -415,6 +415,32 @@ public machine test_parameter_order_on_the_call_edge()
     );
 }
 
+public machine test_subtraction_uses_its_own_parameter_order()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    mutable output: |pipeline|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let overflow: u8 = |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+    let source: @[u8] = "machine middle(lower: u64, upper: u64) -> u64 requires lower < upper { upper - lower } machine main() crashes? Trap { transition middle(2, 9) == 7 { true -> {}, false -> { crash Trap; } } }";
+    expect(source, ok, @mutable workspace);
+    let published: |pipeline|::ApplicationPublication = |pipeline|::publish_checked_application("main", 2, @workspace, @mutable output, @mutable bytes[..]);
+    check(published.ok && published.entry_machine_id == 2 && published.written > 0 && published.written <= bytes.length);
+    check(output.publication.input.evidence_seal_count == 1 && output.publication.input.evidence_seals[0].machine_id == 1);
+    expect("machine f(x: u64, y: u64) -> u64 requires y >= x { let lo: u64 = x; y - lo }", ok, @mutable workspace);
+    expect("machine f(x: u64, y: u64) -> u64 requires y == x { y - x }", ok, @mutable workspace);
+    expect("machine f(x: u64, y: u64) -> u64 requires x <= y { x - y }", overflow, @mutable workspace);
+    expect("machine f(x: u64, y: u64, z: u64) -> u64 requires x <= y { y - z }", overflow, @mutable workspace);
+    expect("machine f(x: u64, y: u64) -> u64 requires x < y { y - x } machine g(x: u64, y: u64) -> u64 { y - x }", overflow, @mutable workspace);
+    expect(
+        "machine f(x: u64, y: u64) -> u64 requires x < y { y - x } machine g() { let a: u64 = f(3, 2); }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+}
+
 public machine test_parameter_equality_in_conjunctions()
     satisfies ParameterBoundsTests::run
     crashes? Trap
