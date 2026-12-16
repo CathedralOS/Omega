@@ -1,0 +1,237 @@
+// Unit tests for growable inline-256 `FileSet` (`file_set.omg`) and bounded sliding
+// source window `ProjectPool` (`project_pool.omg`).
+
+use file_set.omg as fs;
+use project_pool.omg as pool;
+
+public data FileSetAndPoolTestBufs {
+    spill_a: [u64; 16];
+    spill_b: [u64; 16];
+    small_spill: [u64; 1];
+    backing: [u8; 512];
+    retained_spans: [|pool|::PoolByteSpan; 4];
+}
+
+public trait FileSetAndPoolTests {
+    machine run(
+        bufs: @mutable FileSetAndPoolTestBufs
+    )
+        crashes? Trap;
+}
+
+public data FileSetAndPoolTestFn = machine(bufs: @mutable FileSetAndPoolTestBufs) crashes? Trap;
+
+public machine with_file_set_and_pool_bufs<const Test: FileSetAndPoolTestFn>()
+    crashes? Trap
+{
+    mutable bufs: FileSetAndPoolTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_equal(
+    backing: @[u8],
+    span: |pool|::PoolByteSpan,
+    expected: @[u8]
+) -> bool {
+    match span.len == expected.length && span.start <= backing.length && span.len <= backing.length - span.start {
+        true -> cmp_loop(backing, span.start, expected, 0u64),
+        _ -> false
+    }
+
+    machine cmp_loop(
+        backing: @[u8],
+        start: u64,
+        expected: @[u8],
+        byte_index: u64
+    ) -> bool
+        requires start <= backing.length && expected.length <= backing.length - start && byte_index <= expected.length
+        terminates by expected.length - byte_index
+    {
+        transition byte_index < expected.length {
+            true ->
+                match backing[start + byte_index] == expected[byte_index] {
+                    true -> cmp_loop(backing, start, expected, byte_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine test_file_set_inline_and_spill_operations(
+    bufs: @mutable FileSetAndPoolTestBufs
+)
+    satisfies FileSetAndPoolTests::run
+    crashes? Trap
+{
+    // Verify spill sizing helper: 0 words needed for <=255, grows cleanly beyond 256.
+    require_true(|fs|::file_set_words_needed(0u64) == 0u64);
+    require_true(|fs|::file_set_words_needed(255u64) == 0u64);
+    require_true(|fs|::file_set_words_needed(256u64) == 1u64);
+    require_true(|fs|::file_set_words_needed(1000u64) == 12u64);
+
+    mutable set_a: |fs|::FileSet = |fs|::file_set_empty();
+    mutable set_b: |fs|::FileSet = |fs|::file_set_empty();
+    require_true(|fs|::file_set_is_empty(@set_a, @bufs.spill_a[..]));
+
+    // Insert inline fast-path IDs (0..255) without touching spill words.
+    require_true(|fs|::file_set_insert(@mutable set_a, @mutable bufs.spill_a[..], 0u64));
+    require_true(|fs|::file_set_insert(@mutable set_a, @mutable bufs.spill_a[..], 63u64));
+    require_true(|fs|::file_set_insert(@mutable set_a, @mutable bufs.spill_a[..], 255u64));
+    require_true(set_a.spill_word_count == 0u64);
+    require_true(|fs|::file_set_count(@set_a, @bufs.spill_a[..]) == 3u64);
+
+    // Transparently spill beyond 256 into caller-owned `[u64]` slice (IDs 256 and 1000).
+    require_true(|fs|::file_set_insert(@mutable set_a, @mutable bufs.spill_a[..], 256u64));
+    require_true(|fs|::file_set_insert(@mutable set_a, @mutable bufs.spill_a[..], 1000u64));
+    require_true(set_a.spill_word_count == 12u64);
+    require_true(|fs|::file_set_contains(@set_a, @bufs.spill_a[..], 256u64));
+    require_true(|fs|::file_set_contains(@set_a, @bufs.spill_a[..], 1000u64));
+    require_true(!|fs|::file_set_contains(@set_a, @bufs.spill_a[..], 512u64));
+    require_true(|fs|::file_set_count(@set_a, @bufs.spill_a[..]) == 5u64);
+
+    // O(words) iteration visits all 5 IDs in exact ascending order.
+    let n0: |fs|::FileSetNextResult = |fs|::file_set_next_from(@set_a, @bufs.spill_a[..], 0u64);
+    require_true(n0.found && n0.file_id == 0u64);
+    let n1: |fs|::FileSetNextResult = |fs|::file_set_next_from(@set_a, @bufs.spill_a[..], 1u64);
+    require_true(n1.found && n1.file_id == 63u64);
+    let n2: |fs|::FileSetNextResult = |fs|::file_set_next_from(@set_a, @bufs.spill_a[..], 64u64);
+    require_true(n2.found && n2.file_id == 255u64);
+    let n3: |fs|::FileSetNextResult = |fs|::file_set_next_from(@set_a, @bufs.spill_a[..], 256u64);
+    require_true(n3.found && n3.file_id == 256u64);
+    let n4: |fs|::FileSetNextResult = |fs|::file_set_next_from(@set_a, @bufs.spill_a[..], 257u64);
+    require_true(n4.found && n4.file_id == 1000u64);
+    let n5: |fs|::FileSetNextResult = |fs|::file_set_next_from(@set_a, @bufs.spill_a[..], 1001u64);
+    require_true(!n5.found);
+
+    // Build set_b = {63, 128, 1000, 1100} and verify union, subset, intersect, difference.
+    require_true(|fs|::file_set_insert(@mutable set_b, @mutable bufs.spill_b[..], 63u64));
+    require_true(|fs|::file_set_insert(@mutable set_b, @mutable bufs.spill_b[..], 128u64));
+    require_true(|fs|::file_set_insert(@mutable set_b, @mutable bufs.spill_b[..], 1000u64));
+    require_true(|fs|::file_set_insert(@mutable set_b, @mutable bufs.spill_b[..], 1100u64));
+    require_true(!|fs|::file_set_is_subset_of(@set_b, @bufs.spill_b[..], @set_a, @bufs.spill_a[..]));
+
+    require_true(|fs|::file_set_union_into(@mutable set_a, @mutable bufs.spill_a[..], @set_b, @bufs.spill_b[..]));
+    require_true(|fs|::file_set_is_subset_of(@set_b, @bufs.spill_b[..], @set_a, @bufs.spill_a[..]));
+    require_true(|fs|::file_set_count(@set_a, @bufs.spill_a[..]) == 7u64);
+
+    |fs|::file_set_difference_into(@mutable set_a, @mutable bufs.spill_a[..], @set_b, @bufs.spill_b[..]);
+    require_true(|fs|::file_set_count(@set_a, @bufs.spill_a[..]) == 3u64);
+    require_true(|fs|::file_set_contains(@set_a, @bufs.spill_a[..], 0u64));
+    require_true(|fs|::file_set_contains(@set_a, @bufs.spill_a[..], 255u64));
+    require_true(|fs|::file_set_contains(@set_a, @bufs.spill_a[..], 256u64));
+    require_true(!|fs|::file_set_contains(@set_a, @bufs.spill_a[..], 1000u64));
+
+    |fs|::file_set_intersect_into(@mutable set_a, @mutable bufs.spill_a[..], @set_b, @bufs.spill_b[..]);
+    require_true(|fs|::file_set_is_empty(@set_a, @bufs.spill_a[..]));
+
+    // Remove and O(dirty) clear.
+    |fs|::file_set_remove(@mutable set_b, @mutable bufs.spill_b[..], 1000u64);
+    require_true(!|fs|::file_set_contains(@set_b, @bufs.spill_b[..], 1000u64));
+    require_true(|fs|::file_set_count(@set_b, @bufs.spill_b[..]) == 3u64);
+    |fs|::file_set_clear(@mutable set_b, @mutable bufs.spill_b[..]);
+    require_true(set_b.spill_word_count == 0u64 && |fs|::file_set_is_empty(@set_b, @bufs.spill_b[..]));
+
+    // Negative check: caller spill slice too small for ID 500 refuses cleanly (caller grows slice).
+    mutable tiny: |fs|::FileSet = |fs|::file_set_empty();
+    require_true(|fs|::file_set_insert(@mutable tiny, @mutable bufs.small_spill[..], 319u64));
+    require_true(!|fs|::file_set_insert(@mutable tiny, @mutable bufs.small_spill[..], 320u64));
+}
+
+public machine test_project_pool_sliding_window_and_retain_declarations(
+    bufs: @mutable FileSetAndPoolTestBufs
+)
+    satisfies FileSetAndPoolTests::run
+    crashes? Trap
+{
+    // Partition 512 B backing into: 128 B meta | 256 B retained | 128 B sliding stream window.
+    let layout: |pool|::PoolPartitionLayout = |pool|::pool_layout_new(128u64, 256u64, 128u64);
+    require_true(layout.total_bytes == 512u64);
+    mutable state: |pool|::ProjectPoolState = |pool|::project_pool_init(layout);
+
+    // Store persistent path in metadata region.
+    let path1: [u8; 10] = "a/main.omg";
+    let meta1: |pool|::PoolSpanResult = |pool|::pool_append_meta(@mutable state, @mutable bufs.backing[..], @path1[..]);
+    require_true(meta1.status == |pool|::POOL_OK && bytes_equal(@bufs.backing[..], meta1.span, @path1[..]));
+
+    // Load window 1 (80 bytes) into the 128 B sliding stream window.
+    let file1: [u8; 44] = "public machine foo() -> u64 { 1u64 + 2u64; }";
+    let win1: |pool|::PoolSpanResult = |pool|::pool_load_stream_window(@mutable state, @mutable bufs.backing[..], @file1[..]);
+    require_true(win1.status == |pool|::POOL_OK && state.stream_window_generation == 1u64);
+    require_true(bytes_equal(@bufs.backing[..], win1.span, @file1[..]));
+
+    // Retain the declaration header `public machine foo() -> u64` (27 bytes) before recycling window 1.
+    let decl_spans_1: [|pool|::PoolByteSpan; 1] = [|pool|::PoolByteSpan { start: win1.span.start, len: 27u64 }];
+    let retained1: |pool|::RetainDeclsResult = |pool|::retain_stream_declarations(
+        @mutable state,
+        @mutable bufs.backing[..],
+        @decl_spans_1[..],
+        @mutable bufs.retained_spans[..]
+    );
+    require_true(retained1.status == |pool|::POOL_OK && retained1.retained_count == 1u64 && state.retained_decl_count == 1u64);
+    let saved_header_1: |pool|::PoolByteSpan = bufs.retained_spans[0];
+    let expected_hdr_1: [u8; 27] = "public machine foo() -> u64";
+    require_true(bytes_equal(@bufs.backing[..], saved_header_1, @expected_hdr_1[..]));
+
+    // Recycle the same 128 B stream window for file 2 + file 3 (cumulative > 128 B!).
+    let file2: [u8; 64] = "public machine bar(x: u64) -> u64 { x + 10u64; /* window 2 */  }";
+    let win2: |pool|::PoolSpanResult = |pool|::pool_load_stream_window(@mutable state, @mutable bufs.backing[..], @file2[..]);
+    require_true(win2.status == |pool|::POOL_OK && state.stream_window_generation == 2u64);
+
+    let file3: [u8; 48] = "public machine baz(y: u64) -> u64 { y + 20u64; }";
+    let win3: |pool|::PoolSpanResult = |pool|::pool_append_to_stream_window(@mutable state, @mutable bufs.backing[..], @file3[..]);
+    require_true(win3.status == |pool|::POOL_OK);
+    require_true(state.total_source_bytes_streamed == 44u64 + 64u64 + 48u64);
+
+    // Verify metadata and retained declaration from window 1 survived window 2+3 recycling intact!
+    require_true(bytes_equal(@bufs.backing[..], meta1.span, @path1[..]));
+    require_true(bytes_equal(@bufs.backing[..], saved_header_1, @expected_hdr_1[..]));
+    require_true(bytes_equal(@bufs.backing[..], win2.span, @file2[..]));
+    require_true(bytes_equal(@bufs.backing[..], win3.span, @file3[..]));
+
+    // Copy a span from active window into persistent metadata; copying an already-meta span is a no-op.
+    let win2_start: u64 = win2.span.start;
+    require_true(win2_start <= 512u64);
+    let bar_offset: u64 = match win2_start <= 512u64 {
+        true -> win2_start + 15u64,
+        _ -> 0u64
+    };
+    let copied_meta: |pool|::PoolSpanResult = |pool|::pool_copy_span_to_meta(
+        @mutable state,
+        @mutable bufs.backing[..],
+        |pool|::PoolByteSpan { start: bar_offset, len: 3u64 }
+    );
+    let bar_name: [u8; 3] = "bar";
+    require_true(copied_meta.status == |pool|::POOL_OK && bytes_equal(@bufs.backing[..], copied_meta.span, @bar_name[..]));
+    let idempotent_meta: |pool|::PoolSpanResult = |pool|::pool_copy_span_to_meta(@mutable state, @mutable bufs.backing[..], copied_meta.span);
+    require_true(idempotent_meta.status == |pool|::POOL_OK && idempotent_meta.span.start == copied_meta.span.start);
+
+    // Negative check: appending past stream_cap fails closed without mutating stream_end.
+    let end_before_fail: u64 = state.stream_end;
+    let overflow_append: |pool|::PoolSpanResult = |pool|::pool_append_to_stream_window(@mutable state, @mutable bufs.backing[..], @file3[..]);
+    require_true(overflow_append.status == |pool|::POOL_ERR_CAPACITY && state.stream_end == end_before_fail);
+
+    // Negative check: invalid out-of-bounds span in retain_stream_declarations fails closed.
+    let bad_spans: [|pool|::PoolByteSpan; 1] = [|pool|::PoolByteSpan { start: 600u64, len: 4u64 }];
+    let bad_retain: |pool|::RetainDeclsResult = |pool|::retain_stream_declarations(
+        @mutable state,
+        @mutable bufs.backing[..],
+        @bad_spans[..],
+        @mutable bufs.retained_spans[..]
+    );
+    require_true(bad_retain.status == |pool|::POOL_ERR_INVALID_SPAN);
+}
