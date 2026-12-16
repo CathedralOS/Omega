@@ -7,11 +7,14 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/stored_views.omg as views;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use production/product_queries.omg as queries;
 use production/root_bindings.omg as roots;
 use production/provider_bindings.omg as providers;
 
 public data Request [copy] {
     case Unsupported;
+    // The path indexes service_names. The result waits for a Product answer.
+    case ProductQuery(query: |queries|::Query);
     case ExtendReach;
     case RegisterPath;
     case RegisterBundled;
