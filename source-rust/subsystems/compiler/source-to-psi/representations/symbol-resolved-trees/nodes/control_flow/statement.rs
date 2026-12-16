@@ -627,7 +627,7 @@ impl StatementTable {
         expressions: &mut crate::source_resolved::expression::ExpressionTable,
         type_references: &mut crate::source_resolved::types::TypeReferenceTable,
         source_child_type_references: &Arena<crate::source_resolved::types::TypeReference>,
-        source_constraints: &Arena<crate::source_resolved::types::TypeConstraint>,
+        source_constraints: &Arena<crate::source_resolved::types::DomainConstraint>,
         source_expression_table: &crate::source_resolved::expression::ExpressionTable,
         source_statement_path_members: &Arena<DiagnosticName>,
         copy_expression_handles: bool,
@@ -966,7 +966,7 @@ pub(crate) struct StatementTransplant<'tree> {
     pub(crate) source_expression_table: crate::source_resolved::expression::ExpressionSource<'tree>,
     pub(crate) source_child_type_references:
         &'tree Arena<crate::source_resolved::types::TypeReference>,
-    pub(crate) source_constraints: &'tree Arena<crate::source_resolved::types::TypeConstraint>,
+    pub(crate) source_constraints: &'tree Arena<crate::source_resolved::types::DomainConstraint>,
     pub(crate) source_statement_path_members: &'tree Arena<DiagnosticName>,
     pub(crate) copy_expression_handles: bool,
 }

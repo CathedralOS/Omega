@@ -42,7 +42,6 @@ use crate::lowering::lowerer::{ConstResolutionMode, Lowerer};
 use crate::source_resolved::expression::ExpressionHandle;
 use crate::source_resolved::expression::ExpressionNode;
 use crate::source_resolved::statement::Statement;
-use crate::source_resolved::types::TypeConstraint;
 pub(crate) use argument_types::DeclaredTypeOrigin;
 use argument_types::call_constraints;
 use completion::complete_arguments;
@@ -964,7 +963,7 @@ fn classify_scoped_type_reference(
                 .constraints
                 .span_or_empty(constrained.constraints)
             {
-                let TypeConstraint::Domain(domain) = constraint;
+                let domain = constraint;
                 for reference in trees.child_type_references(domain.arguments) {
                     closure = closure.join(classify_child(reference));
                     if closure == ArgumentClosure::ConstBinder {

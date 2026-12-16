@@ -1311,7 +1311,7 @@ fn collect_type_head_symbols(
     reference: &crate::source_resolved::types::TypeReference,
     out: &mut SymbolSlotSet,
 ) {
-    use crate::source_resolved::types::{TypeConstraint, TypeReference};
+    use crate::source_resolved::types::TypeReference;
     match reference {
         TypeReference::Named { symbol, .. } => {
             out.insert(*symbol);
@@ -1343,7 +1343,7 @@ fn collect_type_head_symbols(
                 .constraints
                 .span_or_empty(constrained.constraints)
             {
-                let TypeConstraint::Domain(domain) = constraint;
+                let domain = constraint;
                 for child in trees.child_type_references(domain.arguments) {
                     collect_type_head_symbols(trees, child, out);
                 }

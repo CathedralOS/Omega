@@ -390,7 +390,7 @@ fn a_refinement_supplies_its_own_binders_in_its_parents_declared_roles() {
 #[test]
 fn a_domain_application_selects_its_const_in_signatures_and_casts() {
     use crate::source_resolved::expression::ExpressionNode;
-    use crate::source_resolved::types::{TypeConstraint, TypeReference};
+    use crate::source_resolved::types::TypeReference;
 
     let program = resolve_source(
         "data Survey {}
@@ -412,7 +412,7 @@ fn a_domain_application_selects_its_const_in_signatures_and_casts() {
         .types
         .constraints
         .iter()
-        .map(|(_, TypeConstraint::Domain(domain))| domain.arguments);
+        .map(|(_, domain)| domain.arguments);
     assert_selected(
         constraints
             .next()
@@ -478,7 +478,7 @@ fn explicit_domain_application_resolves_to_the_same_declared_type_equation() {
 
 #[test]
 fn a_domain_carrier_forwards_its_const_binder_through_a_type_alias() {
-    use crate::source_resolved::types::{TypeConstraint, TypeReference};
+    use crate::source_resolved::types::TypeReference;
 
     let program = resolve_source(
         r#"
@@ -515,7 +515,7 @@ fn a_domain_carrier_forwards_its_const_binder_through_a_type_alias() {
     let TypeReference::Constrained(expanded) = expansion.as_ref() else {
         panic!("expected Word in Slot<N>");
     };
-    let [TypeConstraint::Domain(slot)] = program
+    let [slot] = program
         .tables
         .types
         .constraints

@@ -14,7 +14,7 @@ use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::signature::{StateParameter, StateSignature};
 use crate::source_resolved::state::State;
 use crate::source_resolved::statement::{Statement, StatementNode, StatementTable};
-use crate::source_resolved::types::{TypeConstraint, TypeReference, TypeReferenceTable};
+use crate::source_resolved::types::{DomainConstraint, TypeReference, TypeReferenceTable};
 use arena::{HandleSpan, RetainedArena as Arena};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,7 +37,7 @@ pub struct ResolvedTypeTables {
 #[derive(Clone, Copy)]
 struct Transplant<'tree> {
     child_type_references: &'tree Arena<TypeReference>,
-    type_constraints: &'tree Arena<TypeConstraint>,
+    type_constraints: &'tree Arena<DomainConstraint>,
     source_expressions: ExpressionSource<'tree>,
     data_payload_fields: &'tree Arena<DataField>,
     state_parameters: &'tree Arena<StateParameter>,

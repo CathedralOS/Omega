@@ -177,7 +177,7 @@ pub(super) fn closed_type(trees: &SymbolResolvedTrees, root: &TypeReference) -> 
                     .constraints
                     .span_or_empty(constrained.constraints)
                 {
-                    let types::TypeConstraint::Domain(domain) = constraint;
+                    let domain = constraint;
                     pending.extend(
                         domain
                             .arguments

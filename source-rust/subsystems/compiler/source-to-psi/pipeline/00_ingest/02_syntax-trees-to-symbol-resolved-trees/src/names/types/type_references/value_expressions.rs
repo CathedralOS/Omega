@@ -7,7 +7,7 @@
 use crate::source_resolved::{
     expression::ExpressionTable,
     signature::StateParameter,
-    types::{FixedArrayLength, TypeConstraint, TypeReference},
+    types::{DomainConstraint, FixedArrayLength, TypeReference},
 };
 use crate::source_symbols::SymbolTable;
 use arena::{Handle, RetainedArena as Arena};
@@ -760,40 +760,36 @@ fn assign_type_value_expressions_with_declarations(
         }
         TypeReference::Constrained(constrained) => {
             child(constrained.base_type);
-            for constraint in machine
+            for domain in machine
                 .type_constraints
                 .span_or_empty(constrained.constraints)
             {
-                match constraint {
-                    TypeConstraint::Domain(domain) => {
-                        for handle in domain.arguments.handles() {
-                            if !type_reference_needs_value_resolution(child_types.get(handle)) {
-                                continue;
-                            }
-                            let mut reference = std::mem::take(child_types.get_mut(handle));
-                            assign_type_value_expressions_with_declarations(
-                                symbols,
-                                machine,
-                                parameters,
-                                state_symbol,
-                                expressions,
-                                child_types,
-                                &mut reference,
-                                declaration_references,
-                            );
-                            *child_types.get_mut(handle) = reference;
-                        }
-                        assign_domain_index_values(
-                            symbols,
-                            machine,
-                            parameters,
-                            &domain.name,
-                            domain.arguments,
-                            child_types,
-                            declaration_references,
-                        );
+                for handle in domain.arguments.handles() {
+                    if !type_reference_needs_value_resolution(child_types.get(handle)) {
+                        continue;
                     }
+                    let mut reference = std::mem::take(child_types.get_mut(handle));
+                    assign_type_value_expressions_with_declarations(
+                        symbols,
+                        machine,
+                        parameters,
+                        state_symbol,
+                        expressions,
+                        child_types,
+                        &mut reference,
+                        declaration_references,
+                    );
+                    *child_types.get_mut(handle) = reference;
                 }
+                assign_domain_index_values(
+                    symbols,
+                    machine,
+                    parameters,
+                    &domain.name,
+                    domain.arguments,
+                    child_types,
+                    declaration_references,
+                );
             }
         }
         TypeReference::ConstExpression(expression) => {
@@ -913,7 +909,7 @@ pub(in crate::names) fn reassign_type_reference_symbols_and_values(
 pub(in crate::names) fn reassign_type_reference_symbols(
     symbols: &SymbolTable,
     child_types: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<TypeConstraint>,
+    type_constraints: &Arena<DomainConstraint>,
     local_type_parameters: &[crate::source_resolved::data::TypeParameter],
     handle: Handle<TypeReference>,
 ) {

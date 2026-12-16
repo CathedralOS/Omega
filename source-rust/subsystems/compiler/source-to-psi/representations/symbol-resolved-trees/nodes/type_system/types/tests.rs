@@ -1,7 +1,7 @@
 use super::{
-    FixedArrayLength, FixedArrayTypeReference, FixedArrayTypeReferenceStorage,
-    GenericTypeReference, GenericTypeReferenceStorage, ReceivingApplication, TypeConstraint,
-    TypeReference, TypeReferenceArena, TypeReferenceNode, TypeReferenceTable,
+    DomainConstraint, FixedArrayLength, FixedArrayTypeReference, FixedArrayTypeReferenceStorage,
+    GenericTypeReference, GenericTypeReferenceStorage, ReceivingApplication, TypeReference,
+    TypeReferenceArena, TypeReferenceNode, TypeReferenceTable,
 };
 use crate::source_resolved::expression::ExpressionTable;
 use crate::source_resolved::name::DiagnosticName;
@@ -40,7 +40,7 @@ fn type_reference_table_stores_nested_typed_references_as_handles() {
             ..Default::default()
         }));
 
-    let source_constraints = Arena::<TypeConstraint>::new();
+    let source_constraints = Arena::<DomainConstraint>::new();
     let source_expressions = ExpressionTable::new();
     let mut expressions = ExpressionTable::new();
     let mut types = TypeReferenceTable::new();

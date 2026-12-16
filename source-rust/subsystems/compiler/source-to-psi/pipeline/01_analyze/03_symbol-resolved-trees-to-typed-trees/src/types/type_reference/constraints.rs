@@ -49,7 +49,7 @@ pub(super) fn lower_type_constraint_node_span_with_origins(
     source_trees: &SymbolResolvedTrees,
     origins: Option<&GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
-    constraints: HandleSpan<resolved::types::TypeConstraint>,
+    constraints: HandleSpan<resolved::types::DomainConstraint>,
     exposure: impl Into<Option<AuthoredDeclarationSelectionExposure>>,
 ) -> Result<HandleSpan<typed::types::TypeConstraintNode>, Diagnostic> {
     if constraints.is_empty() {
@@ -96,34 +96,31 @@ fn lower_type_constraint_node_with_context(
     source_trees: &SymbolResolvedTrees,
     origins: Option<&GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
-    constraint: &resolved::types::TypeConstraint,
+    constraint: &resolved::types::DomainConstraint,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
 ) -> Result<typed::types::TypeConstraintNode, Diagnostic> {
-    match constraint {
-        resolved::types::TypeConstraint::Domain(domain) => {
-            let arguments = source_trees
-                .tables
-                .declarations
-                .child_type_references
-                .span_or_empty(domain.arguments)
-                .iter()
-                .map(|argument| {
-                    crate::types::type_reference::lower_type_reference_into_trees_with_origins(
-                        source_trees,
-                        origins,
-                        typed_trees,
-                        argument,
-                        exposure,
-                    )
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(lower_domain_constraint_node(
-                &domain.name,
-                arguments,
+    let domain = constraint;
+    let arguments = source_trees
+        .tables
+        .declarations
+        .child_type_references
+        .span_or_empty(domain.arguments)
+        .iter()
+        .map(|argument| {
+            crate::types::type_reference::lower_type_reference_into_trees_with_origins(
+                source_trees,
+                origins,
+                typed_trees,
+                argument,
                 exposure,
-            ))
-        }
-    }
+            )
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(lower_domain_constraint_node(
+        &domain.name,
+        arguments,
+        exposure,
+    ))
 }
 
 pub(crate) fn classify_domain_constraint_subject(

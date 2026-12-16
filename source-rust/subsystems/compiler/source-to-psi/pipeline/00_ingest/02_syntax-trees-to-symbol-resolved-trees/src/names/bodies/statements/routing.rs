@@ -20,7 +20,7 @@ pub(in crate::names) fn assign_local_type_symbols(
     state_symbol: SymbolHandle,
     expression_table: &mut crate::source_resolved::expression::ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<crate::source_resolved::types::TypeConstraint>,
+    type_constraints: &Arena<crate::source_resolved::types::DomainConstraint>,
     reference: &mut crate::source_resolved::types::TypeReference,
     symbols: &SymbolTable,
 ) {
@@ -54,7 +54,7 @@ pub(in crate::names) fn assign_statement_slice_symbols(
     state_symbol: SymbolHandle,
     expression_table: &mut crate::source_resolved::expression::ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<crate::source_resolved::types::TypeConstraint>,
+    type_constraints: &Arena<crate::source_resolved::types::DomainConstraint>,
     statement_path_members: &mut Arena<crate::source_resolved::name::DiagnosticName>,
     symbols: &SymbolTable,
 ) {
@@ -84,7 +84,7 @@ pub(in crate::names) fn assign_statement_symbols(
     state_symbol: SymbolHandle,
     expression_table: &mut crate::source_resolved::expression::ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<crate::source_resolved::types::TypeConstraint>,
+    type_constraints: &Arena<crate::source_resolved::types::DomainConstraint>,
     statement_path_members: &mut Arena<crate::source_resolved::name::DiagnosticName>,
     statement: &mut crate::source_resolved::statement::Statement,
     symbols: &SymbolTable,

@@ -56,7 +56,6 @@ use crate::source_resolved::data::TypeParameter;
 use crate::source_resolved::machine::Machine;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::signature::StateParameter;
-use crate::source_resolved::types::TypeConstraint;
 use crate::source_resolved::types::TypeReference;
 use std::fmt::Write as _;
 use std::ops::ControlFlow;
@@ -618,7 +617,7 @@ fn visit_name_positions<'program, T>(
                 .constraints
                 .span_or_empty(constrained.constraints)
             {
-                let TypeConstraint::Domain(domain) = constraint;
+                let domain = constraint;
                 visit(TypePosition::Domain { name: &domain.name })?;
             }
             visit_name_positions(
@@ -1206,24 +1205,23 @@ impl<'program, 'scratch> ShapeNormalizer<'program, 'scratch> {
                     if index > 0 {
                         out.push_str(", ");
                     }
-                    match constraint {
-                        TypeConstraint::Domain(domain) if !domain.arguments.is_empty() => {
-                            out.push_str(domain.name.as_str());
-                            out.push('<');
-                            for (arg_index, argument) in self
-                                .program
-                                .child_type_references(domain.arguments)
-                                .iter()
-                                .enumerate()
-                            {
-                                if arg_index > 0 {
-                                    out.push_str(", ");
-                                }
-                                self.write_type_shape(argument, out);
+                    if !constraint.arguments.is_empty() {
+                        out.push_str(constraint.name.as_str());
+                        out.push('<');
+                        for (arg_index, argument) in self
+                            .program
+                            .child_type_references(constraint.arguments)
+                            .iter()
+                            .enumerate()
+                        {
+                            if arg_index > 0 {
+                                out.push_str(", ");
                             }
-                            out.push('>');
+                            self.write_type_shape(argument, out);
                         }
-                        _ => out.push_str(&constraint.display_name()),
+                        out.push('>');
+                    } else {
+                        out.push_str(&constraint.display_name());
                     }
                 }
                 out.push(']');

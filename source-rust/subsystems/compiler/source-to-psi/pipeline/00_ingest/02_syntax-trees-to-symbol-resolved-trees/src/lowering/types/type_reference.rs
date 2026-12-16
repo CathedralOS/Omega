@@ -13,8 +13,7 @@ use crate::source_resolved::types::{
     ConstrainedTypeReference, ConstrainedTypeReferenceStorage, DomainConstraint, FixedArrayLength,
     FixedArrayTypeReference, FixedArrayTypeReferenceStorage, GenericTypeReference,
     GenericTypeReferenceStorage, PackageOpening, ReferenceTypeReference,
-    ReferenceTypeReferenceStorage, SliceTypeReference, SliceTypeReferenceStorage, TypeConstraint,
-    TypeReference,
+    ReferenceTypeReferenceStorage, SliceTypeReference, SliceTypeReferenceStorage, TypeReference,
 };
 use crate::tables::syntax_type_references;
 use arena::HandleSpan;
@@ -743,7 +742,7 @@ pub(crate) fn lower_type_constraint_handles(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
     constraints: HandleSpan<syntax::types::TypeConstraintNode>,
-) -> Result<HandleSpan<TypeConstraint>, Diagnostic> {
+) -> Result<HandleSpan<DomainConstraint>, Diagnostic> {
     if constraints.is_empty() {
         return Ok(HandleSpan::empty());
     }
@@ -769,7 +768,7 @@ fn lower_type_constraint_handle(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
     constraint: &syntax::types::TypeConstraintNode,
-) -> Result<TypeConstraint, Diagnostic> {
+) -> Result<DomainConstraint, Diagnostic> {
     match constraint {
         syntax::types::TypeConstraintNode::Domain(domain) => {
             let (arguments, receiving_application) = lower_indexed_argument_slice(
@@ -780,11 +779,11 @@ fn lower_type_constraint_handle(
                     .type_references
                     .type_reference_handles(domain.arguments),
             )?;
-            Ok(TypeConstraint::Domain(DomainConstraint {
+            Ok(DomainConstraint {
                 name: lower_name(syntax_trees, &domain.name),
                 arguments,
                 receiving_application,
-            }))
+            })
         }
     }
 }
