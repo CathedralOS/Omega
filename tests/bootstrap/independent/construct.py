@@ -598,7 +598,7 @@ CLI_PACKAGES = (
     ('symbol_resolved_trees_type_system', 'source/subsystems/compiler/source-to-psi/representations/symbol-resolved-trees/type_system', 0),
     ('syntax_trees_display_and_root_bindings', 'source/subsystems/compiler/source-to-psi/representations/syntax-trees/display_and_root_bindings', 0),
     ('syntax_trees_paths_and_copying', 'source/subsystems/compiler/source-to-psi/representations/syntax-trees/paths_and_copying', 0),
-    ('source_to_psi_driver', 'source/subsystems/compiler/source-to-psi/driver', 0),
+    ('source_to_psi_driver', 'source/subsystems/compiler/source-to-psi/driver/source_to_psi_driver', 0),
     ('source_files', 'source/subsystems/compiler/source-to-psi/representations/source-files', 0),
     ('compiler_build_inputs_core_artifact_store', 'source/subsystems/compiler/build/inputs/source/core-artifact-store', 0),
     ('omega_diagnostics', 'source/foundation/diagnostics', 0),

@@ -7,9 +7,9 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {typed_trees_to_prepared_typed_trees}/prepare_syntax.omg as stage04_prepare;
 
-use source-syntax/parse_source_batch.omg as batch;
-use source-syntax/resolve_source_batch.omg as resolve;
-use source-syntax/type_source_batch.omg as typing;
+use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/resolve_source_batch.omg as resolve;
+use driver/source_batch/type_source_batch.omg as typing;
 
 data Pass [copy] {
     case Declarations;

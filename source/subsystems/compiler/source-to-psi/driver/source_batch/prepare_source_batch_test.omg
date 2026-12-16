@@ -1,15 +1,15 @@
 use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
 use source-syntax/source_syntax.omg as syntax;
-use source-syntax/type_source_batch.omg as type_batch;
-use source-syntax/prepare_source_batch.omg as prepare;
+use driver/source_batch/type_source_batch.omg as type_batch;
+use driver/source_batch/prepare_source_batch.omg as prepare;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {symbol_table}/resolved_syntax_side_table.omg as side;
-use source-syntax/parse_source_batch.omg as batch;
-use source-syntax/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 
 public trait PrepareSourceBatchTests {
     machine run()

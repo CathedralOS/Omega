@@ -1,5 +1,5 @@
 use source_to_psi_envelope.omg as pipeline;
-use source-syntax/lower_source_batch.omg as lower_batch;
+use driver/source_batch/lower_source_batch.omg as lower_batch;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;

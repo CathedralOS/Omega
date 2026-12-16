@@ -1,5 +1,5 @@
 use source-syntax/source_syntax.omg as syntax;
-use source-syntax/resolve_source_batch.omg as resolver;
+use driver/source_batch/resolve_source_batch.omg as resolver;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
 public trait RootBindingTests {

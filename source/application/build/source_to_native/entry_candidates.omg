@@ -1,19 +1,19 @@
 // The application owns the target slot and installed package inventory.
 // Keep target-specific tables out of the source-to-Psi frontend.
 use entry_identity.omg as identity;
-use {compiler_source_to_psi}/source-syntax/entry_plan.omg as plans;
-use {compiler_source_to_psi}/source-syntax/entry_storage.omg as storage_parent;
+use {compiler_source_to_psi}/driver/source_batch/entry_plan.omg as plans;
+use {compiler_source_to_psi}/driver/source_batch/entry_storage.omg as storage_parent;
 use {build_inputs_build_execution_inputs}/installed_core.omg as core;
 use {build_inputs_import_resolution}/file_imports.omg as imports;
 use {backend_target}/target_profile.omg as targets;
 use {backend_target}/entry_contract.omg as physical;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
-use {compiler_source_to_psi}/source-syntax/entry_candidates.omg as frontend;
+use {compiler_source_to_psi}/driver/source_batch/entry_candidates.omg as frontend;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as driver;
 use {wire}/record_views.omg as views;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
-use {compiler_source_to_psi}/source-syntax/entry_vocabulary.omg as vocabulary;
-use {compiler_source_to_psi}/source-syntax/entry_projection.omg as projection;
+use {compiler_source_to_psi}/driver/source_batch/entry_vocabulary.omg as vocabulary;
+use {compiler_source_to_psi}/driver/source_batch/entry_projection.omg as projection;
 use {psi_artifact_codec}/canonical_publish.omg as publisher;
 use {psi_artifact_codec}/entry_signatures.omg as signatures;
 

@@ -1,6 +1,6 @@
 use source-syntax/source_syntax.omg as syntax;
-use source-syntax/resolve_source_batch.omg as resolver;
-use source-syntax/type_source_batch.omg as typing;
+use driver/source_batch/resolve_source_batch.omg as resolver;
+use driver/source_batch/type_source_batch.omg as typing;
 use {symbol_table}/resolved_syntax_side_table.omg as side;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 

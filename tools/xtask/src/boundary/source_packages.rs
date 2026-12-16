@@ -122,6 +122,12 @@ impl<'source> Packages<'source> {
                         let Some(provider) = self.index(directory) else {
                             continue;
                         };
+                        source_pipeline::check_package_import(
+                            file,
+                            import.line,
+                            directory,
+                            violations,
+                        );
                         (provider, directory)
                     }
                     None => (owner, root),

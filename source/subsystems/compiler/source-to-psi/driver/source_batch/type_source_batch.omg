@@ -1,11 +1,11 @@
 // Shared Stage 03 declaration and body passes for one resolved module.
 // See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
-use source-syntax/parse_source_batch.omg as batch;
-use source-syntax/foundation_import.omg as installed;
+use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/foundation_import.omg as installed;
 use {syntax_trees_to_symbol_resolved_trees}/declaration_lookup.omg as declarations;
 use {syntax_trees_text}/relocation.omg as rel;
 use {syntax_trees_text}/types.omg as references;
-use source-syntax/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_text}/machine_declarations.omg as machine_decl;

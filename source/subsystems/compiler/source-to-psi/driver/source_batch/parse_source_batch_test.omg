@@ -5,7 +5,7 @@ use {symbol_table}/source_selection.omg as sources;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use source-syntax/source_syntax.omg as syntax;
-use source-syntax/parse_source_batch.omg as batch;
+use driver/source_batch/parse_source_batch.omg as batch;
 
 public trait ParseSourceBatchTests {
     machine run()

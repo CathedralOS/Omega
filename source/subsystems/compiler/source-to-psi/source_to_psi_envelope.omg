@@ -1,6 +1,6 @@
 use source-syntax/source_syntax.omg as syntax;
-use source-syntax/resolve_source_batch.omg as resolve_batch;
-use source-syntax/type_source_batch.omg as type_batch;
+use driver/source_batch/resolve_source_batch.omg as resolve_batch;
+use driver/source_batch/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/declarations.omg as syntax_decl;
 use {syntax_trees_text}/relocation.omg as rel;
@@ -17,8 +17,8 @@ use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as stage02_resolve;
 use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg as stage03_type;
-use source-syntax/prepare_source_batch.omg as prepare_batch;
-use source-syntax/lower_source_batch.omg as lower_batch;
+use driver/source_batch/prepare_source_batch.omg as prepare_batch;
+use driver/source_batch/lower_source_batch.omg as lower_batch;
 use {lowered_program_to_checked_program}/check_lowered.omg as stage06_check;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage07_canonical;
 

@@ -1,9 +1,9 @@
 // lowering/declarations/item.rs::lower_closed_machine_row. A named
 // conformance's inline machine gets a qualified name. Its entry state
 // keeps the original identifier and the body keeps the file's syntax page.
-use source-syntax/entry_candidates.omg as candidates;
-use source-syntax/entry_calling.omg as calling;
-use source-syntax/entry_vocabulary.omg as vocabulary;
+use driver/source_batch/entry_candidates.omg as candidates;
+use driver/source_batch/entry_calling.omg as calling;
+use driver/source_batch/entry_vocabulary.omg as vocabulary;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/machine_declarations.omg as machines;
 use {syntax_trees_text}/identifiers.omg as ids;

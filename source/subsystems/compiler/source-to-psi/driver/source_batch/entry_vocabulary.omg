@@ -2,8 +2,8 @@
 // and service_declarations/signatures.rs::prepared_policy_machine. The policy
 // argument belongs to the entry page, its const formal to the calling page.
 use source-syntax/source_syntax.omg as syntax;
-use source-syntax/entry_calling.omg as calling;
-use source-syntax/entry_projection.omg as entry;
+use driver/source_batch/entry_calling.omg as calling;
+use driver/source_batch/entry_projection.omg as entry;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;
