@@ -2,6 +2,8 @@
 // compiler. Nothing in the portable artifact supplies or authorizes a host.
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {wire}/hashes/digest_encoder.omg as digest;
+use boundaries.omg as bounds;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
@@ -11,6 +13,90 @@ public data Site [copy] {
     machine_id: u64;
     operation_id: u64;
     boundary_id: u64;
+}
+
+// A helper may propagate its declared service reach to the Build entry.
+// A service counts only when the embedding selected a call to one of
+// its requirements. The complete site sequence is checked against every
+// operation (including dormant blocks) before the entry frame is launched.
+machine supplies_services(
+    semantic: @[u8],
+    contract: @|contracts|::MachineContractSummary,
+    boundaries: @[|calling|::BoundaryMachineRow],
+    calls: @[Site]
+) -> bool {
+    let reach: u64 = contract.published_service_ceiling_count;
+    let entries: u64 = contract.published_synchronous_entry_count;
+    let start: u64 = contract.published_service_ceiling_start;
+    transition {
+        reach == 0 && entries == 0 -> true,
+        reach > calls.length || entries > calls.length || reach > boundaries.length || entries > boundaries.length -> false,
+        start < contract.start || start >= contract.end || contract.end > semantic.length -> false,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+            let bytes: @[u8] = @semantic[..contract.end];
+            supplied(@mutable reader, bytes, boundaries, calls, reach) && supplied(@mutable reader, bytes, boundaries, calls, entries)
+        }
+    }
+
+    machine supplied(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        boundaries: @[|calling|::BoundaryMachineRow],
+        calls: @[Site],
+        expected: u64
+    ) -> bool {
+        let count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8);
+        count.status == |codec|::CODEC_OK && count.value == expected && services(reader, bytes, boundaries, calls, expected, 0)
+    }
+
+    machine services(
+        reader: @mutable |wire|::WireReader,
+        bytes: @[u8],
+        boundaries: @[|calling|::BoundaryMachineRow],
+        calls: @[Site],
+        remaining: u64,
+        prior: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let service: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                transition {
+                    service.status != |codec|::CODEC_OK || service.value <= prior -> false,
+                    !present(boundaries, calls, service.value, 0) -> false,
+                    _ -> services(reader, bytes, boundaries, calls, remaining - 1, service.value)
+                }
+            }
+        }
+    }
+
+    machine present(
+        boundaries: @[|calling|::BoundaryMachineRow],
+        calls: @[Site],
+        service: u64,
+        index: u64
+    ) -> bool
+        requires index <= calls.length
+        terminates by calls.length - index
+    {
+        transition index == calls.length {
+            true -> false,
+            false -> {
+                let site: Site = calls[index];
+                let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(boundaries, site.boundary_id);
+                transition {
+                    !found.found || found.index >= boundaries.length -> false,
+                    !boundaries[found.index].has_owning_service || boundaries[found.index].owning_service != service ->
+                        present(boundaries, calls, service, index + 1),
+                    _ ->
+                        boundaries[found.index].role == |calling|::BOUNDARY_ROLE_CALLABLE && boundaries[found.index].requirement_kind == |calling|::BOUNDARY_REQUIREMENT_TRAIT
+                }
+            }
+        }
+    }
 }
 
 // Arguments occupy the first scalar_count and structural_count entries in

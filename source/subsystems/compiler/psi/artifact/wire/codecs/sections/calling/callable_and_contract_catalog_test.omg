@@ -921,6 +921,13 @@ machine verify_full_single_machine_contract(
             require_true(summary.has_declared_suspension && summary.declared_suspension && summary.has_declared_blocking && !summary.declared_blocking);
             require_true(summary.published_may_suspend && !summary.published_may_block && summary.has_closed_reach_application);
             require_true(summary.published_service_ceiling_count == 3u64 && summary.published_synchronous_entry_count == 1u64);
+            mutable services: |wire|::WireReader = |wire|::WireReader { offset: summary.published_service_ceiling_start };
+            require_true(|wire|::read_u32(@mutable services, @buffers.bytes[..single_end]).value == 3);
+            require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 2);
+            require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 5);
+            require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 9);
+            require_true(|wire|::read_u32(@mutable services, @buffers.bytes[..single_end]).value == 1);
+            require_true(|wire|::read_id(@mutable services, @buffers.bytes[..single_end]).value == 2);
             require_true(summary.has_published_writes && summary.published_write_count == 1u64);
             require_true(summary.termination == |catalog|::TERMINATION_TERMINATES && summary.content_entry_claim_count == 1u64);
             require_true(summary.crash_route_count == 1u64 && summary.erased_scalar_formal_count == 1u64 && summary.erased_proof_formal_count == 2u64);
@@ -932,6 +939,7 @@ machine verify_full_single_machine_contract(
             mutable truncated_reader: |wire|::WireReader = |wire|::WireReader { offset: 0u64 };
             let truncated_status: u8 = |catalog|::decode_machine_contract(@mutable truncated_reader, @buffers.bytes[0..single_end - 1u64], @mutable summary);
             require_true(truncated_status == |codec|::CODEC_ERR_UNEXPECTED_END && truncated_reader.offset == 0u64 && summary.contract_id == 0u64);
+            require_true(summary.published_service_ceiling_start == 0);
         }
     };
 }
