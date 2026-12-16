@@ -2660,7 +2660,11 @@ fn promote_function(
         publication,
         vec128_class,
         |v| post_multi_def.contains(&v),
-        (&mut next_inst_id, &mut next_vreg_id),
+        (
+            &mut next_inst_id,
+            &mut next_vreg_id,
+            &mut folded_ext_load_ids,
+        ),
     );
     cleanup::fold_scalar_immediates(function, environment, keys, |v| post_multi_def.contains(&v));
     cleanup::fold_boolean_branches(function, environment, |v| post_multi_def.contains(&v));

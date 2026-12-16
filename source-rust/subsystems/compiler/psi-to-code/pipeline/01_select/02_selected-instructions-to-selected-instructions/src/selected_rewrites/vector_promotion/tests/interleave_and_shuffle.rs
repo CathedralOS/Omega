@@ -2325,7 +2325,11 @@ fn x86_masked_table_indices_require_a_low_nibble_in_every_lane() {
             None,
             vector_class,
             |v| multiple_defs && v == VirtualRegisterId(3),
-            (&mut next_instruction, &mut next_register)
+            (
+                &mut next_instruction,
+                &mut next_register,
+                &mut InstSet::new()
+            )
         ));
         let block = &function.blocks[0];
         assert_eq!(
@@ -2473,6 +2477,7 @@ fn x86_table_indices_require_sixteen_proved_literal_bytes() {
             SelectedInstructionId(3),
             keys.return_unit,
         );
+        let mut folded_loads = InstSet::new();
         assert!(cleanup::split_x86_tbl_u8x16(
             &mut function,
             &env,
@@ -2480,8 +2485,12 @@ fn x86_table_indices_require_sixteen_proved_literal_bytes() {
             Some(&facts),
             vector_class,
             |v| multi == Some(v.0),
-            (&mut 4, &mut 3)
+            (&mut 4, &mut 3, &mut folded_loads)
         ));
+        assert_eq!(
+            folded_loads.contains(&SelectedInstructionId(1)),
+            reference == mask(3)
+        );
         let instructions = &function.blocks[0].instructions;
         assert_eq!(
             instructions
