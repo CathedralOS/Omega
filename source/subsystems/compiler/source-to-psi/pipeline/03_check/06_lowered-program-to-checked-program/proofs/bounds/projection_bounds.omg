@@ -40,7 +40,7 @@ public machine record(
     match {
         op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM || op == |ir|::OP_BLOCK_PARAM -> {},
         op == |ir|::OP_CONST_UINT || op == |ir|::OP_CONST_INT || op == |ir|::OP_CONST_BOOL || op == |ir|::OP_CONST_BYTES -> {},
-        op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_FIELD_READ || op == |ir|::OP_INDEX_READ || op == |ir|::OP_CASE_TEST -> {},
+        op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_FIELD_READ || op == |ir|::OP_INDEX_READ || op == |ir|::OP_CASE_TEST || op == |ir|::OP_DEREF -> {},
         op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_LOG_NOT -> {},
         op == |ir|::OP_ADD || op == |ir|::OP_SUB || op == |ir|::OP_MUL || op == |ir|::OP_DIV || op == |ir|::OP_MOD -> {},
         _ -> {
@@ -82,6 +82,10 @@ machine unchanged(
                 // Preparing an earlier shared argument only observes its
                 // source. The call itself remains an effect.
                 write.op == |ir|::OP_BORROW && write.arg_b == |types|::REF_ACCESS_SHARED ->
+                    unchanged(program, history, history.previous[id - 1], prior, local, field, remaining - 1),
+                // A direct store into a different local slot (not a deref store where
+                // `write.type_id != local.type_id`) cannot mutate `local` or any referent.
+                write.op == |ir|::OP_STORE_LOCAL && write.arg_a != local && write.arg_a > 0u32 && ((write.arg_a as u64) -| 1u64) < program.locals.length && program.locals[(write.arg_a as u64) -| 1u64].type_id == write.type_id ->
                     unchanged(program, history, history.previous[id - 1], prior, local, field, remaining - 1),
                 field == 0 || write.op != |ir|::OP_FIELD_WRITE || write.imm_u64 == field - 1 -> false,
                 |bounds|::loaded_local(program, write.arg_a) != local -> false,
@@ -142,19 +146,23 @@ machine same_path(
                     same_path(program, history, x.arg_a, y.arg_a, ordinal, remaining - 1)
                 },
                 x.op == |ir|::OP_INDEX_READ && same_index(program, x.arg_b, y.arg_b) -> same_path(program, history, x.arg_a, y.arg_a, 0, remaining - 1),
+                x.op == |ir|::OP_DEREF -> same_path(program, history, x.arg_a, y.arg_a, 0, remaining - 1),
                 x.op == |ir|::OP_LOAD_LOCAL -> {
                     // A mutable reference parameter is marked writable. Its
                     // identity alone cannot preserve a length across effects.
-                    let local: u32 = |bounds|::loaded_local(program, left);
-                    local != 0 && local == |bounds|::loaded_local(program, right) && unchanged(
+                    let raw_left: u32 = |bounds|::loaded_local(program, left);
+                    let raw_right: u32 = |bounds|::loaded_local(program, right);
+                    let canon_left: u32 = |bounds|::canonical_local(program, raw_left);
+                    let canon_right: u32 = |bounds|::canonical_local(program, raw_right);
+                    raw_left != 0 && raw_right != 0 && canon_left != 0 && canon_left == canon_right && unchanged(
                         program,
                         history,
                         history.latest,
                         history.previous[a - 1],
-                        local,
+                        raw_left,
                         field,
                         history.previous.length
-                    ) && unchanged(program, history, history.latest, history.previous[b - 1], local, field, history.previous.length)
+                    ) && unchanged(program, history, history.latest, history.previous[b - 1], raw_right, field, history.previous.length)
                 },
                 _ -> false
             }
@@ -182,7 +190,8 @@ public machine interval(
     let id: u64 = value as u64;
     transition {
         id == 0 || id > program.insts.length || (!prior.known && observation in Observation::Length) -> prior,
-        program.insts[id - 1].op != |ir|::OP_FIELD_READ && program.insts[id - 1].op != |ir|::OP_INDEX_READ -> prior,
+        program.insts[id - 1].op != |ir|::OP_FIELD_READ && program.insts[id - 1].op != |ir|::OP_INDEX_READ && program.insts[id - 1].op != |ir|::OP_DEREF ->
+            prior,
         _ -> refine(program, history, value, observation, branches, positive, negative, 0, prior)
     }
 
