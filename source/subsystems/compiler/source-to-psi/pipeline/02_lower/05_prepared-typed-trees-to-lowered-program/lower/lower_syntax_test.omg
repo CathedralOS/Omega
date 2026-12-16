@@ -2602,7 +2602,7 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
     };
     require_ok(r_ok);
 
-    // Negative twin 1: ensures $counter == 0 must stay residual_ensures = true!
+    // Positive deref ensures: ensures $counter == 0 lowers into deref_ensures[0] (checked by Stage 06).
     |pbounds|::lower(
         @tables,
         @resolved,
@@ -2610,6 +2610,24 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
         @prepared,
         @clauses,
         make_span(0u64, 1u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(!program.residual_ensures[0] && program.deref_ensures[0].param_local == 1u32);
+    let d_ok: bool = match program.deref_ensures[0].range {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 0i128,
+        _ -> false
+    };
+    require_ok(d_ok);
+
+    // Negative twin 1: a second deref ensures on a different parameter ($out) stays residual_ensures = true!
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(5u64, 1u64),
         |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
         @mutable program
     );

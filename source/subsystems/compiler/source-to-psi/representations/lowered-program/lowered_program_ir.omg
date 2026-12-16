@@ -362,6 +362,14 @@ public data ResultFieldIdentity [copy] {
     position: u32;
 }
 
+// Postcondition on the final value stored through a @mutable or @write
+// scalar parameter (`ensures $slot <= 60`, `ensures $slot == 9`).
+// A zero param_local means no such obligation.
+public data DerefPostcondition [copy] {
+    param_local: u32;
+    range: EntryRange;
+}
+
 // Match the service set capacity of a canonical machine. Rows are
 // sorted boundary symbols until the artifact assigns service IDs.
 public const MAX_SERVICE_REACH: u64 = 32;
@@ -449,6 +457,7 @@ public data LoweredProgram {
     // Predicates outside the supported intervals and comparisons remain owed.
     guarantees: [ScalarGuarantee; MAX_LOWERED_MACHINES];
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
+    deref_ensures: [DerefPostcondition; MAX_LOWERED_MACHINES];
     // An empty result type or a false guarantee rules out normal return.
     // A residual guarantee alone provides no such evidence.
     impossible_return: [bool; MAX_LOWERED_MACHINES];

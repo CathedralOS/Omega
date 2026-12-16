@@ -1563,7 +1563,7 @@ machine compare(
                         },
                         Target::Machine { machine_index, postcondition } -> {
                             let unwrapped_var: u64 = unwrap_domain_removal(tables, variable);
-                            let deref_var: u64 = match !postcondition && receiver == 0 {
+                            let deref_var: u64 = match receiver == 0 {
                                 true -> unwrap_deref_subject(tables, unwrapped_var),
                                 false -> unwrapped_var
                             };
@@ -1593,7 +1593,7 @@ machine compare(
                                         endpoint,
                                         program
                                     );
-                                    match narrowed && postcondition && machine_index < program.guarantees.length {
+                                    match narrowed && postcondition && !is_deref && machine_index < program.guarantees.length {
                                         true -> {
                                             let ty: u32 = machine_row.return_type;
                                             let retained: |ir|::ScalarGuarantee = match {
@@ -1716,25 +1716,31 @@ machine narrow(
     requires variable < resolved.expr_syms.length && variable < resolved.result_owner.length
 {
     let symbol: u32 = resolved.expr_syms[variable];
-    let id: u64 = match returned {
+    let is_result: bool = returned && !deref;
+    let id: u64 = match is_result {
         true -> 0,
         false -> |ir|::find_local_by_sym(program, target.param_start, target.param_count, symbol) as u64
     };
     transition {
-        returned && (deref || owner >= program.result_ranges.length || resolved.result_owner[variable] == 0 || resolved.result_owner[variable] != target.sym_id) ->
+        is_result && (owner >= program.result_ranges.length || resolved.result_owner[variable] == 0 || resolved.result_owner[variable] != target.sym_id) ->
             false,
-        !returned && (id == 0 || id > program.locals.length || id >(program.local_count as u64)) -> false,
+        returned && deref && (owner >= program.deref_ensures.length || id == 0 || id > program.locals.length || id >(program.local_count as u64)) -> false,
+        !is_result && (id == 0 || id > program.locals.length || id >(program.local_count as u64)) -> false,
         _ -> {
-            let parameter: |ir|::LoweredLocal = match !returned && id > 0 && id <= program.locals.length {
+            let parameter: |ir|::LoweredLocal = match !is_result && id > 0 && id <= program.locals.length {
                 true -> program.locals[id - 1],
                 false -> |ir|::LoweredLocal { .. }
             };
             let raw_ty: u32 = match {
-                returned -> target.return_type,
+                is_result -> target.return_type,
                 deref -> {
                     let pkind: u8 = |tside|::type_kind(@typed.pool, parameter.type_id);
                     let pacc: u32 = |tside|::type_data_b(@typed.pool, parameter.type_id);
-                    match pkind == |tside|::TY_KIND_REFERENCE && (pacc == |tside|::REF_ACCESS_SHARED || pacc == |tside|::REF_ACCESS_MUTABLE) {
+                    let access_ok: bool = match returned {
+                        true -> pacc == |tside|::REF_ACCESS_MUTABLE || pacc == 2u32,
+                        false -> pacc == |tside|::REF_ACCESS_SHARED || pacc == |tside|::REF_ACCESS_MUTABLE
+                    };
+                    match pkind == |tside|::TY_KIND_REFERENCE && access_ok {
                         true -> |tside|::reference_carrier(@typed.pool, parameter.type_id),
                         false -> |tside|::TYPE_NONE
                     }
@@ -1750,12 +1756,15 @@ machine narrow(
             let kind: u8 = |tside|::type_kind(@typed.pool, ty);
             let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
             let scalar_ok: bool = (kind == |tside|::TY_KIND_INT && width > 0 && width <= 64) || (!length && !is_ne && kind == |tside|::TY_KIND_BOOL);
+            let deref_conflict: bool = returned && deref && owner < program.deref_ensures.length && program.deref_ensures[owner].param_local != 0u32
+                && (program.deref_ensures[owner].param_local as u64) != id;
             transition {
-                (!returned && !parameter.is_param) || !scalar_ok -> false,
+                (!is_result && !parameter.is_param) || !scalar_ok || deref_conflict -> false,
                 _ -> {
-                    let prior: |ir|::EntryRange = match returned && owner < program.result_ranges.length {
-                        true -> program.result_ranges[owner],
-                        false -> parameter.entry_range
+                    let prior: |ir|::EntryRange = match {
+                        is_result && owner < program.result_ranges.length -> program.result_ranges[owner],
+                        returned && deref && owner < program.deref_ensures.length -> program.deref_ensures[owner].range,
+                        _ -> parameter.entry_range
                     };
                     let range: |ir|::EntryRange = match is_ne {
                         true -> intersect_ne(typed, ty, prior, endpoint),
@@ -1763,8 +1772,12 @@ machine narrow(
                     };
                     transition {
                         !(range in |ir|::EntryRange::Bounded) -> false,
-                        returned -> {
+                        is_result -> {
                             program.result_ranges[owner] = range;
+                            true
+                        },
+                        returned && deref -> {
+                            program.deref_ensures[owner] = |ir|::DerefPostcondition { param_local: id as u32, range: range };
                             true
                         },
                         _ -> {
