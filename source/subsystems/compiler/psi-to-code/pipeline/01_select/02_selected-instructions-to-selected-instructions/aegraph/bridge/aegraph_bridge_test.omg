@@ -4243,7 +4243,7 @@ machine check_bound_operation(
         arg1_value_id: right
     };
     let incoming: [|cc|::ExactFact; 1] = [fact];
-    let bindings: [|cc|::ExactBinding; 1] = [|cc|::ExactBinding { op_kind: operation, instruction_index: 2u64, left: 0u32, right: 1u32, immediate_bits: 0u64, destination: 2u32 }];
+    mutable bindings: [|cc|::ExactBinding; 1] = [|cc|::ExactBinding { op_kind: operation, instruction_index: 2u64, left: 0u32, right: 1u32, immediate_bits: 0u64, destination: 2u32 }];
     let input: |sc|::ShiftRegisterInfo = |sc|::ShiftRegisterInfo {
         is_integer: true,
         reg_class: 0u16,
@@ -4271,6 +4271,32 @@ machine check_bound_operation(
         @mutable consumed[..]
     );
     require_true(result.status == |cc|::CORR_STATUS_OK && result.discharged_count == expected);
+    // Even a universally safe identity must belong to its original definition.
+    registers[2u64].producer_row = 3u64;
+    let wrong_producer: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        ws,
+        @incoming[..],
+        @incoming[0u64..0u64],
+        @origins[..],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(wrong_producer.status == |cc|::CORR_STATUS_OK && wrong_producer.discharged_count == 0u64);
+    registers[2u64].producer_row = 2u64;
+    bindings[0u64].left = |cc|::CORR_NONE_U32;
+    let missing_left: |cc|::FactCompareResult = |cc|::compare_bound_indexed_exact_facts(
+        ws,
+        @incoming[..],
+        @incoming[0u64..0u64],
+        @origins[..],
+        @bindings[..],
+        @registers[..],
+        @values[..],
+        @mutable consumed[..]
+    );
+    require_true(missing_left.status == |cc|::CORR_STATUS_OK && missing_left.discharged_count == 0u64);
 }
 
 public machine test_indexed_masked_arithmetic(
@@ -4445,6 +4471,11 @@ public machine test_indexed_masked_arithmetic(
     );
     require_true(duplicate.status == |cc|::CORR_STATUS_FACT_MISMATCH && duplicate.discharged_count == 0u64);
     require_true(|av|::algebra_add_range(@mutable bufs.alg_ws, 1u32, |av|::s128_zero(), |av|::s128_from_u64(15u64)));
+    let zero: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 0u64);
+    require_true(zero.status == |av|::ALG_STATUS_OK);
+    check_bound_operation(@mutable bufs.alg_ws, |cc|::FACT_OP_ADD, input.value_id, zero.value_id, 1u64);
+    check_bound_operation(@mutable bufs.alg_ws, |cc|::FACT_OP_SUB, input.value_id, input.value_id, 1u64);
+    check_bound_operation(@mutable bufs.alg_ws, |cc|::FACT_OP_MUL, input.value_id, one.value_id, 1u64);
     check_bound_operation(@mutable bufs.alg_ws, |cc|::FACT_OP_ADD, input.value_id, one.value_id, 0u64);
     let constant112: |av|::AlgebraValueResult = |av|::algebra_literal(@mutable bufs.alg_ws, 112u64);
     require_true(constant112.status == |av|::ALG_STATUS_OK);
