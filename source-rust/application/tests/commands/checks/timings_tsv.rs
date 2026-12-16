@@ -476,3 +476,116 @@ fn build_timings_tsv_and_human_timings_report_source_and_native_stage_counts() {
         "human --timings should not emit TSV header:\n{human_stderr}"
     );
 }
+
+#[test]
+fn standalone_check_and_run_execute_via_side_tables_and_refuse_invalid_contract() {
+    let scratch = scratch_dir("side-table-check-run");
+    let cache = scratch.join("cache");
+    std::fs::create_dir_all(&cache).expect("create cache dir");
+    let positive_path = scratch.join("ok.omg");
+    std::fs::write(
+        &positive_path,
+        "machine double(value: u64) -> u64\n\
+         requires value <= 100\n\
+         ensures result == value + value\n\
+         {\n\
+             value + value\n\
+         }\n\
+         machine main() {\n\
+             let _answer: u64 = double(21);\n\
+         }\n",
+    )
+    .expect("write positive standalone program");
+
+    let check_output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "--timings-tsv"])
+        .arg(&positive_path)
+        .env("OMEGA_CACHE_DIR", &cache)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run omega --check --timings-tsv");
+    let check_stderr = String::from_utf8_lossy(&check_output.stderr);
+    assert!(
+        check_output.status.success(),
+        "omega --check failed on valid standalone program:\n{check_stderr}"
+    );
+    let rows = parse_tsv_rows(&check_stderr);
+    let resolve = find_row_any(
+        &rows,
+        "Product (source)",
+        &[
+            "Psi 02: SyntaxTrees -> ResolvedSideTable",
+            "Psi 02: SyntaxTrees -> SymbolResolvedTrees",
+        ],
+    );
+    let typing = find_row_any(
+        &rows,
+        "Product (source)",
+        &[
+            "Psi 03: ResolvedSideTable -> TypedSideTable",
+            "Psi 03: SymbolResolvedTrees -> TypedTrees",
+        ],
+    );
+    let prepare = find_row_any(
+        &rows,
+        "Product (source)",
+        &[
+            "typed-source-preparation: TypedSideTable -> PreparedSideTable",
+            "typed-source-preparation: TypedTrees -> PreparedTypedTrees",
+        ],
+    );
+    let lower = find_row_any(
+        &rows,
+        "Product (source)",
+        &[
+            "Psi 05: PreparedSideTable -> LoweredProgram",
+            "Psi 05: PreparedTypedTrees -> LoweredProgram",
+        ],
+    );
+    assert_nonzero_counts(resolve, "syntax_nodes", "symbols");
+    assert_nonzero_counts(typing, "symbols", "typed_nodes");
+    assert_nonzero_counts(prepare, "typed_nodes", "prepared_bodies");
+    assert_nonzero_counts(lower, "prepared_bodies", "lowered_instructions");
+
+    let run_output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .arg("run")
+        .arg(&positive_path)
+        .env("OMEGA_CACHE_DIR", &cache)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run omega run on standalone program");
+    assert!(
+        run_output.status.success(),
+        "omega run failed on valid standalone program:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&run_output.stdout),
+        String::from_utf8_lossy(&run_output.stderr),
+    );
+
+    // Negative twin: unproved postcondition must be refused fail-closed by omega --check.
+    let negative_path = scratch.join("bad.omg");
+    std::fs::write(
+        &negative_path,
+        "machine broken(value: u64) -> u64\n\
+         requires value <= 100\n\
+         ensures result == value + 1\n\
+         {\n\
+             value\n\
+         }\n\
+         machine main() {\n\
+             let _answer: u64 = broken(21);\n\
+         }\n",
+    )
+    .expect("write negative standalone program");
+    let bad_output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .arg("--check")
+        .arg(&negative_path)
+        .env("OMEGA_CACHE_DIR", &cache)
+        .stdin(Stdio::null())
+        .output()
+        .expect("run omega --check on invalid standalone program");
+    let _ = std::fs::remove_dir_all(&scratch);
+    assert!(
+        !bad_output.status.success(),
+        "omega --check must refuse unproved postcondition on standalone side-table path"
+    );
+}
