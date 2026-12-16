@@ -4247,6 +4247,69 @@ public machine resolve_type_alias_types(
 
 // Like declarations/trait_defaults.rs, resolve the trait in module scope
 // and check arity before visiting its arguments in the binder scope.
+// The syntax page uses a type-reference handle for every applied argument.
+// A local trait-valued const binder selects an implementation in the
+// conformance namespace. Ordinary type arguments keep their usual lookup.
+machine enqueue_trait_arguments(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    formals: |rel|::PageHandleSpan,
+    actuals: |rel|::PageHandleSpan,
+    owner: u32,
+    remaining: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+)
+    terminates by remaining
+{
+    transition remaining > 0 && is_ok(resolved) {
+        false -> {},
+        true -> {
+            let offset: u64 = (remaining - 1) as u64;
+            let parameter: u64 = (formals.start.arena_index as u64) + offset;
+            let argument: u64 = (actuals.start.arena_index as u64) + offset;
+            transition {
+                formals.start.arena_index == 0 || actuals.start.arena_index == 0 || parameter == 0 || parameter > tables.generics.types.length || argument == 0 || argument > tables.type_references.arguments.length ->
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                _ -> {
+                    let handle: |rel|::PageHandle = tables.type_references.arguments[argument - 1];
+                    let binder: |decl|::TypeParameterKind = tables.generics.types[parameter - 1].kind;
+                    let schema: u32 = match binder {
+                        |decl|::TypeParameterKind::Const { type_reference } -> {
+                            let name: u32 = |declarations|::simple_type_name(source, tables, type_reference, resolved);
+                            lookup_lexical(resolved, resolved.active_module, name, NS_TYPE)
+                        },
+                        _ -> SYMBOL_NONE
+                    };
+                    let slot: u64 = handle.arena_index as u64;
+                    match {
+                        schema == 0 || (schema as u64) > MAX_SYMBOLS || resolved.symbol_kind[(schema - 1) as u64] != |rside|::KIND_TRAIT ->
+                            push_work(stack, WORK_TYPE, handle, owner, resolved),
+                        slot == 0 || slot > tables.type_references.count || slot > tables.type_references.nodes.length || slot > MAX_TYPE_SYMS ->
+                            record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                        _ -> {
+                            let argument_node: |types|::TypeReferenceNode = tables.type_references.nodes[slot - 1];
+                            match argument_node {
+                                |types|::TypeReferenceNode::Named { name } -> {
+                                    let selected: u32 = |declarations|::resolve_static_name(source, tables, name, owner, |rside|::NS_CONFORMANCE, resolved);
+                                    match selected == SYMBOL_NONE {
+                                        true -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, 0, 0, owner, 0),
+                                        false -> {
+                                            resolved.type_syms[slot - 1] = selected;
+                                        }
+                                    }
+                                },
+                                _ -> record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, 0, 0, owner, 0)
+                            }
+                        }
+                    };
+                    enqueue_trait_arguments(source, tables, formals, actuals, owner, remaining - 1, stack, resolved)
+                }
+            }
+        }
+    }
+}
+
 machine bind_trait_reference(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -4289,7 +4352,15 @@ machine bind_trait_reference(
                     resolved.type_syms[at - 1] = target;
                 }
             };
-            enqueue_handle_slice(@tables.type_references.arguments[..], args, WORK_TYPE, owner, stack, resolved);
+            // Parameter handles are local to the declaring page.
+            match is_ok(resolved) && index > 0 && index <= MAX_SYMBOLS && resolved.symbol_parent[index - 1] == module_scope && owner > 0 && (owner as u64) <= MAX_SYMBOLS
+                    && resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_CONFORMANCE {
+                true -> {
+                    let formals: |rel|::PageHandleSpan = resolved.type_parameters[index - 1];
+                    enqueue_trait_arguments(source, tables, formals, args, owner, args.count, stack, resolved)
+                },
+                false -> enqueue_handle_slice(@tables.type_references.arguments[..], args, WORK_TYPE, owner, stack, resolved)
+            };
             resolved.type_syms[at - 1]
         }
     }
@@ -4451,6 +4522,28 @@ public machine resolve_boundary_parents(
             _ -> already_bound(edges, index, end - 1, parent)
         }
     }
+}
+
+public machine resolve_trait_parameters(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    declaration: |machines|::TraitDefinition,
+    owner: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    mutable stack: WorkStack;
+    stack.len = 0;
+    let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
+    enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, owner, @mutable stack, resolved);
+    match declaration.refines.arena_index != 0 {
+        true -> {
+            _ = bind_trait_reference(source, tables, declaration.refines, declaration.name.source_span.span, owner, @mutable stack, resolved);
+        },
+        false -> {}
+    };
+    drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved)
 }
 
 public machine resolve_conformance_header(

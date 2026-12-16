@@ -258,6 +258,11 @@ machine resolve_roots(
                 |parser|::Root::Constant { declaration } ->
                     |stage02_resolve|::resolve_const_body(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, resolved),
                 |parser|::Root::Trait { declaration } -> {
+                    match declaration.refines.arena_index != 0 || declaration.generics.type_parameters.count != 0 {
+                        true ->
+                            |stage02_resolve|::resolve_trait_parameters(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
+                        false -> {}
+                    };
                     match declaration.is_boundary && declaration.parents.count > 0 {
                         true ->
                             |stage02_resolve|::resolve_boundary_parents(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),

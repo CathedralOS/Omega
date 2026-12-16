@@ -1,6 +1,7 @@
 // Shared Stage 03 declaration and body passes for one resolved module.
 // See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
 use driver/source_batch/parse_source_batch.omg as batch;
+use driver/source_batch/trait_arguments.omg;
 use driver/source_batch/imports/foundation_import.omg as installed;
 use {syntax_trees_to_symbol_resolved_trees}/declaration_lookup.omg as declarations;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -30,7 +31,7 @@ public machine type_resolved_file(
         true -> {
             let empty: [u32; 1] = [0u32];
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
-            type_signatures(roots, resolved, @empty[..0], 0u64, item_count, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_page_bodies(source, roots, resolved, @empty[..0], item_count, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
@@ -52,7 +53,7 @@ public machine type_file_headers(
         true -> {
             let empty: [u32; 1] = [0u32];
             type_aliases(roots, resolved, @empty[..0], 0u64, item_count, typed);
-            type_signatures(roots, resolved, @empty[..0], 0u64, item_count, typed);
+            type_signatures(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
             type_non_machine_bodies(source, roots, resolved, @empty[..0], 0u64, item_count, typed);
             |stage03_type|::complete_stored_fields(resolved, typed);
         }
@@ -149,6 +150,7 @@ machine type_aliases(
 }
 
 machine type_signatures(
+    source: @[u8],
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     root_syms: @[u32],
@@ -191,6 +193,7 @@ machine type_signatures(
                     let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
                     _ = |type_declarations|::type_const_signature(@roots.tables, resolved, declaration, sym, typed);
                 },
+                |parser|::Root::Conformance { declaration } -> |trait_arguments|::check(source, roots, resolved, declaration, typed),
                 |parser|::Root::Trait { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
                     type_requirements(roots, resolved, declaration.machines, owner, declaration.is_boundary, 0, typed);
@@ -204,7 +207,7 @@ machine type_signatures(
                 },
                 _ -> {}
             };
-            type_signatures(roots, resolved, root_syms, root_index + 1u64, limit, typed)
+            type_signatures(source, roots, resolved, root_syms, root_index + 1u64, limit, typed)
         },
         false -> {}
     }
@@ -782,7 +785,7 @@ machine visit(
                 },
                 Pass::Signatures -> {
                     load_page(page, typed);
-                    type_signatures(roots, resolved, @binding.root_syms[..], 0, count, typed);
+                    type_signatures(source, roots, resolved, @binding.root_syms[..], 0, count, typed);
                     match |policy_operators|::installed(typed, binding.module_scope) && |tside|::is_ok(typed) {
                         true -> retain_policy_operators(source, roots, resolved, @binding.root_syms[..], typed, 0),
                         false -> {}

@@ -1409,3 +1409,56 @@ public machine test_unread_payload_types_follow_each_stored_application()
         result
     }
 }
+
+public machine test_local_trait_arguments_check_operation_refinements()
+    satisfies TypeSourceBatchTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none blocks? {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_REFINED_BLOCKING,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none suspends?; } trait LocalLogger = Logger { machine * suspends false; } Selected satisfies Logger { machine flush() reaches none suspends? {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_REFINED_SUSPENSION,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks? suspends?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none suspends? {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_NONE,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } trait Other { machine flush() reaches none; } Selected satisfies Other { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
+
+    machine verify_selection(
+        source: @[u8],
+        kind: u8,
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        let outcome: |envelope|::ParseResolveAndTypeResult = |envelope|::parse_resolve_and_type_text(source, workspace);
+        transition kind == |types|::TYPE_REFUSAL_NONE {
+            true -> check(outcome in |envelope|::ParseResolveAndTypeResult::Complete),
+            false -> {
+                check(outcome in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+                check(workspace.typed.refusal.kind == kind);
+                match kind == |types|::TYPE_REFUSAL_REFINED_BLOCKING || kind == |types|::TYPE_REFUSAL_REFINED_SUSPENSION {
+                    true -> check(workspace.typed.refusal.span_start == 23 && workspace.typed.refusal.span_end == 28),
+                    false -> {}
+                }
+            }
+        }
+    }
+}

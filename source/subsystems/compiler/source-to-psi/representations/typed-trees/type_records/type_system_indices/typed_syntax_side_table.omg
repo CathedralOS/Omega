@@ -109,6 +109,8 @@ public const TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS: u8 = 27u8;
 
 public const TYPE_REFUSAL_INVALID_ARRAY_EXTENT: u8 = 28u8;
 public const TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT: u8 = 29u8;
+public const TYPE_REFUSAL_REFINED_BLOCKING: u8 = 30u8;
+public const TYPE_REFUSAL_REFINED_SUSPENSION: u8 = 31u8;
 
 // type_records/type_system/types.rs::FixedArrayLength. A constant's
 // symbol is global to the resolution batch. An expression belongs to
@@ -135,6 +137,8 @@ public data TypePool {
 }
 
 public data TypeRefusal [copy] {
+    // The base trait operation whose refined ceiling the selection exceeds.
+    requirement_symbol: u32;
     kind: u8;
     span_start: u64;
     span_end: u64;
@@ -494,6 +498,7 @@ public machine record_refusal(
     transition typed.refusal.kind == TYPE_REFUSAL_NONE {
         true -> {
             typed.refusal = TypeRefusal {
+                requirement_symbol: 0,
                 kind: kind,
                 span_start: span_start,
                 span_end: span_end,
@@ -1215,6 +1220,7 @@ public machine init_typed_side_table(
     typed.pool.length_count = 0;
     typed.pool.args_count = 0u32;
     typed.refusal = TypeRefusal {
+        requirement_symbol: 0,
         kind: TYPE_REFUSAL_NONE,
         span_start: 0u64,
         span_end: 0u64,
