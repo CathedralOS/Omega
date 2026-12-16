@@ -962,13 +962,22 @@ fn lower_from_side_tables_internal(
                         }
                     }
                     if !matched_param {
-                        return Err(refuse(
-                            machine_id,
-                            Construct::Machine,
-                            Unserved::Contract(
-                                "synchronous service invocation entry in invokes clause",
-                            ),
-                        ));
+                        if let Some(name) = target_name
+                            && let Some(service_id) =
+                                context.resolve_non_generic_boundary_service_id(name)
+                        {
+                            invocations.push(terminal_psi::TerminalCallableInvocation::Service(
+                                service_id,
+                            ));
+                        } else {
+                            return Err(refuse(
+                                machine_id,
+                                Construct::Machine,
+                                Unserved::Contract(
+                                    "synchronous service invocation entry in invokes clause",
+                                ),
+                            ));
+                        }
                     }
                 }
             } else if machine_decl.invokes.is_empty()
@@ -1071,6 +1080,16 @@ fn lower_from_side_tables_internal(
             .iter_mut()
             .find(|machine| machine.id == machine_id)
             .map(|machine| {
+                for invocation in &invocations {
+                    if let terminal_psi::TerminalCallableInvocation::Service(service_id) =
+                        invocation
+                    {
+                        machine.published_synchronous_entries.push(*service_id);
+                        machine.published_service_ceiling.push(*service_id);
+                    }
+                }
+                machine.published_synchronous_entries.sort_unstable();
+                machine.published_synchronous_entries.dedup();
                 machine.published_service_ceiling.sort_unstable();
                 machine.published_service_ceiling.dedup();
                 machine.published_service_ceiling.clone()
