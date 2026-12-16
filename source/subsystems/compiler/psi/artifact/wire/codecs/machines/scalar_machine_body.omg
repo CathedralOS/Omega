@@ -1043,7 +1043,7 @@ public machine read_fixed_array_length(
         source.place == 0 || source.place > locals.count || source.place > locals.slots.length -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[source.place - 1];
-            transition !home.live || home.extent == 0 {
+            transition !home.live || (home.element.tag == 0 && home.record_element == 0) {
                 true -> false,
                 false -> {
                     pos.offset = reader.offset;
