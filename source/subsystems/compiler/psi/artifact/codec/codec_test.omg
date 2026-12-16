@@ -6887,6 +6887,53 @@ public trait CanonicalPublishSealTests {
         crashes? Trap;
 }
 
+public machine test_checked_interval_arithmetic_evidence(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies CanonicalPublishSealTests::run
+    crashes? Trap
+{
+    mutable w: |evidence|::Payload;
+    let u: |scalar|::ScalarType = |scalar|::unsigned_type(8);
+    let s: |scalar|::ScalarType = |scalar|::signed_type(8);
+    let small: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 1, hi_mag: 4, .. };
+    let large: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 5, hi_mag: 60, .. };
+    let signed: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_neg: 1, lo_mag: 32, hi_mag: 31, .. };
+    let negative: |evidence|::OperandFact = |evidence|::OperandFact {
+        has_bounds: true,
+        lo_neg: 1,
+        lo_mag: 4,
+        hi_neg: 1,
+        hi_mag: 2,
+        ..
+    };
+    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_ADD, u, small, large);
+    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, large, small);
+    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, u, small, large);
+    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_ADD, s, signed, small);
+    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, s, signed, negative);
+    check(@mutable w, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, s, signed, small);
+    // The minimum times the negative minimum is +128. Other corners fit.
+    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_MULTIPLY, s, 1, 2, signed, negative));
+    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_SUBTRACT, u, 1, 2, small, large));
+    require_ok(!|evidence|::encode(@mutable w, 1, |sop_enc|::OP_EXACT_INTEGER_ADD, u, 1, 1, small, large));
+
+    machine check(
+        out: @mutable |evidence|::Payload,
+        tag: u8,
+        ty: |scalar|::ScalarType,
+        left: |evidence|::OperandFact,
+        right: |evidence|::OperandFact
+    )
+        crashes? Trap
+    {
+        require_ok(|evidence|::encode(out, 1, tag, ty, 1, 2, left, right));
+        let end: u64 = out.cursor.next_pos;
+        require_ok(end > 0 && end <= out.bytes.length);
+        require_ok(|oevd|::check_publication_payload(@out.bytes[..end]));
+    }
+}
+
 // Rust omega --emit-psi on let r = 7u64 (or -7i64), let a = 23,
 // then a+r, a-r, a*r, a-a and a+a. Each FNV-1a covers the complete
 // PSIOEVD payload from the goal through the proof root, excluding the

@@ -130,6 +130,16 @@ machine carrier(
     short(w, ty.width);
 }
 
+machine value_term(
+    w: @mutable Payload,
+    id: u64
+) {
+    tag(w, 1);
+    word(w, id);
+    tag(w, |places|::SCALAR_INTEGER);
+    carrier(w);
+}
+
 machine term(
     w: @mutable Payload,
     id: u64,
@@ -137,14 +147,12 @@ machine term(
 ) {
     count(w, 1);
     match id == 0 {
-        true -> tag(w, 3),
-        false -> {
-            tag(w, 1);
-            word(w, id);
-            tag(w, |places|::SCALAR_INTEGER);
-        }
+        true -> {
+            tag(w, 3);
+            carrier(w);
+        },
+        false -> value_term(w, id)
     };
-    carrier(w);
     let ty: |scalar|::ScalarType = w.carrier;
     match id == 0 {
         true -> {
@@ -797,6 +805,286 @@ machine prove_bound(
     };
 }
 
+// Rust's direct IntegerAffineBound rule consumes the two operand
+// endpoints for a sum or difference and all four for a product. Its
+// conclusion bounds the expression, before conversion to the carrier.
+data ArithmeticBounds [copy] {
+    lo_left: i128;
+    hi_left: i128;
+    lo_right: i128;
+    hi_right: i128;
+    minimum: i128;
+    maximum: i128;
+}
+
+machine arithmetic_bounds(
+    op: u8,
+    x: i128,
+    xx: i128,
+    y: i128,
+    yy: i128
+) -> ArithmeticBounds {
+    mutable b: ArithmeticBounds = ArithmeticBounds { lo_left: x, hi_left: xx, lo_right: y, hi_right: yy, .. };
+    match op {
+        3 -> {
+            b.minimum = x +% y;
+            b.maximum = xx +% yy;
+        },
+        4 -> {
+            b.minimum = x -% yy;
+            b.maximum = xx -% y;
+        },
+        _ -> {
+            // For unsigned operands any product with bit 127 set is
+            // negative here, and fails the unsigned minimum check.
+            let a: i128 = x *% y;
+            let c: i128 = x *% yy;
+            let d: i128 = xx *% y;
+            let e: i128 = xx *% yy;
+            b.minimum = lesser(lesser(a, c), lesser(d, e));
+            b.maximum = greater(greater(a, c), greater(d, e));
+        }
+    };
+    b
+
+    machine lesser(
+        a: i128,
+        b: i128
+    ) -> i128 {
+        match a < b {
+            true -> a,
+            false -> b
+        }
+    }
+
+    machine greater(
+        a: i128,
+        b: i128
+    ) -> i128 {
+        match a > b {
+            true -> a,
+            false -> b
+        }
+    }
+}
+
+// The ordered premise list is shared by the context, its proof leaves
+// and the conjunction consumed by the affine step.
+machine operand_bound(
+    w: @mutable Payload,
+    b: ArithmeticBounds,
+    op: u8,
+    upper: bool,
+    i: u32
+) {
+    let left: bool = i == 0 || (op == 5 && i == 1);
+    let high: bool = upper != ((op == 4 && !left) || (op == 5 && (i == 1 || i == 3)));
+    let value: i128 = match {
+        left && high -> b.hi_left,
+        left -> b.lo_left,
+        high -> b.hi_right,
+        _ -> b.lo_right
+    };
+    relation(w, |goal|::ScalarBound { left: left, upper: high, limit: value,.. }, false, 0);
+}
+
+data BoundUse [copy] {
+    case Context;
+    case Proof(start: u32);
+    case Conjunction;
+}
+
+machine operand_bounds(
+    w: @mutable Payload,
+    b: ArithmeticBounds,
+    op: u8,
+    upper: bool,
+    n: u32,
+    use_as: BoundUse,
+    i: u32
+)
+    requires i <= n
+    terminates by n - i
+{
+    transition i < n {
+        false -> {},
+        true -> {
+            match use_as {
+                BoundUse::Proof { start } -> {
+                    tag(w, 4); // Assumption
+                    let slot: u32 = match op == 5 && upper {
+                        true -> i ^ 1u32,
+                        false -> start +% i
+                    };
+                    word(w, slot as u64);
+                    count(w, 1);
+                },
+                BoundUse::Context -> count(w, 1),
+                BoundUse::Conjunction -> {}
+            };
+            operand_bound(w, b, op, upper, i);
+            operand_bounds(w, b, op, upper, n, use_as, i + 1)
+        }
+    }
+}
+
+machine affine_bound(
+    w: @mutable Payload,
+    a: Arithmetic,
+    b: ArithmeticBounds,
+    upper: bool,
+    n: u32,
+    base: u32
+) {
+    // Canonical postorder follows transitivity from left to right.
+    // Lower: minimum <= endpoint <= expression. Upper: expression <= endpoint <= maximum.
+    let first: u32 = match upper {
+        true -> base,
+        false -> {
+            closed_limit(w, a.bounds.minimum, b.minimum);
+            base +% 1
+        }
+    };
+    let start: u32 = match base != 0 && a.op != 5 {
+        true -> n,
+        false -> 0
+    };
+    operand_bounds(w, b, a.op, upper, n, BoundUse::Proof { start: start }, 0);
+    tag(w, 5); // Conjunction introduction
+    count(w, n);
+    count(w, n +% 1);
+    operand_bounds(w, b, a.op, upper, n, BoundUse::Conjunction, 0);
+    tag(w, 7);
+    count(w, n);
+    indices(w, 0, n, 0);
+    indices(w, first, n, 0);
+
+    // Direct witness: root and both operands are original Psi values.
+    let left: u64 = w.left;
+    let right: u64 = w.right;
+    tag(w, 23);
+    term(w, left, 0);
+    count(w, 3);
+    value_term(w, left);
+    value_term(w, right);
+    // Math terms 3..5 correspond to scalar term tags 25..27.
+    tag(w, a.op +% 22u8);
+    carrier(w);
+    count(w, 0);
+    count(w, 1);
+    count(w, 0); // no definition chain
+    count(w, 0); // no literal chain
+    count(w, 1);
+    mutable mapped: Arithmetic = a;
+    mapped.bounds.minimum = b.minimum;
+    mapped.bounds.maximum = b.maximum;
+    comparison(w, mapped, upper, false);
+    count(w, first +% n);
+
+    match upper {
+        true -> closed_limit(w, b.maximum, a.bounds.maximum),
+        false -> {}
+    };
+    tag(w, 20); // <= transitivity
+    count(w, 1);
+    comparison(w, a, upper, false);
+    count(
+        w,
+        match upper {
+            true -> base +% n +% 1,
+            false -> base
+        }
+    );
+    count(w, base +% n +% 2);
+
+    machine closed_limit(
+        out: @mutable Payload,
+        left_limit: i128,
+        right_limit: i128
+    ) {
+        tag(out, 2);
+        tag(out, 2);
+        count(out, 1);
+        tag(out, 16);
+        count(out, 1);
+        literal(out, left_limit);
+        count(out, 1);
+        literal(out, right_limit);
+    }
+
+    machine indices(
+        out: @mutable Payload,
+        first: u32,
+        size: u32,
+        i: u32
+    )
+        requires i <= size
+        terminates by size - i
+    {
+        transition i < size {
+            false -> {},
+            true -> {
+                count(out, first +% i);
+                indices(out, first, size, i + 1)
+            }
+        }
+    }
+}
+
+machine bounded_arithmetic(
+    w: @mutable Payload,
+    identity: u64,
+    a: Arithmetic,
+    b: ArithmeticBounds
+) -> bool {
+    let both: bool = a.shape == |goal|::PROP_BOTH_BOUNDS;
+    let upper: bool = a.shape == |goal|::PROP_UPPER_ONLY;
+    let n: u32 = match a.op == 5 {
+        true -> 4,
+        false -> 2
+    };
+    let stride: u32 = n +% 4;
+    let second: bool = both && a.op != 5;
+    w.cursor.ok = true;
+    arithmetic_goal(w, a);
+    count(
+        w,
+        match second {
+            true -> n +% n,
+            false -> n
+        }
+    );
+    // Product bounds share one context ordered low, high per operand.
+    operand_bounds(w, b, a.op, upper && a.op != 5, n, BoundUse::Context, 0);
+    match second {
+        true -> operand_bounds(w, b, a.op, true, n, BoundUse::Context, 0),
+        false -> {}
+    };
+    count(w, 0);
+    word(w, identity);
+    short(w, 11);
+    count(
+        w,
+        match both {
+            true -> stride +% stride +% 1,
+            false -> stride
+        }
+    );
+    affine_bound(w, a, b, upper, n, 0);
+    match both {
+        true -> {
+            affine_bound(w, a, b, true, n, stride);
+            tag(w, 5);
+            count(w, 2);
+            arithmetic_goal(w, a);
+            count(w, stride -% 1);
+            count(w, stride +% stride -% 1);
+        },
+        false -> {}
+    };
+    w.cursor.ok
+}
+
 machine arithmetic(
     w: @mutable Payload,
     identity: u64,
@@ -810,13 +1098,9 @@ machine arithmetic(
     let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(ty);
     let x: Witness = checked_endpoint(left, false, bounds.minimum, bounds.maximum);
     let y: Witness = checked_endpoint(right, false, bounds.minimum, bounds.maximum);
-    // A product of two u64s fits the full 128 bits. A set sign bit
-    // necessarily puts it outside the unsigned result carrier.
-    let result: i128 = match op {
-        3 -> x.endpoint +% y.endpoint,
-        4 -> x.endpoint -% y.endpoint,
-        _ -> x.endpoint *% y.endpoint
-    };
+    let xx: Witness = checked_endpoint(left, true, bounds.minimum, bounds.maximum);
+    let yy: Witness = checked_endpoint(right, true, bounds.minimum, bounds.maximum);
+    let result: ArithmeticBounds = arithmetic_bounds(op, x.endpoint, xx.endpoint, y.endpoint, yy.endpoint);
     transition {
         !bounds.valid || shape == |goal|::PROP_ERR -> false,
         shape == |goal|::PROP_TRUTH -> {
@@ -833,8 +1117,18 @@ machine arithmetic(
             tag(w, 1);
             w.cursor.ok
         },
-        !x.known || !y.known || !x.constant || !y.constant || (same && x.endpoint != y.endpoint) -> false,
-        result < bounds.minimum || result > bounds.maximum -> false,
+        !x.known || !y.known || (same && (x.endpoint != y.endpoint || xx.endpoint != yy.endpoint)) -> false,
+        result.minimum < bounds.minimum || result.maximum > bounds.maximum -> false,
+        !x.constant || !y.constant -> {
+            let a: Arithmetic = Arithmetic {
+                shape: shape,
+                op: op,
+                bounds: bounds,
+                right_type: w.carrier,
+                ..
+            };
+            bounded_arithmetic(w, identity, a, result)
+        },
         _ -> {
             w.cursor.ok = true;
             let a: Arithmetic = Arithmetic {
