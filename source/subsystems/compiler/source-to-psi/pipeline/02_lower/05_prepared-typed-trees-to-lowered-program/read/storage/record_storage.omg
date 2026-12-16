@@ -314,16 +314,18 @@ machine direct_field(
             false -> false,
             true -> {
                 let symbol: u64 = resolved.type_syms[ref - 1] as u64;
-                transition symbol > 0 && symbol <= resolved.symbol_count && symbol <= resolved.symbol_kind.length {
+                transition symbol > 0 {
                     false -> false,
                     true -> {
                         let slot: u64 = symbol - 1;
-                        let kind: u8 = resolved.symbol_kind[slot];
-                        (kind == |symbols|::KIND_BUILTIN_TYPE && (ty == |types|::TYPE_BOOL || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_INT))
-                            || (defaulting && kind == |symbols|::KIND_DATA && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(
-                            @typed.pool,
-                            ty
-                        ) == symbol)
+                        transition {
+                            slot >= resolved.symbol_kind.length || slot >= resolved.symbol_count -> false,
+                            resolved.symbol_kind[slot] == |symbols|::KIND_BUILTIN_TYPE ->
+                                ty == |types|::TYPE_BOOL || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_INT,
+                            _ ->
+                                defaulting && resolved.symbol_kind[slot] == |symbols|::KIND_DATA && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA
+                                    && |types|::type_data_a(@typed.pool, ty) as u64 == symbol
+                        }
                     }
                 }
             }
