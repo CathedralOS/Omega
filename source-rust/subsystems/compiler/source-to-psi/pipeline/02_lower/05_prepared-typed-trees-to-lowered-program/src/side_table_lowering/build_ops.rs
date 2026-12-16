@@ -171,13 +171,24 @@ pub(super) fn try_lower_designated_build_statement(
             });
         }
         "select"
+        | "select_provider"
+        | "select_representation"
+        | "accept_boundary"
         | "exclude"
+        | "exclude_service"
+        | "exclude_crash"
+        | "exclude_authority"
         | "enable_unsafe"
         | "bind_native"
         | "export_native"
         | "require_wire_compatibility"
         | "audit_service"
-        | "describe_service" => {
+        | "describe_service"
+        | "validate"
+        | "complete_artifact"
+        | "fail_artifact"
+        | "require_artifact"
+        | "application" => {
             let Some(&builder_arg) = arguments.first() else {
                 return Err(refuse(
                     lowerer.machine_id,

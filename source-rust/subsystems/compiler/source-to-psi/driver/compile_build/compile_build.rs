@@ -1639,5 +1639,721 @@ machine build(builder: @mutable Build) {
         let module = judgment.invocation.produced.view().module();
         assert!(module.entry.is_some());
         assert!(module.identities.invocation_scope().is_some());
+
+        // Also verify widened Build::* operations (`select_provider`, `bind_native`,
+        // `accept_boundary`, `exclude_crash`) lower cleanly, while an unknown
+        // `Build::bogus` fails closed.
+        let widened_build = r#"
+use main.omg as entries;
+const linux_x86_64: u64 = 1;
+machine build(builder: @mutable Build) {
+    Build::select_provider(builder, linux_x86_64);
+    Build::select_representation(builder, linux_x86_64);
+    Build::bind_native(builder, linux_x86_64);
+    Build::accept_boundary(builder, linux_x86_64);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |entries|::one);
+}
+"#;
+        let mut widened_sources = crate::source_inputs::SourceMap::default();
+        let widened_build_id = widened_sources
+            .add_checked_instance(
+                PathBuf::from("package/build.omg"),
+                widened_build,
+                PathBuf::from("package"),
+                Some(package),
+                SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        let widened_prelude_id = widened_sources
+            .add_checked_instance(
+                PathBuf::from("<build-prelude>"),
+                prelude,
+                PathBuf::from("<build-prelude>"),
+                None,
+                SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        let widened_product_id = widened_sources
+            .add_checked_instance(
+                PathBuf::from("package/main.omg"),
+                "public machine one() -> u64 reaches none { 1 }\n",
+                PathBuf::from("package"),
+                Some(package),
+                SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let widened_offset = widened_build.find("build(").expect("build entry");
+        let widened_parsed = ParsedStageSources::parse(
+            Arc::new(widened_sources),
+            vec![widened_build_id, widened_prelude_id, widened_product_id],
+            vec![
+                crate::source_symbols::SourceScopedTopLevelBinding::new(
+                    widened_build_id,
+                    widened_prelude_id,
+                    "Build",
+                ),
+                crate::source_symbols::SourceScopedTopLevelBinding::product_file_import(
+                    widened_build_id,
+                    widened_product_id,
+                    "entries",
+                ),
+            ],
+        )
+        .expect("widened Build::* fixture parses");
+        let widened_stage = BuildStageSource {
+            parsed: widened_parsed,
+            build_sources: vec![widened_build_id],
+            pending_imports: Vec::new(),
+            entry: source_text::SourceSpan::new(
+                widened_build_id,
+                Span::new(widened_offset, widened_offset + 5),
+            ),
+        };
+        widened_stage
+            .compile_side_table_with_timings(&mut CompileTimings::default())
+            .expect("widened Build::* operations must compile cleanly via side tables");
+
+        let bogus_build = r#"
+machine build(builder: @mutable Build) {
+    Build::bogus_operation(builder);
+}
+"#;
+        let mut bogus_sources = crate::source_inputs::SourceMap::default();
+        let bogus_build_id = bogus_sources
+            .add_checked_instance(
+                PathBuf::from("package/build.omg"),
+                bogus_build,
+                PathBuf::from("package"),
+                Some(package),
+                SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        let bogus_prelude_id = bogus_sources
+            .add_checked_instance(
+                PathBuf::from("<build-prelude>"),
+                prelude,
+                PathBuf::from("<build-prelude>"),
+                None,
+                SourceOrigin::Toolchain,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Build,
+            )
+            .source_id;
+        let bogus_offset = bogus_build.find("build(").expect("build entry");
+        let bogus_parsed = ParsedStageSources::parse(
+            Arc::new(bogus_sources),
+            vec![bogus_build_id, bogus_prelude_id],
+            vec![crate::source_symbols::SourceScopedTopLevelBinding::new(
+                bogus_build_id,
+                bogus_prelude_id,
+                "Build",
+            )],
+        )
+        .expect("bogus Build::* fixture parses");
+        let bogus_stage = BuildStageSource {
+            parsed: bogus_parsed,
+            build_sources: vec![bogus_build_id],
+            pending_imports: Vec::new(),
+            entry: source_text::SourceSpan::new(
+                bogus_build_id,
+                Span::new(bogus_offset, bogus_offset + 5),
+            ),
+        };
+        assert!(
+            bogus_stage
+                .compile_side_table_with_timings(&mut CompileTimings::default())
+                .is_err(),
+            "unknown Build::* operation must fail closed"
+        );
+    }
+
+    fn unescape_prelude_string_literal(raw: &str) -> String {
+        let inner = raw
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .expect("quoted prelude string literal");
+        let mut output = String::with_capacity(inner.len());
+        let mut chars = inner.chars();
+        while let Some(character) = chars.next() {
+            if character != '\\' {
+                output.push(character);
+                continue;
+            }
+            match chars.next().expect("escape sequence in prelude literal") {
+                'n' => output.push('\n'),
+                'r' => output.push('\r'),
+                't' => output.push('\t'),
+                '\\' => output.push('\\'),
+                '"' => output.push('"'),
+                '\'' => output.push('\''),
+                '0' => output.push('\0'),
+                other => panic!("unexpected escape \\{other} in installed_prelude.omg"),
+            }
+        }
+        output
+    }
+
+    fn load_installed_build_prelude(repo_root: &std::path::Path) -> Vec<(String, String)> {
+        let prelude_path = repo_root.join(
+            "source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/installed_prelude.omg",
+        );
+        let text = std::fs::read_to_string(&prelude_path)
+            .unwrap_or_else(|error| panic!("failed reading {}: {error}", prelude_path.display()));
+        let mut paths = Vec::new();
+        let mut sources = Vec::new();
+        let mut in_paths = false;
+        let mut in_sources = false;
+        let mut expect_source_line = false;
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with("public machine unit_path(") {
+                in_paths = true;
+                in_sources = false;
+                continue;
+            }
+            if trimmed.starts_with("public machine unit_source(") {
+                in_paths = false;
+                in_sources = true;
+                continue;
+            }
+            if in_paths && let Some((_, rhs)) = trimmed.split_once("->") {
+                let rhs = rhs.trim().trim_end_matches(',');
+                if rhs != "\"\"" && rhs.starts_with('"') {
+                    paths.push(unescape_prelude_string_literal(rhs));
+                }
+            }
+            if in_sources {
+                if expect_source_line {
+                    let literal = trimmed.trim_end_matches(',');
+                    sources.push(unescape_prelude_string_literal(literal));
+                    expect_source_line = false;
+                } else if trimmed.ends_with("->") && !trimmed.starts_with('_') {
+                    expect_source_line = true;
+                }
+            }
+        }
+        assert_eq!(paths.len(), 9, "expected 9 build prelude unit paths");
+        assert_eq!(sources.len(), 9, "expected 9 build prelude unit sources");
+        paths.into_iter().zip(sources).collect()
+    }
+
+    fn collect_build_omg_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut children: Vec<std::path::PathBuf> = entries
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .collect();
+        children.sort();
+        for path in children {
+            if path.is_dir() {
+                collect_build_omg_files(&path, out);
+            } else if path.file_name().and_then(|name| name.to_str()) == Some("build.omg") {
+                out.push(path);
+            }
+        }
+    }
+
+    fn resolve_build_import_file(
+        repo_root: &std::path::Path,
+        importer_root: &std::path::Path,
+        importer_origin: SourceOrigin,
+        importer_scope: source_provenance::DependencyScope,
+        use_root: Option<&str>,
+        components: &[String],
+    ) -> Option<(
+        std::path::PathBuf,
+        std::path::PathBuf,
+        SourceOrigin,
+        source_provenance::DependencyScope,
+    )> {
+        let joined = components.join("/");
+        let (base_dir, relative, origin, scope) = match use_root {
+            None => (
+                importer_root.to_path_buf(),
+                joined.as_str(),
+                importer_origin,
+                importer_scope,
+            ),
+            Some("omega") => {
+                if let Some(core_rel) = joined.strip_prefix("language/core/") {
+                    (
+                        repo_root.join("source/library/core"),
+                        core_rel,
+                        SourceOrigin::Toolchain,
+                        source_provenance::DependencyScope::Build,
+                    )
+                } else if let Some(build_rel) = joined.strip_prefix("build/") {
+                    (
+                        repo_root.join("source/library/build"),
+                        build_rel,
+                        SourceOrigin::Toolchain,
+                        source_provenance::DependencyScope::Build,
+                    )
+                } else {
+                    (
+                        repo_root.join("source/library"),
+                        joined.as_str(),
+                        SourceOrigin::Toolchain,
+                        source_provenance::DependencyScope::Build,
+                    )
+                }
+            }
+            Some(pkg_name) => {
+                let bundled_pkg = repo_root.join("source/library").join(pkg_name);
+                if bundled_pkg.is_dir() {
+                    (
+                        bundled_pkg,
+                        joined.as_str(),
+                        SourceOrigin::Toolchain,
+                        source_provenance::DependencyScope::Product,
+                    )
+                } else {
+                    let sibling_pkg = importer_root.join(pkg_name);
+                    if sibling_pkg.is_dir() {
+                        (
+                            sibling_pkg,
+                            joined.as_str(),
+                            SourceOrigin::User,
+                            source_provenance::DependencyScope::Product,
+                        )
+                    } else {
+                        return None;
+                    }
+                }
+            }
+        };
+        let candidates = [
+            base_dir.join(relative),
+            base_dir.join(format!("{relative}.omg")),
+            base_dir.join(relative).join("mod.omg"),
+        ];
+        for candidate in candidates {
+            if candidate.is_file() {
+                return Some((candidate, base_dir, origin, scope));
+            }
+        }
+        None
+    }
+
+    #[test]
+    #[ignore = "full 2,047-file samples/**/build.omg Stage 02->07 sweep; run with -- --ignored --nocapture"]
+    fn side_table_compiles_samples_build_omg_sweep() {
+        use syntax_trees::item::Item;
+
+        let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../..")
+            .canonicalize()
+            .expect("canonical repo root");
+        let prelude_units = load_installed_build_prelude(&repo_root);
+
+        let mut base_sources = crate::source_inputs::SourceMap::default();
+        let mut base_syntax = crate::SourceSyntax::new(source_text::SourceId(0));
+        let mut prelude_decls_source_id = source_text::SourceId(0);
+        let mut prelude_modules: Vec<(String, source_text::SourceId)> = Vec::new();
+        let mut base_roots: Vec<source_text::SourceId> = Vec::new();
+        let mut loaded_paths: Vec<std::path::PathBuf> = Vec::new();
+        let mut base_id_by_path: Vec<(std::path::PathBuf, source_text::SourceId)> = Vec::new();
+
+        for (unit_path, unit_source) in &prelude_units {
+            let path_buf = std::path::PathBuf::from(unit_path);
+            let source_id = base_sources
+                .add_checked_instance(
+                    path_buf.clone(),
+                    unit_source.clone(),
+                    std::path::PathBuf::from("<build-prelude>"),
+                    None,
+                    SourceOrigin::Toolchain,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Build,
+                )
+                .source_id;
+            if unit_path == "<build-prelude>" {
+                prelude_decls_source_id = source_id;
+            } else if let Some(rest) = unit_path.strip_prefix("<build-prelude>/")
+                && let Some(namespace) = rest.strip_suffix("/mod.omg")
+            {
+                prelude_modules.push((namespace.to_owned(), source_id));
+            }
+            let tokens = crate::test_support::frontend_fixture::Lexer::new(unit_source)
+                .tokenize()
+                .expect("lex prelude");
+            let mut unit_trees = syntax_trees::SyntaxTrees::new(source_id);
+            source_parser::parse_with_origin(
+                &mut unit_trees,
+                source_id,
+                std::sync::Arc::from(unit_source.as_str()),
+                Some(true),
+                &tokens,
+            )
+            .expect("parse prelude");
+            let trees_mut = std::sync::Arc::make_mut(&mut base_syntax.trees);
+            trees_mut.begin_page((source_id.0 as u32) + 2);
+            trees_mut.extend_from(&unit_trees);
+            base_roots.push(source_id);
+            loaded_paths.push(path_buf.clone());
+            base_id_by_path.push((path_buf, source_id));
+        }
+
+        let mut pending_imports = Vec::new();
+        {
+            let syntax_ref = &*base_syntax.trees;
+            for &item_handle in syntax_ref.root_item_handles() {
+                if let Item::Use(use_item) = syntax_ref.root_item(item_handle) {
+                    let root = use_item.root.as_ref().map(|r| r.as_str(syntax_ref));
+                    let components: Vec<String> = syntax_ref
+                        .items
+                        .identifier_path_members(use_item.components)
+                        .iter()
+                        .map(|c| c.as_str(syntax_ref).to_owned())
+                        .collect();
+                    if let Some(found) = resolve_build_import_file(
+                        &repo_root,
+                        &repo_root,
+                        SourceOrigin::Toolchain,
+                        source_provenance::DependencyScope::Build,
+                        root,
+                        &components,
+                    ) {
+                        pending_imports.push(found);
+                    }
+                }
+            }
+        }
+        while let Some((file_path, pkg_root, origin, scope)) = pending_imports.pop() {
+            if loaded_paths.contains(&file_path) {
+                continue;
+            }
+            let Ok(file_text) = std::fs::read_to_string(&file_path) else {
+                continue;
+            };
+            let source_id = base_sources
+                .add_checked_instance(
+                    file_path.clone(),
+                    file_text.clone(),
+                    pkg_root.clone(),
+                    None,
+                    origin,
+                    source_admission::SourceResolutionStratum::Base,
+                    scope,
+                )
+                .source_id;
+            let tokens = crate::test_support::frontend_fixture::Lexer::new(&file_text)
+                .tokenize()
+                .expect("lex core prelude dep");
+            let mut unit_trees = syntax_trees::SyntaxTrees::new(source_id);
+            source_parser::parse_with_origin(
+                &mut unit_trees,
+                source_id,
+                std::sync::Arc::from(file_text.as_str()),
+                Some(origin == SourceOrigin::Toolchain),
+                &tokens,
+            )
+            .expect("parse core prelude dep");
+            for &item_handle in unit_trees.root_item_handles() {
+                if let Item::Use(use_item) = unit_trees.root_item(item_handle) {
+                    let root = use_item.root.as_ref().map(|r| r.as_str(&unit_trees));
+                    let components: Vec<String> = unit_trees
+                        .items
+                        .identifier_path_members(use_item.components)
+                        .iter()
+                        .map(|c| c.as_str(&unit_trees).to_owned())
+                        .collect();
+                    let importer_root = file_path
+                        .ancestors()
+                        .find(|dir| *dir == pkg_root.as_path())
+                        .unwrap_or(&pkg_root);
+                    if let Some(found) = resolve_build_import_file(
+                        &repo_root,
+                        importer_root,
+                        origin,
+                        scope,
+                        root,
+                        &components,
+                    ) {
+                        pending_imports.push(found);
+                    }
+                }
+            }
+            let trees_mut = std::sync::Arc::make_mut(&mut base_syntax.trees);
+            trees_mut.begin_page((source_id.0 as u32) + 2);
+            trees_mut.extend_from(&unit_trees);
+            base_roots.push(source_id);
+            loaded_paths.push(file_path.clone());
+            base_id_by_path.push((file_path, source_id));
+        }
+
+        let mut build_files = Vec::new();
+        collect_build_omg_files(&repo_root.join("samples"), &mut build_files);
+
+        let stride = std::env::var("OMEGA_BUILD_SWEEP_STRIDE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(1)
+            .max(1);
+
+        let mut total = 0usize;
+        let mut passed = 0usize;
+        let mut failed = 0usize;
+        let mut stage_counts: Vec<(String, usize)> = Vec::new();
+        let mut buckets: Vec<(String, usize, String)> = Vec::new();
+
+        for (index, build_path) in build_files.iter().enumerate() {
+            if index % stride != 0 {
+                continue;
+            }
+            let Ok(build_text) = std::fs::read_to_string(build_path) else {
+                continue;
+            };
+            let mut sources = base_sources.clone();
+            let mut syntax = base_syntax.clone();
+            let mut roots = base_roots.clone();
+            let mut sample_loaded = loaded_paths.clone();
+            let mut id_by_path = base_id_by_path.clone();
+            let sample_dir = build_path.parent().unwrap_or(&repo_root);
+
+            let build_source_id = sources
+                .add_checked_instance(
+                    build_path.clone(),
+                    build_text.clone(),
+                    sample_dir.to_path_buf(),
+                    None,
+                    SourceOrigin::User,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Build,
+                )
+                .source_id;
+            let Ok(build_tokens) =
+                crate::test_support::frontend_fixture::Lexer::new(&build_text).tokenize()
+            else {
+                continue;
+            };
+            let mut build_trees = syntax_trees::SyntaxTrees::new(build_source_id);
+            if source_parser::parse_with_origin(
+                &mut build_trees,
+                build_source_id,
+                std::sync::Arc::from(build_text.as_str()),
+                Some(false),
+                &build_tokens,
+            )
+            .is_err()
+            {
+                continue;
+            }
+            let entry_span = build_trees.root_item_handles().iter().find_map(|&handle| {
+                let Item::Machine(machine) = build_trees.root_item(handle) else {
+                    return None;
+                };
+                (machine.name.as_str(&build_trees) == "build").then_some(machine.name.source_span())
+            });
+            let Some(entry) = entry_span else {
+                continue;
+            };
+
+            let mut import_queue = Vec::new();
+            let mut top_level_bindings =
+                vec![crate::source_symbols::SourceScopedTopLevelBinding::new(
+                    build_source_id,
+                    prelude_decls_source_id,
+                    "Build",
+                )];
+            for &item_handle in build_trees.root_item_handles() {
+                if let Item::Use(use_item) = build_trees.root_item(item_handle) {
+                    let root = use_item.root.as_ref().map(|r| r.as_str(&build_trees));
+                    let alias = use_item.alias.as_str(&build_trees).to_owned();
+                    let components: Vec<String> = build_trees
+                        .items
+                        .identifier_path_members(use_item.components)
+                        .iter()
+                        .map(|c| c.as_str(&build_trees).to_owned())
+                        .collect();
+                    if let Some(found) = resolve_build_import_file(
+                        &repo_root,
+                        sample_dir,
+                        SourceOrigin::User,
+                        source_provenance::DependencyScope::Product,
+                        root,
+                        &components,
+                    ) {
+                        import_queue.push((build_source_id, Some(alias), found));
+                    }
+                }
+            }
+            {
+                let trees_mut = std::sync::Arc::make_mut(&mut syntax.trees);
+                trees_mut.begin_page((build_source_id.0 as u32) + 2);
+                trees_mut.extend_from(&build_trees);
+            }
+            roots.insert(0, build_source_id);
+            sample_loaded.push(build_path.clone());
+            id_by_path.push((build_path.clone(), build_source_id));
+
+            while let Some((importer_id, alias, (file_path, pkg_root, origin, scope))) =
+                import_queue.pop()
+            {
+                let target_id = if let Some((_, existing_id)) =
+                    id_by_path.iter().find(|(path, _)| *path == file_path)
+                {
+                    *existing_id
+                } else {
+                    let Ok(file_text) = std::fs::read_to_string(&file_path) else {
+                        continue;
+                    };
+                    let source_id = sources
+                        .add_checked_instance(
+                            file_path.clone(),
+                            file_text.clone(),
+                            pkg_root.clone(),
+                            None,
+                            origin,
+                            source_admission::SourceResolutionStratum::Base,
+                            scope,
+                        )
+                        .source_id;
+                    let Ok(tokens) =
+                        crate::test_support::frontend_fixture::Lexer::new(&file_text).tokenize()
+                    else {
+                        continue;
+                    };
+                    let mut parsed_trees = syntax_trees::SyntaxTrees::new(source_id);
+                    if source_parser::parse_with_origin(
+                        &mut parsed_trees,
+                        source_id,
+                        std::sync::Arc::from(file_text.as_str()),
+                        Some(origin == SourceOrigin::Toolchain),
+                        &tokens,
+                    )
+                    .is_err()
+                    {
+                        continue;
+                    }
+                    for &item_handle in parsed_trees.root_item_handles() {
+                        if let Item::Use(use_item) = parsed_trees.root_item(item_handle) {
+                            let root = use_item.root.as_ref().map(|r| r.as_str(&parsed_trees));
+                            let sub_alias = use_item.alias.as_str(&parsed_trees).to_owned();
+                            let components: Vec<String> = parsed_trees
+                                .items
+                                .identifier_path_members(use_item.components)
+                                .iter()
+                                .map(|c| c.as_str(&parsed_trees).to_owned())
+                                .collect();
+                            if let Some(found) = resolve_build_import_file(
+                                &repo_root,
+                                &pkg_root,
+                                origin,
+                                scope,
+                                root,
+                                &components,
+                            ) {
+                                import_queue.push((source_id, Some(sub_alias), found));
+                            }
+                        }
+                    }
+                    let trees_mut = std::sync::Arc::make_mut(&mut syntax.trees);
+                    trees_mut.begin_page((source_id.0 as u32) + 2);
+                    trees_mut.extend_from(&parsed_trees);
+                    roots.push(source_id);
+                    sample_loaded.push(file_path.clone());
+                    id_by_path.push((file_path, source_id));
+                    source_id
+                };
+                if let Some(alias) = alias {
+                    let binding = if scope == source_provenance::DependencyScope::Product
+                        && importer_id == build_source_id
+                    {
+                        crate::source_symbols::SourceScopedTopLevelBinding::product_file_import(
+                            importer_id,
+                            target_id,
+                            alias,
+                        )
+                    } else {
+                        crate::source_symbols::SourceScopedTopLevelBinding::file_import(
+                            importer_id,
+                            target_id,
+                            alias,
+                        )
+                    };
+                    if !top_level_bindings.contains(&binding) {
+                        top_level_bindings.push(binding);
+                    }
+                }
+            }
+
+            for file in sources.selected_files() {
+                if file.dependency_scope == source_provenance::DependencyScope::Build {
+                    for (namespace, module_source_id) in &prelude_modules {
+                        top_level_bindings.push(
+                            crate::source_symbols::SourceScopedTopLevelBinding::prelude_module(
+                                file.source_id,
+                                *module_source_id,
+                                namespace,
+                            ),
+                        );
+                    }
+                }
+            }
+
+            syntax.set_primary_source(build_source_id);
+            let parsed = crate::ParsedStageSources {
+                syntax,
+                files: std::sync::Arc::new(sources),
+                roots,
+                imports: top_level_bindings,
+            };
+            let stage = BuildStageSource {
+                parsed,
+                build_sources: vec![build_source_id],
+                pending_imports: Vec::new(),
+                entry,
+            };
+            total += 1;
+            let rel = build_path
+                .strip_prefix(&repo_root)
+                .unwrap_or(build_path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            match stage.compile_side_table_with_timings(&mut CompileTimings::default()) {
+                Ok(_) => {
+                    passed += 1;
+                }
+                Err(diagnostics) => {
+                    failed += 1;
+                    let first = &diagnostics[0];
+                    let stage_label = format!("{:?}", first.stage);
+                    if let Some((_, count)) =
+                        stage_counts.iter_mut().find(|(k, _)| *k == stage_label)
+                    {
+                        *count += 1;
+                    } else {
+                        stage_counts.push((stage_label.clone(), 1));
+                    }
+                    let key = format!("{stage_label}: {}", first.message);
+                    if let Some((_, count, _)) = buckets.iter_mut().find(|(k, _, _)| *k == key) {
+                        *count += 1;
+                    } else {
+                        buckets.push((key, 1, rel));
+                    }
+                }
+            }
+        }
+        stage_counts.sort_by(|left, right| right.1.cmp(&left.1));
+        buckets.sort_by(|left, right| right.1.cmp(&left.1));
+        eprintln!(
+            "BUILD_OMG_STAGE02_07_SWEEP total={total} passed={passed} failed={failed} stride={stride}"
+        );
+        for (stage, count) in &stage_counts {
+            eprintln!("  STAGE {count:4}  {stage}");
+        }
+        for (key, count, example) in buckets.iter().take(25) {
+            eprintln!("  BUCKET {count:4}  {key}  (e.g. {example})");
+        }
     }
 }
