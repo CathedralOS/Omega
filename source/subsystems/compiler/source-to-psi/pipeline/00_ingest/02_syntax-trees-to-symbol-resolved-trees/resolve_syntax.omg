@@ -2547,6 +2547,19 @@ machine has_plain_call_types(
     }
 }
 
+machine has_non_plain_call_args(
+    resolved: @ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let id: u64 = symbol as u64;
+    transition id > 0 && id <= MAX_SYMBOLS {
+        true ->
+            resolved.symbol_kind[id - 1] == |rside|::KIND_MACHINE && resolved.type_parameters[id - 1].count > 0 && !resolved.generic_binders[id - 1].plain_types
+                && !|rside|::overloaded(resolved, symbol),
+        false -> false
+    }
+}
+
 // Static type operands belong to the caller's lexical scope, including
 // when the selected declaration belongs to another source page.
 machine resolve_call_types(
@@ -2559,13 +2572,19 @@ machine resolve_call_types(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     let callee: u64 = call.callee.arena_index as u64;
+    let plain_types: bool = has_plain_call_types(resolved, symbol);
+    let non_plain_args: bool = !plain_types && has_non_plain_call_args(resolved, symbol);
     transition {
-        call.machine_arguments.count == 0 || !has_plain_call_types(resolved, symbol) -> {},
+        call.machine_arguments.count == 0 || (!plain_types && !non_plain_args) -> {},
         callee == 0 || callee > MAX_EXPR_SYMS || call.callee.generation != generation || call.machine_arguments.start.generation != generation ->
             record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
-        _ -> {
+        plain_types -> {
             resolved.expr_syms[callee - 1] = symbol;
             enqueue_rows(stack, call.machine_arguments, tables.expressions.static_count, WORK_STATIC_TYPE, scope, resolved);
+        },
+        _ -> {
+            resolved.expr_syms[callee - 1] = symbol;
+            enqueue_rows(stack, call.machine_arguments, tables.expressions.static_count, WORK_STATIC_ARGUMENT, scope, resolved);
         }
     }
 }
@@ -2611,7 +2630,7 @@ machine direct_call_group(
                                         ..
                                     },
                                 call.machine_arguments.count != 0 ->
-                                    match has_plain_call_types(resolved, member) {
+                                    match has_plain_call_types(resolved, member) || has_non_plain_call_args(resolved, member) {
                                         true -> selected,
                                         false -> Candidate { .. }
                                     },

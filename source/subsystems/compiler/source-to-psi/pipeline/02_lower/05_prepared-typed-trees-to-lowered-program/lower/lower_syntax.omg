@@ -2547,7 +2547,8 @@ machine drain_lower_worklist(
                                                     },
                                                 _ -> {
                                                     push_work(stack, WORK_EXPR_FINISH, work.handle, 0u32, program);
-                                                    match folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL {
+                                                    match !(node in |exprs|::ExpressionNode::Cast) && (folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT
+                                                            || folded.kind == |pside|::CONST_BOOL) {
                                                         true -> {},
                                                         false -> {
                                                             match node {
