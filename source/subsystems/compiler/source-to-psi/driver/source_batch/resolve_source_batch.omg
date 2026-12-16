@@ -1,3 +1,5 @@
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {syntax_trees_text}/declarations.omg as decl;
 // Stage 02 root dispatch shared by a single parsed file and the independent
 // pages of one module. See resolve.rs index_declarations and finish_resolution.
 use {compiler_foundation}/language-core/build_ops.omg as ops;
@@ -32,7 +34,7 @@ public machine resolve_parsed_file(
         true -> {
             mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
             index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms[..], PageOrigin::User, resolved);
-            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms[..], 0u64, item_count, false, false, resolved);
+            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms[..], 0u64, item_count, false, false, false, 0, resolved);
         }
     }
 }
@@ -52,7 +54,7 @@ public machine resolve_file_headers(
         false -> {},
         true -> {
             index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, root_syms, PageOrigin::User, resolved);
-            resolve_roots(source, roots, @roots.members[0..member_count], root_syms, 0u64, item_count, false, true, resolved);
+            resolve_roots(source, roots, @roots.members[0..member_count], root_syms, 0u64, item_count, false, true, false, 0, resolved);
         }
     }
 }
@@ -203,6 +205,19 @@ machine index_roots(
     }
 }
 
+// A query checks the complete owner of the member. A separate plain
+// record can supply a nominal type without its own fields being demanded.
+// Keep generic, cleanup, quotient and predicate checks on the full path.
+public machine demand_members(
+    owner: u32,
+    symbol: u32,
+    definition: |decl|::DataDefinition
+) -> bool {
+    owner == |rside|::SYMBOL_NONE || symbol <= |rside|::ROOT_SYMBOL || owner == symbol || definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0
+        || definition.requires_facts.count != 0 || definition.cleanup_selection.arena_index != 0 || definition.quotient.carrier.arena_index != 0
+        || definition.quotient.relation.arena_index != 0 || definition.retired.count != 0 || definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE
+}
+
 machine resolve_roots(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -212,6 +227,8 @@ machine resolve_roots(
     limit: u64,
     toolchain: bool,
     headers_only: bool,
+    member_query: bool,
+    member_owner: u32,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
@@ -225,16 +242,20 @@ machine resolve_roots(
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } ->
-                            |stage02_resolve|::resolve_data_types(
-                                source,
-                                @roots.tables,
-                                @roots.signatures,
-                                @roots.parameters,
-                                @roots.clauses,
-                                definition,
-                                sym,
-                                resolved
-                            ),
+                            match !headers_only || demand_members(member_owner, sym, definition) {
+                                true ->
+                                    |stage02_resolve|::resolve_data_types(
+                                        source,
+                                        @roots.tables,
+                                        @roots.signatures,
+                                        @roots.parameters,
+                                        @roots.clauses,
+                                        definition,
+                                        sym,
+                                        resolved
+                                    ),
+                                false -> {}
+                            },
                         |records|::DataItem::Alias { definition } ->
                             |stage02_resolve|::resolve_type_alias_types(source, @roots.tables, @roots.signatures, @roots.parameters, definition, sym, resolved)
                     },
@@ -274,7 +295,14 @@ machine resolve_roots(
                     |stage02_resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
                 |parser|::Root::Machine { declaration } -> {
                     |stage02_resolve|::resolve_machine_attachment(source, members, declaration, sym, toolchain, resolved);
+                    let body_slot: u64 = (sym as u64) -| 1;
                     match {
+                        // Free machines cannot own fields, cases or trait
+                        // parameters. Keep them indexed for duplicate and name
+                        // checks. No executable pass accepts a query page.
+                        member_query && headers_only && !toolchain && !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.satisfies_clause.arena_index == 0 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING && sym > 0 && body_slot < |rside|::MAX_SYMBOLS -> {
+                            resolved.machine_bodies[body_slot] = |rside|::MachineBody::Deferred;
+                        },
                         |rside|::body_deferred(resolved, sym) -> {},
                         headers_only ->
                             |stage02_resolve|::resolve_machine_header(
@@ -303,7 +331,7 @@ machine resolve_roots(
                 },
                 _ -> {}
             };
-            resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, toolchain, headers_only, resolved)
+            resolve_roots(source, roots, members, root_syms, root_index + 1u64, limit, toolchain, headers_only, member_query, member_owner, resolved)
         },
         false -> {}
     }
@@ -358,6 +386,10 @@ machine resolve_roots(
 // Symbols are shared. Syntax handles are local to a page, so the same
 // arena index on two pages must keep two different bindings.
 public data ResolvedPage {
+    // A description may read this page. Execution requires the full pass.
+    headers_only: bool;
+    // Zero denotes a complete set of signatures.
+    member_owner: u32;
     source_id: u64;
     generation: u32;
     module_scope: u32;
@@ -418,7 +450,7 @@ public machine resolve_with_entry(
     |stage02_resolve|::init_side_table(resolved);
     transition {
         additional.length > bindings.length -> ModuleResult::Capacity,
-        !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, true) -> ModuleResult::InvalidPage { index: 0 },
+        !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, true, false, false) -> ModuleResult::InvalidPage { index: 0 },
         !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
         additional.length > 0 && (additional[0].file.source_id.index <= entry_id || additional[0].parsed.roots.tables.text.sources[0].generation <= entry_binding.generation) ->
             ModuleResult::InvalidPage { index: 1 },
@@ -426,7 +458,7 @@ public machine resolve_with_entry(
             let indexed: ModuleResult = visit(bytes, additional, bindings, resolved, true, true, 0);
             transition {
                 !(indexed in ModuleResult::Complete) -> indexed,
-                !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, false) -> ModuleResult::InvalidPage { index: 0 },
+                !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, false, false, false) -> ModuleResult::InvalidPage { index: 0 },
                 !|stage02_resolve|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
                 _ -> visit(bytes, additional, bindings, resolved, false, true, 0)
             }
@@ -471,7 +503,9 @@ machine visit(
                                 @mutable bindings[index],
                                 resolved,
                                 page_origin(bytes, pages[index].file, indexing),
-                                indexing
+                                indexing,
+                                false,
+                                false
                             ),
                         false -> false
                     };
@@ -594,8 +628,17 @@ machine visit_page(
     binding: @mutable ResolvedPage,
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     origin: PageOrigin,
-    indexing: bool
+    indexing: bool,
+    headers_only: bool,
+    member_query: bool
 ) -> bool {
+    binding.headers_only = headers_only;
+    match indexing {
+        true -> {
+            binding.member_owner = |rside|::SYMBOL_NONE;
+        },
+        false -> {}
+    };
     let count: u64 = roots.count;
     let used: u64 = roots.used as u64;
     let generation: u32 = roots.tables.text.sources[0].generation;
@@ -628,7 +671,19 @@ machine visit_page(
         },
         _ -> {
             resolved.active_module = binding.module_scope;
-            resolve_roots(source, roots, @roots.members[0..used], @binding.root_syms[..], 0, count, !(origin in PageOrigin::User), false, resolved);
+            resolve_roots(
+                source,
+                roots,
+                @roots.members[0..used],
+                @binding.root_syms[..],
+                0,
+                count,
+                !(origin in PageOrigin::User),
+                headers_only,
+                member_query,
+                binding.member_owner,
+                resolved
+            );
             resolved.active_module = |rside|::ROOT_SYMBOL;
             save_binding(resolved, binding);
             let empty: ResolvedPage = ResolvedPage { .. };
@@ -654,6 +709,87 @@ public machine resolve_imported_with_entry(
     bindings: @mutable [ResolvedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) -> ModuleResult {
+    resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, false, "")
+}
+
+// A Build description reads declarations without demanding executable
+// bodies. Preserve the same page order, scope selection and signatures.
+// Every selected machine still needs a header, even on imported pages.
+public machine resolve_imported_headers(
+    entry: @[u8],
+    entry_file: |custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    selection: |selected|::SourceRoots,
+    imports: @[|selected|::SourceImportBinding],
+    entry_binding: @mutable ResolvedPage,
+    bindings: @mutable [ResolvedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> ModuleResult {
+    resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, true, "")
+}
+
+// Demand is based on an indexed symbol of the Product entry. Names from
+// imported modules cannot select that owner. The caller must recheck the
+// owner against the original request before encoding the answer.
+public machine resolve_imported_member_headers(
+    name: @[u8],
+    entry: @[u8],
+    entry_file: |custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    selection: |selected|::SourceRoots,
+    imports: @[|selected|::SourceImportBinding],
+    entry_binding: @mutable ResolvedPage,
+    bindings: @mutable [ResolvedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable
+) -> ModuleResult {
+    transition name.length == 0 {
+        true -> ModuleResult::InvalidPage { index: 0 },
+        false -> resolve_imports(entry, entry_file, roots, bytes, additional, selection, imports, entry_binding, bindings, resolved, true, name)
+    }
+}
+
+machine member_owner_symbol(
+    name: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    binding: @ResolvedPage,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    index: u64
+) -> u32
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        index >= roots.count || index >= binding.root_syms.length || index >= roots.items.length -> 0,
+        _ -> {
+            let symbol: u32 = binding.root_syms[index];
+            let slot: u64 = (symbol as u64) -| 1;
+            transition {
+                symbol > |rside|::ROOT_SYMBOL && symbol <= resolved.symbol_count && slot < resolved.symbol_kind.length && slot < resolved.symbol_parent.length && slot < resolved.symbol_name.length && (resolved.symbol_kind[slot] == |rside|::KIND_DATA || resolved.symbol_kind[slot] == |rside|::KIND_TRAIT) && resolved.symbol_parent[slot] == |rside|::ROOT_SYMBOL && |rside|::name_equals(@resolved.names, resolved.symbol_name[slot], name) ->
+                    symbol,
+                _ -> member_owner_symbol(name, roots, binding, resolved, index + 1)
+            }
+        }
+    }
+}
+
+machine resolve_imports(
+    entry: @[u8],
+    entry_file: |custody|::SourceFile,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    selection: |selected|::SourceRoots,
+    imports: @[|selected|::SourceImportBinding],
+    entry_binding: @mutable ResolvedPage,
+    bindings: @mutable [ResolvedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    headers_only: bool,
+    owner_name: @[u8]
+) -> ModuleResult {
     let entry_id: u64 = entry_file.source_id.index;
     |stage02_resolve|::init_side_table(resolved);
     transition {
@@ -661,7 +797,7 @@ public machine resolve_imported_with_entry(
         selection.shared_count > additional.length -> ModuleResult::InvalidPage { index: selection.shared_count },
         selection.namespace_count > selection.namespaces.length -> ModuleResult::Capacity,
         _ -> {
-            resolved.demand_imported_bodies = selection.demand_imported_bodies;
+            resolved.demand_imported_bodies = !headers_only && selection.demand_imported_bodies;
             resolved.has_file_selection = true;
             entry_binding.module_scope = |rside|::ROOT_SYMBOL;
             resolved.module_in_build_scope[0] = entry_file.dependency_scope == |provenance|::DEP_SCOPE_BUILD;
@@ -679,19 +815,53 @@ public machine resolve_imported_with_entry(
                     transition configured in ModuleResult::Complete {
                         false -> configured,
                         true -> {
-                            let indexed: ModuleResult = pass(entry, entry_id, roots, bytes, additional, entry_binding, bindings, resolved, true, 0);
+                            let indexed: ModuleResult = pass(
+                                entry,
+                                entry_id,
+                                roots,
+                                bytes,
+                                additional,
+                                entry_binding,
+                                bindings,
+                                resolved,
+                                true,
+                                headers_only,
+                                0
+                            );
                             transition indexed in ModuleResult::Complete {
                                 false -> indexed,
                                 true -> {
-                                    let result: ModuleResult = pass(entry, entry_id, roots, bytes, additional, entry_binding, bindings, resolved, false, 0);
-                                    transition result in ModuleResult::Complete && resolved.outstanding_bodies > 0 {
-                                        false -> result,
-                                        true -> {
-                                            let completed: ModuleResult = complete_bodies(bytes, additional, bindings, resolved, |rside|::MAX_SYMBOLS);
-                                            let empty: ResolvedPage = ResolvedPage { .. };
-                                            load_binding(@empty, resolved);
-                                            resolved.active_module = |rside|::ROOT_SYMBOL;
-                                            completed
+                                    let owner: u32 = match headers_only && product_entry && owner_name.length > 0 {
+                                        true -> member_owner_symbol(owner_name, roots, entry_binding, resolved, 0),
+                                        false -> |rside|::SYMBOL_NONE
+                                    };
+                                    entry_binding.member_owner = owner;
+                                    transition {
+                                        owner_name.length != 0 && owner == |rside|::SYMBOL_NONE -> ModuleResult::InvalidPage { index: 0 },
+                                        _ -> {
+                                            let result: ModuleResult = pass(
+                                                entry,
+                                                entry_id,
+                                                roots,
+                                                bytes,
+                                                additional,
+                                                entry_binding,
+                                                bindings,
+                                                resolved,
+                                                false,
+                                                headers_only,
+                                                0
+                                            );
+                                            transition result in ModuleResult::Complete && resolved.outstanding_bodies > 0 {
+                                                false -> result,
+                                                true -> {
+                                                    let completed: ModuleResult = complete_bodies(bytes, additional, bindings, resolved, |rside|::MAX_SYMBOLS);
+                                                    let empty: ResolvedPage = ResolvedPage { .. };
+                                                    load_binding(@empty, resolved);
+                                                    resolved.active_module = |rside|::ROOT_SYMBOL;
+                                                    completed
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1143,13 +1313,16 @@ public machine resolve_imported_with_entry(
         bindings: @mutable [ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         indexing: bool,
+        headers_only: bool,
         index: u64
     ) -> ModuleResult
         requires index <= pages.length && pages.length <= bindings.length
         terminates by pages.length - index
     {
+        let member_query: bool = headers_only && !indexing && entry_binding.member_owner != |rside|::SYMBOL_NONE;
         transition {
-            index == 0 && !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, indexing) -> ModuleResult::InvalidPage { index: 0 },
+            index == 0 && !visit_page(entry, entry_id, roots, entry_binding, resolved, PageOrigin::User, indexing, headers_only, member_query) ->
+                ModuleResult::InvalidPage { index: 0 },
             !|rside|::is_ok(resolved) -> ModuleResult::Refused { source_id: entry_id, refusal: resolved.refusal },
             index == pages.length -> ModuleResult::Complete,
             _ -> {
@@ -1168,10 +1341,10 @@ public machine resolve_imported_with_entry(
                     id <= entry_id || gen <= entry_binding.generation || (index > 0 && (id <= bindings[index - 1].source_id || gen <= bindings[index - 1].generation)) ->
                         ModuleResult::InvalidPage { index: index },
                     start > end || end > bytes.length || len != end - start -> ModuleResult::InvalidPage { index: index },
-                    !visit_page(@bytes[start..end], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, page_origin(bytes, pages[index].file, indexing), indexing) ->
+                    !visit_page(@bytes[start..end], id, @pages[index].parsed.roots, @mutable bindings[index], resolved, page_origin(bytes, pages[index].file, indexing), indexing, headers_only, member_query) ->
                         ModuleResult::InvalidPage { index: index },
                     !|rside|::is_ok(resolved) -> ModuleResult::Refused { source_id: id, refusal: resolved.refusal },
-                    _ -> pass(entry, entry_id, roots, bytes, pages, entry_binding, bindings, resolved, indexing, index + 1)
+                    _ -> pass(entry, entry_id, roots, bytes, pages, entry_binding, bindings, resolved, indexing, headers_only, index + 1)
                 }
             }
         }

@@ -339,7 +339,7 @@ machine visit(
 ) -> ModuleResult {
     let id: u64 = binding.source_id;
     transition {
-        roots.count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0 || roots.tables.text.sources[0].generation != binding.generation || types.source_id != id || types.generation != binding.generation || types.module_scope != binding.module_scope ->
+        roots.count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0 || roots.tables.text.sources[0].generation != binding.generation || binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != binding.generation || types.module_scope != binding.module_scope ->
             ModuleResult::InvalidPage { source_id: id },
         _ -> {
             match phase {

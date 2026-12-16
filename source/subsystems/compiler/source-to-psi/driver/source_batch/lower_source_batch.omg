@@ -422,7 +422,7 @@ machine visit(
     transition {
         used > parsed.tokens.decoded_bytes.length || parsed.roots.count > parsed.roots.items.length || parsed.roots.tables.text.count != 1 || generation == 0 || parsed.roots.tables.text.sources[0].generation != generation || (parsed.roots.tables.text.sources[0].text_len as u64) != source.length ->
             ModuleResult::InvalidPage { source_id: id },
-        types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
+        binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
             ModuleResult::InvalidPage { source_id: id },
         resolved.has_file_selection && scope == |rside|::SYMBOL_NONE -> ModuleResult::Complete,
         _ -> {
@@ -605,7 +605,7 @@ machine lower_records(
     transition {
         id == 0 || generation == 0 || scope <= |rside|::ROOT_SYMBOL || roots.count == 0 || roots.count > roots.items.length || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != generation ->
             ModuleResult::InvalidPage { source_id: id },
-        types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
+        binding.headers_only || types.headers_only || binding.member_owner != 0 || types.member_owner != 0 || types.source_id != id || types.generation != generation || types.module_scope != scope || facts.source_id != id || facts.generation != generation || facts.module_scope != scope ->
             ModuleResult::InvalidPage { source_id: id },
         _ -> {
             |typing|::load_binding(binding, resolved);
