@@ -775,6 +775,9 @@ machine direct_borrow(
             (record_reference(typed, ty) && typed.expr_types[id - 1] == referent && (target_node in |values|::ExpressionNode::Name || target_node in |values|::ExpressionNode::Member))
                 || (|tside|::type_data_b(@typed.pool, ty) == |tside|::REF_ACCESS_SHARED && scalar_value(referent) && typed.expr_types[id - 1] == referent)
                 || (|tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE && target_node in |values|::ExpressionNode::Range)
+                // An indexed window already has the shared reference type.
+                || (target_node in |values|::ExpressionNode::Indexed && typed.expr_types[id - 1] == ty && |tside|::type_data_b(@typed.pool, ty) == |tside|::REF_ACCESS_SHARED
+                && |tside|::type_kind(@typed.pool, referent) == |tside|::TY_KIND_SLICE)
         }
     }
 }
@@ -1209,6 +1212,35 @@ machine supported_capture(
     }
 }
 
+// In rows[..] the selector is a range but the indexed expression
+// produces a reference to the slice. It does not load an element.
+machine whole_record_window(
+    roots: @|parser|::ParsedRootItems,
+    typed: @|tside|::TypedSyntaxSideTable,
+    expression: |values|::TableIndexedExpression,
+    collection: u32,
+    result: u32
+) -> bool {
+    let selector: u64 = expression.index.arena_index as u64;
+    let slice: u32 = |tside|::type_data_a(@typed.pool, result);
+    let element: u32 = |tside|::type_data_a(@typed.pool, collection);
+    transition {
+        selector == 0 || selector > roots.tables.expressions.count || selector > roots.tables.expressions.nodes.length -> false,
+        !(|tside|::array_length(@typed.pool, collection) in |tside|::FixedArrayLength::Literal) || |tside|::type_kind(@typed.pool, element) != |tside|::TY_KIND_DATA ->
+            false,
+        |tside|::type_kind(@typed.pool, result) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, result) != |tside|::REF_ACCESS_SHARED ->
+            false,
+        |tside|::type_data_c(@typed.pool, result) != 0 || |tside|::type_kind(@typed.pool, slice) != |tside|::TY_KIND_SLICE || |tside|::type_data_a(@typed.pool, slice) != element ->
+            false,
+        _ ->
+            match roots.tables.expressions.nodes[selector - 1] {
+                |values|::ExpressionNode::Range { expression as bounds } ->
+                    bounds.start.arena_index == 0 && bounds.end.arena_index == 0 && !bounds.end_inclusive,
+                _ -> false
+            }
+    }
+}
+
 machine supported_expressions(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1274,7 +1306,13 @@ machine supported_expressions(
                                 @typed.pool,
                                 |tside|::type_data_a(@typed.pool, collection)
                             );
-                            direct_value(typed, typed.expr_types[index]) && (is_fixed || is_slice_ref)
+                            (direct_value(typed, typed.expr_types[index]) && (is_fixed || is_slice_ref)) || whole_record_window(
+                                roots,
+                                typed,
+                                expression,
+                                collection,
+                                typed.expr_types[index]
+                            )
                         }
                     }
                 },
