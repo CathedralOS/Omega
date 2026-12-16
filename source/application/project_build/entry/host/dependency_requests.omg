@@ -12,7 +12,6 @@ use {build_inputs_declarations_and_library}/build_declarations.omg as declaratio
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega_interpreter}/record_requests.omg as requests;
 use {omega_interpreter}/engine.omg;
-use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {omega_interpreter}/instructions/values.omg;
 use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
@@ -409,28 +408,6 @@ machine complete(
                         root_id: 0
                     }
             }
-        }
-    }
-}
-
-// Keep the checked source call list, artifact and interpreter together
-// until the guest returns. Only a successful return exposes registrations.
-public machine finish(
-    host: @mutable Host,
-    artifact: @[u8],
-    calls: @[|requests|::Site],
-    step: |engine|::RecordStart,
-    tables: @|catalog|::ModuleCatalogTables,
-    vm: @mutable |storage|::InterpreterState
-) -> |engine|::RecordInvocation
-    terminates?
-{
-    transition step {
-        |engine|::RecordStart::Finished { invocation } -> complete(host, invocation),
-        |engine|::RecordStart::Requested { .. } -> {
-            let reply: |requests|::Response = response(host, artifact, vm);
-            let next: |engine|::RecordStart = |engine|::resume_record_response(artifact, calls, reply, tables, vm);
-            finish(host, artifact, calls, next, tables, vm)
         }
     }
 }
