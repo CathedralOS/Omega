@@ -171,6 +171,39 @@ fn main() {
         fs::write(dir.join("chain.omg"), source).unwrap();
     }
 
+    // A trapped guest still completed the observation. Its crash belongs in
+    // termination.tsv, with no diagnostic on the compiler's own stderr.
+    fn captured(dir: &Path, cli: &Path, input: &[&str], wrong: bool) -> usize {
+        let mut args = vec![
+            "run",
+            "--target",
+            "linux_x86_64",
+            "--outputs",
+            "observation",
+        ];
+        args.extend_from_slice(input);
+        let output = run(dir, cli, &args);
+        let files = dir.join("observation");
+        let expected = if wrong {
+            "psi\tcrash\tTrap\n"
+        } else {
+            "psi\treturn\n"
+        };
+        let termination = fs::read_to_string(files.join("termination.tsv"));
+        if output.status.success()
+            && output.stdout.is_empty()
+            && output.stderr.is_empty()
+            && termination.as_deref().ok() == Some(expected)
+            && ["stdout", "stderr"]
+                .iter()
+                .all(|file| fs::read(files.join(file)).is_ok_and(|bytes| bytes.is_empty()))
+        {
+            return 0;
+        }
+        eprintln!("{dir:?} {cli:?} {args:?} expected {expected:?}, got {termination:?} {output:?}");
+        1
+    }
+
     fn calls(dir: &Path, cli: &Path, depth: usize, wrong: bool) {
         let psi = run(dir, cli, &["run", "chain.omg"]);
         let build = run(
@@ -236,6 +269,12 @@ fn main() {
             let case = dir.join(format!("reader-{index}"));
             fs::create_dir(&case).unwrap();
             fs::copy(&artifact, case.join("chain.psi")).unwrap();
+            failures += captured(
+                &case,
+                consumer,
+                &["--trusted-artifact", id, "chain.psi"],
+                wrong,
+            );
             let psi = run(
                 &case,
                 consumer,
@@ -382,6 +421,7 @@ fn main() {
                     failures += interchange(&case, cli, &args, wrong);
                 } else {
                     calls(&case, cli, depth, wrong);
+                    failures += captured(&case, cli, &["chain.omg"], wrong);
                 }
             }
         }

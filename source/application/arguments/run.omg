@@ -15,11 +15,9 @@ data RunParseState {
     root_is_psi_ext: bool;
     has_max_bytes: bool;
     max_bytes: u64;
-    has_work_budget: bool;
-    work_budget: u64;
+    options: |request|::RunOptions;
     has_trusted_artifact: bool;
     trusted_arg_index: u64;
-    target_arg_index: u64;
 }
 
 machine finalize_run(
@@ -32,7 +30,7 @@ machine finalize_run(
             match |policies|::validate_run_flag_combinations(
                     false,
                     false,
-                    false,
+                    state.options.outputs_arg_index != 0,
                     state.root_is_psi_ext,
                     false,
                     false,
@@ -49,24 +47,19 @@ machine finalize_run(
                     |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MaxBytesRequiresPsi },
                 |policies|::RunFlagValidation::Valid ->
                     match !state.root_is_psi_ext {
-                        true ->
-                            |request|::Invocation::RunSource {
+                        true -> |request|::Invocation::RunSource {
                                 length: state.root_len,
                                 tests: state.tests,
-                                has_work_budget: state.has_work_budget,
-                                work_budget: state.work_budget,
-                                target_arg_index: state.target_arg_index
+                                options: state.options
                             },
                         false ->
                             |request|::Invocation::RunArtifact {
                                 length: state.root_len,
                                 has_max_bytes: state.has_max_bytes,
                                 max_bytes: state.max_bytes,
-                                has_work_budget: state.has_work_budget,
-                                work_budget: state.work_budget,
                                 has_trusted_artifact: state.has_trusted_artifact,
                                 trusted_arg_index: state.trusted_arg_index,
-                                target_arg_index: state.target_arg_index
+                                options: state.options
                             }
                     },
                 _ -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::UnknownFlag }
@@ -161,7 +154,7 @@ machine parse_run_loop(
                             }
                         },
                         |tokens|::bytes_equal(token, "--psi-work-budget") -> {
-                            match state.has_work_budget {
+                            match state.options.has_work_budget {
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateWorkBudget },
                                 false ->
                                     match |cursor|::take_option_value(args, scratch) {
@@ -174,8 +167,8 @@ machine parse_run_loop(
                                                     match |tokens|::is_positive_u64_decimal(budget_slice) && parsed.found && parsed.value > 0u64 {
                                                         false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidWorkBudget },
                                                         true -> {
-                                                            state.has_work_budget = true;
-                                                            state.work_budget = parsed.value;
+                                                            state.options.has_work_budget = true;
+                                                            state.options.work_budget = parsed.value;
                                                             parse_run_loop(args, output, scratch, retained, state)
                                                         }
                                                     }
@@ -213,8 +206,32 @@ machine parse_run_loop(
                                 }
                             }
                         },
+                        |tokens|::bytes_equal(token, "--outputs") -> {
+                            let index: u64 = args.index;
+                            transition state.options.outputs_arg_index != 0 {
+                                true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateOutputs },
+                                false -> {
+                                    transition |cursor|::next_value(args, scratch) {
+                                        |argv|::ArgumentRead::Ok { length as size } -> {
+                                            transition {
+                                                size > scratch.length -> |request|::Invocation::ReadError,
+                                                size == 0 || (size >= 2 && scratch[0] == 45u8 && scratch[1] == 45u8) ->
+                                                    |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingOutputsDirectory },
+                                                _ -> {
+                                                    state.options.outputs_arg_index = index;
+                                                    parse_run_loop(args, output, scratch, retained, state)
+                                                }
+                                            }
+                                        },
+                                        |argv|::ArgumentRead::End ->
+                                            |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingOutputsDirectory },
+                                        _ -> |request|::Invocation::ReadError
+                                    }
+                                }
+                            }
+                        },
                         |tokens|::bytes_equal(token, "--target") -> {
-                            match state.target_arg_index != 0 {
+                            match state.options.target_arg_index != 0 {
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateTarget },
                                 false -> {
                                     let val_index: u64 = args.index;
@@ -229,7 +246,7 @@ machine parse_run_loop(
                                                         |tokens|::RunTargetStatus::EmptyOrFlag ->
                                                             |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
                                                         |tokens|::RunTargetStatus::Valid -> {
-                                                            state.target_arg_index = val_index;
+                                                            state.options.target_arg_index = val_index;
                                                             parse_run_loop(args, output, scratch, retained, state)
                                                         }
                                                     }
@@ -284,11 +301,9 @@ public machine parse_run(
         root_is_psi_ext: false,
         has_max_bytes: false,
         max_bytes: 0u64,
-        has_work_budget: false,
-        work_budget: 0u64,
+        options: |request|::RunOptions { .. },
         has_trusted_artifact: false,
-        trusted_arg_index: 0u64,
-        target_arg_index: 0u64
+        trusted_arg_index: 0u64
     };
     parse_run_loop(args, output, @mutable scratch[..], retained, @mutable state)
 }

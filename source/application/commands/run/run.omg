@@ -1,3 +1,5 @@
+use arguments/invocation.omg;
+use commands/run/observation.omg;
 use arguments/build_inputs.omg as capture;
 use {application_source_to_native}/application_image.omg as executable;
 use project_build/activation.omg;
@@ -52,16 +54,6 @@ public data RunScratch {
     runtime: |activation|::InterpreterWorkspace;
 }
 
-machine write_work_count(
-    count: u64
-)
-    reaches |process|::StandardError
-{
-    mutable decimal: [u8; 20];
-    let length: u64 = |src|::append_u64_decimal(@mutable decimal[..], 0u64, count);
-    |err|::ErrorConsole::write(@decimal[..length]);
-}
-
 machine present_execution_exit(
     succeeded: bool,
     unavailable_before_guest_effects: bool,
@@ -80,6 +72,45 @@ machine present_execution_exit(
     match |exec_policy|::is_termination_complete(termination_kind) {
         true -> exit_code,
         false -> |run_policy|::RUN_FAILURE_EXIT
+    }
+}
+
+// The neutral runner stops on the first host effect. Only terminal events
+// reached without a write have empty streams. A pending effect or a refused
+// artifact must never be published as a completed run.
+machine present(
+    event: |engine|::RunEvent,
+    target: u8,
+    outputs_arg_index: u64
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition outputs_arg_index == 0 {
+        true -> execution_result(event, target),
+        false -> {
+            transition event {
+                |engine|::RunEvent::CompleteUnit -> blocks? |observation|::write(outputs_arg_index, "", "", "psi\treturn\n", true),
+                |engine|::RunEvent::Crashed { cause } -> {
+                    let record: @[u8] = match cause == 2u8 {
+                        true -> "psi\tcrash\tAbort\n",
+                        false -> "psi\tcrash\tTrap\n"
+                    };
+                    blocks? |observation|::write(outputs_arg_index, "", "", record, true)
+                },
+                |engine|::RunEvent::WorkExhausted { site as _, work_used, remaining_units, required_units, schedule_marker } -> {
+                    mutable message: [u8; 256];
+                    let size: u64 = |observation|::work_exhausted(@mutable message[..], work_used, remaining_units, required_units, schedule_marker);
+                    mutable record: [u8; 288];
+                    let start: u64 = |src|::append_bytes(@mutable record[..], 0, "psi\tincomplete\t");
+                    let end: u64 = |src|::append_bytes(@mutable record[..], start, @message[..size]);
+                    let length: u64 = |src|::append_bytes(@mutable record[..], end, "\n");
+                    blocks? |observation|::write(outputs_arg_index, "", "", @record[..length], false)
+                },
+                _ -> execution_result(event, target)
+            }
+        }
     }
 }
 
@@ -136,18 +167,11 @@ machine execution_result(
             present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::CompleteNonUnit, |run_policy|::RunStatusKind::CompleteNonUnit, 0i32)
         },
         |engine|::RunEvent::WorkExhausted { site as _, work_used, remaining_units, required_units, schedule_marker } -> {
-            |err|::ErrorConsole::write("Psi: Work budget exhausted: ");
-            write_work_count(work_used);
-            match work_used == 1u64 {
-                true -> |err|::ErrorConsole::write(" unit used, "),
-                false -> |err|::ErrorConsole::write(" units used, ")
-            };
-            write_work_count(remaining_units);
-            |err|::ErrorConsole::write(" remaining; next charge requires ");
-            write_work_count(required_units);
-            |err|::ErrorConsole::write(" (schedule ");
-            write_work_count(schedule_marker);
-            |err|::ErrorConsole::write_line("); raise --psi-work-budget to permit more work");
+            mutable message: [u8; 256];
+            let size: u64 = |observation|::work_exhausted(@mutable message[..], work_used, remaining_units, required_units, schedule_marker);
+            |err|::ErrorConsole::write("Psi: ");
+            |err|::ErrorConsole::write(@message[..size]);
+            |err|::ErrorConsole::write_line("; raise --psi-work-budget to permit more work");
             present_execution_exit(true, false, |exec_policy|::ExecutionStatusKind::SponsorExhausted, |run_policy|::RunStatusKind::SponsorExhausted, 0i32)
         },
         |engine|::RunEvent::Unavailable -> {
@@ -222,18 +246,16 @@ machine run_in_scratch(
     path: @[u8],
     has_max_bytes: bool,
     max_bytes: u64,
-    has_work_budget: bool,
-    work_budget: u64,
     has_trusted_artifact: bool,
     trusted_arg_index: u64,
-    target_arg_index: u64,
+    options: |invocation|::RunOptions,
     scratch: @mutable RunScratch
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
-    transition !|exec_policy|::validate_work_budget(has_work_budget, work_budget) {
+    transition !|exec_policy|::validate_work_budget(options.has_work_budget, options.work_budget) {
         true -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
             |run_policy|::RUN_FAILURE_EXIT
@@ -305,7 +327,7 @@ machine run_in_scratch(
                                             let contained_admitted: bool = match saved_route {
                                                 |run_policy|::SavedProgramRoute::Trusted -> true,
                                                 |run_policy|::SavedProgramRoute::Contained ->
-                                                    |exec_policy|::admit_contained_execution(has_work_budget, work_budget)
+                                                    |exec_policy|::admit_contained_execution(options.has_work_budget, options.work_budget)
                                             };
                                             // Keep inspection and manifest errors ahead of target errors.
                                             // The engine derives the installation again from the bytes.
@@ -319,8 +341,8 @@ machine run_in_scratch(
                                                 manifest_len == 64u64 && !|engine|::verify_trusted_manifest(@scratch.artifact_bytes[..length], @summary, @hex[..64u64]) ->
                                                     execution_result(|engine|::RunEvent::ManifestMismatch, |targets|::PROFILE_NONE),
                                                 _ -> {
-                                                    let budget: u64 = |exec_policy|::resolve_run_work_budget(has_work_budget, work_budget, true);
-                                                    let target: u8 = run_target(target_arg_index);
+                                                    let budget: u64 = |exec_policy|::resolve_run_work_budget(options.has_work_budget, options.work_budget, true);
+                                                    let target: u8 = run_target(options.target_arg_index);
                                                     transition target == |targets|::PROFILE_NONE {
                                                         true -> |run_policy|::compile_failure_exit_status(true, false),
                                                         false -> {
@@ -340,7 +362,7 @@ machine run_in_scratch(
                                                                 @mutable scratch.runtime.tables,
                                                                 @mutable scratch.runtime.vm
                                                             );
-                                                            execution_result(event, target)
+                                                            blocks? present(event, target, options.outputs_arg_index)
                                                         }
                                                     }
                                                 }
@@ -366,11 +388,9 @@ machine run_in_scratch_slots(
     path: @[u8],
     has_max_bytes: bool,
     max_bytes: u64,
-    has_work_budget: bool,
-    work_budget: u64,
     has_trusted_artifact: bool,
     trusted_arg_index: u64,
-    target_arg_index: u64,
+    options: |invocation|::RunOptions,
     slots: @mutable [RunScratch]
 ) -> i32
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -382,18 +402,7 @@ machine run_in_scratch_slots(
             |err|::ErrorConsole::write_line("Psi execution FAILED: execution workspace initialization failed");
             |run_policy|::RUN_FAILURE_EXIT
         },
-        true ->
-            blocks? run_in_scratch(
-                path,
-                has_max_bytes,
-                max_bytes,
-                has_work_budget,
-                work_budget,
-                has_trusted_artifact,
-                trusted_arg_index,
-                target_arg_index,
-                @mutable slots[0u64]
-            )
+        true -> blocks? run_in_scratch(path, has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options, @mutable slots[0u64])
     }
 }
 
@@ -401,11 +410,9 @@ public machine run_artifact(
     path: @[u8],
     has_max_bytes: bool,
     max_bytes: u64,
-    has_work_budget: bool,
-    work_budget: u64,
     has_trusted_artifact: bool,
     trusted_arg_index: u64,
-    target_arg_index: u64
+    options: |invocation|::RunOptions
 )
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
@@ -428,11 +435,9 @@ public machine run_artifact(
                         path,
                         has_max_bytes,
                         max_bytes,
-                        has_work_budget,
-                        work_budget,
                         has_trusted_artifact,
                         trusted_arg_index,
-                        target_arg_index,
+                        options,
                         |run|::Run::as_mut_slice::<RunScratch in RunScratch::RunMemory, RunScratch>(@mutable storage)
                     );
                     let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<RunScratch in RunScratch::RunMemory, RunScratch>(move storage);
@@ -481,10 +486,11 @@ machine compile_and_run(
     source: @[u8],
     target: u8,
     budget: u64,
+    outputs_arg_index: u64,
     tests: bool,
     scratch: @mutable SourceRunScratch
 ) -> i32
-    reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -548,7 +554,7 @@ machine compile_and_run(
                         scratch.frontend_workspace.parsed.roots.import_count != 0 -> source_failure("checking imported sources is unavailable"),
                         slot.exists && !|executable|::check_default_application(@scratch.frontend_workspace, slot) ->
                             source_failure("unsupported program entry contract"),
-                        _ -> 0i32
+                        _ -> blocks? present(|engine|::RunEvent::CompleteUnit, target, outputs_arg_index)
                     }
                 },
                 _ -> {
@@ -575,7 +581,7 @@ machine compile_and_run(
                                 @mutable scratch.execution.runtime.tables,
                                 @mutable scratch.execution.runtime.vm
                             );
-                            execution_result(event, target)
+                            blocks? present(event, target, outputs_arg_index)
                         }
                     }
                 }
@@ -589,10 +595,11 @@ machine run_source_in_slots(
     path: @[u8],
     target: u8,
     budget: u64,
+    outputs_arg_index: u64,
     tests: bool,
     slots: @mutable [SourceRunScratch]
 ) -> i32
-    reaches |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -624,6 +631,7 @@ machine run_source_in_slots(
                                                 @storage[..length],
                                                 target,
                                                 budget,
+                                                outputs_arg_index,
                                                 tests,
                                                 @mutable slots[0]
                                             ),
@@ -651,9 +659,7 @@ machine run_source_in_slots(
 public machine run_source(
     inventory: @|capture|::Inventory,
     path: @[u8],
-    has_work_budget: bool,
-    work_budget: u64,
-    target_arg_index: u64,
+    options: |invocation|::RunOptions,
     tests: bool
 )
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
@@ -662,7 +668,7 @@ public machine run_source(
     crashes? Trap
     crashes? Abort
 {
-    transition !|exec_policy|::validate_work_budget(has_work_budget, work_budget) {
+    transition !|exec_policy|::validate_work_budget(options.has_work_budget, options.work_budget) {
         true -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
@@ -687,12 +693,13 @@ public machine run_source(
                             transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
                                 |vmem|::VirtualMemoryResult::Ok { extent } -> {
                                     mutable storage: |run|::Run<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch> in |run|::Run::Live<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch> = |run|::Run::initialize_zeroed::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(move extent);
-                                    let budget: u64 = |exec_policy|::resolve_run_work_budget(has_work_budget, work_budget, false);
+                                    let budget: u64 = |exec_policy|::resolve_run_work_budget(options.has_work_budget, options.work_budget, false);
                                     let exit_code: i32 = blocks? run_source_in_slots(
                                         inventory,
                                         path,
-                                        run_target(target_arg_index),
+                                        run_target(options.target_arg_index),
                                         budget,
+                                        options.outputs_arg_index,
                                         tests,
                                         |run|::Run::as_mut_slice::<SourceRunScratch in SourceRunScratch::RunMemory, SourceRunScratch>(@mutable storage)
                                     );

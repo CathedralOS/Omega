@@ -29,7 +29,16 @@ public data ProfileActionKind [copy] {
     case Verify;
 }
 
+public data RunOptions [copy] {
+    has_work_budget: bool;
+    work_budget: u64;
+    target_arg_index: u64;
+    outputs_arg_index: u64;
+}
+
 public data RunUsageReason [copy] {
+    case DuplicateOutputs;
+    case MissingOutputsDirectory;
     case DuplicateHelp;
     case DuplicateTests;
     case TestsRequireSource;
@@ -188,17 +197,8 @@ public data Invocation [copy] {
     case InspectArtifact(length: u64, has_max_bytes: bool, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64);
     case RunHelp;
     case RunUsage(reason: RunUsageReason);
-    case RunSource(length: u64, has_work_budget: bool, work_budget: u64, target_arg_index: u64, tests: bool);
-    case RunArtifact(
-        length: u64,
-        has_max_bytes: bool,
-        max_bytes: u64,
-        has_work_budget: bool,
-        work_budget: u64,
-        has_trusted_artifact: bool,
-        trusted_arg_index: u64,
-        target_arg_index: u64
-    );
+    case RunSource(length: u64, options: RunOptions, tests: bool);
+    case RunArtifact(length: u64, has_max_bytes: bool, max_bytes: u64, has_trusted_artifact: bool, trusted_arg_index: u64, options: RunOptions);
     case PackagesGuide;
     case PackagesHelp;
     case PackagesHelpAdd;

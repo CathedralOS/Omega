@@ -88,6 +88,8 @@ machine run_usage_message(
         |args|::RunUsageReason::DuplicateMaxBytes -> "duplicate --max-psi-input-bytes",
         |args|::RunUsageReason::DuplicateWorkBudget -> "duplicate --psi-work-budget",
         |args|::RunUsageReason::DuplicateTrustedArtifact -> "duplicate --trusted-artifact",
+        |args|::RunUsageReason::DuplicateOutputs -> "duplicate --outputs",
+        |args|::RunUsageReason::MissingOutputsDirectory -> "--outputs requires a directory",
         |args|::RunUsageReason::DuplicateTarget -> "duplicate --target",
         |args|::RunUsageReason::MissingValue -> "missing option value",
         |args|::RunUsageReason::InvalidMaxBytes -> "--max-psi-input-bytes requires a nonnegative integer byte count",
@@ -341,29 +343,20 @@ public machine run()
             |usage|::run(true);
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::RunSource { length, has_work_budget, work_budget, target_arg_index, tests } -> {
+        |args|::Invocation::RunSource { length, options, tests } -> {
             transition length <= argument.length {
                 false -> |process_exit|::ProcessExit::exit_process(1),
-                true -> blocks? |run_cmd|::run_source(@inputs, @argument[..length], has_work_budget, work_budget, target_arg_index, tests)
+                true -> blocks? |run_cmd|::run_source(@inputs, @argument[..length], options, tests)
             }
         },
-        |args|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_work_budget, work_budget, has_trusted_artifact, trusted_arg_index, target_arg_index } -> {
+        |args|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options } -> {
             transition length <= argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
-                    blocks? |run_cmd|::run_artifact(
-                        @argument[0..length],
-                        has_max_bytes,
-                        max_bytes,
-                        has_work_budget,
-                        work_budget,
-                        has_trusted_artifact,
-                        trusted_arg_index,
-                        target_arg_index
-                    );
+                    blocks? |run_cmd|::run_artifact(@argument[0..length], has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options);
                 }
             }
         },

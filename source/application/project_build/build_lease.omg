@@ -414,7 +414,7 @@ machine verify_owner(
     transition record {
         Record::Missing -> {
             let encoded: |names|::WriteNameResult = |output|::format_owner_record(root, @mutable buffer[..]);
-            transition encoded.ok && encoded.len <= buffer.length && blocks? create_owner(path, @buffer[..encoded.len]) {
+            transition encoded.ok && encoded.len <= buffer.length && blocks? write_new(path, @buffer[..encoded.len]) {
                 true -> hold(file, directory, occupant, storage),
                 false -> invalid_owner(directory, storage)
             }
@@ -459,7 +459,7 @@ machine hold(
     }
 }
 
-machine create_owner(
+public machine write_new(
     path: @[u8],
     contents: @[u8]
 ) -> bool
