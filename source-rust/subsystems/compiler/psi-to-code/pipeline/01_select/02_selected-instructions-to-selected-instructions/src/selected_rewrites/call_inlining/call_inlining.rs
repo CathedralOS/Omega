@@ -824,16 +824,19 @@ fn packed_literal_fits(callee: &SelectedFunction, instructions: usize, sites: us
     let mut copies = 0;
     let mut setup = 0;
     for inst in callee.instructions() {
-        match inst.kind {
-            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::PackedCopy128Reg => {
-                copies += 1;
-            }
+        if matches!(
+            inst.kind,
+            SelectedInstructionKind::CopyI64 | SelectedInstructionKind::PackedCopy128Reg
+        ) {
+            copies += 1;
+        } else if matches!(
+            inst.kind,
             SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(_),
                 ..
-            }
-            | SelectedInstructionKind::PackedMaterializeZero => setup += 1,
-            _ => {}
+            } | SelectedInstructionKind::PackedMaterializeZero
+        ) {
+            setup += 1;
         }
     }
     let cost = instructions.saturating_sub(copies.min(instructions / 2));
