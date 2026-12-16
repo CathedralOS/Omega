@@ -1,6 +1,7 @@
 use super::{
-    EMPTY_REQUIREMENTS_SHA256, ZERO_4K_PAGE_SHA256, ZERO_16K_PAGE_SHA256, code_signature_size,
-    macho_ad_hoc_code_signature_for_container, requirements_blob, sha256_macho_page,
+    EMPTY_REQUIREMENTS_SHA256, ZERO_4K_PAGE_SHA256, ZERO_16K_PAGE_SHA256,
+    code_signature_identifier, code_signature_size, macho_ad_hoc_code_signature_for_container,
+    requirements_blob, sha256_macho_page,
 };
 use crate::isa::MachoIsa;
 use wire::crypto::sha256::Sha256;
@@ -66,4 +67,56 @@ fn recorded_signature_extent_is_the_emitted_blob_length() {
             }
         }
     }
+}
+
+#[test]
+fn code_signature_identifier_rejects_malformed_headers_commands_and_superblob() {
+    let payload = [0u8; 64];
+    let blob = macho_ad_hoc_code_signature_for_container(
+        &payload,
+        payload.len(),
+        "com.omega.parity",
+        MachoIsa::X86_64,
+        true,
+    );
+    let sig_offset = 48usize;
+    let mut valid = vec![0u8; sig_offset + blob.len()];
+    valid[0..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes());
+    valid[16..20].copy_from_slice(&1u32.to_le_bytes());
+    valid[20..24].copy_from_slice(&16u32.to_le_bytes());
+    valid[32..36].copy_from_slice(&0x1du32.to_le_bytes());
+    valid[36..40].copy_from_slice(&16u32.to_le_bytes());
+    valid[40..44].copy_from_slice(&(sig_offset as u32).to_le_bytes());
+    valid[44..48].copy_from_slice(&(blob.len() as u32).to_le_bytes());
+    valid[sig_offset..].copy_from_slice(&blob);
+    assert_eq!(
+        code_signature_identifier(&valid).as_deref(),
+        Some("com.omega.parity")
+    );
+
+    // 1. Non-Mach-O-64 magic is rejected.
+    let mut bad_magic = valid.clone();
+    bad_magic[0..4].copy_from_slice(&0xfeed_faceu32.to_le_bytes());
+    assert_eq!(code_signature_identifier(&bad_magic), None);
+
+    // 2. Zero-sized load command with a huge command count fails immediately.
+    let mut zero_cmd = valid.clone();
+    zero_cmd[16..20].copy_from_slice(&u32::MAX.to_le_bytes());
+    zero_cmd[32..36].copy_from_slice(&0x1bu32.to_le_bytes());
+    zero_cmd[36..40].copy_from_slice(&0u32.to_le_bytes());
+    assert_eq!(code_signature_identifier(&zero_cmd), None);
+
+    // 3. Truncated LC_CODE_SIGNATURE (size 8 < 16) is rejected instead of reading past its end.
+    let mut short_sig_cmd = valid.clone();
+    short_sig_cmd[36..40].copy_from_slice(&8u32.to_le_bytes());
+    assert_eq!(code_signature_identifier(&short_sig_cmd), None);
+
+    // 4. SuperBlob with zero slot count or non-CodeDirectory slot 0 type is rejected.
+    let mut zero_slots = valid.clone();
+    zero_slots[sig_offset + 8..sig_offset + 12].copy_from_slice(&0u32.to_be_bytes());
+    assert_eq!(code_signature_identifier(&zero_slots), None);
+
+    let mut wrong_slot_type = valid.clone();
+    wrong_slot_type[sig_offset + 12..sig_offset + 16].copy_from_slice(&2u32.to_be_bytes());
+    assert_eq!(code_signature_identifier(&wrong_slot_type), None);
 }

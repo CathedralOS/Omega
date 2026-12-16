@@ -218,32 +218,42 @@ pub fn code_signature_identifier(bytes: &[u8]) -> Option<String> {
         crate::codec_bytes::u32_at(bytes, offset)
     }
     fn big(bytes: &[u8], offset: usize) -> Option<u32> {
-        Some(u32::from_be_bytes(
-            bytes.get(offset..offset + 4)?.try_into().ok()?,
-        ))
+        let end = offset.checked_add(4)?;
+        Some(u32::from_be_bytes(bytes.get(offset..end)?.try_into().ok()?))
     }
 
+    if little(bytes, 0)? != 0xfeed_facf {
+        return None;
+    }
     let command_count = little(bytes, 16)? as usize;
     let mut cursor = 32usize;
     let mut signature = None;
     for _ in 0..command_count {
-        let command_size = little(bytes, cursor + 4)? as usize;
+        let command = little(bytes, cursor)?;
+        let command_size = little(bytes, cursor.checked_add(4)?)? as usize;
         let end = cursor.checked_add(command_size)?;
-        if little(bytes, cursor)? == 0x1d
-            && signature
+        if command_size < 8 || end > bytes.len() {
+            return None;
+        }
+        if command == 0x1d {
+            if command_size < 16 {
+                return None;
+            }
+            if signature
                 .replace((
                     little(bytes, cursor + 8)? as usize,
                     little(bytes, cursor + 12)? as usize,
                 ))
                 .is_some()
-        {
-            return None;
+            {
+                return None;
+            }
         }
         cursor = end;
     }
     let (offset, size) = signature?;
     let blob = bytes.get(offset..offset.checked_add(size)?)?;
-    if big(blob, 0)? != 0xfade_0cc0 {
+    if big(blob, 0)? != 0xfade_0cc0 || big(blob, 8)? < 1 || big(blob, 12)? != 0 {
         return None;
     }
     let directory = blob.get(big(blob, 16)? as usize..)?;
