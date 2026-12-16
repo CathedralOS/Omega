@@ -7,7 +7,7 @@ use crate::lowering::state::lower_state_parameters;
 use crate::lowering::type_reference::lower_type_reference_handle;
 use crate::source_resolved::data::DataProperties;
 use crate::source_resolved::proposition::{
-    PropositionBinder, PropositionBinderKind, PropositionBody, PropositionDefinition,
+    PropositionBinder, PropositionBinderKind, PropositionDefinition,
 };
 use arena::HandleSpan;
 use diagnostics::Diagnostic;
@@ -23,7 +23,6 @@ pub(crate) fn lower_proposition_definition(
 ) -> Result<PropositionDefinition, Diagnostic> {
     let binders = lower_proposition_binders(lowerer, syntax_trees, proposition.type_parameters)?;
     let parameters = lower_state_parameters(lowerer, syntax_trees, proposition.parameters)?;
-    let body = PropositionBody::Primitive;
 
     Ok(PropositionDefinition {
         symbol: SymbolHandle::invalid(),
@@ -31,7 +30,6 @@ pub(crate) fn lower_proposition_definition(
         is_public: proposition.is_public,
         binders,
         parameters,
-        body,
     })
 }
 

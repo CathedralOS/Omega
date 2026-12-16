@@ -334,13 +334,7 @@ fn check_declaration_inventory(
             return Err(unavailable("trait and boundary declaration contracts"));
         }
     }
-    for declaration in typed.propositions().iter().filter(|row| {
-        row.is_public
-            || matches!(
-                row.body,
-                source_compiler::representations::source_state::proposition::PropositionBody::Primitive
-            )
-    }) {
+    for declaration in typed.propositions().iter() {
         if owned(declaration.symbol)? {
             return Err(unavailable("public proposition contracts"));
         }

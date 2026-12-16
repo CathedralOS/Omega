@@ -74,7 +74,6 @@ pub mod proposition {
         pub is_public: bool,
         pub binders: HandleSpan<PropositionBinder>,
         pub parameters: HandleSpan<crate::source_resolved::signature::StateParameter>,
-        pub body: PropositionBody,
     }
 
     pub type PropositionBinder = Binder<PropositionBinderKind>;
@@ -87,11 +86,5 @@ pub mod proposition {
             type_reference: TypeReference,
         },
         Machine,
-    }
-
-    #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
-    pub enum PropositionBody {
-        #[default]
-        Primitive,
     }
 }

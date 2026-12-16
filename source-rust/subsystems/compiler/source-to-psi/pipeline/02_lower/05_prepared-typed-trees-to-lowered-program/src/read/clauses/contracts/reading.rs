@@ -76,7 +76,6 @@ impl Program<'_> {
         scope: &ClauseScope<'_>,
         application: &crate::source_state::proposition::PropositionApplication,
     ) -> Checked<(Proposition, ClauseText)> {
-        use crate::source_state::proposition::PropositionBody;
         let unserved = |what| refuse_at(id, Unserved::Contract(what));
         let typed = self.typed;
         let mut proposition_symbol = application.proposition;
@@ -154,98 +153,67 @@ impl Program<'_> {
                     "named proposition applied to the wrong number of arguments",
                 ));
             }
-            match &definition.body {
-                PropositionBody::Primitive => {
-                    use language_core::core_vocabulary::{AssemblyEffect, CoreVocabulary};
-                    use semantic_vocabulary::{IntegerSign, IntegerType};
-                    match typed.core_vocabulary(definition.symbol) {
-                        Some(CoreVocabulary::AssemblyEffect(AssemblyEffect::PortWritten)) => {
-                            let u16_ty = ScalarType::Integer(
-                                IntegerType::new(IntegerSign::Unsigned, 16)
-                                    .expect("u16 is a valid integer carrier"),
-                            );
-                            let u8_ty = ScalarType::Integer(
-                                IntegerType::new(IntegerSign::Unsigned, 8)
-                                    .expect("u8 is a valid integer carrier"),
-                            );
-                            let (prop, formed) = self.with_clause_arguments(id, |program| {
-                                let (port, port_ty) = program
-                                    .clause_term(
-                                        id,
-                                        scope,
-                                        arguments[0],
-                                        ClauseUse::Scalar(Some(u16_ty)),
-                                    )?
-                                    .scalar(id)?;
-                                let (byte, byte_ty) = program
-                                    .clause_term(
-                                        id,
-                                        scope,
-                                        arguments[1],
-                                        ClauseUse::Scalar(Some(u8_ty)),
-                                    )?
-                                    .scalar(id)?;
-                                if port_ty != ValueType::plain(u16_ty)
-                                    || byte_ty != ValueType::plain(u8_ty)
-                                {
-                                    return Err(crate::reject(
-                                        id,
-                                        SourceOrigin::of(
-                                            typed.expression_table.source_span(arguments[0]),
-                                        ),
-                                        "port_written requires a u16 port and a u8 byte",
-                                    ));
-                                }
-                                Ok(Proposition::PortWritten { port, byte })
-                            })?;
-                            self.form_call_arguments(id, prop, formed)
+            use language_core::core_vocabulary::{AssemblyEffect, CoreVocabulary};
+            use semantic_vocabulary::{IntegerSign, IntegerType};
+            match typed.core_vocabulary(definition.symbol) {
+                Some(CoreVocabulary::AssemblyEffect(AssemblyEffect::PortWritten)) => {
+                    let u16_ty = ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 16)
+                            .expect("u16 is a valid integer carrier"),
+                    );
+                    let u8_ty = ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 8)
+                            .expect("u8 is a valid integer carrier"),
+                    );
+                    let (prop, formed) = self.with_clause_arguments(id, |program| {
+                        let (port, port_ty) = program
+                            .clause_term(id, scope, arguments[0], ClauseUse::Scalar(Some(u16_ty)))?
+                            .scalar(id)?;
+                        let (byte, byte_ty) = program
+                            .clause_term(id, scope, arguments[1], ClauseUse::Scalar(Some(u8_ty)))?
+                            .scalar(id)?;
+                        if port_ty != ValueType::plain(u16_ty) || byte_ty != ValueType::plain(u8_ty)
+                        {
+                            return Err(crate::reject(
+                                id,
+                                SourceOrigin::of(typed.expression_table.source_span(arguments[0])),
+                                "port_written requires a u16 port and a u8 byte",
+                            ));
                         }
-                        Some(CoreVocabulary::AssemblyEffect(
-                            AssemblyEffect::ModelSpecificWritten,
-                        )) => {
-                            let u32_ty = ScalarType::Integer(
-                                IntegerType::new(IntegerSign::Unsigned, 32)
-                                    .expect("u32 is a valid integer carrier"),
-                            );
-                            let u64_ty = ScalarType::Integer(
-                                IntegerType::new(IntegerSign::Unsigned, 64)
-                                    .expect("u64 is a valid integer carrier"),
-                            );
-                            let (prop, formed) = self.with_clause_arguments(id, |program| {
-                                let (index, index_ty) = program
-                                    .clause_term(
-                                        id,
-                                        scope,
-                                        arguments[0],
-                                        ClauseUse::Scalar(Some(u32_ty)),
-                                    )?
-                                    .scalar(id)?;
-                                let (value, value_ty) = program
-                                    .clause_term(
-                                        id,
-                                        scope,
-                                        arguments[1],
-                                        ClauseUse::Scalar(Some(u64_ty)),
-                                    )?
-                                    .scalar(id)?;
-                                if index_ty != ValueType::plain(u32_ty)
-                                    || value_ty != ValueType::plain(u64_ty)
-                                {
-                                    return Err(crate::reject(
-                                        id,
-                                        SourceOrigin::of(
-                                            typed.expression_table.source_span(arguments[0]),
-                                        ),
-                                        "model_specific_written requires a u32 index and a u64 value",
-                                    ));
-                                }
-                                Ok(Proposition::ModelSpecificWritten { index, value })
-                            })?;
-                            self.form_call_arguments(id, prop, formed)
-                        }
-                        _ => return Err(unserved("named proposition declared without a formula")),
-                    }
+                        Ok(Proposition::PortWritten { port, byte })
+                    })?;
+                    self.form_call_arguments(id, prop, formed)
                 }
+                Some(CoreVocabulary::AssemblyEffect(AssemblyEffect::ModelSpecificWritten)) => {
+                    let u32_ty = ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 32)
+                            .expect("u32 is a valid integer carrier"),
+                    );
+                    let u64_ty = ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 64)
+                            .expect("u64 is a valid integer carrier"),
+                    );
+                    let (prop, formed) = self.with_clause_arguments(id, |program| {
+                        let (index, index_ty) = program
+                            .clause_term(id, scope, arguments[0], ClauseUse::Scalar(Some(u32_ty)))?
+                            .scalar(id)?;
+                        let (value, value_ty) = program
+                            .clause_term(id, scope, arguments[1], ClauseUse::Scalar(Some(u64_ty)))?
+                            .scalar(id)?;
+                        if index_ty != ValueType::plain(u32_ty)
+                            || value_ty != ValueType::plain(u64_ty)
+                        {
+                            return Err(crate::reject(
+                                id,
+                                SourceOrigin::of(typed.expression_table.source_span(arguments[0])),
+                                "model_specific_written requires a u32 index and a u64 value",
+                            ));
+                        }
+                        Ok(Proposition::ModelSpecificWritten { index, value })
+                    })?;
+                    self.form_call_arguments(id, prop, formed)
+                }
+                _ => return Err(unserved("named proposition declared without a formula")),
             }
         };
         let read = read?;

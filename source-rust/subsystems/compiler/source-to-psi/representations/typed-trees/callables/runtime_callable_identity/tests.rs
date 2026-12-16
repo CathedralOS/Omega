@@ -114,7 +114,6 @@ fn proposition_fixture() -> PropositionFixture {
         symbol: declarations[0],
         name: Identifier::generated("Base"),
         parameters: spans[0],
-        body: crate::source_state::proposition::PropositionBody::Primitive,
         ..Default::default()
     };
     let propositions = program.propositions.insert_many([
@@ -123,7 +122,6 @@ fn proposition_fixture() -> PropositionFixture {
             symbol: declarations[1],
             name: Identifier::generated("Other"),
             parameters: spans[1],
-            body: crate::source_state::proposition::PropositionBody::Primitive,
             ..Default::default()
         },
     ]);

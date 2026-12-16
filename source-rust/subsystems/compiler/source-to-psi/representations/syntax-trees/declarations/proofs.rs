@@ -12,20 +12,6 @@ pub struct PropositionDefinition {
     pub is_public: bool,
     pub type_parameters: HandleSpan<TypeParameter>,
     pub parameters: HandleSpan<StateParameterHandle>,
-    pub body: PropositionBody,
-}
-
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    syntax_trees_derive::PlainSyntaxEquivalent,
-    syntax_trees_derive::SyntaxRelocate,
-    record_storage::Record,
-)]
-pub enum PropositionBody {
-    Primitive,
 }
 
 #[derive(

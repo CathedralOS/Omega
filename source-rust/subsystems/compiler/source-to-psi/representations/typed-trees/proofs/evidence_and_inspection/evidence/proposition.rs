@@ -15,7 +15,6 @@ pub struct PropositionDefinition {
     pub is_public: bool,
     pub binders: HandleSpan<PropositionBinder>,
     pub parameters: HandleSpan<crate::source_state::signature::StateParameter>,
-    pub body: PropositionBody,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
@@ -34,12 +33,6 @@ pub enum PropositionBinderKind {
         type_reference: TypeReferenceHandle,
     },
     Machine,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
-pub enum PropositionBody {
-    #[default]
-    Primitive,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
