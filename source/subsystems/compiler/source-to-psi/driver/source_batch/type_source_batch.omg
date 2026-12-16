@@ -196,7 +196,14 @@ machine type_signatures(
                     let sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONSTANT, typed);
                     _ = |type_declarations|::type_const_signature(@roots.tables, resolved, declaration, sym, typed);
                 },
-                |parser|::Root::Conformance { declaration } -> |trait_arguments|::check(source, roots, resolved, root_syms, declaration, typed),
+                |parser|::Root::Conformance { declaration } -> {
+                    |trait_arguments|::check(source, roots, resolved, root_syms, declaration, typed);
+                    let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONFORMANCE, typed);
+                    match owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
+                        true -> type_conformance_member_signatures(roots, resolved, declaration.members, owner, 0, typed),
+                        false -> {}
+                    };
+                },
                 |parser|::Root::Trait { declaration } -> {
                     let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_TRAIT, typed);
                     type_requirements(roots, resolved, declaration.machines, owner, declaration.is_boundary, 0, typed);
@@ -328,27 +335,84 @@ machine type_signatures(
             }
         }
 
-        machine clause_mask(kind: |machine_decl|::ClauseKind, facts: u32) -> u8 {
+        machine clause_mask(
+            kind: |machine_decl|::ClauseKind,
+            facts: u32
+        ) -> u8 {
             transition {
                 kind in |machine_decl|::ClauseKind::Ensures -> 0u8,
-                facts != 0 -> 255u8,
-                kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Reaches ||
-                kind in |machine_decl|::ClauseKind::Suspends || kind in |machine_decl|::ClauseKind::Blocks -> 0u8,
-                _ -> match kind {
-                    |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
-                        let cause_bit: u8 = match cause {
-                            1u32 -> |tside|::BOUNDARY_CRASH_TRAP,
-                            2u32 -> |tside|::BOUNDARY_CRASH_ABORT,
-                            _ -> 0u8
-                        };
-                        transition {
-                            cause_bit == 0u8 -> 255u8,
-                            modality == 1u8 -> cause_bit,
-                            modality == 2u8 -> cause_bit | |tside|::BOUNDARY_CRASH_GUARANTEED,
-                            _ -> 255u8
-                        }
+                kind in |machine_decl|::ClauseKind::Crashes ->
+                    match kind {
+                        |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
+                            let cause_bit: u8 = match cause {
+                                1u32 -> |tside|::BOUNDARY_CRASH_TRAP,
+                                2u32 -> |tside|::BOUNDARY_CRASH_ABORT,
+                                _ -> 0u8
+                            };
+                            transition {
+                                cause_bit == 0u8 -> 255u8,
+                                // Conditional optional crashes (`crashes? Trap cond`) conservatively require
+                                // unconditional caller coverage (`BOUNDARY_CRASH_TRAP` / `BOUNDARY_CRASH_ABORT`).
+                                // Conditional guaranteed crashes (`crashes Trap cond`) stay fail-closed.
+                                modality == 1u8 -> cause_bit,
+                                modality == 2u8 && facts == 0 -> cause_bit | |tside|::BOUNDARY_CRASH_GUARANTEED,
+                                _ -> 255u8
+                            }
+                        },
+                        _ -> 255u8
                     },
-                    _ -> 255u8
+                facts != 0 -> 255u8,
+                kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Reaches || kind in |machine_decl|::ClauseKind::Suspends || kind in |machine_decl|::ClauseKind::Blocks ->
+                    0u8,
+                _ -> 255u8
+            }
+        }
+    }
+
+    machine type_conformance_member_signatures(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        members: |rel|::PageHandleSpan,
+        owner: u32,
+        offset: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= members.count
+        terminates by members.count - offset
+    {
+        let at: u64 = (members.start.arena_index as u64) + (offset as u64);
+        transition {
+            offset == members.count || !|tside|::is_ok(typed) -> {},
+            members.start.arena_index == 0 || members.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.conformances.used as u64) || at > roots.conformances.items.length ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+            _ -> {
+                let slot: u64 = at - 1;
+                transition slot < roots.conformances.items.length {
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                    true -> {
+                        let item: |machine_decl|::ConformanceMember = roots.conformances.items[slot];
+                        match item {
+                            |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
+                                let member_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_MACHINE);
+                                match {
+                                    member_symbol == |rside|::SYMBOL_NONE ->
+                                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                                    |rside|::body_deferred(resolved, member_symbol) -> {},
+                                    _ ->
+                                        |type_declarations|::type_machine_signature(
+                                            @roots.tables,
+                                            resolved,
+                                            @roots.parameters,
+                                            member_decl,
+                                            member_symbol,
+                                            typed
+                                        )
+                                };
+                            },
+                            _ -> {}
+                        };
+                        type_conformance_member_signatures(roots, resolved, members, owner, offset + 1, typed)
+                    }
                 }
             }
         }
@@ -508,6 +572,13 @@ machine type_bodies(
                     },
                 |parser|::Root::Domain { declaration } ->
                     |stage03_type|::type_domain_predicates(source, @roots.tables, resolved, @roots.clauses, declaration.requires_facts, typed),
+                |parser|::Root::Conformance { declaration } -> {
+                    let owner: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_CONFORMANCE, typed);
+                    match !headers_only && owner != |rside|::SYMBOL_NONE && |tside|::is_ok(typed) {
+                        true -> type_conformance_member_bodies(source, roots, resolved, declaration.members, owner, 0, typed),
+                        false -> {}
+                    };
+                },
                 |parser|::Root::Machine { declaration } -> {
                     let machine_sym: u32 = root_symbol(resolved, root_syms, root_index, |rside|::KIND_MACHINE, typed);
                     match headers_only || |rside|::body_deferred(resolved, machine_sym) {
@@ -534,6 +605,58 @@ machine type_bodies(
             type_bodies(source, roots, resolved, root_syms, root_index + 1u64, limit, headers_only, typed)
         },
         false -> |type_declarations|::check_array_extents(typed)
+    }
+
+    machine type_conformance_member_bodies(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        members: |rel|::PageHandleSpan,
+        owner: u32,
+        offset: u32,
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    )
+        requires offset <= members.count
+        terminates by members.count - offset
+    {
+        let at: u64 = (members.start.arena_index as u64) + (offset as u64);
+        transition {
+            offset == members.count || !|tside|::is_ok(typed) -> {},
+            members.start.arena_index == 0 || members.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.conformances.used as u64) || at > roots.conformances.items.length ->
+                |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+            _ -> {
+                let slot: u64 = at - 1;
+                transition slot < roots.conformances.items.length {
+                    false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                    true -> {
+                        let item: |machine_decl|::ConformanceMember = roots.conformances.items[slot];
+                        match item {
+                            |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
+                                let member_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_MACHINE);
+                                match {
+                                    member_symbol == |rside|::SYMBOL_NONE ->
+                                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                                    |rside|::body_deferred(resolved, member_symbol) || member_decl.bodyless -> {},
+                                    _ ->
+                                        |stage03_type|::type_machine_body(
+                                            source,
+                                            @roots.tables,
+                                            resolved,
+                                            @roots.parameters,
+                                            @roots.clauses,
+                                            member_decl,
+                                            member_symbol,
+                                            typed
+                                        )
+                                };
+                            },
+                            _ -> {}
+                        };
+                        type_conformance_member_bodies(source, roots, resolved, members, owner, offset + 1, typed)
+                    }
+                }
+            }
+        }
     }
 }
 

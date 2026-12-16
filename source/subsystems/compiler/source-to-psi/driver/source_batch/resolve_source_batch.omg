@@ -99,8 +99,14 @@ machine index_roots(
                     |stage02_resolve|::index_proposition(source, @roots.tables, declaration, root_index as u32, resolved),
                 |parser|::Root::Mathematical { declaration } ->
                     |stage02_resolve|::index_mathematical_definition(source, @roots.tables, declaration, root_index as u32, resolved),
-                |parser|::Root::Conformance { declaration } ->
-                    |stage02_resolve|::index_conformance(source, @roots.tables, declaration, root_index as u32, resolved),
+                |parser|::Root::Conformance { declaration } -> {
+                    let conformance_symbol: u32 = |stage02_resolve|::index_conformance(source, @roots.tables, declaration, root_index as u32, resolved);
+                    match conformance_symbol != |stage02_resolve|::SYMBOL_NONE && |stage02_resolve|::is_ok(resolved) {
+                        true -> index_conformance_members(source, roots, members, declaration, conformance_symbol, origin, 0, resolved),
+                        false -> {}
+                    };
+                    conformance_symbol
+                },
                 |parser|::Root::Trait { declaration } -> {
                     let id: u32 = |stage02_resolve|::index_trait_declaration(
                         source,
@@ -203,6 +209,64 @@ machine index_roots(
         },
         false -> {}
     }
+
+    machine index_conformance_members(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        members: @[|syntax_ids|::Identifier],
+        declaration: |machine_decl|::ConformanceItem,
+        owner: u32,
+        origin: PageOrigin,
+        offset: u32,
+        resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
+    )
+        requires offset <= declaration.members.count
+        terminates by declaration.members.count - offset
+    {
+        transition offset < declaration.members.count && |stage02_resolve|::is_ok(resolved) {
+            false -> {},
+            true -> {
+                let at: u64 = (declaration.members.start.arena_index as u64) + (offset as u64);
+                transition declaration.members.start.arena_index != 0 && declaration.members.start.generation == roots.tables.text.sources[0].generation
+                        && at > 0 && at <= (roots.conformances.used as u64) && at <= roots.conformances.items.length {
+                    false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                    true -> {
+                        let slot: u64 = at - 1;
+                        transition slot < roots.conformances.items.length {
+                            false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                            true -> {
+                                let item: |machine_decl|::ConformanceMember = roots.conformances.items[slot];
+                                match item {
+                                    |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
+                                        let member_symbol: u32 = |stage02_resolve|::index_machine_declaration(
+                                            source,
+                                            @roots.tables,
+                                            members,
+                                            owner,
+                                            member_decl,
+                                            slot as u32,
+                                            false,
+                                            resolved
+                                        );
+                                        match resolved.demand_imported_bodies && (resolved.active_module != |rside|::ROOT_SYMBOL || origin in PageOrigin::BuildPrelude)
+                                                && (!member_decl.bodyless || member_decl.boundary) && member_symbol > 0 && (member_symbol as u64) <= |rside|::MAX_SYMBOLS {
+                                            true -> {
+                                                resolved.machine_bodies[(member_symbol - 1) as u64] = |rside|::MachineBody::Deferred;
+                                                resolved.call_demanded[(member_symbol - 1) as u64] = !member_decl.boundary;
+                                            },
+                                            false -> {}
+                                        };
+                                    },
+                                    _ -> {}
+                                };
+                                index_conformance_members(source, roots, members, declaration, owner, origin, offset + 1, resolved)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // A query checks the complete owner of the member. A separate plain
@@ -291,8 +355,13 @@ machine resolve_roots(
                     };
                     resolve_requirements(source, roots, members, declaration, sym, 0, resolved)
                 },
-                |parser|::Root::Conformance { declaration } ->
-                    |stage02_resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved),
+                |parser|::Root::Conformance { declaration } -> {
+                    |stage02_resolve|::resolve_conformance_header(source, @roots.tables, @roots.signatures, @roots.parameters, declaration, sym, resolved);
+                    match sym != |rside|::SYMBOL_NONE && |rside|::is_ok(resolved) {
+                        true -> resolve_conformance_members(source, roots, members, declaration, sym, headers_only, 0, resolved),
+                        false -> {}
+                    };
+                },
                 |parser|::Root::Machine { declaration } -> {
                     |stage02_resolve|::resolve_machine_attachment(source, members, declaration, sym, toolchain, resolved);
                     let body_slot: u64 = (sym as u64) -| 1;
@@ -374,6 +443,75 @@ machine resolve_roots(
                                     resolved
                                 );
                                 resolve_requirements(source, roots, members, declaration, owner, offset + 1, resolved)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve_conformance_members(
+        source: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        members: @[|syntax_ids|::Identifier],
+        declaration: |machine_decl|::ConformanceItem,
+        owner: u32,
+        headers_only: bool,
+        offset: u32,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable
+    )
+        requires offset <= declaration.members.count
+        terminates by declaration.members.count - offset
+    {
+        transition offset < declaration.members.count && |rside|::is_ok(resolved) {
+            false -> {},
+            true -> {
+                let at: u64 = (declaration.members.start.arena_index as u64) + (offset as u64);
+                transition declaration.members.start.arena_index != 0 && declaration.members.start.generation == roots.tables.text.sources[0].generation
+                        && at > 0 && at <= (roots.conformances.used as u64) && at <= roots.conformances.items.length {
+                    false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                    true -> {
+                        let slot: u64 = at - 1;
+                        transition slot < roots.conformances.items.length {
+                            false -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                            true -> {
+                                let item: |machine_decl|::ConformanceMember = roots.conformances.items[slot];
+                                match item {
+                                    |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
+                                        let member_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_MACHINE);
+                                        match {
+                                            member_symbol == |rside|::SYMBOL_NONE ->
+                                                |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
+                                            |rside|::body_deferred(resolved, member_symbol) -> {},
+                                            headers_only ->
+                                                |stage02_resolve|::resolve_machine_header(
+                                                    source,
+                                                    @roots.tables,
+                                                    @roots.signatures,
+                                                    @roots.parameters,
+                                                    @roots.clauses,
+                                                    member_decl,
+                                                    member_symbol,
+                                                    resolved
+                                                ),
+                                            _ ->
+                                                |stage02_resolve|::resolve_machine_body(
+                                                    source,
+                                                    @roots.tables,
+                                                    @roots.signatures,
+                                                    @roots.parameters,
+                                                    @roots.clauses,
+                                                    members,
+                                                    member_decl,
+                                                    member_symbol,
+                                                    resolved
+                                                )
+                                        };
+                                    },
+                                    _ -> {}
+                                };
+                                resolve_conformance_members(source, roots, members, declaration, owner, headers_only, offset + 1, resolved)
                             }
                         }
                     }

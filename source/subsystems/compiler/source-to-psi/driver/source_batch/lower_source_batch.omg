@@ -154,6 +154,13 @@ machine emit(
                         false -> {}
                     };
                 },
+                (Pass::Machines, |parser|::Root::Conformance { declaration }) -> {
+                    let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_CONFORMANCE);
+                    match owner != |rside|::SYMBOL_NONE && |lpir|::is_ok(program) {
+                        true -> lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, program, 0),
+                        false -> {}
+                    };
+                },
                 (Pass::Machines, |parser|::Root::Machine { declaration }) -> {
                     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
                     match {
@@ -179,6 +186,65 @@ machine emit(
                 _ -> {}
             };
             emit(pass, source, decoded, roots, symbols, resolved, typed, prepared, program, index + 1)
+        }
+    }
+
+    machine lower_conformance_members(
+        source: @[u8],
+        decoded: @[u8],
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        declaration: |machine_decl|::ConformanceItem,
+        owner: u32,
+        program: @mutable |lpir|::LoweredProgram,
+        offset: u32
+    )
+        requires offset <= declaration.members.count
+        terminates by declaration.members.count - offset
+    {
+        let at: u64 = (declaration.members.start.arena_index as u64) + (offset as u64);
+        transition {
+            offset == declaration.members.count || !|lpir|::is_ok(program) -> {},
+            declaration.members.start.arena_index == 0 || declaration.members.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.conformances.used as u64) || at > roots.conformances.items.length ->
+                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+            _ -> {
+                let slot: u64 = at - 1;
+                transition slot < roots.conformances.items.length {
+                    false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                    true -> {
+                        let item: |machine_decl|::ConformanceMember = roots.conformances.items[slot];
+                        match item {
+                            |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
+                                let member_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_MACHINE);
+                                match {
+                                    |rside|::body_deferred(resolved, member_symbol) -> {},
+                                    !|pside|::body_prepared(resolved, prepared, member_symbol) -> {},
+                                    member_symbol == |rside|::SYMBOL_NONE ->
+                                        |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member_symbol),
+                                    _ ->
+                                        |stage05|::lower_machine(
+                                            source,
+                                            decoded,
+                                            @roots.tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            @roots.parameters,
+                                            @roots.clauses,
+                                            member_decl,
+                                            member_symbol,
+                                            program
+                                        )
+                                };
+                            },
+                            _ -> {}
+                        };
+                        lower_conformance_members(source, decoded, roots, resolved, typed, prepared, declaration, owner, program, offset + 1)
+                    }
+                }
+            }
         }
     }
 }

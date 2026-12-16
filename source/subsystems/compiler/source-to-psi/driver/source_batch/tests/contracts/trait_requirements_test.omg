@@ -158,7 +158,7 @@ public machine test_boundary_requirements_admit_ensures_and_plain_generics_while
     satisfies TraitRequirementTests::run
     crashes? Trap
 {
-    let source: @[u8] = "boundary trait Guaranteed { machine source(x: u64) -> u64 reaches none ensures result == 7; } boundary trait GenericMark { machine record<T>(value: @T, label: u64) reaches none; } boundary trait Preconditioned { machine read(x: u64) -> u64 reaches none requires x > 0; } boundary trait Crashing { machine fail(x: u64) -> u64 reaches none crashes? Trap; } boundary trait ConstGeneric { machine take<const N: u64>(x: u64) -> u64 reaches none; } boundary trait BothClauses { machine read(x: u64) -> u64 reaches none requires x > 0 ensures result == 7; }";
+    let source: @[u8] = "boundary trait Guaranteed { machine source(x: u64) -> u64 reaches none ensures result == 7; } boundary trait GenericMark { machine record<T>(value: @T, label: u64) reaches none; } boundary trait Preconditioned { machine read(x: u64) -> u64 reaches none requires x > 0; } boundary trait Crashing { machine fail(x: u64) -> u64 reaches none crashes? Trap; } boundary trait ConstGeneric { machine take<const N: u64>(x: u64) -> u64 reaches none; } boundary trait BothClauses { machine read(x: u64) -> u64 reaches none requires x > 0 ensures result == 7; } boundary trait GuardedTrap { machine check(x: u64) -> u64 reaches none crashes? Trap x == 0; } boundary trait GuardedGuaranteed { machine halt(x: u64) -> u64 reaches none crashes Trap x == 0; }";
     mutable page: |syntax|::ParsedText;
     mutable resolved: |side|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
@@ -168,17 +168,20 @@ public machine test_boundary_requirements_admit_ensures_and_plain_generics_while
     |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
     check(|types|::is_ok(@typed));
 
-    // Positives: provider-only `ensures`, plain un-bounded type parameters, and
-    // unconditional `crashes? Trap` (verified by Stage 06 `OP_BOUNDARY_CALL`) are admitted.
+    // Positives: provider-only `ensures`, plain un-bounded type parameters,
+    // unconditional `crashes? Trap`, and conservatively guarded `crashes? Trap cond`
+    // (verified by Stage 06 `OP_BOUNDARY_CALL`) are admitted.
     check_boundary_owner(@resolved, @typed, "Guaranteed", 0, true, 0u8);
     check_boundary_owner(@resolved, @typed, "GenericMark", 1, true, 0u8);
     check_boundary_owner(@resolved, @typed, "Crashing", 3, true, |types|::BOUNDARY_CRASH_TRAP);
+    check_boundary_owner(@resolved, @typed, "GuardedTrap", 6, true, |types|::BOUNDARY_CRASH_TRAP);
 
     // Fail-closed negative twins: unchecked caller obligations (`requires`), non-plain
-    // const generics, and combined `requires` + `ensures` stay refused.
+    // const generics, combined `requires` + `ensures`, and guarded guaranteed `crashes Trap cond` stay refused.
     check_boundary_owner(@resolved, @typed, "Preconditioned", 2, false, 0u8);
     check_boundary_owner(@resolved, @typed, "ConstGeneric", 4, false, 0u8);
     check_boundary_owner(@resolved, @typed, "BothClauses", 5, false, 0u8);
+    check_boundary_owner(@resolved, @typed, "GuardedGuaranteed", 7, false, 0u8);
 
     machine check_boundary_owner(
         resolved: @|side|::ResolvedSyntaxSideTable,
