@@ -22028,6 +22028,223 @@ machine bad(id: u32) -> u32 {
 
 
 
+
+def predicate_fallthrough_and_immutable_array_guard_cases():
+    """PR #116: preserve pure volatile fallthrough facts across subjectless
+    transition arms (expiring them on writes, calls, impure predicates, and
+    impure non-block targets) and recognize immutable IndexedRead in
+    stable_predicate."""
+
+    def neg_case(name, src, code, needle):
+        wire, _, _, rows = encode(
+            [("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"]
+        )
+        off = rows[0][1] + src.index(needle)
+        return (name, wire, (code, off))
+
+    pos_src = b"""data Prop {
+    cases_left: [u8; 8];
+}
+
+machine touch(x: u8) -> u8 { x }
+
+machine dec_mut_block(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        _ -> {
+            let rem: u8 = p.cases_left[i] - 1u8;
+            p.cases_left[i] = rem;
+            rem
+        }
+    }
+}
+
+machine dec_mut_pure_chain(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        p.cases_left[i] == 1u8 -> 10u8,
+        _ -> p.cases_left[i] - 1u8
+    }
+}
+
+machine dec_imm_after_call(p: @Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        _ -> {
+            let _t: u8 = touch(1u8);
+            p.cases_left[i] - 1u8
+        }
+    }
+}
+
+machine dec_imm_local_after_call(i: u64) -> u8
+    requires i < 4u64
+{
+    let arr: [u8; 4] = [0u8, 5u8, 6u8, 7u8];
+    transition {
+        arr[i] == 0u8 -> 0u8,
+        _ -> {
+            let _t: u8 = touch(2u8);
+            arr[i] - 1u8
+        }
+    }
+}
+
+machine main() -> u8 {
+    mutable p: Prop = Prop { cases_left: [0u8, 3u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8] };
+    let r1: u8 = dec_mut_block(@mutable p, 1u64);
+    let r2: u8 = dec_mut_pure_chain(@mutable p, 1u64);
+    let r3: u8 = dec_imm_after_call(@p, 2u64);
+    let r4: u8 = dec_imm_local_after_call(1u64);
+    match r1 == 2u8 && r2 == 1u8 && r3 == 1u8 && r4 == 4u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "fallthrough-mut-write-expires-refused",
+            b"""data Prop { cases_left: [u8; 8]; }
+machine main() -> u8 { 42u8 }
+machine bad(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        _ -> {
+            p.cases_left[i] = 0u8;
+            p.cases_left[i] - 1u8
+        }
+    }
+}
+""",
+            2,
+            b"- 1u8",
+        ),
+        neg_case(
+            "fallthrough-mut-call-expires-refused",
+            b"""data Prop { cases_left: [u8; 8]; }
+machine main() -> u8 { 42u8 }
+machine clear_slot(p: @mutable Prop, i: u64)
+    requires i < 8u64
+{
+    p.cases_left[i] = 0u8;
+}
+machine bad(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        _ -> {
+            clear_slot(p, i);
+            p.cases_left[i] - 1u8
+        }
+    }
+}
+""",
+            2,
+            b"- 1u8",
+        ),
+        neg_case(
+            "fallthrough-impure-predicate-expires-refused",
+            b"""data Prop { cases_left: [u8; 8]; }
+machine main() -> u8 { 42u8 }
+machine clear_and_false(p: @mutable Prop, i: u64) -> bool
+    requires i < 8u64
+{
+    p.cases_left[i] = 0u8;
+    false
+}
+machine bad(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        clear_and_false(p, i) -> 1u8,
+        _ -> p.cases_left[i] - 1u8
+    }
+}
+""",
+            2,
+            b"- 1u8",
+        ),
+        neg_case(
+            "fallthrough-impure-target-expires-refused",
+            b"""data Prop { cases_left: [u8; 8]; }
+machine main() -> u8 { 42u8 }
+machine zero_and_ret(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    p.cases_left[i] = 0u8;
+    0u8
+}
+machine bad(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        _ -> zero_and_ret(p, i) + (p.cases_left[i] - 1u8)
+    }
+}
+""",
+            2,
+            b"- 1u8",
+        ),
+        neg_case(
+            "fallthrough-volatile-under-stable-guard-expires-on-write-refused",
+            b"""data Prop { cases_left: [u8; 8]; }
+machine main() -> u8 { 42u8 }
+machine bad(p: @mutable Prop, i: u64, flag: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 0u8 -> 0u8,
+        flag > 0u64 -> {
+            p.cases_left[i] = 0u8;
+            p.cases_left[i] - 1u8
+        },
+        _ -> 0u8
+    }
+}
+""",
+            2,
+            b"- 1u8",
+        ),
+        neg_case(
+            "fallthrough-wrong-zero-guard-refused",
+            b"""data Prop { cases_left: [u8; 8]; }
+machine main() -> u8 { 42u8 }
+machine bad(p: @mutable Prop, i: u64) -> u8
+    requires i < 8u64
+{
+    transition {
+        p.cases_left[i] == 2u8 -> 0u8,
+        _ -> p.cases_left[i] - 1u8
+    }
+}
+""",
+            2,
+            b"- 1u8",
+        ),
+    ]
+
+    return (
+        [
+            ("predicate-fallthrough-and-immutable-array-guard",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -22382,6 +22599,9 @@ if __name__ == "__main__":
     cs_pr115_pos, cs_pr115_neg = chained_sum_containment_upper_diff_and_joined_bool_cases()
     programs.extend(cs_pr115_pos)
     refusals.extend(cs_pr115_neg)
+    pf_pr116_pos, pf_pr116_neg = predicate_fallthrough_and_immutable_array_guard_cases()
+    programs.extend(pf_pr116_pos)
+    refusals.extend(pf_pr116_neg)
     run_cases(__doc__, programs, refusals)
 
 
