@@ -69,41 +69,21 @@ public machine loaded_sources_init(
     s.text_bytes_len = 0u64;
 }
 
-machine copy_bytes_2048(
-    dst: @mutable [u8; 2048],
+machine copy_bytes(
+    dst: @mutable [u8],
     base: u64,
     src: @[u8],
     i: u64
 )
-    requires i <= src.length && base <= 2048u64 && src.length <= 2048u64 - base
+    requires i <= src.length && base <= dst.length && src.length <= dst.length - base
     terminates by src.length - i
 {
     transition i < src.length {
         true -> {
             dst[base + i] = src[i];
-            copy_bytes_2048(dst, base, src, i + 1u64)
+            copy_bytes(dst, base, src, i + 1u64)
         },
-        _ -> {
-        }
-    }
-}
-
-machine copy_bytes_8192(
-    dst: @mutable [u8; 8192],
-    base: u64,
-    src: @[u8],
-    i: u64
-)
-    requires i <= src.length && base <= 8192u64 && src.length <= 8192u64 - base
-    terminates by src.length - i
-{
-    transition i < src.length {
-        true -> {
-            dst[base + i] = src[i];
-            copy_bytes_8192(dst, base, src, i + 1u64)
-        },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -121,8 +101,8 @@ public machine loaded_sources_push(
     match n < SOURCE_FILES_MAX_ITEMS && plen <= SOURCE_FILES_MAX_PATH_BYTES && path.length <= SOURCE_FILES_MAX_PATH_BYTES - plen && tlen <= SOURCE_FILES_MAX_TEXT_BYTES
             && text.length <= SOURCE_FILES_MAX_TEXT_BYTES - tlen {
         true -> {
-            copy_bytes_2048(@mutable s.path_bytes, plen, path, 0u64);
-            copy_bytes_8192(@mutable s.text_bytes, tlen, text, 0u64);
+            copy_bytes(@mutable s.path_bytes[..], plen, path, 0u64);
+            copy_bytes(@mutable s.text_bytes[..], tlen, text, 0u64);
             s.items[n] = LoadedSourceRecord {
                 source_id: source_id,
                 path: ByteSliceRange { offset: plen, len: path.length },
@@ -180,7 +160,7 @@ public machine loaded_sources_text_matches(
         true -> {
             let r: ByteSliceRange = s.items[index].text;
             match r.len == expected.length && r.offset <= SOURCE_FILES_MAX_TEXT_BYTES && r.len <= SOURCE_FILES_MAX_TEXT_BYTES - r.offset {
-                true -> eq_bytes(@s.text_bytes, r.offset, expected, 0u64),
+                true -> eq_bytes(@s.text_bytes[..], r.offset, expected, 0u64),
                 _ -> false
             }
         },
@@ -188,12 +168,12 @@ public machine loaded_sources_text_matches(
     }
 
     machine eq_bytes(
-        buf: @[u8; 8192],
+        buf: @[u8],
         base: u64,
         expected: @[u8],
         i: u64
     ) -> bool
-        requires i <= expected.length && base <= 8192u64 && expected.length <= 8192u64 - base
+        requires i <= expected.length && base <= buf.length && expected.length <= buf.length - base
         terminates by expected.length - i
     {
         transition i < expected.length {

@@ -61,12 +61,12 @@ public machine owner_retain(
 }
 
 machine search_generation(
-    sources: @[RetainedSourceEntry; MAX_RETAINED_SOURCES],
+    sources: @[RetainedSourceEntry],
     low_index: u64,
     remaining_span: u64,
     generation: u32
 ) -> u64
-    requires low_index <= MAX_RETAINED_SOURCES && remaining_span <= MAX_RETAINED_SOURCES - low_index
+    requires low_index <= sources.length && remaining_span <= sources.length - low_index && sources.length <= MAX_RETAINED_SOURCES
     ensures result <= MAX_RETAINED_SOURCES
     terminates by remaining_span
 {
@@ -74,7 +74,7 @@ machine search_generation(
         true -> {
             let remaining_after_mid: u64 = remaining_span - 1u64;
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span <= remaining_after_mid {
+            transition half_span <= remaining_after_mid && half_span <= sources.length - low_index {
                 false -> MAX_RETAINED_SOURCES,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
@@ -107,7 +107,7 @@ public machine owner_lookup(
         count == 0 || count > MAX_RETAINED_SOURCES -> RetainedSourceEntry { .. },
         owner.sources[count - 1].generation == handle.generation -> owner.sources[count - 1],
         _ -> {
-            let index: u64 = search_generation(@owner.sources, 0, count - 1, handle.generation);
+            let index: u64 = search_generation(@owner.sources[..], 0, count - 1, handle.generation);
             transition index < count {
                 true -> owner.sources[index],
                 false -> RetainedSourceEntry { .. }

@@ -165,7 +165,7 @@ public machine landing(
 public machine float_spelling_resolve_bytes(
     sp: @FloatSpelling,
     owner: @|own|::SyntaxTextOwner,
-    slab: @[u8; 256]
+    slab: @[u8]
 ) -> ResolvedFloatBytes {
     mutable out: [u8; 32];
     transition sp.kind == FLOAT_KIND_SOURCE_BACKED {
@@ -177,7 +177,7 @@ public machine float_spelling_resolve_bytes(
             ResolvedFloatBytes { valid: true, len: n, bytes: sp.owned_bytes }
         },
         _ -> {
-            let span: |spans|::SyntaxSpan = source_range(sp, owner, FLOAT_TEXT_SLAB_BYTES);
+            let span: |spans|::SyntaxSpan = source_range(sp, owner, slab.length);
             let text: @[u8] = @slab[span.start..span.end];
             transition text.length > 0 && text.length <= FLOAT_SPELLING_MAX_BYTES {
                 false -> ResolvedFloatBytes { valid: false, len: 0u64, bytes: out },
@@ -244,7 +244,7 @@ machine bytes_eq_32(
 public machine float_spelling_negated(
     sp: @FloatSpelling,
     owner: @|own|::SyntaxTextOwner,
-    slab: @[u8; 256],
+    slab: @[u8],
     source_id: u32,
     span_start: u32,
     span_end: u32
@@ -366,9 +366,9 @@ public machine float_spelling_same_syntax(
     right: @FloatSpelling,
     same_owner: bool,
     left_owner: @|own|::SyntaxTextOwner,
-    left_slab: @[u8; 256],
+    left_slab: @[u8],
     right_owner: @|own|::SyntaxTextOwner,
-    right_slab: @[u8; 256]
+    right_slab: @[u8]
 ) -> bool {
     let l_mat: bool = left.kind == FLOAT_KIND_MATERIALIZED;
     let r_mat: bool = right.kind == FLOAT_KIND_MATERIALIZED;

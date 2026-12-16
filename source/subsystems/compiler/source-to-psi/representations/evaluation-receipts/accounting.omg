@@ -124,23 +124,23 @@ public machine receipt_require_site(
 }
 
 machine sum_attribution_checked(
-    units: @[u64; 16],
+    units: @[u64],
     count: u64,
     expected: u64
 ) -> bool {
-    match count <= MAX_ATTR_ROWS {
+    match count <= MAX_ATTR_ROWS && count <= units.length {
         true -> loop_sum(units, count, 0u64, 0u64, expected),
         _ -> false
     }
 
     machine loop_sum(
-        units: @[u64; 16],
+        units: @[u64],
         count: u64,
         i: u64,
         acc: u64,
         expected: u64
     ) -> bool
-        requires count <= MAX_ATTR_ROWS && i <= count
+        requires count <= units.length && i <= count
         terminates by count - i
     {
         transition i < count {
@@ -172,7 +172,7 @@ public machine receipt_validate_charge(
         match rec.usage_schedule_marker != |c|::CURRENT_WORK_SCHEDULE_MARKER || rec.usage_total_units > PURE_PSI_WORK_BUDGET {
             true -> CHARGE_ERR_POLICY_CHANGED,
             _ ->
-                match !sum_attribution_checked(@rec.attr_units, rec.attr_count, rec.usage_total_units) {
+                match !sum_attribution_checked(@rec.attr_units[..], rec.attr_count, rec.usage_total_units) {
                     true -> CHARGE_ERR_ATTRIBUTION_INCONSISTENT,
                     _ -> CHARGE_OK
                 }
@@ -206,7 +206,7 @@ public machine receipt_validate_charge(
         match rec.usage_schedule_marker != |c|::CURRENT_WORK_SCHEDULE_MARKER || rec.usage_total_units > PURE_PSI_WORK_BUDGET {
             true -> CHARGE_ERR_POLICY_CHANGED,
             _ ->
-                match !sum_attribution_checked(@rec.attr_units, rec.attr_count, rec.usage_total_units) {
+                match !sum_attribution_checked(@rec.attr_units[..], rec.attr_count, rec.usage_total_units) {
                     true -> CHARGE_ERR_ATTRIBUTION_INCONSISTENT,
                     _ ->
                         match rec.outcome_kind {

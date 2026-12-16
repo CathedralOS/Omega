@@ -416,12 +416,12 @@ public machine isa_module_prefix(
 }
 
 machine bytes_equal_slice(
-    pool_bytes: @[u8; MAX_NAME_BYTES],
+    pool_bytes: @[u8],
     start: u64,
     target: @[u8],
     offset: u64
 ) -> bool
-    requires offset <= target.length && start <= MAX_NAME_BYTES && target.length <= MAX_NAME_BYTES - start
+    requires offset <= target.length && start <= pool_bytes.length && target.length <= pool_bytes.length - start
     terminates by target.length - offset
 {
     transition offset < target.length {
@@ -436,12 +436,12 @@ machine bytes_equal_slice(
 }
 
 machine copy_slice_into_pool(
-    pool_bytes: @mutable [u8; MAX_NAME_BYTES],
+    pool_bytes: @mutable [u8],
     base: u64,
     source: @[u8],
     offset: u64
 )
-    requires offset <= source.length && base <= MAX_NAME_BYTES && source.length <= MAX_NAME_BYTES - base
+    requires offset <= source.length && base <= pool_bytes.length && source.length <= pool_bytes.length - base
     terminates by source.length - offset
 {
     transition offset < source.length {
@@ -467,7 +467,7 @@ public machine name_equals(
                     let start: u64 = pool.starts[slot] as u64;
                     let length: u64 = pool.lengths[slot] as u64;
                     transition length == target.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
-                        true -> bytes_equal_slice(@pool.bytes, start, target, 0u64),
+                        true -> bytes_equal_slice(@pool.bytes[..], start, target, 0u64),
                         false -> false
                     }
                 },
@@ -502,7 +502,7 @@ public machine lookup_name_id(
                 let length: u64 = pool.lengths[slot] as u64;
                 transition length == text.length && start <= MAX_NAME_BYTES && length <= MAX_NAME_BYTES - start {
                     true -> {
-                        transition bytes_equal_slice(@pool.bytes, start, text, 0u64) {
+                        transition bytes_equal_slice(@pool.bytes[..], start, text, 0u64) {
                             true -> (slot + 1u64) as u32,
                             false -> scan(pool, text, slot + 1u64, limit)
                         }
@@ -528,7 +528,7 @@ public machine intern_name(
             transition slot < MAX_NAMES && base <= MAX_NAME_BYTES && text.length <= MAX_NAME_BYTES - base {
                 false -> 0u32,
                 true -> {
-                    copy_slice_into_pool(@mutable pool.bytes, base, text, 0u64);
+                    copy_slice_into_pool(@mutable pool.bytes[..], base, text, 0u64);
                     pool.starts[slot] = base as u16;
                     pool.lengths[slot] = text.length as u16;
                     pool.count = (slot + 1u64) as u32;

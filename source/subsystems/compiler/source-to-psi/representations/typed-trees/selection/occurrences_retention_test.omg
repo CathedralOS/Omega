@@ -121,7 +121,7 @@ public machine test_type_occurrences_ancestors_dedup_and_filter(
     bufs.owners[4u64] = 20u32;
     bufs.owners[5u64] = 31u32;
 
-    let rc: u8 = |to|::to_plan_authored_occurrences(@bufs.occ_graph, @bufs.owners, 6u64, @mutable bufs.occ_plan);
+    let rc: u8 = |to|::to_plan_authored_occurrences(@bufs.occ_graph, @bufs.owners[..], 6u64, @mutable bufs.occ_plan);
     assert_check(rc == |to|::TO_OK);
 
     // Requested: {11, 12, 20} (31 skipped because ancestor 30 is ambiguous).
@@ -147,7 +147,7 @@ public machine test_type_occurrences_ancestors_dedup_and_filter(
     bufs.occurrences[1u64] = |to|::TypeOccurrenceRow { lexical_owner: 11u32, occurrence_id: 2u32 };
     bufs.occurrences[2u64] = |to|::TypeOccurrenceRow { lexical_owner: 31u32, occurrence_id: 3u32 };
     bufs.occurrences[3u64] = |to|::TypeOccurrenceRow { lexical_owner: 20u32, occurrence_id: 4u32 };
-    let frc: u8 = |to|::to_filter_occurrences_for_requested(@bufs.occ_plan.requested, @bufs.occurrences, 4u64, @mutable bufs.filtered);
+    let frc: u8 = |to|::to_filter_occurrences_for_requested(@bufs.occ_plan.requested, @bufs.occurrences[..], 4u64, @mutable bufs.filtered);
     assert_check(frc == |to|::TO_OK);
     assert_check(bufs.filtered.len == 2u64);
     assert_check(bufs.filtered.occurrence_ids[0u64] == 2u32);
@@ -167,7 +167,7 @@ public machine test_type_occurrences_cyclic_parent_terminates(
     bufs.occ_graph.copies_len = 0u64;
 
     bufs.owners[0u64] = 40u32;
-    let rc: u8 = |to|::to_plan_authored_occurrences(@bufs.occ_graph, @bufs.owners, 1u64, @mutable bufs.occ_plan);
+    let rc: u8 = |to|::to_plan_authored_occurrences(@bufs.occ_graph, @bufs.owners[..], 1u64, @mutable bufs.occ_plan);
     assert_check(rc == |to|::TO_OK);
     assert_check(bufs.occ_plan.requested.len == 1u64);
     assert_check(bufs.occ_plan.ancestors.len == 2u64);
