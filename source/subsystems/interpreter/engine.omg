@@ -5,6 +5,7 @@
 
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use record_requests.omg as requests;
+use callable_dispatch.omg as dispatch;
 use memory/aggregate_results.omg as aggregates;
 use memory/resident_results.omg as resident;
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
@@ -308,6 +309,7 @@ machine admitted_operation(
 ) -> bool {
     transition {
         site.status != |codec|::CODEC_OK || site.crossing -> false,
+        site.tag == 139u8 -> !site.has_place && |dispatch|::scalar_payload(semantic, site.payload, site.trailer_offset),
         direct_operation(site.tag) -> {
             mutable call: |wire|::WireReader = |wire|::WireReader { offset: site.payload };
             let callee: |wire|::ReadU64Result = |wire|::read_id(@mutable call, semantic);
@@ -3035,13 +3037,15 @@ machine exec_op_payload(
             }
         },
         // 33: Call (scalar args only)
-        33u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, true, false, has_sres, sres_id, has_pres, pres_id),
+        33u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
         // 34: CallUnit, 39: CallStructuralScalar, 50: CallStructuralWithScalarArguments
-        34u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, true, true, has_sres, sres_id, has_pres, pres_id),
-        39u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, true, true, has_sres, sres_id, has_pres, pres_id),
-        50u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, true, true, has_sres, sres_id, has_pres, pres_id),
+        34u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
+        39u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
+        50u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
         // 41: CallStructural (structural args only)
-        41u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, false, true, has_sres, sres_id, has_pres, pres_id),
+        41u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
+        // 139: CallMachine, after exact scalar catalog selection.
+        139u8 -> exec_call_op(r, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
         // 138: SelectMachine
         138u8 -> {
             let did: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
@@ -6044,8 +6048,7 @@ machine exec_call_op(
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
-    has_scalars: bool,
-    has_structs: bool,
+    tag: u8,
     has_sres: bool,
     sres_id: u64,
     has_pres: bool,
@@ -6053,7 +6056,12 @@ machine exec_call_op(
 ) -> OpOutcome
     requires fidx < |st|::MAX_CALL_DEPTH
 {
-    let callee_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let has_scalars: bool = tag != 41u8;
+    let has_structs: bool = tag != 33u8;
+    let callee_id: |wire|::ReadU64Result = match tag == 139u8 {
+        true -> |dispatch|::target (r, semantic, @summary.counts, tables, vm, has_sres),
+        false -> |wire|::read_id(r, semantic)
+    };
     match callee_id.status != |codec|::CODEC_OK {
         true -> yield_op(RunEvent::Malformed { code: 90u8 }),
         false -> {
@@ -7455,7 +7463,7 @@ machine execute_selected(
     terminates?
 {
     transition {
-        !|report|::matches_sync_obligation_count(semantic, selected, tables, calls.length) -> RunEvent::SynchronizationRefused,
+        !|report|::matches_execution_calls(semantic, selected, tables, calls.length) -> RunEvent::SynchronizationRefused,
         init_with_requests(semantic, selected, tables, work_budget, input, spans, bytes, calls, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
         _ -> {
             let event: RunEvent = step_until_event(semantic, selected, tables, vm, calls, @mutable input.pending);
