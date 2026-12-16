@@ -1,0 +1,108 @@
+// The launcher has authenticated the source companion and module together.
+// A service description shares the activation's tickets with every other
+// selection. Pair by source occurrence in the emitted machine, even when
+// other requests intervene or the same service is described twice.
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_evaluation_host_results}/service_catalog.omg as reflection;
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+
+public machine install(
+    host: @mutable |tickets|::Activation,
+    calls: @[|source|::Call],
+    summary: @|inspection|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables
+) -> bool {
+    let services: u64 = summary.counts.service_count;
+    let parents: u64 = summary.counts.service_parent_count;
+    let first: u64 = host.count;
+    transition {
+        !host.active || host.issued != 0 || host.catalog.count != 0 -> false,
+        !|closed|::digest32_eq(@host.owner.fingerprint, @summary.identity.program_fingerprint) -> false,
+        services > tables.services.length || parents > tables.service_parents.length -> false,
+        !|reflection|::load(@mutable host.catalog, @tables.services[..services], @tables.service_parents[..parents], summary.identity_count) -> false,
+        pair(host, calls, 0, 0, 0) -> true,
+        _ -> {
+            // Installation only appends pairs. Keep earlier bindings intact.
+            host.count = first;
+            host.catalog.count = 0;
+            host.catalog.parent_count = 0;
+            false
+        }
+    }
+}
+
+machine site(
+    call: |source|::Call
+) -> |tickets|::Site {
+    |tickets|::Site {
+        machine_id: call.machine_id,
+        operation_id: call.operation_id,
+        boundary_id: call.boundary_id
+    }
+}
+
+machine pair(
+    host: @mutable |tickets|::Activation,
+    calls: @[|source|::Call],
+    index: u64,
+    prepared: u64,
+    described: u64
+) -> bool
+    requires index <= calls.length
+    terminates by calls.length - index
+{
+    transition index == calls.length {
+        true -> prepared == described,
+        false -> {
+            let row: |source|::Call = calls[index];
+            transition row.request {
+                |source|::Request::PrepareService { .. } -> {
+                    transition prepared < host.pairs.length {
+                        false -> false,
+                        true -> pair(host, calls, index + 1, prepared + 1, described)
+                    }
+                },
+                |source|::Request::DescribeService { occurrence, service } -> {
+                    let prepare: |tickets|::Site = preparation(calls, row.machine_id, occurrence, service, 0, |tickets|::Site { .. });
+                    transition described < host.pairs.length && |tickets|::install_service(host, prepare, site(row), occurrence, service) {
+                        false -> false,
+                        true -> pair(host, calls, index + 1, prepared, described + 1)
+                    }
+                },
+                _ -> pair(host, calls, index + 1, prepared, described)
+            }
+        }
+    }
+}
+
+machine preparation(
+    calls: @[|source|::Call],
+    machine_id: u64,
+    occurrence: u32,
+    service: u64,
+    index: u64,
+    found: |tickets|::Site
+) -> |tickets|::Site
+    requires index <= calls.length
+    terminates by calls.length - index
+{
+    transition index == calls.length {
+        true -> found,
+        false -> {
+            let row: |source|::Call = calls[index];
+            transition row.request {
+                |source|::Request::PrepareService { occurrence as origin, service as id } -> {
+                    transition {
+                        row.machine_id != machine_id || occurrence != origin -> preparation(calls, machine_id, occurrence, service, index + 1, found),
+                        id != service || found.machine_id != 0 -> |tickets|::Site { .. },
+                        _ -> preparation(calls, machine_id, occurrence, service, index + 1, site(row))
+                    }
+                },
+                _ -> preparation(calls, machine_id, occurrence, service, index + 1, found)
+            }
+        }
+    }
+}

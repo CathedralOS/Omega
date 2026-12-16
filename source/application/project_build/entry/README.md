@@ -8,7 +8,7 @@ invocation you are investigating.
 | Question | Start here | Next decision |
 | --- | --- | --- |
 | What ran? | [Start an activation](../activation.omg) | [Prepare the receiver](activation/receiver_inputs.omg), then read the [returned Product](activation/returned_product.omg) and [test settings](activation/returned_tests.omg). |
-| What did the Build request? | [Dependency requests](host/dependency_requests.omg) or [provider requests](host/provider_requests.omg) | For a bundled dependency, follow the [captured input](../bundled_input.omg) to [acquisition](host/bundled_requests.omg). Check [child registrations](host/staged_children.omg) before using a completed name. |
+| What did the Build request? | [Dependency requests](host/dependency_requests.omg), [provider requests](host/provider_requests.omg) or [service descriptions](host/service_requests.omg) | For a bundled dependency, follow the [captured input](../bundled_input.omg) to [acquisition](host/bundled_requests.omg). Check [child registrations](host/staged_children.omg) before using a completed name. |
 | Which local entry does the Product name? | [Select the imported file](product/product_imports.omg) | [Match the member and slot](product/imported_member.omg) in the Product's own symbol table. |
 
 [build.omg](build.omg) registers the tests for this package. Each test sits
