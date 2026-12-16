@@ -2,6 +2,7 @@
 // manifest validation and build-planning driver (`manifest_planner.omg`).
 
 use manifest_planner.omg as planner;
+use {compiler_foundation}/semantic-records/source/dependency_reach.omg as reach;
 use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as seed;
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as contracts;
 use {build_planning_product}/checked_product.omg as checked;
@@ -145,6 +146,9 @@ public machine test_positive_package_and_application_manifests()
         false,
         ""
     ));
+    require_true(|planner|::manifest_add_service(@mutable parsed_manifest, 0, "Write", false));
+    require_true(|planner|::manifest_add_service(@mutable parsed_manifest, 0, "Read", false));
+    require_true(|planner|::manifest_add_service(@mutable parsed_manifest, 0, "Read", false));
     require_true(|planner|::manifest_add_dependency(
         @mutable parsed_manifest,
         |planner|::DEP_SOURCE_BUNDLED,
@@ -153,6 +157,7 @@ public machine test_positive_package_and_application_manifests()
         false,
         ""
     ));
+    require_true(|planner|::manifest_add_service(@mutable parsed_manifest, 1, "|io|::Print", true));
     require_true(|planner|::manifest_enable_optimization(@mutable parsed_manifest, "ControlFlowCleanup"));
     |planner|::manifest_emit_optimization_report(@mutable parsed_manifest);
     parsed_manifest.test_group_count = 1u64;
@@ -172,6 +177,30 @@ public machine test_positive_package_and_application_manifests()
     require_true(|opt_sel|::opt_selections_contains(validated_plan.evaluated_settings.optimizations, |opt_catalog|::OPT_CONTROL_FLOW_CLEANUP));
     require_true(validated_plan.optimization_report_request == |settings_opt|::OPT_REPORT_EMIT_HUMAN_TEXT);
     require_true(digest_is_nonzero(@validated_plan.root_owner_digest, 0u64));
+
+    require_true(validated_plan.service_count == 3);
+    require_true(validated_plan.resolved_dependencies[0].service_start == 0 && validated_plan.resolved_dependencies[0].service_count == 2);
+    require_true(validated_plan.resolved_dependencies[1].service_start == 2 && validated_plan.resolved_dependencies[1].service_count == 1);
+    require_true(validated_plan.services[0].length == 4 && validated_plan.services[1].length == 5);
+    let pending: |reach|::ServiceByteSpan = validated_plan.services[2];
+    match pending.offset <= validated_plan.normalized_pool.length && pending.length <= validated_plan.normalized_pool.length - pending.offset {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let inner: |reach|::DeferredPathSlice = |reach|::extract_deferred_service_path(@validated_plan.normalized_pool[pending.offset..pending.offset + pending.length]);
+            require_true(inner.is_deferred && inner.length == 11);
+        }
+    };
+    parsed_manifest.dependencies[1].service_end = 3;
+    |planner|::plan_build_manifest(@parsed_manifest, "source/subsystems/sample/build.omg", "windows_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
+    parsed_manifest.dependencies[1].service_end = 4;
+    parsed_manifest.services[1].offset = parsed_manifest.text_len;
+    |planner|::plan_build_manifest(@parsed_manifest, "source/subsystems/sample/build.omg", "windows_x86_64", request, @mutable validated_plan);
+    require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_DEPENDENCY_SOURCE);
+    require_true(!|planner|::manifest_add_service(@mutable parsed_manifest, 0, "late", false));
+    require_true(parsed_manifest.has_invalid_dependency);
 
     // 2. Application manifest with Build::bind targets, subsystem, identifier, and x86 claim.
     init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_APPLICATION, "omega_tool");

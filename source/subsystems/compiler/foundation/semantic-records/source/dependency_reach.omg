@@ -14,7 +14,12 @@ public const REACH_ERR_CAPACITY_EXCEEDED: u8 = 1u8;
 public const REACH_ERR_UNRESOLVED_DEFERRED: u8 = 2u8;
 public const REACH_ERR_INVALID_SPAN: u8 = 3u8;
 
-const DEFERRED_SERVICE_PREFIX: [u8; 25] = "deferred-product-service(";
+public machine deferred_service_prefix(
+) -> @[u8]
+    reaches none
+{
+    "deferred-product-service("
+}
 
 public data ServiceByteSpan [copy] {
     offset: u64;
@@ -139,7 +144,7 @@ public machine extract_deferred_service_path(
                 length: 0u64
             },
         _ -> {
-            let prefix_matches: bool = compare_bytes(@entry[0u64..25u64], @DEFERRED_SERVICE_PREFIX[..]) == 0i8;
+            let prefix_matches: bool = compare_bytes(@entry[0u64..25u64], deferred_service_prefix()) == 0i8;
             let suffix_matches: bool = entry[entry.length - 1u64] == 41u8;
             match prefix_matches && suffix_matches {
                 true -> DeferredPathSlice {
