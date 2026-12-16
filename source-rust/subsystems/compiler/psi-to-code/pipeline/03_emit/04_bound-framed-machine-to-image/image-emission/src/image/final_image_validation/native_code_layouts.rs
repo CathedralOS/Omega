@@ -61,10 +61,17 @@ pub(super) fn validate_targets(
                 )
             })
     };
+    let checked_offset = |base: usize, delta: usize| -> Result<usize, Diagnostic> {
+        base.checked_add(delta).ok_or_else(|| {
+            Diagnostic::error("native metadata data offset overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })
+    };
     for descriptor in &pool.layouts {
+        let regions_offset = checked_offset(descriptor.data_offset, 24)?;
         if word(descriptor.data_offset)? != text_address(descriptor.layout.entry_section_offset)?
-            || word(descriptor.data_offset + 8)? != data_address(descriptor.data_offset + 24)?
-            || word(descriptor.data_offset + 16)?
+            || word(checked_offset(descriptor.data_offset, 8)?)? != data_address(regions_offset)?
+            || word(checked_offset(descriptor.data_offset, 16)?)?
                 != u64::try_from(descriptor.layout.regions.len()).map_err(|_| {
                     Diagnostic::error("native metadata region count overflows").with_refusal_kind(
                         diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
@@ -76,9 +83,14 @@ pub(super) fn validate_targets(
             ).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         for (ordinal, region) in descriptor.layout.regions.iter().enumerate() {
-            let offset = descriptor.data_offset + 24 + ordinal * 16;
+            let row_delta = ordinal.checked_mul(16).ok_or_else(|| {
+                Diagnostic::error("native metadata region offset overflows").with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                )
+            })?;
+            let offset = checked_offset(regions_offset, row_delta)?;
             if word(offset)? != text_address(region.section_offset)?
-                || word(offset + 8)? != region.length
+                || word(checked_offset(offset, 8)?)? != region.length
             {
                 return Err(Diagnostic::error(
                     "final native region differs from finalized instruction attribution",
