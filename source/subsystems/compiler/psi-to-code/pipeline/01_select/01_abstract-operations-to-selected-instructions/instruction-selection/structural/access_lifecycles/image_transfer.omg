@@ -1,0 +1,482 @@
+// 1:1 port of Rust Stage 01 `instruction-selection/src/instruction_selection/selection/
+// structural/access_lifecycles/{access_lifecycles.rs, initialization.rs, relocation.rs, view.rs}`.
+//
+// Provides scalar image codec placement validation, aggregate & fixed-array image
+// chunk planning (including strided element padding), runtime index partitioning,
+// MoveOut/Initialize/View/Relocate contract decisions, and relocation disjointness.
+
+use access_lifecycles.omg as al;
+use resource_profile.omg as rp;
+
+public const PLACEMENT_AT: u8 = 0u8;
+public const PLACEMENT_BITS: u8 = 1u8;
+
+public const CODEC_BYTES: u8 = 0u8;
+public const CODEC_FRAGMENTS: u8 = 1u8;
+
+public data LayoutPlacementSpec [copy] {
+    kind: u8;
+    // Used when kind == PLACEMENT_AT
+    byte_offset: u64;
+    // Used when kind == PLACEMENT_BITS
+    container: u64;
+    container_width: u64;
+    destination_lsb: u64;
+    source_lsb: u64;
+    bit_width: u64;
+}
+
+public data ScalarImageCodecResult [copy] {
+    ok: bool;
+    codec_kind: u8;
+    byte_offset: u32;
+    byte_width: u32;
+    fragment_count: u64;
+}
+
+public data ImageChunk [copy] {
+    source_offset: u32;
+    destination_offset: u32;
+    byte_count: u32;
+}
+
+public data AggregateChunksResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data MoveOutResultSpec [copy] {
+    case_count: u64;
+    moved_field_count: u64;
+    owner_field_type: u64;
+    value_field_type: u64;
+    plan_storage_carrier: u64;
+    plan_schema: u64;
+}
+
+public data OperandPartitionResult [copy] {
+    ok: bool;
+    consumed: u64;
+    remaining: u64;
+}
+
+public data InitScratchPlan [copy] {
+    ok: bool;
+    scratch_bytes: u32;
+    staged_offset: u32;
+    decision: |al|::PlacementDecision;
+}
+
+public machine checked_align_up_u32(
+    size: u32,
+    alignment: u32
+) -> |al|::OptU32
+    reaches none
+{
+    match alignment == 0u32 {
+        true -> |al|::OptU32 { ok: false, value: 0u32 },
+        false -> {
+            let align_u64: u64 = alignment as u64;
+            let size_u64: u64 = size as u64;
+            let rem: u64 = size_u64 % align_u64;
+            let aligned: u64 = match rem == 0u64 {
+                true -> size_u64,
+                false -> size_u64 + (align_u64 - rem)
+            };
+            match aligned <= |al|::U32_MAX_U64 {
+                true -> |al|::OptU32 { ok: true, value: aligned as u32 },
+                false -> |al|::OptU32 { ok: false, value: 0u32 }
+            }
+        }
+    }
+}
+
+machine validate_bit_fragments_scan(
+    placements: @[LayoutPlacementSpec],
+    carrier_bits: u64,
+    idx: u64
+) -> bool
+    requires idx <= placements.length
+    terminates by placements.length - idx
+    reaches none
+{
+    match idx == placements.length {
+        true -> true,
+        false -> {
+            let p: LayoutPlacementSpec = placements[idx];
+            let is_bits: bool = p.kind == PLACEMENT_BITS;
+            let cw_ok: bool = p.container_width >= 1u64 && p.container_width <= 64u64 && (p.container_width & 7u64) == 0u64;
+            let dst_ok: bool = p.bit_width <= |rp|::U64_MAX - p.destination_lsb && p.destination_lsb + p.bit_width <= p.container_width;
+            let src_ok: bool = p.bit_width <= |rp|::U64_MAX - p.source_lsb && p.source_lsb + p.bit_width <= carrier_bits;
+            match is_bits && cw_ok && dst_ok && src_ok {
+                false -> false,
+                true -> validate_bit_fragments_scan(placements, carrier_bits, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `access_lifecycles.rs::ScalarImageCodec::placement` (lines 615-672).
+public machine validate_scalar_image_codec_placement(
+    byte_width: u32,
+    placements: @[LayoutPlacementSpec]
+) -> ScalarImageCodecResult
+    reaches none
+{
+    let width_ok: bool = byte_width >= 1u32 && byte_width <= 8u32;
+    match width_ok && placements.length >= 1u64 {
+        false -> ScalarImageCodecResult {
+                ok: false,
+                codec_kind: CODEC_BYTES,
+                byte_offset: 0u32,
+                byte_width: 0u32,
+                fragment_count: 0u64
+            },
+        true -> {
+            let first: LayoutPlacementSpec = placements[0u64];
+            match placements.length == 1u64 && first.kind == PLACEMENT_AT {
+                true ->
+                    match first.byte_offset <= |al|::U32_MAX_U64 {
+                        false -> ScalarImageCodecResult {
+                                ok: false,
+                                codec_kind: CODEC_BYTES,
+                                byte_offset: 0u32,
+                                byte_width: 0u32,
+                                fragment_count: 0u64
+                            },
+                        true ->
+                            ScalarImageCodecResult {
+                                ok: true,
+                                codec_kind: CODEC_BYTES,
+                                byte_offset: first.byte_offset as u32,
+                                byte_width: byte_width,
+                                fragment_count: 0u64
+                            }
+                    },
+                false -> {
+                    let carrier_bits: u64 = (byte_width as u64) * 8u64;
+                    let valid: bool = validate_bit_fragments_scan(placements, carrier_bits, 0u64);
+                    match valid {
+                        false -> ScalarImageCodecResult {
+                                ok: false,
+                                codec_kind: CODEC_FRAGMENTS,
+                                byte_offset: 0u32,
+                                byte_width: 0u32,
+                                fragment_count: 0u64
+                            },
+                        true ->
+                            ScalarImageCodecResult {
+                                ok: true,
+                                codec_kind: CODEC_FRAGMENTS,
+                                byte_offset: 0u32,
+                                byte_width: byte_width,
+                                fragment_count: placements.length
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_sorted_u32_shift(
+    buf: @mutable [u32],
+    pos: u64,
+    val: u32
+) -> bool
+    requires pos < buf.length
+    terminates by pos
+    reaches none
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = val;
+            true
+        },
+        false -> {
+            let prev: u32 = buf[pos - 1u64];
+            match prev > val {
+                true -> {
+                    buf[pos] = prev;
+                    insert_sorted_u32_shift(buf, pos - 1u64, val)
+                },
+                false -> {
+                    buf[pos] = val;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine collect_sorted_at_offsets(
+    placements: @[LayoutPlacementSpec],
+    offsets_out: @mutable [u32],
+    idx: u64
+) -> bool
+    requires placements.length <= offsets_out.length
+    requires idx <= placements.length
+    terminates by placements.length - idx
+    reaches none
+{
+    match idx == placements.length {
+        true -> true,
+        false -> {
+            let p: LayoutPlacementSpec = placements[idx];
+            match p.kind == PLACEMENT_AT && p.byte_offset <= |al|::U32_MAX_U64 {
+                false -> false,
+                true -> {
+                    _ = insert_sorted_u32_shift(offsets_out, idx, p.byte_offset as u32);
+                    collect_sorted_at_offsets(placements, offsets_out, idx + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine fill_array_chunks(
+    sorted_offsets: @[u32],
+    offset_count: u64,
+    array_length: u64,
+    element_size: u32,
+    native_stride: u64,
+    destination_stride: u64,
+    pos: u64,
+    chunks_out: @mutable [ImageChunk]
+) -> bool
+    requires offset_count <= sorted_offsets.length
+    requires array_length <= chunks_out.length
+    requires pos <= array_length
+    terminates by array_length - pos
+    reaches none
+{
+    match pos == array_length {
+        true -> true,
+        false -> {
+            let src_opt: |al|::OptU32 = match offset_count == 1u64 && offset_count <= sorted_offsets.length {
+                true -> {
+                    let prod: |rp|::OptU64 = |rp|::checked_mul_u64(pos, native_stride);
+                    match prod.ok {
+                        false -> |al|::OptU32 { ok: false, value: 0u32 },
+                        true -> |al|::checked_offset_u32(sorted_offsets[0u64], prod.value)
+                    }
+                },
+                false ->
+                    match pos < offset_count {
+                        true -> |al|::OptU32 { ok: true, value: sorted_offsets[pos] },
+                        false -> |al|::OptU32 { ok: false, value: 0u32 }
+                    }
+            };
+            let dst_prod: |rp|::OptU64 = |rp|::checked_mul_u64(pos, destination_stride);
+            let dst_ok: bool = dst_prod.ok && dst_prod.value <= |al|::U32_MAX_U64;
+            match src_opt.ok && dst_ok {
+                false -> false,
+                true -> {
+                    chunks_out[pos] = ImageChunk {
+                        source_offset: src_opt.value,
+                        destination_offset: dst_prod.value as u32,
+                        byte_count: element_size
+                    };
+                    fill_array_chunks(sorted_offsets, offset_count, array_length, element_size, native_stride, destination_stride, pos + 1u64, chunks_out)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `access_lifecycles.rs::aggregate_chunks` (lines 472-562).
+// Caller supplies scratch `sorted_offsets` (length >= placements.length) and
+// `chunks_out` (length >= array_length for arrays, >= 1 for non-arrays).
+public machine plan_aggregate_chunks(
+    placements: @[LayoutPlacementSpec],
+    byte_count: u64,
+    is_fixed_array: bool,
+    array_length: u64,
+    element_size: u32,
+    element_alignment: u32,
+    has_authored_stride: bool,
+    authored_stride: u64,
+    sorted_offsets: @mutable [u32],
+    chunks_out: @mutable [ImageChunk]
+) -> AggregateChunksResult
+    reaches none
+{
+    match placements.length <= sorted_offsets.length {
+        false -> AggregateChunksResult { ok: false, count: 0u64 },
+        true ->
+            match collect_sorted_at_offsets(placements, sorted_offsets, 0u64) {
+                false -> AggregateChunksResult { ok: false, count: 0u64 },
+                true ->
+                    match is_fixed_array {
+                        false ->
+                            match placements.length == 1u64 && byte_count <= |al|::U32_MAX_U64 && chunks_out.length >= 1u64 {
+                                false -> AggregateChunksResult { ok: false, count: 0u64 },
+                                true -> {
+                                    chunks_out[0u64] = ImageChunk {
+                                        source_offset: sorted_offsets[0u64],
+                                        destination_offset: 0u32,
+                                        byte_count: byte_count as u32
+                                    };
+                                    AggregateChunksResult { ok: true, count: 1u64 }
+                                }
+                            },
+                        true -> {
+                            let native_stride_opt: |al|::OptU32 = checked_align_up_u32(element_size, element_alignment);
+                            match native_stride_opt.ok {
+                                false -> AggregateChunksResult { ok: false, count: 0u64 },
+                                true -> {
+                                    let native_stride: u64 = native_stride_opt.value as u64;
+                                    let dst_stride: u64 = match has_authored_stride {
+                                        true -> authored_stride,
+                                        false -> native_stride
+                                    };
+                                    let total_prod: |rp|::OptU64 = |rp|::checked_mul_u64(dst_stride, array_length);
+                                    let count_matches: bool = placements.length == 1u64 || placements.length == array_length;
+                                    let geom_ok: bool = count_matches && dst_stride >= (element_size as u64) && total_prod.ok && total_prod.value == byte_count
+                                        && array_length <= chunks_out.length;
+                                    match geom_ok {
+                                        false -> AggregateChunksResult { ok: false, count: 0u64 },
+                                        true -> {
+                                            let filled: bool = fill_array_chunks(
+                                                @sorted_offsets[..],
+                                                placements.length,
+                                                array_length,
+                                                element_size,
+                                                native_stride,
+                                                dst_stride,
+                                                0u64,
+                                                chunks_out
+                                            );
+                                            match filled {
+                                                true -> AggregateChunksResult { ok: true, count: array_length },
+                                                false -> AggregateChunksResult { ok: false, count: 0u64 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors `access_lifecycles.rs::operand_indices` (lines 258-273).
+public machine partition_operand_indices(
+    runtime_selector_count: u64,
+    remaining_indices: u64
+) -> OperandPartitionResult
+    reaches none
+{
+    match runtime_selector_count <= remaining_indices {
+        false -> OperandPartitionResult { ok: false, consumed: 0u64, remaining: remaining_indices },
+        true -> OperandPartitionResult {
+                ok: true,
+                consumed: runtime_selector_count,
+                remaining: remaining_indices - runtime_selector_count
+            }
+    }
+}
+
+// Mirrors `access_lifecycles.rs` MoveOut result validation (lines 108-137).
+public machine validate_move_out_result(
+    spec: MoveOutResultSpec
+) -> bool
+    reaches none
+{
+    spec.case_count == 1u64 && spec.moved_field_count == 2u64 && spec.owner_field_type == spec.plan_storage_carrier && spec.value_field_type == spec.plan_schema
+}
+
+// Mirrors `view.rs` borrowed placement result check (lines 43-49).
+public machine validate_view_result_layout(
+    layout: |al|::ResultLayoutResult
+) -> bool
+    reaches none
+{
+    layout.ok && layout.returned_kind == |al|::RETURNED_BORROWED && layout.ready_owner.byte_size == 8u32
+}
+
+// Mirrors `initialization.rs` scratch planning + Run exact-length compatibility tightening (lines 125-182).
+public machine plan_initialization_decision(
+    owner_kind: u8,
+    base: u64,
+    available: u64,
+    image_length: u64,
+    assessment: |rp|::CompatibilityResult
+) -> InitScratchPlan
+    reaches none
+{
+    let scratch_opt: |al|::OptU32 = |al|::checked_offset_u32(|rp|::COMPATIBILITY_SCRATCH_BYTES, image_length);
+    match scratch_opt.ok && assessment.ok && assessment.well_formed {
+        false ->
+            InitScratchPlan {
+                ok: false,
+                scratch_bytes: 0u32,
+                staged_offset: 0u32,
+                decision: |al|::PlacementDecision {
+                    ready: 0u64,
+                    outcome_tag: |al|::OUTCOME_TAG_REJECTED,
+                    failure_tag: |al|::FAILURE_TAG_INCOMPATIBLE_SUPPLY,
+                    copy_length: 0u64
+                }
+            },
+        true -> {
+            let compatible: bool = match owner_kind == |al|::OWNER_RUN {
+                true -> assessment.compatible && available == image_length,
+                false -> assessment.compatible
+            };
+            let decision: |al|::PlacementDecision = |al|::decide_placement_outcome(
+                base,
+                available,
+                image_length,
+                assessment.modulus,
+                assessment.residue,
+                compatible
+            );
+            InitScratchPlan {
+                ok: true,
+                scratch_bytes: scratch_opt.value,
+                staged_offset: |rp|::COMPATIBILITY_SCRATCH_BYTES,
+                decision: decision
+            }
+        }
+    }
+}
+
+// Mirrors `relocation.rs` disjointness and placement decision (lines 230-253).
+public machine decide_relocation_outcome(
+    source_base: u64,
+    source_length: u64,
+    destination_base: u64,
+    destination_length: u64,
+    source_compatible: bool,
+    destination_compatible: bool
+) -> |al|::PlacementDecision
+    reaches none
+{
+    let src_fits: bool = source_length <= |rp|::U64_MAX - source_base;
+    let dst_fits: bool = destination_length <= |rp|::U64_MAX - destination_base;
+    let disjoint: bool = match src_fits && dst_fits {
+        false -> false,
+        true -> {
+            let src_end: u64 = source_base + source_length;
+            let dst_end: u64 = destination_base + destination_length;
+            src_end <= destination_base || dst_end <= source_base || source_length == 0u64
+        }
+    };
+    let ready_bool: bool = source_compatible && destination_compatible && disjoint;
+    let ready: u64 = match ready_bool {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let copy_len: u64 = match ready_bool {
+        true -> source_length,
+        false -> 0u64
+    };
+    |al|::PlacementDecision {
+        ready: ready,
+        outcome_tag: 1u64 ^ ready,
+        failure_tag: |al|::FAILURE_TAG_INCOMPATIBLE_SUPPLY,
+        copy_length: copy_len
+    }
+}
