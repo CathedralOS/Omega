@@ -12,6 +12,8 @@ For a shared list of byte views, the publisher emits `ElementViewLength` immedia
 
 ## Exact shifts
 
+Exact addition, subtraction and multiplication use the same machine-local obligation sequence as indexing and shifts. Stage 07 checks the instruction slot and attaches a seal derived from the operand definitions. Literal definitions support equality transport. For computed values the proof uses checked operand bounds and the direct integer affine rule. Only an explicit wrapping policy produces a wrapping arithmetic leaf.
+
 Stage 07 checks the shift instruction's proof bit and publishes its machine-local obligation with the original count type. The [integer evidence writer](production/integer_evidence.omg) uses the ranges of the corresponding operand definitions. Both directions require a count within the shifted value's width. Left shift also requires the mathematical result to fit the result type. If the proof cannot be encoded, publication fails. Only an explicit wrapping shift can use a wrapping scalar leaf.
 
 ## Registered test groups
