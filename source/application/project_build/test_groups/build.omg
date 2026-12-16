@@ -53,5 +53,18 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/bindings/native-bindings" })
     );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/prepared-source" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/lowered-program" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/checked-program" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi/artifact/wire" }));
     _ = builder.tests.group::<|tests|::RegistrationTests::run>();
 }

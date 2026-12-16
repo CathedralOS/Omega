@@ -1,4 +1,5 @@
 use source-syntax/source_syntax.omg as syntax;
+use driver/source_batch/entry/test_entry.omg as tests;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 use driver/source_batch/type_source_batch.omg as type_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
@@ -541,6 +542,7 @@ machine selected_import(
 // Keep declarations and bodies outside the canonical publisher's coverage
 // out of executable applications, even if an earlier stage can parse them.
 machine direct_application(
+    entries: @[|tests|::Entry],
     roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
     index: u64
@@ -561,11 +563,13 @@ machine direct_application(
                 |parser|::Root::Use { index as ordinal } -> selected_import(roots, @workspace.resolved, ordinal),
                 |parser|::Root::Trait { .. } -> true,
                 |parser|::Root::Conformance { declaration } -> supported_conformance(roots, declaration),
-                |parser|::Root::Machine { declaration } -> supported_machine(roots, declaration),
+                |parser|::Root::Machine { declaration } ->
+                    supported_machine(roots, declaration) || (index < entries.length && entries[index].root == index && entries[index].machine_id != 0
+                        && entries[index].requirement != 0 && supported_shape(roots, declaration)),
                 _ -> false
             };
             transition supported {
-                true -> direct_application(roots, workspace, index + 1),
+                true -> direct_application(entries, roots, workspace, index + 1),
                 false -> false
             }
         }
@@ -687,17 +691,20 @@ machine supported_machine(
     roots: @|parser|::ParsedRootItems,
     declaration: |machine_decl|::Machine
 ) -> bool {
+    declaration.satisfies_clause.arena_index == 0 && supported_shape(roots, declaration)
+}
+
+machine supported_shape(
+    roots: @|parser|::ParsedRootItems,
+    declaration: |machine_decl|::Machine
+) -> bool {
     let children: |rel|::PageHandleSpan = declaration.nested_machines;
     let first: u64 = children.start.arena_index as u64;
     let used: u64 = roots.tables.nested_machines.used as u64;
     let valid_children: bool = children.count == 0 || (first > 0 && first <= used && children.count as u64 <= used - first + 1 && children.start.generation == declaration.path.start.generation);
     valid_children && !declaration.boundary && !declaration.bodyless && declaration.path.count == 1 && declaration.file_qualifier.kind == |syntax_ids|::IDENT_KIND_MISSING
-        && declaration.satisfies_clause.arena_index == 0 && supported_clauses(
-        @roots.clauses,
-        declaration.clauses.start.arena_index as u64,
-        declaration.clauses.count as u64,
-        declaration.parameters.count > 0
-    ) && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0
+        && supported_clauses(@roots.clauses, declaration.clauses.start.arena_index as u64, declaration.clauses.count as u64, declaration.parameters.count > 0)
+        && declaration.generics.type_parameters.count == 0 && declaration.generics.lifetime_parameters.count == 0
 }
 
 // Unguarded crash clauses (both `crashes?` and `crashes`), operational
@@ -1422,10 +1429,66 @@ public machine publish_checked_application(
 ) -> ApplicationPublication
     crashes? Trap
 {
+    let entries: [|tests|::Entry; 0] = [];
+    publish_direct(@entries[..], entry_name, target, workspace, publish_workspace, output)
+}
+
+// A registered test may have a satisfies clause. Require its exact lowered
+// body, not a same-named root or a different requirement of the trait.
+public machine publish_checked_test(
+    source: @[u8],
+    binding: @|resolve_batch|::ResolvedPage,
+    requirement: u32,
+    symbol: u32,
+    target: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    crashes? Trap
+{
+    mutable entries: [|tests|::Entry; |parser|::ROOT_ITEM_CAPACITY];
+    let slot: u64 = (symbol as u64) -| 1;
+    let refused: ApplicationPublication = ApplicationPublication { ok: false, .. };
+    transition {
+        requirement == 0 || symbol <= |rside|::ROOT_SYMBOL || symbol > workspace.resolved.symbol_count || slot >= |rside|::MAX_SYMBOLS -> refused,
+        !|tests|::discover(source, @workspace.parsed.roots, binding, @workspace.resolved, @workspace.typed, @workspace.prepared, @workspace.lowered, @workspace.verdict, @mutable entries[..]) ->
+            refused,
+        _ -> {
+            let root: u64 = workspace.resolved.symbol_decl_index[slot] as u64;
+            let span: |rel|::SyntaxSpan = workspace.resolved.machine_name_spans[slot].span;
+            transition {
+                root >= workspace.parsed.roots.count || root >= entries.length || entries[root].symbol != symbol || entries[root].requirement != requirement ->
+                    refused,
+                span.start >= span.end || span.end > source.length -> refused,
+                _ -> {
+                    let name: @[u8] = @source[span.start..span.end];
+                    let selected: u64 = |stage07_canonical|::select_application_entry(@workspace.resolved, @workspace.typed, @workspace.lowered, name);
+                    transition {
+                        selected == 0 || selected != (entries[root].machine_id as u64) || !|rside|::name_equals(@workspace.resolved.names, workspace.resolved.symbol_name[slot], name) ->
+                            refused,
+                        _ -> publish_direct(@entries[..], name, target, workspace, publish_workspace, output)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine publish_direct(
+    entries: @[|tests|::Entry],
+    entry_name: @[u8],
+    target: u8,
+    workspace: @Stage06Workspace,
+    publish_workspace: @mutable ApplicationPublicationWorkspace,
+    output: @mutable [u8]
+) -> ApplicationPublication
+    crashes? Trap
+{
     mutable custody: |stage07_canonical|::CanonicalPublicationCustody = |stage07_canonical|::default_portable_publication_custody();
     custody.requested_target_id = target as u32;
     custody.selection_target_id = target as u32;
-    transition entry_name.length > 0 && target != 0 && direct_application(@workspace.parsed.roots, workspace, 0) {
+    transition entry_name.length > 0 && target != 0 && direct_application(entries, @workspace.parsed.roots, workspace, 0) {
         true -> {
             let published: |stage07_canonical|::CanonicalPsiCustodyPublishResult = |stage07_canonical|::publish_for_entry(
                 @workspace.resolved,

@@ -96,7 +96,7 @@ machine select(
     roots: @|parser|::ParsedRootItems,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     file: @|custody|::SourceFile,
-    product: @|frontend|::Stage03Workspace,
+    product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
     root: u64,
     required: bool
@@ -238,7 +238,7 @@ public machine admit(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     file: @|custody|::SourceFile,
-    product: @|frontend|::Stage03Workspace,
+    product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
@@ -287,7 +287,7 @@ machine collect(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     file: @|custody|::SourceFile,
-    product: @|frontend|::Stage03Workspace,
+    product: @|frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
     rows: @mutable [|policy|::AuthoredFormationRow],
     events: @mutable [|policy|::ExecutedDeclarationEvent],
