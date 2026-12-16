@@ -2594,7 +2594,7 @@ impl<'input> SideTableTyper<'input> {
                 )
             }
             ExpressionNode::Cast(cast) => {
-                let _ = self.type_expression(cast.value, None);
+                let value_type = self.type_expression(cast.value, None);
                 for &arg in self
                     .ast
                     .type_references
@@ -2602,7 +2602,20 @@ impl<'input> SideTableTyper<'input> {
                 {
                     let _ = self.lower_type_reference(arg, span);
                 }
-                let target_type = self.lower_type_reference(cast.target_type, span);
+                let is_domain_entry_without_target =
+                    matches!(cast.form, language_core::cast_form::CastForm::Entry(_))
+                        && (!cast.target_type.is_valid()
+                            || matches!(
+                                self.ast.type_references.type_reference(cast.target_type),
+                                TypeReferenceNode::Unit
+                            ));
+                let target_type = if is_domain_entry_without_target {
+                    value_type
+                } else if cast.target_type.is_valid() {
+                    self.lower_type_reference(cast.target_type, span)
+                } else {
+                    value_type
+                };
                 if target_type.is_none() {
                     self.record_refusal(TypeRefusalKind::InvalidCast, span, None, None);
                 }
@@ -2650,6 +2663,18 @@ impl<'input> SideTableTyper<'input> {
                     );
                     return None;
                 };
+                if matches!(
+                    carrier_row.kind,
+                    TypeKind::Array | TypeKind::Slice | TypeKind::Str
+                ) && member.case_variant.is_none()
+                    && member.position.is_none()
+                    && matches!(
+                        member.member.as_str(self.ast),
+                        "length" | "len" | "capacity"
+                    )
+                {
+                    return Some(TypeId::U64);
+                }
                 let owner_symbol = match carrier_row.kind {
                     TypeKind::Data | TypeKind::GenericInstance => carrier_row.data_first,
                     _ => {
@@ -3167,29 +3192,31 @@ impl<'input> SideTableTyper<'input> {
             self.typed.record_call_target(expression_slot, symbol.raw());
         }
 
+        let callee_name = if !call.target.as_str(self.ast).is_empty() {
+            call.target.as_str(self.ast)
+        } else if call.callee.is_valid()
+            && let ExpressionNode::Name { members, .. } =
+                self.ast.expressions.expression(call.callee)
+        {
+            self.ast
+                .expressions
+                .identifier_path_members(*members)
+                .last()
+                .map_or("", |ident| ident.as_str(self.ast))
+        } else {
+            ""
+        };
         let callee_type = if let Some(symbol) = target_symbol {
-            self.symbol_type(symbol).or_else(|| {
-                // Sibling state transition target (e.g. `loop_state(x, y)`)
-                let state_name = if !call.target.as_str(self.ast).is_empty() {
-                    call.target.as_str(self.ast)
-                } else if call.callee.is_valid()
-                    && let ExpressionNode::Name { members, .. } =
-                        self.ast.expressions.expression(call.callee)
-                {
-                    self.ast
-                        .expressions
-                        .identifier_path_members(*members)
-                        .last()
-                        .map_or("", |ident| ident.as_str(self.ast))
-                } else {
-                    ""
-                };
-                self.active_machine_states
-                    .iter()
-                    .rev()
-                    .find(|(name, _)| name == state_name)
-                    .map(|(_, sig)| *sig)
-            })
+            self.lookup_local_type(Some(symbol), callee_name)
+                .or_else(|| self.symbol_type(symbol))
+                .or_else(|| {
+                    // Sibling state transition target (e.g. `loop_state(x, y)`)
+                    self.active_machine_states
+                        .iter()
+                        .rev()
+                        .find(|(name, _)| name == callee_name)
+                        .map(|(_, sig)| *sig)
+                })
         } else if call.callee.is_valid() {
             self.type_expression(call.callee, None)
         } else {

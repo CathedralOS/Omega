@@ -726,3 +726,64 @@ fn folds_const_array_extents_and_substitutes_const_generic_buffers() {
         mismatch.refusals()
     );
 }
+
+#[test]
+fn resolves_and_types_data_requires_self_and_callable_data_alias_invokes() {
+    let source = "
+        data Outcome [copy]
+            requires (self in Outcome::Empty) || ((self in Outcome::Ready) && (self.value <= 50))
+        {
+            case Empty;
+            case Ready(value: u64);
+        }
+
+        data Counter [copy] requires self.value <= 60 {
+            value: i32;
+        }
+
+        data CombineOperation = machine(left: u64, right: u64) -> u64
+            reaches none
+            requires left <= 60u64
+            ensures result <= 100u64;
+
+        machine probe(selected: CombineOperation, a: u64, b: u64) -> u64
+        invokes selected
+        {
+            selected(a, b)
+        }
+    ";
+    let typed = parse_resolve_and_type(source);
+    assert!(
+        typed.is_ok(),
+        "data requires self/fields and callable data alias invokes should resolve and type cleanly; stage02={:?}, stage03={:?}",
+        typed.resolved.refusals(),
+        typed.refusals()
+    );
+}
+
+#[test]
+fn types_collection_length_and_domain_entry_exit_casts() {
+    let source = "
+        domain u64::Small requires self >= 0 && self <= 5;
+
+        machine read_len(items: @[u64], arr: [u64; 2]) -> u64
+        ensures result == items.length
+        {
+            let _a: u64 = arr.length;
+            items.length
+        }
+
+        machine bounded() -> u64 {
+            mutable value: u64 in Small = 0u64 as +Small;
+            value = 3u64 as +Small;
+            5u64 - (value as -Small)
+        }
+    ";
+    let typed = parse_resolve_and_type(source);
+    assert!(
+        typed.is_ok(),
+        "slice/array .length and domain entry/exit casts should type cleanly; stage02={:?}, stage03={:?}",
+        typed.resolved.refusals(),
+        typed.refusals()
+    );
+}

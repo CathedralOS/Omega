@@ -237,9 +237,12 @@ fn resolve_item_body(
                 );
             }
             let members: Vec<DataMember> = program.ast.items.data_members(data.members).to_vec();
+            let mut direct_field_names: Vec<u32> = Vec::new();
             for member in members {
                 match member {
                     DataMember::Field(field) => {
+                        direct_field_names
+                            .push(symbols.intern_identifier(&program.ast, &field.name));
                         if field.type_reference.is_valid() {
                             resolve_type_reference(
                                 program,
@@ -261,7 +264,34 @@ fn resolve_item_body(
                             .items
                             .data_payload_fields(variant.payload)
                             .to_vec();
+                        let variant_fact_scope = symbols.insert_symbol(
+                            SideTableSymbolKind::BlockScope,
+                            Some(item_scope),
+                            0,
+                            source_id,
+                            false,
+                            None,
+                        );
+                        let self_name = symbols.names.intern("self");
+                        symbols.insert_symbol(
+                            SideTableSymbolKind::Parameter,
+                            Some(variant_fact_scope),
+                            self_name,
+                            source_id,
+                            false,
+                            None,
+                        );
                         for payload_field in fields {
+                            let field_name =
+                                symbols.intern_identifier(&program.ast, &payload_field.name);
+                            symbols.insert_symbol(
+                                SideTableSymbolKind::Parameter,
+                                Some(variant_fact_scope),
+                                field_name,
+                                source_id,
+                                false,
+                                None,
+                            );
                             if payload_field.type_reference.is_valid() {
                                 resolve_type_reference(
                                     program,
@@ -275,7 +305,7 @@ fn resolve_item_body(
                         resolve_proof_facts(
                             program,
                             symbols,
-                            item_scope,
+                            variant_fact_scope,
                             source_id,
                             variant.requires_facts,
                         );
@@ -283,7 +313,34 @@ fn resolve_item_body(
                     DataMember::Retired(_) => {}
                 }
             }
-            resolve_proof_facts(program, symbols, item_scope, source_id, data.requires_facts);
+            let fact_scope = symbols.insert_symbol(
+                SideTableSymbolKind::BlockScope,
+                Some(item_scope),
+                0,
+                source_id,
+                false,
+                None,
+            );
+            let self_name = symbols.names.intern("self");
+            symbols.insert_symbol(
+                SideTableSymbolKind::Parameter,
+                Some(fact_scope),
+                self_name,
+                source_id,
+                false,
+                None,
+            );
+            for field_name in direct_field_names {
+                symbols.insert_symbol(
+                    SideTableSymbolKind::Parameter,
+                    Some(fact_scope),
+                    field_name,
+                    source_id,
+                    false,
+                    None,
+                );
+            }
+            resolve_proof_facts(program, symbols, fact_scope, source_id, data.requires_facts);
         }
         Item::Trait(trait_def) => {
             let source_id = trait_def.name.source_span().source_id;
@@ -664,14 +721,6 @@ fn resolve_machine_body(
     for reach in reaches {
         resolve_type_reference(program, symbols, machine_scope, source_id, reach);
     }
-    let invokes = program
-        .ast
-        .type_references
-        .type_reference_handles(machine.invokes)
-        .to_vec();
-    for invoke in invokes {
-        resolve_type_reference(program, symbols, machine_scope, source_id, invoke);
-    }
 
     let state_handles = program.ast.items.state_handles(machine.states).to_vec();
     let mut entry_state_scope: Option<SymbolId> = None;
@@ -760,6 +809,51 @@ fn resolve_machine_body(
     }
 
     let contract_scope = entry_state_scope.unwrap_or(machine_scope);
+    let invokes = program
+        .ast
+        .type_references
+        .type_reference_handles(machine.invokes)
+        .to_vec();
+    for invoke in invokes {
+        if invoke.is_valid()
+            && let TypeReferenceNode::Named(identifier) =
+                program.ast.type_references.type_reference(invoke).clone()
+        {
+            let text = identifier.as_str(&program.ast).to_owned();
+            let segments: Vec<&str> = text.split("::").collect();
+            match symbols.resolve_qualified_path(
+                &program.side_table,
+                contract_scope,
+                source_id,
+                &segments,
+                NS_VALUE | NS_TYPE,
+            ) {
+                QualifiedNameLookup::Resolved { symbol, .. } => {
+                    program.bind_type_symbol(invoke, symbol);
+                }
+                QualifiedNameLookup::UnknownMember { parent } => {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::UndeclaredIdentifier,
+                        identifier.source_span(),
+                        None,
+                        Some(parent),
+                    );
+                }
+                QualifiedNameLookup::NotFound => {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::UndeclaredIdentifier,
+                        identifier.source_span(),
+                        None,
+                        None,
+                    );
+                }
+            }
+        } else {
+            resolve_type_reference(program, symbols, contract_scope, source_id, invoke);
+        }
+    }
     resolve_contracts(
         program,
         symbols,
@@ -2032,7 +2126,7 @@ fn resolve_expression(
                     scope,
                     source_id,
                     &segments,
-                    NS_DOMAIN | NS_TYPE,
+                    NS_DOMAIN | NS_TYPE | NS_VALUE,
                 ) {
                     QualifiedNameLookup::Resolved { symbol, .. } => {
                         program.bind_expression_symbol(handle, symbol);
