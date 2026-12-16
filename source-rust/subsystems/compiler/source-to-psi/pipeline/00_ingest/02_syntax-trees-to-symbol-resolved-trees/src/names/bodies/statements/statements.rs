@@ -26,6 +26,7 @@ pub(in crate::names) fn assign_statement_reference_symbols(
         program,
         symbols,
         Some(selected_machines),
+        0,
         &mut [],
         declaration_scopes,
     )
@@ -39,14 +40,26 @@ pub(in crate::names) fn assign_machine_signature_reference_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     declaration_scopes: Option<&crate::names::scopes::DeclarationScopeIndex>,
+    machines_start: usize,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
-    assign_machine_references(program, symbols, None, &mut [], declaration_scopes)
+    if machines_start >= program.roots.machines.len() {
+        return Ok(());
+    }
+    assign_machine_references(
+        program,
+        symbols,
+        None,
+        machines_start,
+        &mut [],
+        declaration_scopes,
+    )
 }
 
 fn assign_machine_references(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     selected_bodies: Option<&[symbols::SymbolHandle]>,
+    machines_start: usize,
     lexical_inputs: &mut [crate::lowering::state::StateLexicalInputs],
     declaration_scopes: Option<&crate::names::scopes::DeclarationScopeIndex>,
 ) -> Result<(), Vec<diagnostics::Diagnostic>> {
@@ -101,13 +114,15 @@ fn assign_machine_references(
         keys.sort_unstable();
         keys
     });
-    machines.for_each_mut(|machine| {
-        if selected_keys
-            .as_ref()
-            .is_some_and(|keys| keys.binary_search(&symbol_key(machine.symbol)).is_err())
-        {
-            return;
+    let machine_count = machines.len();
+    for machine_index in machines_start..machine_count {
+        if selected_keys.as_ref().is_some_and(|keys| {
+            keys.binary_search(&symbol_key(machines[machine_index].symbol))
+                .is_err()
+        }) {
+            continue;
         }
+        machines.mutate_at(machine_index, |machine| {
         let machine_symbol = machine.symbol;
         let machine_type_parameters = machine.type_parameters;
         let data_definition = data_definitions.by_symbol(machine.attached_data_symbol);
@@ -355,7 +370,8 @@ fn assign_machine_references(
                 statements_span,
             );
         }
-    });
+        });
+    }
     Ok(())
 }
 

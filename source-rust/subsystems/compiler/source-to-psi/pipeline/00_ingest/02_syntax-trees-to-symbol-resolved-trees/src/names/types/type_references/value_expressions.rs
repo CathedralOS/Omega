@@ -40,7 +40,17 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
     program: &mut crate::source_resolved::SymbolResolvedTrees,
     symbols: &SymbolTable,
     declaration_scopes: &crate::names::scopes::DeclarationScopeIndex,
+    roots_start: crate::lowering::lowerer::RootWatermarks,
 ) {
+    if roots_start.data_definitions >= program.roots.data_definitions.len()
+        && roots_start.domain_definitions >= program.roots.domain_definitions.len()
+        && roots_start.conformances >= program.roots.conformances.len()
+        && roots_start.traits >= program.roots.traits.len()
+        && roots_start.const_declarations >= program.roots.const_declarations.len()
+        && roots_start.type_aliases >= program.roots.type_aliases.len()
+    {
+        return;
+    }
     let attached_machines = &declaration_scopes.attached_machines;
     let binder_roles = &declaration_scopes.binder_roles;
     let declarations = &mut program.tables.declarations;
@@ -76,12 +86,22 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
             std::slice::from_ref(selection),
         );
     };
-    for declaration in program.roots.data_definitions.iter() {
+    for declaration in program
+        .roots
+        .data_definitions
+        .iter()
+        .skip(roots_start.data_definitions)
+    {
         if let Some(selection) = &declaration.cleanup_selection {
             resolve_static_selection(declaration.symbol, declaration.type_parameters, selection);
         }
     }
-    for declaration in program.roots.domain_definitions.iter() {
+    for declaration in program
+        .roots
+        .domain_definitions
+        .iter()
+        .skip(roots_start.domain_definitions)
+    {
         for selection in declaration
             .cleanup_selection
             .iter()
@@ -121,7 +141,12 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
             arguments,
         );
     };
-    for conformance in program.roots.conformances.iter() {
+    for conformance in program
+        .roots
+        .conformances
+        .iter()
+        .skip(roots_start.conformances)
+    {
         if !conformance.arguments.is_empty() {
             resolve_trait_arguments(
                 conformance.symbol,
@@ -131,7 +156,7 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
             );
         }
     }
-    for declaration in program.roots.traits.iter() {
+    for declaration in program.roots.traits.iter().skip(roots_start.traits) {
         let parents = declarations
             .trait_requirements
             .span_or_empty(declaration.requires);
@@ -146,10 +171,9 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
             }
         }
     }
-    program
-        .roots
-        .const_declarations
-        .for_each_mut(|declaration| {
+    program.roots.const_declarations.for_each_mut_from(
+        roots_start.const_declarations,
+        |declaration| {
             let Some(declared_type) = &mut declaration.declared_type else {
                 return;
             };
@@ -186,21 +210,26 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
                 &mut declarations.child_type_references,
                 declared_type,
             );
-        });
+        },
+    );
+    let alias_start = roots_start.type_aliases;
+    let alias_count = program.roots.type_aliases.len();
     let has_alias_value_resolution = program
         .roots
         .type_aliases
         .iter()
+        .skip(alias_start)
         .any(|alias| type_reference_needs_value_resolution(&alias.expansion));
     let mut alias_expansions = if has_alias_value_resolution {
-        let mut expansions = Vec::with_capacity(program.roots.type_aliases.len());
-        program.roots.type_aliases.for_each_mut(|alias| {
+        let mut expansions = Vec::with_capacity(alias_count.saturating_sub(alias_start));
+        for index in alias_start..alias_count {
+            let alias = &mut program.roots.type_aliases[index];
             expansions.push((
                 alias.symbol,
                 alias.type_parameters,
                 std::mem::take(&mut alias.expansion),
             ));
-        });
+        }
         expansions
     } else {
         Vec::new()
@@ -244,22 +273,29 @@ pub(in crate::names) fn assign_declaration_type_value_expression_symbols(
     for (symbol, type_parameters, expansion) in &mut alias_expansions {
         resolve_declaration_type(*symbol, *type_parameters, expansion);
     }
-    program.roots.domain_definitions.for_each_mut(|domain| {
+    for index in roots_start.domain_definitions..program.roots.domain_definitions.len() {
+        let domain = &mut program.roots.domain_definitions[index];
         resolve_declaration_type(
             domain.symbol,
             domain.type_parameters,
             &mut domain.target_type,
         );
-    });
+    }
     if !alias_expansions.is_empty() {
         let mut alias_expansions = alias_expansions.into_iter();
-        program.roots.type_aliases.for_each_mut(|alias| {
-            alias.expansion = alias_expansions.next().expect("unchanged alias roster").2;
-        });
+        for index in alias_start..alias_count {
+            program.roots.type_aliases[index].expansion =
+                alias_expansions.next().expect("unchanged alias roster").2;
+        }
     }
     let mut field_updates = Vec::new();
     let mut payload_updates = Vec::new();
-    for definition in program.roots.data_definitions.iter() {
+    for definition in program
+        .roots
+        .data_definitions
+        .iter()
+        .skip(roots_start.data_definitions)
+    {
         let members = declarations.data_members.span_or_empty(definition.members);
         let mut scope = MachineScope {
             symbol: definition.symbol,

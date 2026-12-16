@@ -127,7 +127,7 @@ pub struct SeededSymbolResolvedTrees {
 */
 #[derive(Debug, PartialEq, Eq)]
 pub struct RebasedSeededSymbolResolvedTrees {
-    trees: SymbolResolvedTrees,
+    trees: Arc<SymbolResolvedTrees>,
     retained_base: Arc<SymbolResolvedTrees>,
 }
 
@@ -146,7 +146,7 @@ impl SeededSymbolResolvedTrees {
             .rebase_authored_selection_extension(self.authored_selection_frontier, destination_base)
         {
             Ok(trees) => Ok(RebasedSeededSymbolResolvedTrees {
-                trees,
+                trees: Arc::new(trees),
                 retained_base: self.retained_base,
             }),
             Err((trees, error)) => Err((Self { trees, ..self }, error)),
@@ -159,7 +159,13 @@ impl RebasedSeededSymbolResolvedTrees {
         &self.trees
     }
 
-    pub fn into_typing_continuation_parts(self) -> (SymbolResolvedTrees, Arc<SymbolResolvedTrees>) {
+    pub fn shared_trees(&self) -> Arc<SymbolResolvedTrees> {
+        Arc::clone(&self.trees)
+    }
+
+    pub fn into_typing_continuation_parts(
+        self,
+    ) -> (Arc<SymbolResolvedTrees>, Arc<SymbolResolvedTrees>) {
         (self.trees, self.retained_base)
     }
 }

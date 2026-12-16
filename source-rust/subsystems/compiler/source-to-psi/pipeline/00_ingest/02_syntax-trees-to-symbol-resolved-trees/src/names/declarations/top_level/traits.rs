@@ -17,7 +17,11 @@ pub(in crate::names) fn assign_trait_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     trait_slots: &TraitParameterSlots,
+    traits_start: usize,
 ) -> Vec<Diagnostic> {
+    if traits_start >= program.roots.traits.len() {
+        return Vec::new();
+    }
     let mut diagnostics = Vec::new();
     let type_constraints = &program.tables.types.constraints;
     let declarations = &mut program.tables.declarations;
@@ -28,7 +32,8 @@ pub(in crate::names) fn assign_trait_symbols(
     let mathematical_types = &mut declarations.mathematical_types;
     let state_parameters = &mut declarations.state_parameters;
     let child_type_references = &mut declarations.child_type_references;
-    program.roots.traits.for_each_mut(|trait_definition| {
+    for index in traits_start..program.roots.traits.len() {
+        let trait_definition = &mut program.roots.traits[index];
         let trait_symbol = trait_definition.symbol;
         let mut trait_children = symbols.child_handles(trait_symbol).into_iter().flatten();
 
@@ -55,8 +60,7 @@ pub(in crate::names) fn assign_trait_symbols(
 
         let trait_name = trait_definition.name.clone();
         if let Some(base) = &mut trait_definition.refines {
-            base.symbol =
-                top_level_symbol_for_source(symbols, SymbolKind::Trait, &base.name);
+            base.symbol = top_level_symbol_for_source(symbols, SymbolKind::Trait, &base.name);
             if trait_slots.refinements.contains(&base.symbol) {
                 diagnostics.push(
                     Diagnostic::error(format!(
@@ -86,9 +90,13 @@ pub(in crate::names) fn assign_trait_symbols(
         }
 
         for bound in &mut trait_definition.conformance_bounds {
-            bound.binder = local_type_parameters.iter()
-                .find(|parameter| parameter.name == bound.binder_name
-                    && parameter.kind == crate::source_resolved::data::TypeParameterKind::Implementation)
+            bound.binder = local_type_parameters
+                .iter()
+                .find(|parameter| {
+                    parameter.name == bound.binder_name
+                        && parameter.kind
+                            == crate::source_resolved::data::TypeParameterKind::Implementation
+                })
                 .map_or(SymbolHandle::invalid(), |parameter| parameter.symbol);
         }
 
@@ -144,8 +152,16 @@ pub(in crate::names) fn assign_trait_symbols(
             );
         }
 
-        for machine in trait_machine_signatures.span_mut_or_empty(trait_definition.machines).iter_mut()
-            .chain(trait_definition.refinement_clauses.iter_mut().map(|clause| &mut clause.signature)) {
+        for machine in trait_machine_signatures
+            .span_mut_or_empty(trait_definition.machines)
+            .iter_mut()
+            .chain(
+                trait_definition
+                    .refinement_clauses
+                    .iter_mut()
+                    .map(|clause| &mut clause.signature),
+            )
+        {
             machine.symbol = next_child_of_kind(&mut trait_children, symbols, SymbolKind::State);
             let machine_symbol = machine.symbol;
             assign_callable_signature_symbols(
@@ -197,6 +213,6 @@ pub(in crate::names) fn assign_trait_symbols(
                 }
             }
         }
-    });
+    }
     diagnostics
 }

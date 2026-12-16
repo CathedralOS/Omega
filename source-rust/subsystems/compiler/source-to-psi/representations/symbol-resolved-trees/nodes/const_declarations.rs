@@ -106,6 +106,33 @@ impl ConstDeclarations {
         }
     }
 
+    pub fn for_each_mut_from(
+        &mut self,
+        start: usize,
+        mut visit: impl FnMut(&mut ConstDeclaration),
+    ) {
+        if start == 0 {
+            self.for_each_mut(visit);
+            return;
+        }
+        let len = self.arena.len();
+        if start >= len {
+            return;
+        }
+        let mut symbols_changed = false;
+        for index in start..len {
+            let declaration = &mut self.arena[index];
+            let before = declaration.symbol;
+            visit(declaration);
+            if declaration.symbol != before {
+                symbols_changed = true;
+            }
+        }
+        if symbols_changed {
+            self.rebuild_positions();
+        }
+    }
+
     pub fn mutate_at(&mut self, position: usize, visit: impl FnOnce(&mut ConstDeclaration)) {
         let before = self.arena[position].symbol;
         visit(&mut self.arena[position]);

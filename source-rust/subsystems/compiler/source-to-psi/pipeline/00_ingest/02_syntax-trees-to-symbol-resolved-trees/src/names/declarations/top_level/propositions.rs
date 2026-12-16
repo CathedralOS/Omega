@@ -8,12 +8,17 @@ use crate::source_resolved::proposition::PropositionBinderKind;
 pub(in crate::names) fn assign_proposition_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
+    propositions_start: usize,
 ) {
+    if propositions_start >= program.roots.propositions.len() {
+        return;
+    }
     let binders = &mut program.tables.declarations.proposition_binders;
     let parameters = &mut program.tables.declarations.state_parameters;
     let propositions = &mut program.roots.propositions;
 
-    propositions.for_each_mut(|proposition| {
+    for index in propositions_start..propositions.len() {
+        let proposition = &mut propositions[index];
         let mut children = symbols
             .child_handles(proposition.symbol)
             .into_iter()
@@ -28,5 +33,5 @@ pub(in crate::names) fn assign_proposition_symbols(
         for parameter in parameters.span_mut_or_empty(proposition.parameters) {
             parameter.symbol = next_child_of_kind(&mut children, symbols, SymbolKind::Parameter);
         }
-    });
+    }
 }

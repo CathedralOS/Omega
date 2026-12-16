@@ -32,12 +32,13 @@ use type_references::{assign_generic_application_origin_symbols, assign_type_ref
 fn assign_program_symbols(
     program: &mut SymbolResolvedTrees,
     generic_origin_frontier: usize,
+    roots: crate::lowering::lowerer::RootWatermarks,
     storage: crate::lowering::lowerer::StorageWatermarks,
     runtime_callable_scopes: &mut runtime_callable_scopes::RuntimeCallableScopes,
     runtime_callable_contracts: &[crate::source_resolved::callable_values::RuntimeCallableContractHandle],
 ) -> (Option<scopes::DeclarationScopeIndex>, Vec<Diagnostic>) {
     let mut diagnostics = with_borrowed_symbols(program, |program, symbols| {
-        assign_top_level_symbols(program, symbols)
+        assign_top_level_symbols(program, symbols, roots)
     });
     // Parameter symbols exist after declaration assignment. A witness is a child of its
     // exact binding, and becomes visible only to that binding's lexical successors.
@@ -65,7 +66,7 @@ fn assign_program_symbols(
     let mut callable_openings = runtime_callable_types::CallableOpenings::default();
     with_borrowed_symbols(program, |program, symbols| {
         assign_generic_application_origin_symbols(program, symbols, generic_origin_frontier);
-        assign_type_reference_symbols(program, symbols, &mut callable_openings);
+        assign_type_reference_symbols(program, symbols, &mut callable_openings, roots, storage);
     });
     // `DeclarationScopeIndex` reads resolved declaration type references
     // (`domain.target_type` for `DomainDefinition::index_binders`,
@@ -102,9 +103,15 @@ fn assign_program_symbols(
             program,
             symbols,
             &declaration_scopes,
+            roots,
         );
-        mathematical::assign_mathematical_expression_symbols(program, symbols);
-        measures::assign_measure_expression_symbols(program, symbols, &declaration_scopes);
+        mathematical::assign_mathematical_expression_symbols(program, symbols, roots);
+        measures::assign_measure_expression_symbols(
+            program,
+            symbols,
+            &declaration_scopes,
+            roots.measures,
+        );
         if let Err(errors) = assign_contract_reference_symbols(
             program,
             symbols,
@@ -112,13 +119,18 @@ fn assign_program_symbols(
             &callable_openings,
             true,
             Some(&declaration_scopes),
+            roots,
+            storage,
         ) {
             diagnostics.extend(errors);
         }
-        assign_domain_fact_symbols(program, symbols);
-        if let Err(errors) =
-            assign_machine_signature_reference_symbols(program, symbols, Some(&declaration_scopes))
-        {
+        assign_domain_fact_symbols(program, symbols, roots, storage);
+        if let Err(errors) = assign_machine_signature_reference_symbols(
+            program,
+            symbols,
+            Some(&declaration_scopes),
+            roots.machines,
+        ) {
             diagnostics.extend(errors);
         }
         true
@@ -164,6 +176,7 @@ fn assign_symbols(
     let (declaration_scopes, diagnostics) = assign_program_symbols(
         program,
         generic_origin_frontier,
+        crate::lowering::lowerer::RootWatermarks::default(),
         crate::lowering::lowerer::StorageWatermarks::default(),
         runtime_callable_scopes,
         &runtime_callable_contracts,
@@ -221,6 +234,7 @@ fn assign_symbols_against_resolved_base(
     let (declaration_scopes, diagnostics) = assign_program_symbols(
         program,
         generic_origin_frontier,
+        roots,
         storage,
         runtime_callable_scopes,
         &runtime_callable_contracts,
@@ -520,6 +534,8 @@ pub(crate) fn assign_body_symbols(
             &callable_openings,
             assign_all_declarations,
             Some(&declaration_scopes),
+            crate::lowering::lowerer::RootWatermarks::default(),
+            crate::lowering::lowerer::StorageWatermarks::default(),
         )
     })?;
     lowerer.bound_generic_application_origins = lowerer

@@ -159,11 +159,22 @@ mod case_members {
 pub(in crate::names) fn assign_domain_fact_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
+    roots_start: crate::lowering::lowerer::RootWatermarks,
+    storage_start: crate::lowering::lowerer::StorageWatermarks,
 ) {
+    if roots_start.domain_definitions >= program.roots.domain_definitions.len()
+        && storage_start.signature_contracts
+            >= program.tables.declarations.signature_contracts.len()
+        && roots_start.data_definitions >= program.roots.data_definitions.len()
+        && roots_start.traits >= program.roots.traits.len()
+    {
+        return;
+    }
     let domain_path_members = &program.tables.declarations.domain_path_members;
-    program.roots.domain_definitions.for_each_mut(|domain| {
+    for index in roots_start.domain_definitions..program.roots.domain_definitions.len() {
+        let domain = &mut program.roots.domain_definitions[index];
         let Some(alias) = domain.alias.as_mut() else {
-            return;
+            continue;
         };
         for constituent in &mut alias.constituents {
             let members = domain_path_members.span_or_empty(constituent.domain);
@@ -171,10 +182,11 @@ pub(in crate::names) fn assign_domain_fact_symbols(
             constituent.domain_symbol =
                 resolve_domain_symbol(symbols, &name, diagnostic_path_source_span(members));
         }
-    });
+    }
     let mut proof_fact_scopes = program
         .domain_definitions
         .iter()
+        .skip(roots_start.domain_definitions)
         .filter(|domain| !domain.facts.is_empty())
         .map(|domain| {
             let local_symbols = resolved_declarations(program)
@@ -199,136 +211,155 @@ pub(in crate::names) fn assign_domain_fact_symbols(
         resolved_declarations(program)
             .signature_contracts
             .iter()
+            .skip(storage_start.signature_contracts)
             .filter(|(_, contract)| !contract.facts.is_empty())
             .map(|(_, contract)| (contract.facts, Vec::new(), None, false)),
     );
-    proof_fact_scopes.extend(program.data_definitions.iter().flat_map(|definition| {
-        let members = resolved_declarations(program)
-            .data_members
-            .span_or_empty(definition.members);
-        let has_variant_facts = members.iter().any(|member| {
+    proof_fact_scopes.extend(
+        program
+            .data_definitions
+            .iter()
+            .skip(roots_start.data_definitions)
+            .flat_map(|definition| {
+                let members = resolved_declarations(program)
+                    .data_members
+                    .span_or_empty(definition.members);
+                let has_variant_facts = members.iter().any(|member| {
             matches!(member, DataMember::Variant(variant) if !variant.requires_facts.is_empty())
         });
-        if definition.requires_facts.is_empty() && !has_variant_facts {
-            return Vec::new();
-        }
-        let params = resolved_declarations(program)
-            .data_type_parameters
-            .span_or_empty(definition.type_parameters);
-        let descriptor_parameters = if params
-            .iter()
-            .any(|parameter| matches!(parameter.kind, TypeParameterKind::Value { .. }))
-        {
-            params
-                .iter()
-                .filter(|parameter| matches!(parameter.kind, TypeParameterKind::Value { .. }))
-                .zip(members)
-                .filter_map(|(parameter, member)| match member {
-                    DataMember::Field(field) if field.name == parameter.name => {
-                        Some(parameter.symbol)
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        } else {
-            Vec::new()
-        };
-        let mut local_symbols = params
-            .iter()
-            .filter(|parameter| {
-                descriptor_parameters.is_empty()
-                    || !descriptor_parameters.contains(&parameter.symbol)
-            })
-            .map(|parameter| (parameter.name.as_str().to_owned(), parameter.symbol))
-            .collect::<Vec<_>>();
-        local_symbols.extend(members.iter().filter_map(|member| match member {
-            DataMember::Field(field) => Some((field.name.as_str().to_owned(), field.symbol)),
-            DataMember::Variant(_) => None,
-        }));
-        if definition.predicate_subject_symbol.is_valid() {
-            local_symbols.push(("self".to_owned(), definition.predicate_subject_symbol));
-        }
-        let mut scopes = Vec::new();
-        if !definition.requires_facts.is_empty() {
-            scopes.push((
-                definition.requires_facts,
-                if has_variant_facts {
-                    local_symbols.clone()
-                } else {
-                    std::mem::take(&mut local_symbols)
-                },
-                Some(definition.type_parameters),
-                true,
-            ));
-        }
-        if has_variant_facts {
-            for member in members {
-                if let DataMember::Variant(variant) = member
-                    && !variant.requires_facts.is_empty()
+                if definition.requires_facts.is_empty() && !has_variant_facts {
+                    return Vec::new();
+                }
+                let params = resolved_declarations(program)
+                    .data_type_parameters
+                    .span_or_empty(definition.type_parameters);
+                let descriptor_parameters = if params
+                    .iter()
+                    .any(|parameter| matches!(parameter.kind, TypeParameterKind::Value { .. }))
                 {
-                    let payload_fields = resolved_declarations(program)
-                        .data_payload_fields
-                        .span_or_empty(variant.payload);
-                    let mut scope = Vec::with_capacity(payload_fields.len() + local_symbols.len());
-                    scope.extend(
-                        payload_fields
-                            .iter()
-                            .map(|field| (field.name.as_str().to_owned(), field.symbol)),
-                    );
-                    let payload_count = scope.len();
-                    for (name, symbol) in &local_symbols {
-                        if !scope[..payload_count]
-                            .iter()
-                            .any(|(payload_name, _)| payload_name == name)
-                        {
-                            scope.push((name.clone(), *symbol));
-                        }
+                    params
+                        .iter()
+                        .filter(|parameter| {
+                            matches!(parameter.kind, TypeParameterKind::Value { .. })
+                        })
+                        .zip(members)
+                        .filter_map(|(parameter, member)| match member {
+                            DataMember::Field(field) if field.name == parameter.name => {
+                                Some(parameter.symbol)
+                            }
+                            _ => None,
+                        })
+                        .collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                };
+                let mut local_symbols = params
+                    .iter()
+                    .filter(|parameter| {
+                        descriptor_parameters.is_empty()
+                            || !descriptor_parameters.contains(&parameter.symbol)
+                    })
+                    .map(|parameter| (parameter.name.as_str().to_owned(), parameter.symbol))
+                    .collect::<Vec<_>>();
+                local_symbols.extend(members.iter().filter_map(|member| match member {
+                    DataMember::Field(field) => {
+                        Some((field.name.as_str().to_owned(), field.symbol))
                     }
+                    DataMember::Variant(_) => None,
+                }));
+                if definition.predicate_subject_symbol.is_valid() {
+                    local_symbols.push(("self".to_owned(), definition.predicate_subject_symbol));
+                }
+                let mut scopes = Vec::new();
+                if !definition.requires_facts.is_empty() {
                     scopes.push((
-                        variant.requires_facts,
-                        scope,
+                        definition.requires_facts,
+                        if has_variant_facts {
+                            local_symbols.clone()
+                        } else {
+                            std::mem::take(&mut local_symbols)
+                        },
                         Some(definition.type_parameters),
                         true,
                     ));
                 }
-            }
-        }
-        scopes
-    }));
-    proof_fact_scopes.extend(program.roots.traits.iter().filter_map(|definition| {
-        if definition.requires_facts.is_empty() {
-            return None;
-        }
-        let mut local_symbols = resolved_declarations(program)
-            .data_type_parameters
-            .span_or_empty(definition.type_parameters)
+                if has_variant_facts {
+                    for member in members {
+                        if let DataMember::Variant(variant) = member
+                            && !variant.requires_facts.is_empty()
+                        {
+                            let payload_fields = resolved_declarations(program)
+                                .data_payload_fields
+                                .span_or_empty(variant.payload);
+                            let mut scope =
+                                Vec::with_capacity(payload_fields.len() + local_symbols.len());
+                            scope.extend(
+                                payload_fields
+                                    .iter()
+                                    .map(|field| (field.name.as_str().to_owned(), field.symbol)),
+                            );
+                            let payload_count = scope.len();
+                            for (name, symbol) in &local_symbols {
+                                if !scope[..payload_count]
+                                    .iter()
+                                    .any(|(payload_name, _)| payload_name == name)
+                                {
+                                    scope.push((name.clone(), *symbol));
+                                }
+                            }
+                            scopes.push((
+                                variant.requires_facts,
+                                scope,
+                                Some(definition.type_parameters),
+                                true,
+                            ));
+                        }
+                    }
+                }
+                scopes
+            }),
+    );
+    proof_fact_scopes.extend(
+        program
+            .roots
+            .traits
             .iter()
-            .map(|parameter| (parameter.name.as_str().to_owned(), parameter.symbol))
-            .collect::<Vec<_>>();
-        local_symbols.extend(
-            resolved_declarations(program)
-                .trait_fields
-                .span_or_empty(definition.fields)
-                .iter()
-                .map(|field| (field.name.as_str().to_owned(), field.symbol)),
-        );
-        local_symbols.extend(
-            resolved_declarations(program)
-                .trait_machine_signatures
-                .span_or_empty(definition.machines)
-                .iter()
-                .map(|machine| (machine.name.as_str().to_owned(), machine.symbol)),
-        );
-        if definition.predicate_subject_symbol.is_valid() {
-            local_symbols.push(("self".to_owned(), definition.predicate_subject_symbol));
-        }
-        Some((
-            definition.requires_facts,
-            local_symbols,
-            Some(definition.type_parameters),
-            true,
-        ))
-    }));
+            .skip(roots_start.traits)
+            .filter_map(|definition| {
+                if definition.requires_facts.is_empty() {
+                    return None;
+                }
+                let mut local_symbols = resolved_declarations(program)
+                    .data_type_parameters
+                    .span_or_empty(definition.type_parameters)
+                    .iter()
+                    .map(|parameter| (parameter.name.as_str().to_owned(), parameter.symbol))
+                    .collect::<Vec<_>>();
+                local_symbols.extend(
+                    resolved_declarations(program)
+                        .trait_fields
+                        .span_or_empty(definition.fields)
+                        .iter()
+                        .map(|field| (field.name.as_str().to_owned(), field.symbol)),
+                );
+                local_symbols.extend(
+                    resolved_declarations(program)
+                        .trait_machine_signatures
+                        .span_or_empty(definition.machines)
+                        .iter()
+                        .map(|machine| (machine.name.as_str().to_owned(), machine.symbol)),
+                );
+                if definition.predicate_subject_symbol.is_valid() {
+                    local_symbols.push(("self".to_owned(), definition.predicate_subject_symbol));
+                }
+                Some((
+                    definition.requires_facts,
+                    local_symbols,
+                    Some(definition.type_parameters),
+                    true,
+                ))
+            }),
+    );
     let domain_path_members = &program.tables.declarations.domain_path_members;
     let data_type_parameters = &program.tables.declarations.data_type_parameters;
     let child_type_references = &mut program.tables.declarations.child_type_references;

@@ -91,18 +91,48 @@ pub(in crate::names) fn trait_parameter_tables(
 pub(in crate::names) fn assign_top_level_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
+    roots_start: crate::lowering::lowerer::RootWatermarks,
 ) -> Vec<diagnostics::Diagnostic> {
     let mut diagnostics = Vec::new();
-    assign_domain_symbols(program, symbols);
-    assign_data_symbols(program, symbols);
-    type_aliases::assign_type_alias_symbols(program, symbols);
-    let trait_slots = trait_parameter_tables(program, symbols);
-    assign_conformance_parameter_symbols(program, symbols, &trait_slots);
-    diagnostics.extend(assign_machine_symbols(program, symbols, &trait_slots));
-    assign_proposition_symbols(program, symbols);
-    assign_mathematical_symbols(program, symbols);
-    measures::assign_measure_symbols(program, symbols);
-    diagnostics.extend(assign_trait_symbols(program, symbols, &trait_slots));
+    assign_domain_symbols(program, symbols, roots_start.domain_definitions);
+    let needs_trait_slots = roots_start.data_definitions < program.roots.data_definitions.len()
+        || roots_start.type_aliases < program.roots.type_aliases.len()
+        || roots_start.conformances < program.roots.conformances.len()
+        || roots_start.machines < program.roots.machines.len()
+        || roots_start.traits < program.roots.traits.len();
+    let trait_slots = needs_trait_slots.then(|| trait_parameter_tables(program, symbols));
+    if let Some(trait_slots) = &trait_slots {
+        assign_data_symbols(program, symbols, trait_slots, roots_start.data_definitions);
+        type_aliases::assign_type_alias_symbols(
+            program,
+            symbols,
+            trait_slots,
+            roots_start.type_aliases,
+        );
+        assign_conformance_parameter_symbols(
+            program,
+            symbols,
+            trait_slots,
+            roots_start.conformances,
+        );
+        diagnostics.extend(assign_machine_symbols(
+            program,
+            symbols,
+            trait_slots,
+            roots_start.machines,
+        ));
+    }
+    assign_proposition_symbols(program, symbols, roots_start.propositions);
+    assign_mathematical_symbols(program, symbols, roots_start.mathematical_definitions);
+    measures::assign_measure_symbols(program, symbols, roots_start.measures);
+    if let Some(trait_slots) = &trait_slots {
+        diagnostics.extend(assign_trait_symbols(
+            program,
+            symbols,
+            trait_slots,
+            roots_start.traits,
+        ));
+    }
 
     diagnostics
 }
@@ -111,14 +141,19 @@ fn assign_conformance_parameter_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     trait_slots: &TraitParameterSlots,
+    conformances_start: usize,
 ) {
+    if conformances_start >= program.roots.conformances.len() {
+        return;
+    }
     let type_constraints = &program.tables.types.constraints;
     let declarations = &mut program.tables.declarations;
     let data_type_parameters = &mut declarations.data_type_parameters;
     let state_parameters = &mut declarations.state_parameters;
     let child_type_references = &mut declarations.child_type_references;
 
-    program.roots.conformances.for_each_mut(|conformance| {
+    for conf_index in conformances_start..program.roots.conformances.len() {
+        let conformance = &mut program.roots.conformances[conf_index];
         let mut children = symbols
             .child_handles(conformance.symbol)
             .into_iter()
@@ -147,7 +182,7 @@ fn assign_conformance_parameter_symbols(
             conformance.type_parameters,
             &mut local_type_parameters,
         );
-    });
+    }
 }
 
 pub(in crate::names) fn next_child_of_kind(

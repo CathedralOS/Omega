@@ -9,15 +9,16 @@ pub(in crate::names) fn assign_measure_expression_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     declaration_scopes: &crate::names::scopes::DeclarationScopeIndex,
+    measures_start: usize,
 ) {
-    if program.roots.measures.is_empty() {
+    if measures_start >= program.roots.measures.len() {
         return;
     }
     let attached_machines = &declaration_scopes.attached_machines;
     let binder_roles = &declaration_scopes.binder_roles;
     let declarations = &mut program.tables.declarations;
     let expressions = &mut program.tables.bodies.expressions;
-    for measure in &program.roots.measures {
+    for measure in program.roots.measures.iter().skip(measures_start) {
         let parameters = measure.parameter.as_slice();
         let scope = MachineScope {
             attached_machines,

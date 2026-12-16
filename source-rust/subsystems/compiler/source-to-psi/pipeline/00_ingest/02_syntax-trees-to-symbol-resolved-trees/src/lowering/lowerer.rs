@@ -293,6 +293,7 @@ pub(crate) struct StorageWatermarks {
     pub(crate) signature_contracts: usize,
     pub(crate) signature_invokes: usize,
     pub(crate) assembly_blocks: usize,
+    pub(crate) wire_members: usize,
     pub(crate) evidence_forwardings: usize,
     pub(crate) service_reach_definitions: usize,
 }
@@ -311,6 +312,7 @@ impl StorageWatermarks {
             signature_contracts: declarations.signature_contracts.len(),
             signature_invokes: declarations.signature_invokes.len(),
             assembly_blocks: declarations.assembly_blocks.len(),
+            wire_members: declarations.wire_members.len(),
             evidence_forwardings: program.evidence_forwardings.len(),
             service_reach_definitions: program.service_reaches.definitions().len(),
         }

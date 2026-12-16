@@ -107,6 +107,29 @@ impl MachineDeclarations {
         }
     }
 
+    pub fn for_each_mut_from(&mut self, start: usize, mut visit: impl FnMut(&mut Machine)) {
+        if start == 0 {
+            self.for_each_mut(visit);
+            return;
+        }
+        let len = self.arena.len();
+        if start >= len {
+            return;
+        }
+        let mut symbols_changed = false;
+        for index in start..len {
+            let machine = &mut self.arena[index];
+            let before = machine.symbol;
+            visit(machine);
+            if machine.symbol != before {
+                symbols_changed = true;
+            }
+        }
+        if symbols_changed {
+            self.rebuild_positions();
+        }
+    }
+
     pub fn mutate_at(&mut self, position: usize, visit: impl FnOnce(&mut Machine)) {
         let before = self.arena[position].symbol;
         visit(&mut self.arena[position]);

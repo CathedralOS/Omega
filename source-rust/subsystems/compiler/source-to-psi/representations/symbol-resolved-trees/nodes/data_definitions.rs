@@ -113,6 +113,27 @@ impl DataDefinitions {
         }
     }
 
+    pub fn for_each_mut_from(&mut self, start: usize, mut visit: impl FnMut(&mut DataDefinition)) {
+        if start == 0 {
+            self.for_each_mut(visit);
+            return;
+        }
+        let len = self.arena.len();
+        if start >= len {
+            return;
+        }
+        let mut positions_changed = false;
+        for index in start..len {
+            let definition = &mut self.arena[index];
+            let before = Self::index_key(definition);
+            visit(definition);
+            positions_changed |= Self::index_key(definition) != before;
+        }
+        if positions_changed {
+            self.rebuild_positions();
+        }
+    }
+
     pub fn mutate_at(&mut self, position: usize, visit: impl FnOnce(&mut DataDefinition)) {
         let before = Self::index_key(&self.arena[position]);
         visit(&mut self.arena[position]);

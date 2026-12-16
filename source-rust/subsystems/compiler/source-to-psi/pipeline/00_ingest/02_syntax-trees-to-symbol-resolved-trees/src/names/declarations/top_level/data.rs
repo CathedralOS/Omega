@@ -98,8 +98,12 @@ impl TemplateSubjects {
 pub(in crate::names) fn assign_data_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
+    trait_slots: &crate::names::top_level::TraitParameterSlots,
+    data_start: usize,
 ) {
-    let trait_slots = crate::names::top_level::trait_parameter_tables(program, symbols);
+    if data_start >= program.roots.data_definitions.len() {
+        return;
+    }
     let type_constraints = &program.tables.types.constraints;
     let data_type_parameters = &mut program.tables.declarations.data_type_parameters;
     let data_members = &mut program.tables.declarations.data_members;
@@ -108,11 +112,28 @@ pub(in crate::names) fn assign_data_symbols(
     let state_parameters = &mut program.tables.declarations.state_parameters;
     let child_type_references = &mut program.tables.declarations.child_type_references;
     let mut template_subjects = TemplateSubjects::default();
+    if data_start > 0
+        && program
+            .roots
+            .data_definitions
+            .iter()
+            .skip(data_start)
+            .any(|definition| definition.generic_instance.is_some())
+    {
+        for base_definition in program.roots.data_definitions.iter().take(data_start) {
+            if base_definition.generic_instance.is_none() {
+                template_subjects.insert(
+                    base_definition.name.as_str(),
+                    base_definition.predicate_subject_symbol,
+                );
+            }
+        }
+    }
     let mut local_type_parameters = Vec::new();
     program
         .roots
         .data_definitions
-        .for_each_mut(|data_definition| {
+        .for_each_mut_from(data_start, |data_definition| {
             let data_symbol = data_definition.symbol;
             let mut data_children = symbols.child_handles(data_symbol).into_iter().flatten();
 
@@ -146,7 +167,7 @@ pub(in crate::names) fn assign_data_symbols(
                 type_constraints,
                 &local_type_parameters,
                 &mut data_definition.conformance_bounds,
-                &trait_slots,
+                trait_slots,
             );
 
             SignatureSymbolTables {
@@ -155,7 +176,7 @@ pub(in crate::names) fn assign_data_symbols(
                 state_parameters,
                 child_type_references,
                 type_constraints,
-                trait_slots: &trait_slots,
+                trait_slots,
             }
             .resolve_type_parameter_kind_symbols(
                 data_definition.type_parameters,

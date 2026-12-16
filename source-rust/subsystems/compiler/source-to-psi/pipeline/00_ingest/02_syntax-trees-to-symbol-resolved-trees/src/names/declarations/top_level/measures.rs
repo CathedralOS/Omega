@@ -8,10 +8,15 @@ use crate::names::type_references::assign_type_reference_symbol_with_locals_and_
 pub(in crate::names) fn assign_measure_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
+    measures_start: usize,
 ) {
+    if measures_start >= program.roots.measures.len() {
+        return;
+    }
     let references = &mut program.tables.declarations.child_type_references;
     let constraints = &program.tables.types.constraints;
-    program.roots.measures.for_each_mut(|measure| {
+    for index in measures_start..program.roots.measures.len() {
+        let measure = &mut program.roots.measures[index];
         if let Some(parameter) = &mut measure.parameter {
             let mut children = symbols.child_handles(measure.symbol).into_iter().flatten();
             parameter.symbol = next_child_of_kind(&mut children, symbols, SymbolKind::Parameter);
@@ -32,5 +37,5 @@ pub(in crate::names) fn assign_measure_symbols(
                 return_type,
             );
         }
-    });
+    }
 }
