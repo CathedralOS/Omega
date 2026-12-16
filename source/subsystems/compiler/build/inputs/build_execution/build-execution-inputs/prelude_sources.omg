@@ -696,17 +696,41 @@ public machine install_locals(
     index: u64
 ) -> bool
     requires index <= captured.length
+{
+    install(captured, files, index, LOCAL_BASE, |provenance|::DEP_SCOPE_BUILD)
+}
+
+// A standalone Product owns source zero. Its first import follows the
+// entry immediately and never shares a scope with Build declarations.
+public machine install_product_locals(
+    captured: @[|custody|::SourceFile],
+    files: @mutable [|custody|::SourceFile],
+    index: u64
+) -> bool
+    requires index <= captured.length
+{
+    install(captured, files, index, 1, |provenance|::DEP_SCOPE_PRODUCT)
+}
+
+machine install(
+    captured: @[|custody|::SourceFile],
+    files: @mutable [|custody|::SourceFile],
+    index: u64,
+    base: u64,
+    scope: u8
+) -> bool
+    requires index <= captured.length
     terminates by captured.length - index
 {
-    let slot: u64 = LOCAL_BASE +| index;
+    let slot: u64 = base +| index;
     transition {
         index == captured.length -> true,
         slot >= files.length -> false,
-        captured[index].origin != |custody|::SOURCE_ORIGIN_USER || captured[index].dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
+        captured[index].origin != |custody|::SOURCE_ORIGIN_USER || captured[index].dependency_scope != scope -> false,
         _ -> {
             files[slot] = captured[index];
             files[slot].source_id.index = slot;
-            install_locals(captured, files, index + 1)
+            install(captured, files, index + 1, base, scope)
         }
     }
 }

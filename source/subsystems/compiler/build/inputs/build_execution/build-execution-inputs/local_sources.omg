@@ -1,0 +1,108 @@
+// A standalone Product has no Build prelude or dependency registrations.
+// File zero is the entry. The capture queue appends a file only on the
+// first use of its path, but every alias keeps its own parser ordinal.
+use build_imports.omg as authored;
+use prelude_sources.omg as prelude;
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {symbol_table}/source_selection.omg as sources;
+
+public machine prepare(
+    requests: @|authored|::EntryImports,
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    output: @mutable |prelude|::PreparedSources
+) -> bool {
+    output.units = |prelude|::PreludeSources { .. };
+    output.roots = |sources|::SourceRoots { .. };
+    output.file_count = 0;
+    output.byte_count = 0;
+    output.import_count = 0;
+    let count: u64 = requests.count;
+    transition {
+        requests.used > requests.paths.length || requests.local_count > requests.local_paths.length -> false,
+        files.length == 0 || files.length > |sources|::SRC_MAX_FILES || requests.local_count != files.length - 1 -> false,
+        count > requests.edges.length || count > output.imports.length -> false,
+        !admitted(requests, files, bytes, 0) -> false,
+        !bind(@requests.edges[..count], @mutable output.imports[..count], requests.local_count, 0, 0) -> false,
+        _ -> {
+            output.file_count = files.length;
+            output.byte_count = bytes.length;
+            output.import_count = count;
+            true
+        }
+    }
+}
+
+machine admitted(
+    requests: @|authored|::EntryImports,
+    files: @[|custody|::SourceFile],
+    bytes: @[u8],
+    index: u64
+) -> bool
+    requires index <= files.length
+    terminates by files.length - index
+{
+    transition index == files.length {
+        true -> true,
+        false -> {
+            let file: |custody|::SourceFile = files[index];
+            transition {
+                file.source_id.index != index || file.origin != |custody|::SOURCE_ORIGIN_USER || file.has_package_identity -> false,
+                file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || file.resolution_stratum != |custody|::STRATUM_BASE -> false,
+                file.source.start > bytes.length || file.source.len > bytes.length - file.source.start -> false,
+                file.path.len == 0 || file.path.start > bytes.length || file.path.len > bytes.length - file.path.start -> false,
+                index == 0 -> admitted(requests, files, bytes, index + 1),
+                index > requests.local_paths.length || requests.used > requests.paths.length -> false,
+                !|custody|::text_span_eq(file.path, bytes, requests.local_paths[index - 1], @requests.paths[..requests.used]) -> false,
+                _ -> admitted(requests, files, bytes, index + 1)
+            }
+        }
+    }
+}
+
+// At each occurrence only pages already discovered can name an import.
+// Cycles can revisit an earlier page. A gap cannot introduce a library.
+machine bind(
+    edges: @[|authored|::Occurrence],
+    rows: @mutable [|sources|::SourceImportBinding],
+    total: u64,
+    reached: u64,
+    index: u64
+) -> bool
+    requires index <= edges.length
+    terminates by edges.length - index
+{
+    transition {
+        index == edges.length -> reached == total,
+        index >= rows.length -> false,
+        _ -> {
+            let edge: |authored|::Occurrence = edges[index];
+            let source: u64 = match edge.importer {
+                |authored|::Importer::Authored { source_id } -> source_id,
+                _ -> total +| 1
+            };
+            let slot: u64 = match edge.target {
+                |authored|::Target::Local { slot as local } -> local,
+                _ -> total
+            };
+            transition {
+                source > reached || slot > reached || slot >= total || edge.ordinal >= |authored|::IMPORT_CAPACITY -> false,
+                index > 0 && rows[index - 1].importer_source_id > source -> false,
+                index > 0 && rows[index - 1].importer_source_id == source && rows[index - 1].import_ordinal >= edge.ordinal -> false,
+                _ -> {
+                    rows[index] = |sources|::SourceImportBinding {
+                        importer_source_id: source,
+                        import_ordinal: edge.ordinal,
+                        declaration_source_id: slot + 1
+                    };
+                    let next: u64 = match slot == reached {
+                        true -> slot + 1,
+                        false -> reached
+                    };
+                    bind(edges, rows, total, next, index + 1)
+                }
+            }
+        }
+    }
+}
