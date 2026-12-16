@@ -1,3 +1,5 @@
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use product/product_imports.omg as product;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
@@ -159,6 +161,32 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
     );
     check(output.count == 1 && output.local_count == 1 && output.used == 12 && output.edges[0].ordinal == 1);
     check(|bytes|::bytes_equal(@output.paths[..12], "src/main.omg"));
+    let pool: @[u8] = "/p/src/main.omg/p/src/fake.omg/q/src/main.omguse old.omg; use src/main.omg as app; |reflect|::parameter(|app|::Ops::run::this)";
+    mutable build: |custody|::SourceFile = |custody|::SourceFile {
+        source: |custody|::TextSpan { start: 45, len: source.length },
+        package_root: |custody|::TextSpan { start: 0, len: 2 },
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        ..
+    };
+    mutable page: |custody|::SourceFile = build;
+    page.path = |custody|::TextSpan { start: 0, len: 15 };
+    page.source_id.index = 4;
+    page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    check(|bytes|::bytes_equal(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names), "app"));
+    page.path.start = 15;
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names).length == 0);
+    page.path.start = 30;
+    page.package_root.start = 30;
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names).length == 0);
+    page.package_root.start = 0;
+    page.path.start = 0;
+    page.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names).length == 0);
+    page.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    build.source.start = 46;
+    check(|product|::query_alias(pool, @build, @page, 1, @items[..], @members[..], operand, @names).length == 0);
     check(|product|::select_query(source, 1, 1, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
     check(|product|::select_query(source, 0, 2, @items[..], @members[..], operand, @names, @mutable output) in |product|::Selection::Refused);

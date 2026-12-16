@@ -1,3 +1,5 @@
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 // source_symbols/table/lookup.rs::product_file_selection. A deferred local
 // import is relative to the Build file that executed the binding. Use its
 // parsed alias and path components, never a path supplied by the interpreter.
@@ -78,6 +80,62 @@ public machine select_query(
             transition ordinal < items.length {
                 false -> Selection::Refused,
                 true -> request(source, source_id, generation, items[ordinal], members, ordinal, output)
+            }
+        }
+    }
+}
+
+// Rejoin the Product page to the issuing import before answering a query.
+// A matching declaration in another file of the same package cannot supply it.
+// The caller also checks both package identities when describing the member.
+public machine query_alias<'pool>(
+    pool: @'pool[u8],
+    build: @|custody|::SourceFile,
+    page: @|custody|::SourceFile,
+    generation: u32,
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier],
+    operand: |types|::ProductOperands,
+    names: @|symbols|::NamePool
+) -> @'pool[u8] {
+    let first: u64 = build.source.start;
+    let size: u64 = build.source.len;
+    transition {
+        first > pool.length || size > pool.length - first -> @pool[..0],
+        build.origin != |custody|::SOURCE_ORIGIN_USER || page.origin != |custody|::SOURCE_ORIGIN_USER -> @pool[..0],
+        build.resolution_stratum != |custody|::STRATUM_BASE || page.resolution_stratum != |custody|::STRATUM_BASE -> @pool[..0],
+        build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || page.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> @pool[..0],
+        !|custody|::text_span_eq(build.package_root, pool, page.package_root, pool) -> @pool[..0],
+        _ -> {
+            let source: @[u8] = @pool[first..first + size];
+            mutable selected: |authored|::EntryImports;
+            transition select_query(source, build.source_id.index, generation, items, members, operand, names, @mutable selected) {
+                Selection::Refused -> @pool[..0],
+                Selection::Local { ordinal } -> {
+                    transition {
+                        ordinal >= items.length || selected.local_count != 1 || selected.used > selected.paths.length -> @pool[..0],
+                        _ -> {
+                            let alias: |syntax|::SyntaxSpan = items[ordinal].alias.source_span.span;
+                            mutable path: [u8; 4096];
+                            mutable starts: [u64; 128];
+                            mutable lengths: [u64; 128];
+                            let logical: |custody|::LogicalFilenameResult = |custody|::logical_filename(
+                                $page,
+                                pool,
+                                @mutable path[..],
+                                @mutable starts[..],
+                                @mutable lengths[..]
+                            );
+                            transition {
+                                logical.status != |custody|::CUSTODY_OK || logical.written == 0 || logical.written > path.length -> @pool[..0],
+                                !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], |custody|::TextSpan { start: 0, len: logical.written }, @path[..]) ->
+                                    @pool[..0],
+                                alias.start >= alias.end || alias.end > source.length -> @pool[..0],
+                                _ -> @source[alias.start..alias.end]
+                            }
+                        }
+                    }
+                }
             }
         }
     }
