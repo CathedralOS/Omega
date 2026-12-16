@@ -442,8 +442,83 @@ public machine compile_source_to_canonical_psiart_v4(
     }
 }
 
-// The single-file path has no package resolver or service bindings. Keep
-// declarations and bodies outside the canonical publisher's coverage
+// Batch passes restore the caller's previous projections when they finish.
+// Application publication inspects the entry's syntax again. Reattach its
+// bindings, types and prepared calls without replacing the shared program.
+public machine load_application_entry(
+    entry: @|resolve_batch|::ResolvedPage,
+    types: @|type_batch|::TypedPage,
+    facts: @|prepare_batch|::PreparedPage,
+    workspace: @mutable Stage06Workspace
+) -> bool {
+    let generation: u32 = entry.generation;
+    transition {
+        !workspace.resolved.has_file_selection || workspace.parsed.roots.tables.text.count != 1 -> false,
+        entry.module_scope != |rside|::ROOT_SYMBOL || entry.module_scope != types.module_scope || entry.module_scope != facts.module_scope -> false,
+        types.source_id != entry.source_id || facts.source_id != entry.source_id -> false,
+        generation == 0 || types.generation != generation || facts.generation != generation -> false,
+        workspace.parsed.roots.tables.text.sources[0].generation != generation -> false,
+        _ -> {
+            |type_batch|::load_binding(entry, @mutable workspace.resolved);
+            |type_batch|::load_page(types, @mutable workspace.typed);
+            |prepare_batch|::load_page(facts, @mutable workspace.prepared);
+            true
+        }
+    }
+}
+
+// Only a selected source batch can supply a used file import. Its aliases
+// can be sparse and can include other files with the same local ordinal.
+machine selected_import(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    ordinal: u64
+) -> bool {
+    transition {
+        ordinal >= roots.import_count || ordinal >= roots.imports.length -> false,
+        roots.imports[ordinal].qualifiers.count == 0 -> true,
+        !resolved.has_file_selection || resolved.file_alias_count > resolved.file_aliases.length || roots.tables.text.count != 1 -> false,
+        _ -> {
+            let generation: u32 = roots.tables.text.sources[0].generation;
+            let name: |syntax_ids|::Identifier = roots.imports[ordinal].alias;
+            generation != 0 && name.source_gen == generation && roots.imports[ordinal].qualifiers.start.generation == generation && bound(
+                resolved,
+                name.source_span.source_id,
+                ordinal,
+                generation,
+                0
+            )
+        }
+    }
+
+    machine bound(
+        table: @|rside|::ResolvedSyntaxSideTable,
+        source: u64,
+        ordinal: u64,
+        generation: u32,
+        index: u64
+    ) -> bool
+        requires index <= table.file_aliases.length
+        terminates by table.file_aliases.length - index
+    {
+        transition {
+            index >= table.file_alias_count || index >= table.file_aliases.length -> false,
+            _ -> {
+                let alias: |rside|::FileAlias = table.file_aliases[index];
+                let owner: u64 = alias.scope as u64;
+                transition {
+                    alias.importer != source || alias.import_ordinal != ordinal -> bound(table, source, ordinal, generation, index + 1),
+                    alias.generation != generation || alias.name == 0 || alias.name > table.names.count -> false,
+                    alias.scope == |rside|::ROOT_SYMBOL -> alias.same_instance,
+                    owner == 0 || owner > table.symbol_count as u64 || owner > table.symbol_kind.length -> false,
+                    _ -> table.symbol_kind[owner - 1] == |rside|::KIND_MODULE
+                }
+            }
+        }
+    }
+}
+
+// Keep declarations and bodies outside the canonical publisher's coverage
 // out of executable applications, even if an earlier stage can parse them.
 machine direct_application(
     roots: @|parser|::ParsedRootItems,
@@ -465,10 +540,7 @@ machine direct_application(
                     // An executable test does not establish a qualification on a stored value.
                     roots.tables.type_references.constraint_count == 0 && supported_domain(workspace, index as u32, declaration),
                 |parser|::Root::Constant { .. } -> supported_constant(workspace, index as u32),
-                // An unused import has no selected declaration or runtime effect.
-                // A qualified reference still needs the checked source batch.
-                |parser|::Root::Use { index as ordinal } ->
-                    ordinal < roots.import_count && ordinal < roots.imports.length && roots.imports[ordinal].qualifiers.count == 0,
+                |parser|::Root::Use { index as ordinal } -> selected_import(roots, @workspace.resolved, ordinal),
                 |parser|::Root::Machine { declaration } -> supported_machine(roots, declaration),
                 _ -> false
             };

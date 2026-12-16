@@ -144,6 +144,10 @@ public data MembershipDomain [copy] {
 
 public data FileAlias [copy] {
     importer: u64;
+    // A source batch records the exact use that supplied this alias.
+    // Synthetic bindings have no parsed import and leave generation zero.
+    import_ordinal: u64;
+    generation: u32;
     name: u32;
     scope: u32;
     same_instance: bool;
