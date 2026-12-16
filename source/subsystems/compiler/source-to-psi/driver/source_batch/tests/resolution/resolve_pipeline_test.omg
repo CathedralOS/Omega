@@ -1624,6 +1624,52 @@ public machine test_direct_application_dispatches_on_bound_payload()
     require_ok(!(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_replace_whole_local_preserves_its_destination()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "data Choice [copy] { case Empty; case Full(value: u64); } machine main() crashes? Trap { mutable x: Choice; x = Choice::Full { value: 9u64 }; transition x { Choice::Full { value } -> { transition value == 9u64 { true -> {}, false -> { crash Trap; } } }, Choice::Empty -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    let home: u64 = publication.publication.input.struct_op_results[0].place_id;
+    require_ok(home != 0 && publication.publication.input.struct_op_count >= 4);
+    require_ok(publication.publication.input.struct_ops[2].op_tag == 118 && publication.publication.input.struct_ops[2].id_a == home);
+    require_ok(publication.publication.input.struct_ops[2].count_a == 0 && publication.publication.input.struct_ops[2].id_b == 0);
+    require_ok(publication.publication.input.struct_ops[2].count_b == 1);
+    let argument: u64 = publication.publication.input.struct_ops[2].first_b as u64;
+    require_ok(argument < publication.publication.input.struct_arg_count && argument < publication.publication.input.struct_args.length);
+    require_ok(publication.publication.input.struct_args[argument].place_id == publication.publication.input.struct_op_results[1].place_id);
+    require_ok(publication.publication.input.struct_args[argument].place_id != home);
+    require_ok(publication.publication.input.struct_ops[3].op_tag == 66 && publication.publication.input.struct_ops[3].id_a == home);
+    work.lowered.locals[0].is_mutable = false;
+    let denied: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
+    require_ok(!denied.ok && denied.written == 0);
+}
+
+public machine test_replace_a_constructed_record_twice()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let record: @[u8] = "data Row [copy] { n: u64; } machine main() crashes? Trap { mutable x: Row = Row { n: 1 }; x = Row { n: 2 }; x = Row { n: 3 }; transition x.n == 3u64 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(record, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0);
+    let home: u64 = publication.publication.input.struct_op_results[0].place_id;
+    require_ok(home != 0 && publication.publication.input.struct_op_count == 6);
+    require_ok(publication.publication.input.struct_ops[2].op_tag == 118 && publication.publication.input.struct_ops[2].id_a == home);
+    require_ok(publication.publication.input.struct_ops[4].op_tag == 118 && publication.publication.input.struct_ops[4].id_a == home);
+    require_ok(publication.publication.input.struct_ops[5].id_a == home);
+    let immutable: @[u8] = "data Row [copy] { n: u64; } machine main() { let x: Row; x = Row { n: 2 }; }";
+    require_ok(!(|envelope|::parse_through_check_text(immutable, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_defaulted_record_field_access()
     satisfies ResolvePipelineTests::run
     crashes? Trap

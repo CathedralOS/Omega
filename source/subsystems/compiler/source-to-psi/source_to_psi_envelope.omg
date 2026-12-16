@@ -601,7 +601,7 @@ machine direct_field(
 }
 
 // Stage 06 checks initialization, write permission and loans. Stage 07
-// remaps each scalar store to the value consumed by subsequent local loads.
+// remaps scalar stores and replaces a record at its existing destination.
 machine supported_local_store(
     roots: @|parser|::ParsedRootItems,
     workspace: @Stage06Workspace,
@@ -616,7 +616,8 @@ machine supported_local_store(
             let type_id: u32 = workspace.typed.expr_types[slot];
             match roots.tables.expressions.nodes[slot] {
                 |values|::ExpressionNode::Name { .. } ->
-                    names_local(@workspace.resolved.symbol_kind, symbol) && (type_id == |tside|::TYPE_BOOL || local_integer(@workspace.typed, type_id)),
+                    names_local(@workspace.resolved.symbol_kind, symbol) && (type_id == |tside|::TYPE_BOOL || local_integer(@workspace.typed, type_id)
+                        || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA),
                 |values|::ExpressionNode::Member { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;
                     local_receiver(workspace, receiver) && direct_field(roots, @workspace.typed, value, type_id)
