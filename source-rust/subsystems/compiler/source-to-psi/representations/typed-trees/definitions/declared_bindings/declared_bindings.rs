@@ -383,74 +383,23 @@ impl TypedTrees {
             .as_local_data()
     }
 
-    /// Preserve the legacy first-match query without retaining another copy
-    /// of declared types. Owner-aware typing above reads declaration coordinates.
-    pub fn first_named_value_declared_type(
+    /// The declared type of a machine's owned-data field, resolved directly
+    /// through its owning machine declaration.
+    pub fn machine_owned_data_declared_type(
         &self,
         symbol: SymbolHandle,
-        head_symbol: SymbolHandle,
     ) -> Option<TypeReferenceHandle> {
-        if !symbol.is_valid() && !head_symbol.is_valid() {
+        if !symbol.is_valid() || !self.symbols.symbols().nodes().is_valid(symbol) {
             return None;
         }
-        if symbol.is_valid()
-            && let Some(constant) = self.const_declaration_by_symbol(symbol)
-        {
-            if constant.declared_type.is_valid() {
-                return Some(constant.declared_type);
-            }
-            if let Ok(Some(bound)) = self.named_bound_callable_selection(symbol)
-                && bound.type_reference.is_valid()
-            {
-                return Some(bound.type_reference);
-            }
-        }
-        if symbol.is_valid()
-            && symbol == head_symbol
-            && let Some(&handle) = self
-                .tables
-                .state_parameters
-                .handles_for_symbol(symbol)
-                .first()
-        {
-            return Some(self.tables.state_parameters.get(handle).type_reference);
-        }
-        let matches = |binder| {
-            (symbol.is_valid() && binder == symbol)
-                || (head_symbol.is_valid() && binder == head_symbol)
-        };
-        for machine in self.tables.machines.span(self.roots.machines)? {
-            for owned in self.tables.machine_owned_data.span(machine.owned_data)? {
-                if matches(owned.symbol) {
-                    return Some(owned.type_reference);
-                }
-            }
-            for state in self.tables.machine_states.span(machine.states)? {
-                for parameter in self.tables.state_parameters.span(state.parameters)? {
-                    if matches(parameter.symbol) {
-                        return Some(parameter.type_reference);
-                    }
-                }
-                for local in self
-                    .statement_table
-                    .checked_statements(state.statement_nodes)?
-                    .iter()
-                    .filter_map(StatementNode::as_local_data)
-                {
-                    if matches(local.symbol) {
-                        return Some(local.type_reference);
-                    }
-                }
-            }
-        }
-        for proposition in self.tables.propositions.span(self.roots.propositions)? {
-            for parameter in self.tables.state_parameters.span(proposition.parameters)? {
-                if matches(parameter.symbol) {
-                    return Some(parameter.type_reference);
-                }
-            }
-        }
-        None
+        let owner = self.symbols.get(symbol).parent;
+        let machine = self.machine_by_symbol(owner)?;
+        self.tables
+            .machine_owned_data
+            .span(machine.owned_data)?
+            .iter()
+            .find(|owned| owned.symbol == symbol)
+            .map(|owned| owned.type_reference)
     }
 }
 

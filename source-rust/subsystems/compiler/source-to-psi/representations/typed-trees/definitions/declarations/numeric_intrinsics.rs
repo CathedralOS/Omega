@@ -137,10 +137,6 @@ impl TypedTrees {
         return_type: TypeReferenceHandle,
     ) -> numerics::arithmetic::ArithmeticDomain {
         use numerics::arithmetic::ArithmeticDomain;
-        let legacy = self.type_reference_table.arithmetic_domain(return_type);
-        if legacy != ArithmeticDomain::Exact {
-            return legacy;
-        }
         let crate::source_state::types::TypeReferenceNode::Constrained { constraints, .. } =
             self.type_reference_table.type_reference(return_type)
         else {

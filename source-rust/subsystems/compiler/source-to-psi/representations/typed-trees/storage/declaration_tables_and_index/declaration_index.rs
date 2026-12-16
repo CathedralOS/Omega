@@ -1442,12 +1442,17 @@ pub(crate) mod tests {
             type_reference,
             ..crate::source_state::signature::StateParameter::default()
         };
+        let first_parameter_type = |trees: &TypedTrees| {
+            trees
+                .tables
+                .state_parameters
+                .handles_for_symbol(symbol)
+                .first()
+                .map(|handle| trees.tables.state_parameters.get(*handle).type_reference)
+        };
         let mut program = TypedTrees::default();
         let original_handle = program.state_parameters.insert(parameter(first_type));
-        assert_eq!(
-            program.first_named_value_declared_type(symbol, symbol),
-            Some(first_type)
-        );
+        assert_eq!(first_parameter_type(&program), Some(first_type));
         let snapshot = program.clone();
 
         let mut replacement = arena::Arena::default();
@@ -1456,25 +1461,16 @@ pub(crate) mod tests {
         assert_ne!(program.state_parameters.revision(), replacement.revision());
 
         program.state_parameters = replacement.into();
-        assert_eq!(
-            program.first_named_value_declared_type(symbol, symbol),
-            Some(replacement_type)
-        );
-        assert_eq!(
-            snapshot.first_named_value_declared_type(symbol, symbol),
-            Some(first_type)
-        );
+        assert_eq!(first_parameter_type(&program), Some(replacement_type));
+        assert_eq!(first_parameter_type(&snapshot), Some(first_type));
 
         let frozen_replacement = crate::source_state::FrozenTypedTrees::from(program);
         let frozen_snapshot = crate::source_state::FrozenTypedTrees::from(snapshot);
         assert_eq!(
-            frozen_replacement.first_named_value_declared_type(symbol, symbol),
+            first_parameter_type(&frozen_replacement),
             Some(replacement_type)
         );
-        assert_eq!(
-            frozen_snapshot.first_named_value_declared_type(symbol, symbol),
-            Some(first_type)
-        );
+        assert_eq!(first_parameter_type(&frozen_snapshot), Some(first_type));
     }
 
     #[test]
