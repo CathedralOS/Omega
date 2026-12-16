@@ -391,7 +391,7 @@ public machine report_exit(
 
 // The exact add/subtract/multiply range check reports a common obligation.
 // Division, shifts, explicit policies and absent evidence have other causes.
-public machine report_arithmetic(
+public machine report_operation(
     workspace: @|frontend|::Stage06Workspace,
     refusal: |verdict|::CheckRefusal,
     path: @[u8],
@@ -404,50 +404,73 @@ public machine report_arithmetic(
     let id: u64 = refusal.inst_index as u64;
     let block: u64 = refusal.block_index as u64;
     transition {
-        refusal.kind != |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW || location.length == 0 || location.length > location.bytes.length -> false,
+        refusal.kind != |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && refusal.kind != |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> false,
+        location.length == 0 || location.length > location.bytes.length -> false,
         id == 0 || id > program.inst_count as u64 || id > program.insts.length || id > program.origins.length -> false,
         block == 0 || block > program.block_count as u64 || block > program.blocks.length -> false,
         _ -> {
             let inst: |ir|::LoweredInst = program.insts[id - 1];
             let owner: @[u8] = machine_name(workspace, refusal.machine_index);
-            let ty: @[u8] = carrier(inst.type_id);
             let local: u64 = program.origins[id - 1].initializer as u64;
             let body: |ir|::LoweredBlock = program.blocks[block - 1];
+            let arithmetic: bool = refusal.kind == |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
+            let prefix: @[u8] = match arithmetic {
+                true -> "exact arithmetic in machine `",
+                false -> "cannot prove operation safety in machine `"
+            };
+            mutable message: [u8; 10240];
+            let count: u64 = match {
+                owner.length == 0 || local > program.local_count as u64 || local > program.locals.length -> 0,
+                local > 0 -> {
+                    let binding: @[u8] = symbol_text(@workspace.resolved, program.locals[local - 1].sym_id);
+                    match binding.length > 0 {
+                        true -> join_message(@mutable message[..], prefix, owner, "` state `entry` local `", binding, "`"),
+                        false -> 0
+                    }
+                },
+                body.terminator_kind == |ir|::TERM_RETURN && body.term_val_a == refusal.inst_index ->
+                    join_message(@mutable message[..], prefix, owner, "` state `entry` return value", "", ""),
+                _ -> join_message(@mutable message[..], prefix, owner, "` state `entry`", "", "")
+            };
             transition {
-                inst.imm_u64 != 0 || (inst.op != |ir|::OP_ADD && inst.op != |ir|::OP_SUB && inst.op != |ir|::OP_MUL) -> false,
-                owner.length == 0 || ty.length == 0 || local > program.local_count as u64 || local > program.locals.length -> false,
-                _ -> {
-                    mutable message: [u8; 10240];
-                    let count: u64 = match {
-                        local > 0 -> {
-                            let binding: @[u8] = symbol_text(@workspace.resolved, program.locals[local - 1].sym_id);
-                            match binding.length > 0 {
-                                true ->
-                                    join_message(
-                                        @mutable message[..],
-                                        "exact arithmetic in machine `",
-                                        owner,
-                                        "` state `entry` local `",
-                                        binding,
-                                        "` may overflow `"
-                                    ),
-                                false -> 0
-                            }
+                count == 0 -> false,
+                arithmetic -> {
+                    let ty: @[u8] = carrier(inst.type_id);
+                    let head: |wire|::WriteResult = |wire|::write_bytes(@mutable message[..], count, " may overflow `");
+                    transition head.ok && ty.length > 0 && inst.imm_u64 == 0 && (inst.op == |ir|::OP_ADD || inst.op == |ir|::OP_SUB || inst.op == |ir|::OP_MUL) {
+                        false -> false,
+                        true ->
+                            report_named(
+                                @mutable message[..],
+                                head.next_pos,
+                                ty,
+                                "`: the operands are not provably in range (decision 17 -- exact arithmetic is a proof obligation). (no proof found from the facts available here: the operands' bounds exceed the carrier)",
+                                path,
+                                package_name,
+                                @location.bytes[..location.length]
+                            )
+                    }
+                },
+                _ ->
+                    match refusal.evidence {
+                        |verdict|::RefusalEvidence::ExactIndex { index, length } -> {
+                            mutable reason: [u8; 128];
+                            let a: u64 = |src|::append_bytes(@mutable reason[..], 0, ": cannot prove index `");
+                            let b: u64 = |src|::append_u64_decimal(@mutable reason[..], a, index);
+                            let c: u64 = |src|::append_bytes(@mutable reason[..], b, "` is within length ");
+                            let end: u64 = |src|::append_u64_decimal(@mutable reason[..], c, length);
+                            report_named(
+                                @mutable message[..],
+                                count,
+                                @reason[..end],
+                                ". (no proof found from the facts available here: the instantiated fact is structurally false)",
+                                path,
+                                package_name,
+                                @location.bytes[..location.length]
+                            )
                         },
-                        body.terminator_kind == |ir|::TERM_RETURN && body.term_val_a == refusal.inst_index ->
-                            join_message(@mutable message[..], "exact arithmetic in machine `", owner, "` state `entry` return value may overflow `", "", ""),
-                        _ -> join_message(@mutable message[..], "exact arithmetic in machine `", owner, "` state `entry` may overflow `", "", "")
-                    };
-                    report_named(
-                        @mutable message[..],
-                        count,
-                        ty,
-                        "`: the operands are not provably in range (decision 17 -- exact arithmetic is a proof obligation). (no proof found from the facts available here: the operands' bounds exceed the carrier)",
-                        path,
-                        package_name,
-                        @location.bytes[..location.length]
-                    )
-                }
+                        _ -> false
+                    }
             }
         }
     }

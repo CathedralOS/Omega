@@ -194,6 +194,18 @@ fn main() {
                 "`Missing` while reading the signature of `read`",
             ),
             (
+                "machine get(a: [u32; 3]) -> u32 { let n: u32 = a[3]; n }",
+                "local `n`: cannot prove index `3` is within length 3",
+            ),
+            (
+                "machine get(a: [u32; 3]) -> u32 { a[5] }",
+                "return value: cannot prove index `5` is within length 3",
+            ),
+            (
+                "machine put(a: @mutable [u32; 4]) { a[4] = 0; }",
+                "state `entry`: cannot prove index `4` is within length 4",
+            ),
+            (
                 "machine sum(a: u32, b: u32) -> u32 { let first: u32 = a; let x: u32 = first + b; x }",
                 "state `entry` local `x` may overflow `u32`",
             ),

@@ -1576,24 +1576,34 @@ machine finish_lower_expr(
                             }
                         }
                     };
-                    // Forwarding expressions must leave the original producer's
-                    // location intact. Never retain a page-local syntax handle.
-                    match emitted > before && emitted <= program.inst_count && (emitted as u64) <= program.origins.length && span_start < span_end {
-                        true -> {
-                            program.origins[(emitted - 1) as u64] = |lpir|::OperationOrigin {
-                                source_id: tables.expressions.spans[slot].source_id,
-                                start: span_start,
-                                end: span_end,
-                                initializer: initializer
-                            };
-                        },
-                        false -> {}
-                    };
+                    retain_origin(program, before, emitted, tables.expressions.spans[slot], initializer);
                     val_map.values[slot] = emitted;
                 }
             }
         }
     }
+}
+
+// Forwarding expressions must leave the original producer's location
+// intact. Stores are operations too, with the written target as their site.
+machine retain_origin(
+    program: @mutable |lpir|::LoweredProgram,
+    before: u32,
+    emitted: u32,
+    site: |rel|::SyntaxSourceSpan,
+    initializer: u32
+) {
+    match emitted > before && emitted <= program.inst_count && (emitted as u64) <= program.origins.length && site.span.start < site.span.end {
+        true -> {
+            program.origins[(emitted - 1) as u64] = |lpir|::OperationOrigin {
+                source_id: site.source_id,
+                start: site.span.start,
+                end: site.span.end,
+                initializer: initializer
+            };
+        },
+        false -> {}
+    };
 }
 
 // lower/control/control.rs::short_circuit. A value context supplies a
@@ -1990,6 +2000,7 @@ machine emit_assign_store(
             match target_slot < tables.expressions.count && target_slot < tables.expressions.nodes.length {
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
+                    let before: u32 = program.inst_count;
                     let target_node: |exprs|::ExpressionNode = tables.expressions.nodes[target_slot];
                     match target_node {
                         |exprs|::ExpressionNode::Member { value } -> {
@@ -2062,6 +2073,8 @@ machine emit_assign_store(
                             };
                         }
                     };
+                    let emitted: u32 = program.inst_count;
+                    retain_origin(program, before, emitted, tables.expressions.spans[target_slot], 0u32);
                 }
             };
         }
