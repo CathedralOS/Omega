@@ -77,6 +77,13 @@ public const SEL_OP_ALPHA_MIN_MAX: u8 = 52u8;
 public const SEL_ARITH_WRAPPING: u8 = 0u8;
 public const SEL_DIV_UNSIGNED: u8 = 0u8;
 public const SEL_DIV_SIGNED: u8 = 1u8;
+public const SEL_DIV_WRAPPING_SIGNED: u8 = 2u8;
+
+public machine word_division(
+    opcode: u8
+) -> bool {
+    opcode == SEL_OP_DIV_RR || opcode == SEL_OP_REM_RR
+}
 
 // Conditional-select variants (`shift_amount` on `SEL_OP_CSEL`; non-zero variants are AArch64-only).
 public const SEL_CSEL_PLAIN: u8 = 0u8;
@@ -306,11 +313,12 @@ public machine integer_registers(
     trap: |arithmetic|::TrappingForm,
     sat: |arithmetic|::SaturatingForm
 ) -> IntegerRegisters {
-    let fixed: bool = match opcode == SEL_OP_SATURATING_INTEGER {
-        true ->
+    let fixed: bool = match {
+        word_division(opcode) -> true,
+        opcode == SEL_OP_SATURATING_INTEGER ->
             sat.operation == |arithmetic|::SAT_OP_DIVIDE || sat.operation == |arithmetic|::SAT_OP_REMAINDER || (sat.operation == |arithmetic|::SAT_OP_MULTIPLY
                 && sat.carrier == |arithmetic|::SAT_U64),
-        false ->
+        _ ->
             trap.operation == |arithmetic|::TRAP_OP_DIVIDE || trap.operation == |arithmetic|::TRAP_OP_REMAINDER || (trap.operation == |arithmetic|::TRAP_OP_MULTIPLY
                 && trap.carrier == |arithmetic|::SAT_U64)
     };

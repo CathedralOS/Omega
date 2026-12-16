@@ -384,6 +384,12 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     require_ok(bufs.selected_program.instructions[4u64].opcode == |selected_ir|::SEL_OP_REM_RR);
     require_ok(bufs.selected_program.instructions[4u64].auxiliary_kind == |selected_ir|::SEL_DIV_UNSIGNED);
 
+    bufs.abstract_program.operations[3].arithmetic.policy = |integer|::OVERFLOW_WRAPPING;
+    bufs.abstract_program.operations[4].arithmetic.policy = |integer|::OVERFLOW_WRAPPING;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[3].auxiliary_kind == |selected_ir|::SEL_DIV_WRAPPING_SIGNED);
+    require_ok(bufs.selected_program.instructions[4].auxiliary_kind == |selected_ir|::SEL_DIV_UNSIGNED);
+
     // 2. The U32 form must preserve its own unsigned clamp.
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[1u64].arithmetic.policy = |integer|::OVERFLOW_SATURATING;
