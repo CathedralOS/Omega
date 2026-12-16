@@ -1,0 +1,102 @@
+// Rust's ValueTypeTable can receive sparse ValueIds. Native compaction has
+// already validated the IDs and numbered them by register, so each definition
+// has one direct slot. Zero remains the absent value.
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as body;
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+
+public data ValueTypeTable {
+    rows: [|body|::ScalarType; |ir|::MAX_ABSTRACT_VREGS];
+}
+
+public machine get(
+    types: @ValueTypeTable,
+    id: u64
+) -> |body|::ScalarType {
+    match id != 0 && id < types.rows.length {
+        true -> types.rows[id],
+        false -> |body|::unknown_type()
+    }
+}
+
+machine insert(
+    types: @mutable ValueTypeTable,
+    value: |body|::ScalarValue
+) -> bool {
+    let id: u64 = value.id;
+    transition id < types.rows.length {
+        false -> false,
+        true -> {
+            transition id == 0 || types.rows[id].tag != 0 {
+                true -> false,
+                false -> {
+                    types.rows[id] = value.scalar_type;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine parameters(
+    types: @mutable ValueTypeTable,
+    values: @[|body|::ScalarValue],
+    i: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 -> i <= values.length,
+        i >= values.length -> false,
+        !insert(types, values[i]) -> false,
+        _ -> parameters(types, values, i + 1, remaining - 1)
+    }
+}
+
+machine block_parameters(
+    types: @mutable ValueTypeTable,
+    block_rows: @[|body|::ScalarBlock],
+    params: @[|body|::ScalarValue],
+    i: u64
+) -> bool
+    requires i <= block_rows.length
+    terminates by block_rows.length - i
+{
+    transition i < block_rows.length {
+        false -> true,
+        true -> {
+            let start: u64 = block_rows[i].first_param;
+            let count: u64 = block_rows[i].param_count;
+            transition {
+                !parameters(types, params, start, count) -> false,
+                _ -> block_parameters(types, block_rows, params, i + 1)
+            }
+        }
+    }
+}
+
+machine results(
+    types: @mutable ValueTypeTable,
+    ops: @[|body|::ScalarOperation],
+    i: u64
+) -> bool
+    requires i <= ops.length
+    terminates by ops.length - i
+{
+    transition {
+        i == ops.length -> true,
+        ops[i].result.id != 0 && !insert(types, ops[i].result) -> false,
+        _ -> results(types, ops, i + 1)
+    }
+}
+
+public machine index(
+    types: @mutable ValueTypeTable,
+    params: @[|body|::ScalarValue],
+    block_rows: @[|body|::ScalarBlock],
+    block_params: @[|body|::ScalarValue],
+    ops: @[|body|::ScalarOperation]
+) -> bool {
+    $types = ValueTypeTable { .. };
+    parameters(types, params, 0, params.length) && block_parameters(types, block_rows, block_params, 0) && results(types, ops, 0)
+}
