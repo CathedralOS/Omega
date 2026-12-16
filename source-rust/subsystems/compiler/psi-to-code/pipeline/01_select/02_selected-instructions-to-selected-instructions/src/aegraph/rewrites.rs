@@ -1607,14 +1607,22 @@ mod tests {
                     );
                 }
                 let direct = extend(constant, width);
-                let folded = match direct {
-                    ENode::Zext(_, 8) => Some(u64::from(value as u8)),
-                    ENode::Zext(_, 16) => Some(u64::from(value as u16)),
-                    ENode::Zext(_, 32) => Some(u64::from(value as u32)),
-                    ENode::Sext(_, 8) => Some(value as i8 as u64),
-                    ENode::Sext(_, 16) => Some(value as i16 as u64),
-                    ENode::Sext(_, 32) => Some(value as i32 as u64),
-                    _ => None,
+                let folded = if let ENode::Zext(_, width) = direct {
+                    match width {
+                        8 => Some(u64::from(value as u8)),
+                        16 => Some(u64::from(value as u16)),
+                        32 => Some(u64::from(value as u32)),
+                        _ => None,
+                    }
+                } else if let ENode::Sext(_, width) = direct {
+                    match width {
+                        8 => Some(value as i8 as u64),
+                        16 => Some(value as i16 as u64),
+                        32 => Some(value as i32 as u64),
+                        _ => None,
+                    }
+                } else {
+                    None
                 };
                 assert_eq!(
                     rows.can_emit_node(direct, &[]),
@@ -1670,10 +1678,12 @@ mod tests {
                     }
                     // At width, logical shifts have lost every bit. Signed shifts retain the sign.
                     let total = inner_count + outer_count;
-                    let expected = match node {
-                        ENode::ShrSImm(..) => ENode::ShrSImm(source, total.min(63)),
-                        _ if total >= 64 => ENode::Const(0),
-                        _ => shift(source, total),
+                    let expected = if matches!(node, ENode::ShrSImm(..)) {
+                        ENode::ShrSImm(source, total.min(63))
+                    } else if total >= 64 {
+                        ENode::Const(0)
+                    } else {
+                        shift(source, total)
                     };
                     assert_eq!(
                         equivalents,
