@@ -391,9 +391,13 @@ machine direct_field(
             transition node {
                 |references|::TypeReferenceNode::Named { .. } -> named(tables, resolved, typed, ref, ty, context),
                 |references|::TypeReferenceNode::FixedArray { element_type, length } ->
-                    context in FieldUse::Default && element_type.generation == field.type_reference.generation && same_extent(
+                    element_type.generation == field.type_reference.generation && same_extent(
                         length,
-                        |types|::array_length(@typed.pool, ty)
+                        match context {
+                            FieldUse::Default -> |types|::array_length(@typed.pool, ty),
+                            FieldUse::Record -> |types|::scalar_array_extent(@typed.pool, ty),
+                            FieldUse::Payload -> |types|::FixedArrayLength::Missing
+                        }
                     ) && named(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), context),
                 _ -> false
             }
