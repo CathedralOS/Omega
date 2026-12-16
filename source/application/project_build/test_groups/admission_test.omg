@@ -1,0 +1,268 @@
+use admission.omg;
+use {build_entry}/activation/returned_groups.omg as returned;
+use {checked_program_to_psi}/production/build_requests.omg as publication;
+use {build_entry}/host/installed_requests.omg as installed;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {compiler_driver_product_declarations}/product_declarations.omg as policy;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolution;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {symbol_table}/source_selection.omg as scopes;
+
+public trait RegistrationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+data Entry {
+    file: |custody|::SourceFile;
+    binding: |resolution|::ResolvedPage;
+    page: [|typing|::TypedPage; 3];
+    workspace: |frontend|::Stage03Workspace;
+}
+
+machine prepare(
+    pool: @[u8],
+    build: bool,
+    output: @mutable Entry
+)
+    crashes? Trap
+{
+    // The Build has two additional toolchain pages. The Product entry
+    // resolves its logical filename in the package's own storage.
+    let bytes: @[u8] = match build {
+        true ->
+            "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan { tests: Tests; } public data Tests { disabled: bool; } public data Inputs { private_filesystem: bool; } public data Settings { disabled: bool; inputs: Inputs; } public boundary trait BuildBindingOperations { machine prepare_tests(tests: @Tests) -> u64 reaches none; machine register_test_group(activation: u64) -> @mutable Settings reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b }",
+        false -> pool
+    };
+    mutable additional: [|batch|::ParsedSource; 2];
+    mutable bindings: [|resolution|::ResolvedPage; 2];
+    mutable selection: |scopes|::SourceRoots;
+    let count: u64 = match build {
+        true -> {
+            output.file.path = |custody|::TextSpan { start: 0, len: 12 };
+            output.file.source = |custody|::TextSpan { start: 24, len: 141 };
+            output.file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+            check(bytes.length > 50);
+            additional[0].file.source_id.index = 1;
+            additional[0].file.source = |custody|::TextSpan { start: 50, len: bytes.length - 50 };
+            additional[0].file.path = |custody|::TextSpan { start: 0, len: 15 };
+            additional[0].file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+            additional[0].file.resolution_stratum = |custody|::STRATUM_BASE;
+            additional[0].file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+            additional[1].file = additional[0].file;
+            additional[1].file.source_id.index = 2;
+            additional[1].file.path.len = 29;
+            additional[1].file.source = |custody|::TextSpan { start: 29, len: 21 };
+            check(|syntax|::parse_page(@bytes[50..], 1, 2, true, @mutable additional[0].parsed) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_page(@bytes[29..50], 2, 3, true, @mutable additional[1].parsed) in |syntax|::ParseResult::Complete);
+            selection.shared_count = 1;
+            selection.demand_imported_bodies = true;
+            selection.namespace_count = 1;
+            selection.namespaces[0] = |scopes|::SourceNamespace { source_id: 2, name_start: 16, name_end: 21 };
+            2
+        },
+        false -> {
+            output.file.path = |custody|::TextSpan { start: 12, len: 12 };
+            output.file.source = |custody|::TextSpan { start: 165, len: 55 };
+            output.file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+            0
+        }
+    };
+    output.file.origin = |custody|::SOURCE_ORIGIN_USER;
+    output.file.resolution_stratum = |custody|::STRATUM_BASE;
+    output.file.package_root = |custody|::TextSpan { start: 0, len: 2 };
+    output.file.has_package_identity = true;
+    output.file.package_identity.digest[0] = 1;
+    let start: u64 = output.file.source.start;
+    let len: u64 = output.file.source.len;
+    check(start <= pool.length && len <= pool.length - start && count <= 2);
+    let entry: @[u8] = @pool[start..start + len];
+    check(|syntax|::parse_text(entry, @mutable output.workspace.parsed) in |syntax|::ParseResult::Complete);
+    let imports: [|scopes|::SourceImportBinding; 0] = [];
+    check(|resolution|::resolve_imported_with_entry(
+        entry,
+        output.file,
+        @output.workspace.parsed.roots,
+        bytes,
+        @additional[..count],
+        selection,
+        @imports[..],
+        @mutable output.binding,
+        @mutable bindings[..count],
+        @mutable output.workspace.resolved
+    ) in |resolution|::ModuleResult::Complete);
+    check(|typing|::type_with_entry(
+        entry,
+        @output.workspace.parsed.roots,
+        @output.binding,
+        bytes,
+        @additional[..count],
+        @bindings[..count],
+        @mutable output.workspace.resolved,
+        @mutable output.workspace.typed,
+        @mutable output.page[..count + 1]
+    ) in |typing|::ModuleResult::Complete);
+}
+
+machine install(
+    session: @mutable |installed|::Session,
+    owner: |tickets|::Owner
+)
+    crashes? Trap
+{
+    |tickets|::begin(@mutable session.host.roots, owner, |tickets|::Receiver { root: 9, record_type: 1 });
+    let layout: |tickets|::GroupLayout = |tickets|::GroupLayout { tests_field: 3, tests_type: 2, settings_reference: 5 };
+    check(|tickets|::install_group(
+        @mutable session.host.roots,
+        |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 7 },
+        |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 8 },
+        0,
+        layout
+    ));
+    check(|tickets|::install_group(
+        @mutable session.host.roots,
+        |tickets|::Site { machine_id: 1, operation_id: 3, boundary_id: 7 },
+        |tickets|::Site { machine_id: 1, operation_id: 4, boundary_id: 8 },
+        1,
+        layout
+    ));
+}
+
+machine execute(
+    session: @mutable |installed|::Session,
+    site: u64,
+    ticket: u64
+)
+    crashes? Trap
+    requires site < 2
+{
+    let owner: |tickets|::Owner = session.host.roots.owner;
+    let pair: |tickets|::Pair = session.host.roots.pairs[site];
+    check(|tickets|::dispatch(@mutable session.host.roots, owner, pair.prepare, |tickets|::Arguments::Tests { root: 9, field: 3, structural_type: 2 }) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable session.host.roots, owner, pair.commit, |tickets|::Arguments::RegisterGroup { ticket: ticket, settings_reference: 5 }) in |tickets|::Result::Group);
+}
+
+machine run(
+    session: @|installed|::Session,
+    pool: @[u8],
+    build: @Entry,
+    product: @Entry,
+    rows: @mutable [|policy|::AdmittedTestGroupRow]
+) -> |policy|::DeclarationAdmission {
+    |admission|::admit(
+        session,
+        pool,
+        @build.file,
+        @build.workspace.parsed.roots,
+        @build.workspace.resolved,
+        @build.workspace.typed,
+        @product.file,
+        @product.workspace,
+        @product.binding,
+        @product.page[0],
+        rows
+    )
+}
+
+public machine test_registrations_use_checked_product_requirements_in_execution_order()
+    satisfies RegistrationTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha(); machine beta(); }";
+    mutable build: Entry;
+    mutable product: Entry;
+    prepare(pool, true, @mutable build);
+    prepare(pool, false, @mutable product);
+    let name: u32 = |symbols|::lookup_name_id(@build.workspace.resolved.names, "build");
+    let issuer: u32 = |symbols|::find_child_by_name_and_kind(@build.workspace.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::KIND_MACHINE);
+    check(issuer > 0 && (issuer as u64) <= |symbols|::MAX_SYMBOLS);
+    check(build.workspace.typed.selection_count == 2);
+    mutable session: |installed|::Session;
+    session.last_activation = 1;
+    session.host.registrations.owner.activation_id = 1;
+    mutable owner: |tickets|::Owner;
+    owner.invocation = 1;
+    owner.fingerprint[0] = 9;
+    install(@mutable session, owner);
+    execute(@mutable session, 1, 0);
+    execute(@mutable session, 0, 1);
+    check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
+    mutable companion: |publication|::Companions;
+    companion.fingerprint = owner.fingerprint;
+    companion.groups.count = 2;
+    companion.groups.rows[0].selecting_machine = build.workspace.resolved.machine_name_spans[(issuer - 1) as u64];
+    companion.groups.rows[1].selecting_machine = companion.groups.rows[0].selecting_machine;
+    companion.groups.rows[0].request = build.workspace.typed.selections[0].operands;
+    companion.groups.rows[1].request = build.workspace.typed.selections[1].operands;
+    companion.groups.rows[0].request.subject.name = |symbols|::intern_name(@mutable companion.groups.names, "|suite|::Tests::alpha");
+    companion.groups.rows[1].request.subject.name = |symbols|::intern_name(@mutable companion.groups.names, "|suite|::Tests::beta");
+    check(|returned|::retain(@companion, @session.host.roots, 1, 9, 1, @mutable session.groups));
+    let trait_name: u32 = |symbols|::lookup_name_id(@product.workspace.resolved.names, "Tests");
+    let parent: u32 = |symbols|::find_child_by_name_and_kind(@product.workspace.resolved, |symbols|::ROOT_SYMBOL, trait_name, |symbols|::KIND_TRAIT);
+    let first: u32 = |symbols|::find_child_by_name_and_kind(
+        @product.workspace.resolved,
+        parent,
+        |symbols|::lookup_name_id(@product.workspace.resolved.names, "alpha"),
+        |symbols|::KIND_STATE
+    );
+    let second: u32 = |symbols|::find_child_by_name_and_kind(
+        @product.workspace.resolved,
+        parent,
+        |symbols|::lookup_name_id(@product.workspace.resolved.names, "beta"),
+        |symbols|::KIND_STATE
+    );
+    check(first != 0 && second != 0 && first != second);
+    mutable rows: [|policy|::AdmittedTestGroupRow; 2];
+    let accepted: |policy|::DeclarationAdmission = run(@session, pool, @build, @product, @mutable rows[..]);
+    check(accepted.status == |policy|::DECL_OK && accepted.count == 2);
+    check(rows[0].event_ordinal == 0 && rows[0].requirement_symbol_id == (second as u64));
+    check(rows[1].event_ordinal == 1 && rows[1].requirement_symbol_id == (first as u64));
+    check(rows[0].selecting_machine_id == (issuer as u64) && rows[1].selecting_machine_id == (issuer as u64));
+    let filename: u32 = product.workspace.resolved.module_filename[0];
+    product.workspace.resolved.module_filename[0] = 0;
+    check(run(@session, pool, @build, @product, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
+    product.workspace.resolved.module_filename[0] = filename;
+    product.page[0].generation = 0;
+    check(run(@session, pool, @build, @product, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
+    product.page[0].generation = product.binding.generation;
+    session.groups.rows[1].request.subject.name = session.groups.rows[0].request.subject.name;
+    check(run(@session, pool, @build, @product, @mutable rows[..]).status == |policy|::DECL_OCCURRENCE_MISSING);
+    owner.invocation = 2;
+    session.last_activation = 2;
+    session.host.registrations.owner.activation_id = 2;
+    install(@mutable session, owner);
+    execute(@mutable session, 1, 0);
+    execute(@mutable session, 1, 1);
+    check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
+    check(|returned|::retain(@companion, @session.host.roots, 2, 9, 1, @mutable session.groups));
+    let duplicate: |policy|::DeclarationAdmission = run(@session, pool, @build, @product, @mutable rows[..]);
+    check(duplicate.status == |policy|::DECL_DUPLICATE_TEST_GROUP && duplicate.count == 0);
+    owner.invocation = 3;
+    session.last_activation = 3;
+    session.host.registrations.owner.activation_id = 3;
+    install(@mutable session, owner);
+    execute(@mutable session, 0, 0);
+    check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
+    check(|returned|::retain(@companion, @session.host.roots, 3, 9, 1, @mutable session.groups));
+    check(run(@session, pool, @build, @product, @mutable rows[..]).status == |policy|::DECL_FORMATION_MISSING);
+}
