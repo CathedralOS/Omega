@@ -4291,7 +4291,9 @@ public machine test_scalar_index_preserves_the_enclosing_record_path(
     let size: u64 = stored.result.written;
     require_ok(stored.result.ok && size > 0 && size <= bufs.out_bytes.length);
     require_ok(local_admission(@bufs.out_bytes[..size], @stored.closed_module.identity, 1, 1));
-    let store: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[0];
+    // The selector is an exact subtraction with its own operation.
+    require_ok(bufs.workspace.input.struct_op_count == 2 && bufs.workspace.input.struct_ops[0].op_tag == |structural|::OP_EXACT_INTEGER_SUBTRACT);
+    let store: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[1];
     require_ok(store.op_tag == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED && store.id_a == 1 && store.id_b == bufs.workspace.val_remap[1]);
     require_ok(store.count_a == 3 && store.first_a == 0 && bufs.workspace.input.struct_arg_count == 0);
     require_ok(bufs.workspace.input.path_segs[2].u64_b == 2 && bufs.workspace.input.path_segs[2].u64_a == bufs.workspace.val_remap[6]);
