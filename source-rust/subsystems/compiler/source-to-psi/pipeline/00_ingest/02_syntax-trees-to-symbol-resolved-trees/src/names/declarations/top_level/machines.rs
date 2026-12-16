@@ -19,7 +19,11 @@ pub(in crate::names) fn assign_machine_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     trait_slots: &TraitParameterSlots,
+    machines_start: usize,
 ) -> Vec<Diagnostic> {
+    if machines_start >= program.machines.len() {
+        return Vec::new();
+    }
     let top_level_requirement_symbols: arena::HandleSet<symbols::Symbol> = program
         .machines
         .iter()
@@ -29,7 +33,7 @@ pub(in crate::names) fn assign_machine_symbols(
         })
         .collect();
     let mut diagnostics = Vec::new();
-    program.machines.for_each_mut(|machine| {
+    program.machines.for_each_mut_from(machines_start, |machine| {
         machine.attached_data_symbol = machine
             .attached_data
             .as_ref()
@@ -64,7 +68,10 @@ pub(in crate::names) fn assign_machine_symbols(
     let binder_roles = crate::names::scopes::BinderRoles::of(program, symbols);
     {
         let parameters = &mut program.tables.declarations.data_type_parameters;
-        program.roots.machines.for_each_mut(|machine| {
+        program
+            .roots
+            .machines
+            .for_each_mut_from(machines_start, |machine| {
             let mut children = symbols
                 .child_handles(machine.symbol)
                 .into_iter()
@@ -123,7 +130,7 @@ pub(in crate::names) fn assign_machine_symbols(
         ..
     } = &mut program.roots;
 
-    machines.for_each_mut(|machine| {
+    machines.for_each_mut_from(machines_start, |machine| {
         let machine_symbol = machine.symbol;
         let mut machine_children = symbols.child_handles(machine_symbol).into_iter().flatten()
             .filter(|symbol| symbols.get(*symbol).kind != SymbolKind::Machine)
@@ -469,7 +476,7 @@ pub(in crate::names) fn assign_machine_symbols(
         }
     });
 
-    if machines.iter().any(|machine| {
+    if machines.iter().skip(machines_start).any(|machine| {
         machine
             .generic_data_origin
             .template_source
@@ -490,7 +497,7 @@ pub(in crate::names) fn assign_machine_symbols(
         if templates.len() > 1 && !templates.is_sorted_by_key(|(key, _)| *key) {
             templates.sort_by_key(|(key, _)| *key);
         }
-        machines.for_each_mut(|machine| {
+        machines.for_each_mut_from(machines_start, |machine| {
             let origin = &machine.generic_data_origin;
             if !origin.template_source.is_source_backed() {
                 return;
@@ -554,7 +561,7 @@ mod tests {
         let trait_slots = crate::names::top_level::trait_parameter_tables(program, &symbols);
         // The fixture attaches a machine after parsing, so assignment can also
         // emit the ordinary data-owned machine refusal.
-        let _ = assign_machine_symbols(program, &symbols, &trait_slots);
+        let _ = assign_machine_symbols(program, &symbols, &trait_slots, 0);
     }
 
     fn assert_generic_application(

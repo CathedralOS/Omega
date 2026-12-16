@@ -193,28 +193,40 @@ pub(in crate::names) fn bind_sort_level(
 pub(in crate::names) fn assign_mathematical_expression_symbols(
     program: &mut crate::source_resolved::SymbolResolvedTrees,
     symbols: &SymbolTable,
+    roots_start: crate::lowering::lowerer::RootWatermarks,
 ) {
     let data_members = &program.tables.declarations.data_members;
     let trait_fields = &program.tables.declarations.trait_fields;
-    let has_data_math_fields = program.roots.data_definitions.iter().any(|data| {
-        data_members
-            .span_or_empty(data.members)
+    let has_data_math_fields = program
+        .roots
+        .data_definitions
+        .iter()
+        .skip(roots_start.data_definitions)
+        .any(|data| {
+            data_members
+                .span_or_empty(data.members)
+                .iter()
+                .any(|member| {
+                    matches!(
+                        member,
+                        crate::source_resolved::data::DataMember::Field(field)
+                            if field.mathematical_type.is_some()
+                    )
+                })
+        });
+    let has_trait_math_fields =
+        program
+            .roots
+            .traits
             .iter()
-            .any(|member| {
-                matches!(
-                    member,
-                    crate::source_resolved::data::DataMember::Field(field)
-                        if field.mathematical_type.is_some()
-                )
-            })
-    });
-    let has_trait_math_fields = program.roots.traits.iter().any(|trait_definition| {
-        trait_fields
-            .span_or_empty(trait_definition.fields)
-            .iter()
-            .any(|field| field.mathematical_type.is_some())
-    });
-    if program.roots.mathematical_definitions.is_empty()
+            .skip(roots_start.traits)
+            .any(|trait_definition| {
+                trait_fields
+                    .span_or_empty(trait_definition.fields)
+                    .iter()
+                    .any(|field| field.mathematical_type.is_some())
+            });
+    if roots_start.mathematical_definitions >= program.roots.mathematical_definitions.len()
         && !has_data_math_fields
         && !has_trait_math_fields
     {
@@ -380,7 +392,10 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
     };
 
     let mut local_type_parameters = Vec::new();
-    for definition in definitions {
+    for definition in definitions
+        .iter()
+        .skip(roots_start.mathematical_definitions)
+    {
         local_type_parameters.clear();
         for binder in data_type_parameters.span_mut_or_empty(definition.binders) {
             if let TypeParameterKind::Const { type_reference }
@@ -471,7 +486,12 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
     // and trait schemas using the same binder-scoped type/expression walk.
     let mut scope = local_type_parameters;
     if has_data_math_fields {
-        for data in &program.roots.data_definitions {
+        for data in program
+            .roots
+            .data_definitions
+            .iter()
+            .skip(roots_start.data_definitions)
+        {
             let members = data_members.span_or_empty(data.members);
             let Some(last_math_member) = members.iter().rposition(|member| {
                 matches!(
@@ -516,7 +536,7 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
 
     if has_trait_math_fields {
         let trait_machine_signatures = &program.tables.declarations.trait_machine_signatures;
-        for trait_definition in &program.roots.traits {
+        for trait_definition in program.roots.traits.iter().skip(roots_start.traits) {
             let fields = trait_fields.span_or_empty(trait_definition.fields);
             let Some(last_math_field) = fields
                 .iter()

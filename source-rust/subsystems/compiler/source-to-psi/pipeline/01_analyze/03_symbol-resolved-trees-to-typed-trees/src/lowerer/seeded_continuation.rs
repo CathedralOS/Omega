@@ -408,7 +408,7 @@ fn lower_seeded_extension(
     }
     let typed = lowerer.typed_trees;
     Ok(SeededTypingBase {
-        resolved: Arc::new(source),
+        resolved: source,
         typed: Arc::new(typed),
     })
 }

@@ -413,17 +413,34 @@ pub(in crate::names) fn assign_type_reference_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
     openings: &mut crate::names::runtime_callable_types::CallableOpenings,
+    roots_start: crate::lowering::lowerer::RootWatermarks,
+    storage_start: crate::lowering::lowerer::StorageWatermarks,
 ) {
-    let slot_table = TraitParameterSlotTable::of(program, symbols);
+    let has_new_consts = roots_start.const_declarations < program.roots.const_declarations.len();
+    let has_new_data = roots_start.data_definitions < program.roots.data_definitions.len();
+    let has_new_wires = storage_start.wire_members < program.tables.declarations.wire_members.len();
+    let has_new_domains = roots_start.domain_definitions < program.roots.domain_definitions.len();
+    let has_new_propositions = roots_start.propositions < program.roots.propositions.len();
+    let has_new_conformances = roots_start.conformances < program.roots.conformances.len();
+    if !has_new_consts
+        && !has_new_data
+        && !has_new_wires
+        && !has_new_domains
+        && !has_new_propositions
+        && !has_new_conformances
+    {
+        return;
+    }
+    let slot_table = (has_new_data || has_new_conformances)
+        .then(|| TraitParameterSlotTable::of(program, symbols));
     let type_constraints = &program.tables.types.constraints;
     let data_type_parameters = &mut program.tables.declarations.data_type_parameters;
     let data_members = &mut program.tables.declarations.data_members;
     let data_payload_fields = &mut program.tables.declarations.data_payload_fields;
     let child_type_references = &mut program.tables.declarations.child_type_references;
-    program
-        .roots
-        .const_declarations
-        .for_each_mut(|declaration| {
+    program.roots.const_declarations.for_each_mut_from(
+        roots_start.const_declarations,
+        |declaration| {
             if let Some(declared_type) = &mut declaration.declared_type {
                 assign_type_reference_symbol_with_locals_and_constraints(
                     symbols,
@@ -433,12 +450,12 @@ pub(in crate::names) fn assign_type_reference_symbols(
                     declared_type,
                 );
             }
-        });
+        },
+    );
     let mut type_parameters = Vec::new();
-    program
-        .roots
-        .data_definitions
-        .for_each_mut(|data_definition| {
+    program.roots.data_definitions.for_each_mut_from(
+        roots_start.data_definitions,
+        |data_definition| {
             type_parameters.clear();
             type_parameters.extend_from_slice(
                 data_type_parameters.span_or_empty(data_definition.type_parameters),
@@ -547,7 +564,9 @@ pub(in crate::names) fn assign_type_reference_symbols(
                         &type_parameters,
                         selection.trait_symbol,
                         selection.trait_arguments,
-                        &slot_table,
+                        slot_table
+                            .as_ref()
+                            .expect("slot table built for new data definitions"),
                         SLOT_FLAG_PROPOSITION | SLOT_FLAG_MACHINE_IDENTITY,
                     );
                 }
@@ -584,14 +603,16 @@ pub(in crate::names) fn assign_type_reference_symbols(
                     }
                 }
             }
-        });
+        },
+    );
 
-    if !program.tables.declarations.wire_members.is_empty() {
+    if has_new_wires {
         let wire_field_handles: Vec<_> = program
             .tables
             .declarations
             .wire_members
             .iter()
+            .skip(storage_start.wire_members)
             .filter_map(|(handle, member)| matches!(member, WireMember::Field(_)).then_some(handle))
             .collect();
         for handle in wire_field_handles {
@@ -609,7 +630,8 @@ pub(in crate::names) fn assign_type_reference_symbols(
         }
     }
 
-    program.roots.domain_definitions.for_each_mut(|domain| {
+    for domain_index in roots_start.domain_definitions..program.roots.domain_definitions.len() {
+        let domain = &mut program.roots.domain_definitions[domain_index];
         type_parameters.clear();
         type_parameters
             .extend_from_slice(data_type_parameters.span_or_empty(domain.type_parameters));
@@ -672,11 +694,12 @@ pub(in crate::names) fn assign_type_reference_symbols(
                 );
             }
         }
-    });
+    }
 
     let proposition_binders = &mut program.tables.declarations.proposition_binders;
     let state_parameters = &mut program.tables.declarations.state_parameters;
-    program.roots.propositions.for_each_mut(|proposition| {
+    for prop_index in roots_start.propositions..program.roots.propositions.len() {
+        let proposition = &mut program.roots.propositions[prop_index];
         type_parameters.clear();
         type_parameters.extend(
             proposition_binders
@@ -710,10 +733,11 @@ pub(in crate::names) fn assign_type_reference_symbols(
         for parameter in state_parameters.span_mut_or_empty(proposition.parameters) {
             bind!(&mut parameter.type_reference);
         }
-    });
+    }
 
     let all_slots = SLOT_FLAG_IMPLEMENTATION | SLOT_FLAG_PROPOSITION | SLOT_FLAG_MACHINE_IDENTITY;
-    program.roots.conformances.for_each_mut(|conformance| {
+    for conf_index in roots_start.conformances..program.roots.conformances.len() {
+        let conformance = &mut program.roots.conformances[conf_index];
         type_parameters.clear();
         type_parameters
             .extend_from_slice(data_type_parameters.span_or_empty(conformance.type_parameters));
@@ -748,10 +772,12 @@ pub(in crate::names) fn assign_type_reference_symbols(
             &type_parameters,
             conformance.trait_symbol,
             conformance.arguments,
-            &slot_table,
+            slot_table
+                .as_ref()
+                .expect("slot table built for new conformances"),
             all_slots,
         );
-    });
+    }
 }
 
 pub(in crate::names) fn assign_type_reference_symbol_with_locals_and_constraints(

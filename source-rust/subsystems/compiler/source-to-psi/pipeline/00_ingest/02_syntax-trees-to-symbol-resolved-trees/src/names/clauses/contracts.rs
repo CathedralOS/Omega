@@ -36,6 +36,7 @@ macro_rules! assign_calls {
     depth; their contracts must not remain name-only for downstream consumers.
     Membership domain names retain their separate declaration lookup.
 */
+#[allow(clippy::too_many_arguments)]
 pub(in crate::names) fn assign_contract_reference_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
@@ -43,8 +44,15 @@ pub(in crate::names) fn assign_contract_reference_symbols(
     openings: &crate::names::runtime_callable_types::CallableOpenings,
     assign_all_declarations: bool,
     declaration_scopes: Option<&crate::names::scopes::DeclarationScopeIndex>,
+    roots_start: crate::lowering::lowerer::RootWatermarks,
+    storage_start: crate::lowering::lowerer::StorageWatermarks,
 ) -> Result<(), Vec<Diagnostic>> {
-    if !assign_all_declarations && new_runtime_contracts.is_empty() {
+    let has_new_declarations = assign_all_declarations
+        && (roots_start.machines < program.roots.machines.len()
+            || roots_start.traits < program.roots.traits.len()
+            || storage_start.data_type_parameters
+                < program.tables.declarations.data_type_parameters.len());
+    if !has_new_declarations && new_runtime_contracts.is_empty() {
         return Ok(());
     }
     let owned_scopes;
@@ -104,8 +112,8 @@ pub(in crate::names) fn assign_contract_reference_symbols(
         type_constraints: &tables.types.constraints,
     };
 
-    if assign_all_declarations {
-        for machine in roots.machines.iter() {
+    if has_new_declarations {
+        for machine in roots.machines.iter().skip(roots_start.machines) {
             let data_definition = data_definitions.by_symbol(machine.attached_data_symbol);
             let invocation_scope = scoped_type_parameters(
                 data_type_parameters.span_or_empty(machine.type_parameters),
@@ -185,7 +193,7 @@ pub(in crate::names) fn assign_contract_reference_symbols(
             }
         }
 
-        for trait_definition in roots.traits.iter() {
+        for trait_definition in roots.traits.iter().skip(roots_start.traits) {
             let scope = scope_context.scope(
                 trait_definition.symbol,
                 trait_scopes.requirements_of(trait_definition.symbol),
@@ -222,7 +230,10 @@ pub(in crate::names) fn assign_contract_reference_symbols(
             }
         }
 
-        for (_, parameter) in data_type_parameters.iter() {
+        for (_, parameter) in data_type_parameters
+            .iter()
+            .skip(storage_start.data_type_parameters)
+        {
             let Some(signature) = parameter.kind.contract_signature() else {
                 continue;
             };

@@ -13,13 +13,18 @@ use crate::source_resolved::data::TypeParameterKind;
 pub(in crate::names) fn assign_mathematical_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
+    definitions_start: usize,
 ) {
+    if definitions_start >= program.roots.mathematical_definitions.len() {
+        return;
+    }
     let binders = &mut program.tables.declarations.data_type_parameters;
     let parameters = &mut program.tables.declarations.mathematical_parameters;
     let types = &mut program.tables.declarations.mathematical_types;
     let definitions = &mut program.roots.mathematical_definitions;
 
-    definitions.for_each_mut(|definition| {
+    for index in definitions_start..definitions.len() {
+        let definition = &mut definitions[index];
         let mut children = symbols
             .child_handles(definition.symbol)
             .into_iter()
@@ -53,5 +58,5 @@ pub(in crate::names) fn assign_mathematical_symbols(
                 *symbol = next_child_of_kind(&mut children, symbols, SymbolKind::Local);
             }
         }
-    });
+    }
 }
