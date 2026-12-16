@@ -693,7 +693,9 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine projected_type(left: i32, right: i32, kind: OmegaEntryBoundKind, base: i32) {
         transition (left >= 0) && (self.place_fields[right] >= 0) &&
             (base >= self.state_first_parameter(state_index)) && (base < self.state_first_parameter(state_index) + self.state_parameter_count(state_index)) &&
-            (((self.place_indirect[right] == 1) && (self.parameter_types[base] >= 400000) && (self.parameter_types[base] < 404096)) ||
+            (((self.place_indirect[right] == 1) &&
+              (((self.parameter_types[base] >= 400000) && (self.parameter_types[base] < 404096)) ||
+               ((self.parameter_types[base] >= 500000) && (self.parameter_types[base] < 504096)))) ||
              ((self.place_indirect[right] == 0) && (self.parameter_types[base] >= 100000) && (self.parameter_types[base] < 400000) &&
               (self.parser.machine_parameters[self.parameter_syntax_row(base)].is_mutable == 0))) &&
             (self.parameter_types[left] == self.place_types[right]) && (omega_unsigned_width(self.place_types[right]) > 0) {
@@ -1136,7 +1138,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
     }
     machine term_ceiling(index: i32, term: i32, maximum: i32) {
         transition stable_only {
-            0 -> proved_order(index, self.prove_term_ceiling(state_index, term, maximum, first_argument, count, target, guard, truth))
+            0 -> proved_order(index, self.prove_term_ceiling(state_index, before, term, maximum, first_argument, count, target, guard, truth))
             _ -> unsupported()
         }
     }

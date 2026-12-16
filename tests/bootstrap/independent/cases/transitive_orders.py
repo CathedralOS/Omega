@@ -18638,6 +18638,306 @@ machine bad(sp: u64, rem: u64) -> u64
     )
 
 
+def cast_sum_mut_rec_rank_and_assigned_bound_cases():
+    from compiler_cases import application_packet
+
+    def neg_case(name, src_bytes, expected_status, needle):
+        pkt = application_packet(src_bytes.decode())
+        return (name, pkt, (expected_status, 7 + src_bytes.index(needle)))
+
+    pos_src = rb"""
+data Table {
+    entries: [u64; 8];
+    slots: [u16; 8];
+    entry_count: u64;
+    promoted: bool;
+}
+
+machine shift_right_strict(v: u64, amt: u64) -> u64
+    requires amt < 64u64
+{
+    v >> amt
+}
+
+machine extract_field(input: u64, shift: u8, width: u8) -> u64
+    requires width >= 1u8 && width <= 63u8 && shift <= 63u8 && (shift as u64) + (width as u64) <= 64u64
+{
+    let shift_u64: u64 = shift as u64;
+    let width_u64: u64 = width as u64;
+    let period_shift: u64 = shift_u64 + width_u64;
+    match period_shift == 64u64 {
+        true -> input >> shift_u64,
+        _ -> shift_right_strict(input, period_shift)
+    }
+}
+
+machine low_bits(input: u64, width: u8) -> u64 {
+    match width >= 1u8 && width <= 63u8 {
+        true -> extract_field(input, 0u8, width),
+        _ -> 0u64
+    }
+}
+
+machine mid_bits(input: u64, shift: u8, width: u8) -> u64 {
+    match shift <= 63u8 && width >= 1u8 && width <= 63u8 && (shift as u64) + (width as u64) <= 64u64 {
+        true -> extract_field(input, shift, width),
+        _ -> 0u64
+    }
+}
+
+machine hash_entry(v: u64) -> u64 {
+    (v ^ 3u64) & 7u64
+}
+
+machine place_slot(slots: @mutable [u16], entry_index: u64, slot_pos: u64)
+    requires entry_index < 8u64 && slot_pos < slots.length
+{
+    slots[slot_pos] = (entry_index + 1u64) as u16;
+}
+
+machine promote_loop(table: @mutable Table, entry_index: u64)
+    requires entry_index <= table.entry_count && table.entry_count <= 8u64
+    terminates by table.entry_count - entry_index
+{
+    transition entry_index == table.entry_count {
+        true -> {},
+        false -> {
+            let start_slot: u64 = hash_entry(table.entries[entry_index]) & 7u64;
+            place_slot(@mutable table.slots[..], entry_index, start_slot);
+            promote_loop(table, entry_index + 1u64)
+        }
+    }
+}
+
+machine push_and_promote(table: @mutable Table, val: u64) -> bool {
+    match table.entry_count < 8u64 {
+        false -> false,
+        true -> {
+            let entry_index: u64 = table.entry_count;
+            table.entries[entry_index] = val;
+            table.entry_count = entry_index + 1u64;
+            match table.entry_count > 1u64 {
+                true -> {
+                    table.promoted = true;
+                    promote_loop(table, 0u64);
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}
+
+machine main() -> u8 {
+    let a: u64 = low_bits(128u64, 4u8);
+    let b: u64 = mid_bits(256u64, 4u8, 4u8);
+    let c: u64 = mid_bits(256u64, 8u8, 56u8);
+    mutable t: Table;
+    let p1: bool = push_and_promote(@mutable t, 5u64);
+    let p2: bool = push_and_promote(@mutable t, 6u64);
+    match a == 8u64 && b == 1u64 && c == 1u64 && p1 && p2 && t.promoted && t.entry_count == 2u64 && t.slots[6u64] == 1u16 && t.slots[5u64] == 2u16 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "cast-sum-u64-ceiling-exceeded-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need(shift: u8, width: u8) -> u64
+    requires width >= 1u8 && width <= 63u8 && shift <= 63u8 && (shift as u64) + (width as u64) <= 64u64
+{
+    (shift as u64) + (width as u64)
+}
+machine bad(shift: u8, width: u8) -> u64 {
+    match shift <= 63u8 && width >= 1u8 && width <= 63u8 && (shift as u64) + (width as u64) <= 65u64 {
+        true -> need(shift, width),
+        _ -> 0u64
+    }
+}
+""",
+            2,
+            b"need(shift, width)",
+        ),
+        neg_case(
+            "cast-sum-bounded-sum-exceeds-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need(shift: u8, width: u8) -> u64
+    requires (shift as u64) + (width as u64) <= 64u64
+{
+    (shift as u64) + (width as u64)
+}
+machine bad(width: u8) -> u64 {
+    match width <= 65u8 {
+        true -> need(0u8, width),
+        _ -> 0u64
+    }
+}
+""",
+            2,
+            b"need(0u8, width)",
+        ),
+        neg_case(
+            "cast-sum-signed-widening-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(shift: i8, width: u8) -> u64
+    requires (shift as u64) + (width as u64) <= 64u64
+{
+    0u64
+}
+""",
+            2,
+            b"<= 64u64",
+        ),
+        neg_case(
+            "mut-rec-rank-mutated-limit-call-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Table {
+    slots: [u16; 8];
+    entry_count: u64;
+}
+machine bump_count(table: @mutable Table) {
+    table.entry_count = 8u64;
+}
+machine bad(table: @mutable Table, entry_index: u64)
+    requires entry_index <= table.entry_count && table.entry_count <= 8u64
+    terminates by table.entry_count - entry_index
+{
+    transition entry_index == table.entry_count {
+        true -> {},
+        false -> {
+            bump_count(table);
+            bad(table, entry_index + 1u64)
+        }
+    }
+}
+""",
+            2,
+            b"bad(table, entry_index + 1u64)",
+        ),
+        neg_case(
+            "mut-rec-rank-mutated-limit-store-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Table {
+    slots: [u16; 8];
+    entry_count: u64;
+}
+machine bad(table: @mutable Table, entry_index: u64)
+    requires entry_index <= table.entry_count && table.entry_count <= 8u64
+    terminates by table.entry_count - entry_index
+{
+    transition entry_index == table.entry_count {
+        true -> {},
+        false -> {
+            table.entry_count = 8u64;
+            bad(table, entry_index + 1u64)
+        }
+    }
+}
+""",
+            2,
+            b"bad(table, entry_index + 1u64)",
+        ),
+        neg_case(
+            "mut-rec-rank-unguarded-eq-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Table {
+    slots: [u16; 8];
+    entry_count: u64;
+}
+machine bad(table: @mutable Table, entry_index: u64)
+    requires entry_index <= table.entry_count && table.entry_count <= 8u64
+    terminates by table.entry_count - entry_index
+{
+    bad(table, entry_index + 1u64)
+}
+""",
+            2,
+            b"bad(table, entry_index + 1u64)",
+        ),
+        neg_case(
+            "assigned-bound-overshoot-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Table {
+    entry_count: u64;
+}
+machine need_le8(table: @mutable Table)
+    requires table.entry_count <= 8u64
+{
+}
+machine bad(table: @mutable Table) {
+    match table.entry_count < 8u64 {
+        true -> {
+            let idx: u64 = table.entry_count;
+            table.entry_count = idx + 2u64;
+            need_le8(table);
+        },
+        false -> {}
+    };
+}
+""",
+            2,
+            b"need_le8(table)",
+        ),
+        neg_case(
+            "assigned-bound-call-clobber-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Table {
+    entry_count: u64;
+}
+machine clobber(table: @mutable Table) {
+    table.entry_count = 99u64;
+}
+machine need_le8(table: @mutable Table)
+    requires table.entry_count <= 8u64
+{
+}
+machine bad(table: @mutable Table) {
+    table.entry_count = 3u64;
+    clobber(table);
+    need_le8(table);
+}
+""",
+            2,
+            b"need_le8(table)",
+        ),
+        neg_case(
+            "assigned-bound-sibling-arm-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Table {
+    entry_count: u64;
+}
+machine need_le8(table: @mutable Table)
+    requires table.entry_count <= 8u64
+{
+}
+machine bad(table: @mutable Table, flag: bool) {
+    match flag {
+        true -> {
+            table.entry_count = 3u64;
+        },
+        false -> {
+            need_le8(table);
+        }
+    };
+}
+""",
+            2,
+            b"need_le8(table)",
+        ),
+    ]
+
+    return (
+        [
+            ("cast-sum-mut-rec-rank-and-assigned-bound",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -18953,6 +19253,9 @@ if __name__ == "__main__":
     ss_pr104_pos, ss_pr104_neg = subrange_self_len_zero_field_and_guarded_weighted_rank_cases()
     programs.extend(ss_pr104_pos)
     refusals.extend(ss_pr104_neg)
+    cs_pr105_pos, cs_pr105_neg = cast_sum_mut_rec_rank_and_assigned_bound_cases()
+    programs.extend(cs_pr105_pos)
+    refusals.extend(cs_pr105_neg)
     run_cases(__doc__, programs, refusals)
 
 

@@ -78,7 +78,54 @@ machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8],
         transition row.kind {
             OmegaExpressionKind::Integer -> integer(row)
             OmegaExpressionKind::Path -> formal(self.unsigned_formal(source, state, 0, expression, 1))
+            OmegaExpressionKind::Cast -> cast(self.parser.cast_expressions[row.payload0])
             OmegaExpressionKind::Binary -> operation(self.parser.binary_expressions[row.payload0])
+            _ -> return -1
+        }
+    }
+    machine cast(row: OmegaCastExpressionSyntax) {
+        transition row.kind {
+            OmegaCastKind::Carrier -> cast_target(row, self.scalar_type(source, row.target_type))
+            _ -> return -1
+        }
+    }
+    machine cast_target(row: OmegaCastExpressionSyntax, target: i32) {
+        transition (target == width) && (omega_unsigned_width(width) > 0) {
+            true -> cast_formal(row.value, self.unsigned_formal(source, state, 0, row.value, 1))
+            _ -> return -1
+        }
+    }
+    machine cast_formal(inner: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> cast_formal_width(inner, slot, omega_unsigned_width(self.parameter_types[slot]))
+            _ -> cast_field(inner)
+        }
+    }
+    machine cast_formal_width(inner: i32, slot: i32, inner_w: i32) {
+        transition (inner_w > 0) && (inner_w <= width) {
+            true -> save(OmegaEquationTerm::Parameter(slot))
+            _ -> return -1
+        }
+    }
+    machine cast_field(inner: i32) {
+        transition self.check_place(source, state, 0, inner, 0) {
+            1 -> cast_field_ok(inner, self.place_roots[inner])
+            _ -> return -1
+        }
+    }
+    machine cast_field_ok(inner: i32, root: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        let inner_w: i32 = omega_unsigned_width(self.place_types[inner]);
+        transition (self.place_fields[inner] >= 0) && (inner_w > 0) && (inner_w <= width) &&
+            (root >= first) && (root - first < self.state_parameter_count(state)) &&
+            (((self.place_indirect[inner] == 0) &&
+              (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
+             ((self.place_indirect[inner] == 1) &&
+              (self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096) &&
+              (omega_slice_element(self.parameter_types[root]) == 0) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0))) {
+            true -> save(OmegaEquationTerm::ParameterField(root, self.place_offsets[inner], self.place_fields[inner]))
             _ -> return -1
         }
     }
@@ -246,11 +293,20 @@ machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: Omeg
     machine checked(expression: i32) {
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::Literal -> constant(self.value_payloads[expression])
+            OmegaCheckedValueKind::RepresentationCast -> cast_checked(expression, self.value_payloads[expression])
             OmegaCheckedValueKind::Place -> place(expression, self.sum_operand(state, expression))
             OmegaCheckedValueKind::ExactAddition -> binary(expression)
             OmegaCheckedValueKind::ExactSubtraction -> binary(expression)
             OmegaCheckedValueKind::ExactWordArithmetic -> binary(expression)
             OmegaCheckedValueKind::WidthBoundArithmetic -> binary(expression)
+            _ -> return OmegaEquationHead::Unknown
+        }
+    }
+    machine cast_checked(outer: i32, inner: i32) {
+        let outer_w: i32 = omega_unsigned_width(self.cell_types[98304 + outer]);
+        let inner_w: i32 = omega_unsigned_width(self.cell_types[98304 + inner]);
+        transition (outer_w > 0) && (inner_w > 0) && (inner_w <= outer_w) {
+            true -> checked(self.immutable_value_source(inner))
             _ -> return OmegaEquationHead::Unknown
         }
     }
@@ -260,6 +316,14 @@ machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: Omeg
     machine place(expression: i32, slot: i32) {
         transition slot >= 0 {
             true -> return OmegaEquationHead::Cell(slot)
+            _ -> subword_cell(expression, self.place_roots[expression], self.place_types[expression])
+        }
+    }
+    machine subword_cell(expression: i32, root: i32, kind: i32) {
+        transition (omega_unsigned_width(kind) > 0) && (self.place_fields[expression] < 0) &&
+            (self.place_offsets[expression] == 0) && (self.place_indirect[expression] == 0) &&
+            (self.immutable_integer_cell(state, root, kind) == 1) {
+            true -> return OmegaEquationHead::Cell(root)
             _ -> slice_length(expression, self.checked_slice_length_slot(expression))
         }
     }
@@ -310,8 +374,9 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
     }
     machine parameter(head: OmegaEquationHead, slot: i32) {
         transition bindings {
-            OmegaEquationBindings::Current -> return ((self.immutable_integer_cell(state, slot, 32) == 1) ||
-                (self.immutable_integer_cell(state, slot, 64) == 1)) && (self.equation_is_cell(head, slot) == 1)
+            OmegaEquationBindings::Current -> return (omega_unsigned_width(self.parameter_types[slot]) > 0) &&
+                (self.immutable_integer_cell(state, slot, self.parameter_types[slot]) == 1) &&
+                (self.equation_is_cell(head, slot) == 1)
             OmegaEquationBindings::Call{first, count, target} -> argument(head, self.equation_argument(slot, first, count, target))
         }
     }
