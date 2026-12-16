@@ -335,17 +335,66 @@ machine write_whole_struct_arg(
     _ = |wire|::write_u32(writer, buffer, 0u32);
 }
 
+// Match push_byte_literal: the machine declares each literal's carrier
+// and the unit operation supplies a destination, bytes and qualifications.
+machine write_literal_places(
+    writer: @mutable |wire|::WireWriter,
+    bufs: @mutable EngineTestBufs,
+    type_id: u64,
+    first: u64,
+    second: u64,
+    third: u64
+) {
+    let count: u32 = match {
+        third != 0 -> 3,
+        second != 0 -> 2,
+        _ -> 1
+    };
+    bufs.tables.machines[0].body.structural_places_start = writer.offset;
+    bufs.tables.machines[0].body.structural_place_count = count as u64;
+    _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], count);
+    declare(writer, @mutable bufs.semantic[..], first, type_id, 0);
+    match count >= 2 {
+        true -> declare(writer, @mutable bufs.semantic[..], second, type_id, 1),
+        false -> {}
+    };
+    match count == 3 {
+        true -> declare(writer, @mutable bufs.semantic[..], third, type_id, 2),
+        false -> {}
+    };
+    bufs.tables.machines[0].body.structural_places_end = writer.offset;
+
+    machine declare(
+        out: @mutable |wire|::WireWriter,
+        bytes: @mutable [u8],
+        place: u64,
+        carrier: u64,
+        ordinal: u32
+    ) {
+        _ = |wire|::write_id(out, bytes, place);
+        _ = |places|::encode_structural_place_kind(
+            out,
+            bytes,
+            |places|::StructuralPlaceWire {
+                tag: |places|::PLACE_BYTE_SEQUENCE_LITERAL,
+                ordinal_or_pos: ordinal,
+                id_a: carrier,
+                ..
+            }
+        );
+    }
+}
+
 machine write_byte_literal_op(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8],
     op_id: u64,
     place_id: u64,
-    type_id: u64,
     literal_bytes: @[u8]
 )
     requires literal_bytes.length <= 4294967295u64
 {
-    write_op_header_struct(writer, buffer, op_id, place_id, type_id);
+    write_op_header_unit(writer, buffer, op_id);
     _ = |wire|::write_u8(writer, buffer, 40u8);
     _ = |wire|::write_id(writer, buffer, place_id);
     _ = |wire|::write_u32(writer, buffer, literal_bytes.length as u32);
@@ -1160,10 +1209,12 @@ machine run_byte_read(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_literal_places(@mutable writer, bufs, 20, 1, 0, 0);
     let blocks_offset: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 4u32);
     let bytes: [u8; 9] = [99u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 254u8];
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 450u64, 1u64, 20u64, @bytes[..]);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 450u64, 1u64, @bytes[..]);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 451u64, 1u64, scalar_u64_type(), index, 0u64);
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 452u64, 2u64, scalar_u64_type());
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 115u8);
@@ -1179,7 +1230,7 @@ machine run_byte_read(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 923u64);
     require_ok(writer.offset <= 4096u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    run_module(bufs, writer.offset, 0u64, 0u64)
+    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 1)
 }
 
 public machine test_byte_read_little_endian(
@@ -1247,9 +1298,11 @@ machine run_byte_field_length(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_literal_places(@mutable writer, bufs, 20, 1, 0, 0);
     let blocks_offset: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 4u32);
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 470u64, 1u64, 20u64, bytes);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 470u64, 1u64, bytes);
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 471u64, 2u64, 21u64);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
@@ -1263,7 +1316,7 @@ machine run_byte_field_length(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 925u64);
     require_ok(writer.offset <= 4096u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    run_module(bufs, writer.offset, 0u64, 0u64)
+    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 1)
 }
 
 // Copy the descriptor before replacing its field. The new field is
@@ -1279,9 +1332,11 @@ public machine test_byte_field_copy_retains_the_original_descriptor(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_literal_places(@mutable writer, bufs, 20, 1, 4, 0);
     let blocks_offset: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 8u32);
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 470u64, 1u64, 20u64, bytes);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 470u64, 1u64, bytes);
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 471u64, 2u64, 21u64);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 103u8);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
@@ -1296,7 +1351,7 @@ public machine test_byte_field_copy_retains_the_original_descriptor(
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |places|::SEG_FIELD);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 77u32);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 474u64, 4u64, 20u64, "");
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 474u64, 4u64, "");
     write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 475u64);
     write_byte_field_target(@mutable writer, @mutable bufs.semantic[..], 100u8, 77u64);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 4u64);
@@ -1311,7 +1366,7 @@ public machine test_byte_field_copy_retains_the_original_descriptor(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 926u64);
     require_ok(writer.offset <= 4096u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    require_ok(is_complete_unit(run_module(bufs, writer.offset, 0u64, 0u64)));
+    require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0u64, 0u64, 1)));
     require_ok(bufs.vm.scalar_vals[0].lo == 3 && bufs.vm.scalar_vals[1].lo == 0);
 }
 
@@ -1347,10 +1402,12 @@ machine run_byte_field_access(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_literal_places(@mutable writer, bufs, 20, 1, 0, 0);
     let blocks_offset: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 9u32);
     let bytes: [u8; 9] = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8];
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 460u64, 1u64, 20u64, @bytes[..]);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 460u64, 1u64, @bytes[..]);
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 461u64, 1u64, scalar_u64_type());
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 115u8);
     write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 1u64, 2u8);
@@ -1392,7 +1449,7 @@ machine run_byte_field_access(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 924u64);
     require_ok(writer.offset <= 4096u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    run_module(bufs, writer.offset, 0u64, 0u64)
+    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 1)
 }
 
 machine check_byte_field_contents(
@@ -1459,6 +1516,8 @@ machine run_byte_access(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_literal_places(@mutable writer, bufs, 20, 1, 2, 5);
     let blocks_off: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 20u32);
 
@@ -1466,8 +1525,8 @@ machine run_byte_access(
     let hello_lit: [u8; 5] = "hello";
     let bang_lit: [u8; 1] = "!";
     let ello_lit: [u8; 4] = "ello";
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 400u64, 1u64, 20u64, @hello_lit[..]);
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 401u64, 2u64, 20u64, @bang_lit[..]);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 400u64, 1u64, @hello_lit[..]);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 401u64, 2u64, @bang_lit[..]);
     // 3-4: v1 = 5u64, v2 = 1u64
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 402u64, 1u64, scalar_u64_type(), 5u64, 0u64);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 403u64, 2u64, scalar_u64_type(), 1u64, 0u64);
@@ -1510,7 +1569,7 @@ machine run_byte_access(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
 
     // 9-10: p5 = "ello", v5 = claimed equality length
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 408u64, 5u64, 20u64, @ello_lit[..]);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 408u64, 5u64, @ello_lit[..]);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 409u64, 5u64, length_type, length, 0u64);
 
     // 11: Tag 105 ByteSequenceEqual(p4, p5) -> v6 == true
@@ -1586,7 +1645,7 @@ machine run_byte_access(
     require_ok(end_off <= 4096u64);
     register_entry_machine(bufs, empty_off, blocks_off, end_off);
 
-    run_module(bufs, end_off, 0u64, 0u64)
+    run_module_with_types(bufs, end_off, 0u64, 0u64, 1)
 }
 
 public machine test_byte_operand_lengths(
@@ -1639,10 +1698,12 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off_2: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_literal_places(@mutable writer, bufs, 20, 1, 0, 0);
     let blocks_off_2: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 4u32);
     let bad_bytes: [u8; 2] = [255u8, 0u8];
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 430u64, 1u64, 20u64, @bad_bytes[..]);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 430u64, 1u64, @bad_bytes[..]);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 431u64, 1u64, scalar_u64_type(), 2u64, 0u64);
     // ValidUtf8 (1) -> false
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 432u64, 2u64, scalar_bool_type());
@@ -1664,7 +1725,7 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     let end_off_2: u64 = writer.offset;
     require_ok(end_off_2 <= 4096u64);
     register_entry_machine(bufs, empty_off_2, blocks_off_2, end_off_2);
-    require_ok(is_complete_unit(run_module(bufs, end_off_2, 0u64, 0u64)));
+    require_ok(is_complete_unit(run_module_with_types(bufs, end_off_2, 0u64, 0u64, 1)));
     require_ok(bufs.vm.scalar_vals[1u64].lo == 0u64);
     require_ok(bufs.vm.scalar_vals[2u64].lo == 0u64);
 
@@ -1672,10 +1733,12 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     writer = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off_3: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_literal_places(@mutable writer, bufs, 20, 1, 0, 0);
     let blocks_off_3: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 6u32);
     let two_bytes: [u8; 2] = [1u8, 2u8];
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 440u64, 1u64, 20u64, @two_bytes[..]);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 440u64, 1u64, @two_bytes[..]);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 441u64, 1u64, scalar_u64_type(), 2u64, 0u64);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 442u64, 2u64, scalar_u64_type(), 1u64, 0u64);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 443u64, 3u64, scalar_u32_type(), 0x11223344u64, 0u64);
@@ -1703,7 +1766,7 @@ public machine test_byte_sequences_predicates_concat_subslice_and_le_write(
     let end_off_3: u64 = writer.offset;
     require_ok(end_off_3 <= 4096u64);
     register_entry_machine(bufs, empty_off_3, blocks_off_3, end_off_3);
-    require_ok(is_malformed(run_module(bufs, end_off_3, 0u64, 0u64)));
+    require_ok(is_malformed(run_module_with_types(bufs, end_off_3, 0u64, 0u64, 1)));
 }
 
 // ============================================================================
@@ -2753,12 +2816,14 @@ machine run_collection_length(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_offset: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+    write_literal_places(@mutable writer, bufs, 20, 3, 0, 0);
     let blocks_offset: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 5u32);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 560u64, 1u64, scalar_u64_type(), 10u64, 0u64);
     write_pair_and_view(@mutable writer, @mutable bufs.semantic[..], false);
     let bytes: [u8; 3] = "abc";
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 570u64, 3u64, 20u64, @bytes[..]);
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 570u64, 3u64, @bytes[..]);
     let source: u64 = match tag {
         147u8 -> 1u64,
         112u8 -> 2u64,
@@ -2771,7 +2836,7 @@ machine run_collection_length(
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 933u64);
     require_ok(writer.offset <= 4096u64);
     register_entry_machine(bufs, empty_offset, blocks_offset, writer.offset);
-    run_module(bufs, writer.offset, 0u64, 0u64)
+    run_module_with_types(bufs, writer.offset, 0u64, 0u64, 1)
 }
 
 machine check_collection_length(
@@ -3707,16 +3772,20 @@ machine write_shared_field(
 machine write_byte_view_type(
     writer: @mutable |wire|::WireWriter,
     bufs: @mutable EngineTestBufs,
-    access: u8
-) {
-    bufs.tables.structural_types[2].header.type_id = 32;
-    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_BYTE_SEQUENCE;
-    bufs.tables.structural_types[2].header.shape.offset = writer.offset;
+    access: u8,
+    slot: u64,
+    ty: u64
+)
+    requires slot < bufs.tables.structural_types.length
+{
+    bufs.tables.structural_types[slot].header.type_id = ty;
+    bufs.tables.structural_types[slot].header.shape.shape_tag = |stype|::TAG_BYTE_SEQUENCE;
+    bufs.tables.structural_types[slot].header.shape.offset = writer.offset;
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BORROWED_VIEW);
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], access);
-    bufs.tables.structural_types[2].header.no_code_affine_cleanup = true;
-    bufs.tables.structural_types[2].header.descriptor_cleanup = true;
-    bufs.tables.structural_types[2].payload_end = writer.offset;
+    bufs.tables.structural_types[slot].header.no_code_affine_cleanup = true;
+    bufs.tables.structural_types[slot].header.descriptor_cleanup = true;
+    bufs.tables.structural_types[slot].payload_end = writer.offset;
 }
 
 machine run_shared_view_array(
@@ -3740,7 +3809,7 @@ machine run_shared_view_array(
     bufs.tables.structural_types[1].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
-    write_byte_view_type(@mutable writer, bufs, access);
+    write_byte_view_type(@mutable writer, bufs, access, 2, 32);
     let blocks: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 2);
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 101, 2, 30);
@@ -3794,7 +3863,7 @@ public machine test_record_entry_owns_the_returned_storage(
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 77, 2, 0);
     write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
-    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 2, 32);
     let order: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1);
@@ -3909,7 +3978,7 @@ machine write_input_entry(
     write_record_field(@mutable writer, @mutable bufs.semantic[..], 77, 2, 0, scalar_u64_type());
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 4, 8, 33);
     write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
-    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 2, 32);
     bufs.tables.structural_types[3].header.type_id = 33;
     bufs.tables.structural_types[3].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
     bufs.tables.structural_types[3].target_type = 32;
@@ -4046,14 +4115,15 @@ public machine test_product_assignment_and_copy_preserve_the_name(
     write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
     _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 2, 5017, 4, 1);
     write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
-    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW);
+    write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 2, 32);
 
+    write_literal_places(@mutable writer, bufs, 32, 2, 0, 0);
     let blocks: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 5);
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 101, 1, 30);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 94);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
-    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 102, 2, 32, "demo");
+    write_byte_literal_op(@mutable writer, @mutable bufs.semantic[..], 102, 2, "demo");
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 103, 3, 31);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 83);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 5017);
@@ -4142,4 +4212,103 @@ public machine test_store_payload_respects_the_destination_window(
     require_ok(!|st|::cell_get(@bufs.vm, 4, full).found);
     bufs.vm.byte_field_count = |st|::MAX_BYTE_FIELDS;
     require_ok(!|st|::store_payload(@mutable bufs.vm, 2, root, 5, root, false));
+}
+
+public machine test_literal_call_uses_the_current_machine_declaration(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    exercise(bufs, 1, 20, 20, false, true);
+    exercise(bufs, 2, 20, 20, false, false);
+    exercise(bufs, 1, 21, 20, false, false);
+    exercise(bufs, 1, 20, 21, false, false);
+    exercise(bufs, 1, 20, 20, true, false);
+
+    machine exercise(
+        b: @mutable EngineTestBufs,
+        destination: u64,
+        declared: u64,
+        parameter: u64,
+        duplicate: bool,
+        accepted: bool
+    )
+        terminates?
+        crashes? Trap
+    {
+        mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
+        _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
+        write_byte_view_type(@mutable writer, b, |tags|::ACCESS_SHARED_BORROW, 0, 20);
+        write_literal_places(
+            @mutable writer,
+            b,
+            declared,
+            1,
+            match duplicate {
+                true -> 1,
+                false -> 0
+            },
+            0
+        );
+        let blocks: u64 = writer.offset;
+        write_block_prefix(@mutable writer, @mutable b.semantic[..], 10, 2);
+        write_byte_literal_op(@mutable writer, @mutable b.semantic[..], 101, destination, "hello");
+        write_record_call(@mutable writer, @mutable b.semantic[..], 102, 2, 1, |tags|::ACCESS_SHARED_BORROW);
+        write_return_unit_terminator(@mutable writer, @mutable b.semantic[..], 901);
+        register_entry_machine(b, 0, blocks, writer.offset);
+        let params: u64 = writer.offset;
+        write_record_parameter(@mutable writer, @mutable b.semantic[..], parameter, 0, |tags|::ACCESS_SHARED_BORROW);
+        let helper: u64 = writer.offset;
+        write_block_prefix(@mutable writer, @mutable b.semantic[..], 10, 0);
+        write_return_unit_terminator(@mutable writer, @mutable b.semantic[..], 902);
+        b.tables.machines[1] = b.tables.machines[0];
+        b.tables.machines[1].body.machine_id = 2;
+        b.tables.machines[1].body.blocks_start = helper;
+        b.tables.machines[1].body.blocks_end = writer.offset;
+        b.tables.machines[1].contract.structural_parameters_start = params;
+        b.tables.machines[1].contract.structural_parameter_count = 1;
+        let length: u64 = writer.offset;
+        transition length <= 4096u64 {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let semantic: @[u8] = @b.semantic[..length];
+                mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
+                summary.counts.machine_count = 2;
+                summary.counts.structural_type_count = 1;
+                require_ok(|eng|::init(semantic, @summary, @b.tables, 100, @mutable b.vm) == |eng|::INIT_OK);
+                let literal: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @b.tables, @mutable b.vm);
+                transition destination == 1 && declared == 20 && !duplicate {
+                    false -> {
+                        require_ok(!accepted && literal.kind == 2 && is_malformed(literal.event));
+                        require_ok(!|st|::frame_get_place(@b.vm, destination).found);
+                    },
+                    true -> {
+                        require_ok(literal.kind == 0);
+                        let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @b.tables, @mutable b.vm);
+                        transition accepted {
+                            false -> require_ok(call.kind == 2 && is_malformed(call.event)),
+                            true -> {
+                                require_ok(call.kind == 1);
+                                let arg: |st|::PlaceLookupResult = |st|::frame_get_place(@b.vm, 8);
+                                require_ok(arg.found && arg.binding.type_id == 20 && arg.binding.access == |tags|::ACCESS_SHARED_BORROW);
+                                require_ok(arg.binding.len == 5);
+                                require_ok(|st|::read_place_byte_at(semantic, @b.vm, arg.binding, 0).val.lo == 104);
+                                require_ok(|st|::read_place_byte_at(semantic, @b.vm, arg.binding, 1).val.lo == 101);
+                                require_ok(|st|::read_place_byte_at(semantic, @b.vm, arg.binding, 2).val.lo == 108);
+                                require_ok(|st|::read_place_byte_at(semantic, @b.vm, arg.binding, 3).val.lo == 108);
+                                require_ok(|st|::read_place_byte_at(semantic, @b.vm, arg.binding, 4).val.lo == 111);
+                                require_ok(|eng|::exec_terminator(semantic, @summary, @b.tables, @mutable b.vm).kind == 0);
+                                let exit: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @b.tables, @mutable b.vm);
+                                require_ok(exit.kind == 2 && is_complete_unit(exit.event));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

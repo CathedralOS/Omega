@@ -2281,6 +2281,106 @@ machine exec_one_op(
     }
 }
 
+// The operation has a unit result. Its destination belongs to the current
+// machine's place declarations, including when two machines reuse an ID.
+machine literal_type(
+    semantic: @[u8],
+    body: |machine_body|::MachineBodyRow,
+    destination: u64
+) -> u64 {
+    let start: u64 = body.structural_places_start;
+    let end: u64 = body.structural_places_end;
+    transition {
+        start < body.start || end <= start || end > body.blocks_start || end > semantic.length -> 0,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
+            let prefix: @[u8] = @semantic[..end];
+            let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, prefix, 9);
+            transition {
+                count.status != |codec|::CODEC_OK || count.value != body.structural_place_count -> 0,
+                _ -> lookup(@mutable reader, prefix, destination, count.value, 0)
+            }
+        }
+    }
+
+    machine lookup(
+        reader: @mutable |wire|::WireReader,
+        prefix: @[u8],
+        destination: u64,
+        remaining: u64,
+        found: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true ->
+                match reader.offset == prefix.length {
+                    true -> found,
+                    false -> 0
+                },
+            false -> {
+                let place: |wire|::ReadU64Result = |wire|::read_id(reader, prefix);
+                let kind: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(reader, prefix);
+                transition {
+                    place.status != |codec|::CODEC_OK || kind.status != |codec|::CODEC_OK -> 0,
+                    place.value != destination -> lookup(reader, prefix, destination, remaining - 1, found),
+                    found != 0 || kind.value.tag != |places|::PLACE_BYTE_SEQUENCE_LITERAL -> 0,
+                    _ -> lookup(reader, prefix, destination, remaining - 1, kind.value.id_a)
+                }
+            }
+        }
+    }
+}
+
+machine establish_literal(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    body: |machine_body|::MachineBodyRow,
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState
+) -> OpOutcome {
+    let dest: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let span: |wire|::ReadSpanResult = |wire|::read_bytes_span(reader, semantic);
+    let claims: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    transition {
+        dest.status != |codec|::CODEC_OK || span.status != |codec|::CODEC_OK || claims.status != |codec|::CODEC_OK || claims.value != 0 ->
+            yield_op(RunEvent::Malformed { code: 43 }),
+        _ -> {
+            let ty: u64 = literal_type(semantic, body, dest.value);
+            let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, ty, 0);
+            let existing: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest.value);
+            mutable view: |st|::PlaceBinding = |st|::PlaceBinding {
+                access: |tags|::ACCESS_OWNED,
+                kind: |st|::PLACE_BYTES_SEMANTIC,
+                type_id: ty,
+                layout: |st|::plain_layout(),
+                offset: span.start,
+                len: span.len,
+                cap: span.len,
+                path: |st|::empty_path(),
+                ..
+            };
+            transition {
+                ty == 0 || !row.found || row.index >= vm.zero_shapes.length || !vm.zero_shapes[row.index].shared_bytes ->
+                    yield_op(RunEvent::Malformed { code: 43 }),
+                existing.found ->
+                    match existing.binding.kind == |st|::PLACE_BYTES_SEMANTIC && existing.binding.access == |tags|::ACCESS_OWNED && existing.binding.type_id == ty
+                            && existing.binding.path.len == 0 && |st|::place_bytes_equal(semantic, vm, existing.binding, existing.binding.len, view, span.len) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 44 })
+                    },
+                _ -> {
+                    view.root_id = |st|::fresh_root_id(vm);
+                    match view.root_id != 0 && |st|::frame_set_place(vm, dest.value, view) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 44 })
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine exec_op_payload(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -2553,34 +2653,10 @@ machine exec_op_payload(
         },
         // 40: EstablishByteSequenceLiteral
         40u8 -> {
-            let dest_place: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
-            let span: |wire|::ReadSpanResult = match dest_place.status == |codec|::CODEC_OK {
-                true -> |wire|::read_bytes_span(r, semantic),
-                false -> |wire|::ReadSpanResult { status: dest_place.status, start: 0u64, len: 0u64 }
-            };
-            transition span.status == |codec|::CODEC_OK {
-                false -> yield_op(RunEvent::Malformed { code: 43u8 }),
-                true -> {
-                    let bind_id: u64 = match has_pres {
-                        true -> pres_id,
-                        false -> dest_place.value
-                    };
-                    let b: |st|::PlaceBinding = |st|::PlaceBinding {
-                        access: |tags|::ACCESS_OWNED,
-                        kind: |st|::PLACE_BYTES_SEMANTIC,
-                        layout: |st|::plain_layout(),
-                        root_id: |st|::fresh_root_id(vm),
-                        type_id: pres_ty,
-                        offset: span.start,
-                        len: span.len,
-                        cap: span.len,
-                        path: |st|::empty_path()
-                    };
-                    match |st|::frame_set_place(vm, bind_id, b) {
-                        true -> cont_op(),
-                        false -> yield_op(RunEvent::Malformed { code: 44u8 })
-                    }
-                }
+            let index: u64 = vm.frames[fidx].machine_idx;
+            transition {
+                has_sres || has_pres || index >= summary.counts.machine_count || index >= tables.machines.length -> yield_op(RunEvent::Malformed { code: 43 }),
+                _ -> establish_literal(r, semantic, tables.machines[index].body, stypes, vm)
             }
         },
         // 37: EstablishTrivialAffineLocal, 94: EstablishZeroedStructural, 103: EstablishStructuralLocal
