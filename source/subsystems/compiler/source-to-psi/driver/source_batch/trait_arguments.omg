@@ -71,6 +71,18 @@ public machine check(
     }
 }
 
+// One-based handles reserve zero for a missing slot. Widen the two
+// page coordinates before adding so a malformed span cannot wrap.
+machine handle_at(
+    span: |rel|::PageHandleSpan,
+    index: u32
+) -> u64 {
+    match span.start.arena_index > 0 && index < span.count {
+        true -> (span.start.arena_index as u64) + (index as u64),
+        false -> 0
+    }
+}
+
 machine arguments_match(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
@@ -83,18 +95,18 @@ machine arguments_match(
     terminates by remaining
 {
     let index: u32 = arguments.count -| remaining;
-    let a: u64 = (arguments.start.arena_index as u64) + (index as u64);
-    let p: u64 = (formals.start.arena_index as u64) + (index as u64);
+    let a: u64 = handle_at(arguments, index);
+    let p: u64 = handle_at(formals, index);
     transition {
         remaining == 0 || !|types|::is_ok(typed) -> {},
-        index >= formals.count || a == 0 || a > roots.tables.type_references.arguments.length || p == 0 || p > roots.tables.generics.types.length ->
+        a == 0 || a > roots.tables.type_references.arguments.length || p == 0 || p > roots.tables.generics.types.length ->
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
-            let actual: u32 = symbol(table, roots.tables.type_references.arguments[a - 1]);
+            let actual: u32 = symbol(table, roots.tables.type_references.arguments[a -| 1]);
             let implementation: u64 = local_root(table, actual, |symbols|::KIND_CONFORMANCE);
             match implementation < roots.count && implementation < roots.items.length {
                 true -> {
-                    let formal: |decl|::TypeParameter = roots.tables.generics.types[p - 1];
+                    let formal: |decl|::TypeParameter = roots.tables.generics.types[p -| 1];
                     match formal.kind {
                         |decl|::TypeParameterKind::Const { type_reference } ->
                             select_provider(source, roots, table, formal.name, symbol(table, type_reference), roots.items[implementation], typed),
@@ -247,7 +259,7 @@ machine requirements(
     terminates by remaining
 {
     let index: u32 = signatures.count -| remaining;
-    let id: u64 = (signatures.start.arena_index as u64) + (index as u64);
+    let id: u64 = handle_at(signatures, index);
     transition {
         remaining == 0 || !|types|::is_ok(typed) -> {},
         id == 0 || id > roots.signatures.items.length || id >(roots.signatures.used as u64) ->
@@ -317,7 +329,7 @@ machine member(
     terminates by remaining
 {
     let index: u32 = members.count -| remaining;
-    let id: u64 = (members.start.arena_index as u64) + (index as u64);
+    let id: u64 = handle_at(members, index);
     transition {
         remaining == 0 -> found,
         key == 0 || id == 0 || id > page.items.length || id >(page.used as u64) -> 0,
@@ -362,7 +374,7 @@ machine ceilings(
     terminates by remaining
 {
     let index: u32 = refinements.count -| remaining;
-    let at: u64 = (refinements.start.arena_index as u64) + (index as u64);
+    let at: u64 = handle_at(refinements, index);
     transition {
         remaining == 0 || !|types|::is_ok(typed) -> {},
         at == 0 || at > roots.signatures.items.length || at >(roots.signatures.used as u64) -> mismatch(typed, operation.name),
@@ -402,7 +414,7 @@ machine check_axes(
     terminates by remaining
 {
     let index: u32 = clauses.count -| remaining;
-    let id: u64 = (clauses.start.arena_index as u64) + (index as u64);
+    let id: u64 = handle_at(clauses, index);
     transition {
         remaining == 0 || !|types|::is_ok(typed) -> {},
         id == 0 || id > page.items.length || id >(page.used as u64) -> mismatch(typed, operation.name),
