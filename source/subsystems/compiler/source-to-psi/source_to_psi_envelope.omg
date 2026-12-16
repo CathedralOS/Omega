@@ -632,8 +632,9 @@ machine supported_local_store(
     }
 }
 
-// Omitted initializers have no expression to check. Require the matching
-// lowered declaration to carry a successful default store, even if unused.
+// A record whose predicate excludes zero can have storage without a
+// resident. Stage 06 checks each later read. Never synthesize a default
+// for it, or omit the default store for a type that does admit zero.
 machine supported_default(
     workspace: @Stage06Workspace,
     statement: u64
@@ -647,7 +648,10 @@ machine supported_default(
             let ty: u32 = local.type_id;
             let kind: u8 = |tside|::type_kind(@workspace.typed.pool, ty);
             let element: u32 = |tside|::type_data_a(@workspace.typed.pool, ty);
-            local.defaulted && !local.is_param && match {
+            !local.is_param && match {
+                kind == |tside|::TY_KIND_DATA && |lpir|::record_for(@workspace.lowered, element) in |lpir|::SourceRecord::Fields ->
+                    local.defaulted == |lpir|::can_zero_record(@workspace.lowered, element),
+                !local.defaulted -> false,
                 kind == |tside|::TY_KIND_DATA -> |lpir|::can_zero_record(@workspace.lowered, element),
                 kind == |tside|::TY_KIND_ARRAY ->
                     scalar_value(element) && |tside|::scalar_array_extent(@workspace.typed.pool, ty) in |tside|::FixedArrayLength::Literal,
