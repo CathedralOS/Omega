@@ -89,7 +89,9 @@ impl<'a> SelectionSourceView<'a> {
     pub(crate) fn dependency_calls(
         &self,
     ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
-        self.context.dependency_calls(&self.correspondence().calls)
+        crate::production::accepted::dependency_calls_from_summaries(
+            &self.correspondence().dependency_calls,
+        )
     }
 }
 

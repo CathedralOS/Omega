@@ -75,10 +75,6 @@ pub trait SelectionSourceContext {
         span: source_text::SourceSpan,
     ) -> Option<SelectionSourceFileMetadata>;
     fn source_map(&self) -> Option<std::sync::Arc<crate::source_inputs::SourceMap>>;
-    fn dependency_calls(
-        &self,
-        calls: &[crate::source_state::SourceCallCorrespondence],
-    ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins;
 
     fn declaring_trait_of_signature(&self, symbol: SymbolHandle) -> Option<SymbolHandle>;
     fn runtime_callable_contract_entries(
@@ -200,13 +196,6 @@ impl<T: SelectionSourceContext + ?Sized> SelectionSourceContext for std::sync::A
 
     fn source_map(&self) -> Option<std::sync::Arc<crate::source_inputs::SourceMap>> {
         (**self).source_map()
-    }
-
-    fn dependency_calls(
-        &self,
-        calls: &[crate::source_state::SourceCallCorrespondence],
-    ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
-        (**self).dependency_calls(calls)
     }
 
     fn declaring_trait_of_signature(&self, symbol: SymbolHandle) -> Option<SymbolHandle> {
@@ -636,13 +625,6 @@ impl SelectionSourceContext for TypedTrees {
 
     fn source_map(&self) -> Option<std::sync::Arc<crate::source_inputs::SourceMap>> {
         self.symbols.source_map()
-    }
-
-    fn dependency_calls(
-        &self,
-        calls: &[crate::source_state::SourceCallCorrespondence],
-    ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
-        crate::production::accepted::dependency_calls_for(self, calls)
     }
 
     fn declaring_trait_of_signature(&self, symbol: SymbolHandle) -> Option<SymbolHandle> {
@@ -1137,13 +1119,6 @@ impl SelectionSourceContext for FrozenTypedTrees {
         TypedTrees::source_map(self)
     }
 
-    fn dependency_calls(
-        &self,
-        calls: &[crate::source_state::SourceCallCorrespondence],
-    ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
-        TypedTrees::dependency_calls(self, calls)
-    }
-
     fn declaring_trait_of_signature(&self, symbol: SymbolHandle) -> Option<SymbolHandle> {
         TypedTrees::declaring_trait_of_signature(self, symbol)
     }
@@ -1342,13 +1317,6 @@ impl SelectionSourceContext for TypedTreesSelectionContext<'_> {
 
     fn source_map(&self) -> Option<std::sync::Arc<crate::source_inputs::SourceMap>> {
         self.typed.source_map()
-    }
-
-    fn dependency_calls(
-        &self,
-        calls: &[crate::source_state::SourceCallCorrespondence],
-    ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
-        self.typed.dependency_calls(calls)
     }
 
     fn declaring_trait_of_signature(&self, symbol: SymbolHandle) -> Option<SymbolHandle> {
@@ -1592,13 +1560,6 @@ impl SelectionSourceContext for SourceFreeSelectionContext {
 
     fn source_map(&self) -> Option<std::sync::Arc<crate::source_inputs::SourceMap>> {
         None
-    }
-
-    fn dependency_calls(
-        &self,
-        _calls: &[crate::source_state::SourceCallCorrespondence],
-    ) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
-        Default::default()
     }
 
     fn declaring_trait_of_signature(&self, _symbol: SymbolHandle) -> Option<SymbolHandle> {

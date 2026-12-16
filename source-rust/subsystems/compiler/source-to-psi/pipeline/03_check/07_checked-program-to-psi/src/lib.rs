@@ -276,9 +276,6 @@ pub(crate) fn empty_test_elaboration(
     }
 }
 
-#[cfg(test)]
-pub(crate) use production::accepted::DeclaredRequirementApplication;
-
 pub(crate) use build::bindings::{build_filesystem, build_provider, build_queries, build_requests};
 pub use build::companions::{
     BuildBoundaryClassification, BuildCompanionsSourceContext, BuildPreludeOperandKind,
@@ -289,13 +286,16 @@ pub use build::receiver::{
     SourceFreeBuildReceiverContext, StaticBuildReceiverContext, check_build_receiver,
 };
 pub use production::accepted::{
-    AcceptedTerminalSource, DeclaredBoundaryRequirement, PreparedTerminalPublication,
-    boundary_requirements_declared_for, publish_checked_program,
+    AcceptedTerminalSource, BoundaryRequirementSourceContext, BoundaryRequirementSourceSummary,
+    DeclaredBoundaryRequirement, DeclaredRequirementApplication, PreparedTerminalPublication,
+    SourceFreeBoundaryRequirementContext, StaticBoundaryRequirementContext,
+    boundary_requirements_declared_for, boundary_requirements_declared_with_context,
+    dependency_calls_from_summaries, publish_checked_program,
 };
 pub use production::invocation_site::{
     InvocationCallKindSummary, InvocationSiteCallSummary, InvocationSiteSourceContext,
     InvocationSiteSourceSummary, SourceFreeInvocationSiteContext, StaticInvocationSiteContext,
-    check_invocation_with_context, check_invocation_with_summary,
+    check_invocation_with_context, check_invocation_with_summary, issue_source_free_invocation,
 };
 pub use source::publication::{SourcePublication, check_lowered_selections};
 pub use source::selection_publication::{

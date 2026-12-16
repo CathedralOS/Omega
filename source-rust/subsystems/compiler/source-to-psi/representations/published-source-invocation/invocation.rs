@@ -121,3 +121,46 @@ impl SourceInvocationSite<'_> {
         PublishedSourceInvocation { call, program }
     }
 }
+
+/// Source-free invocation site metadata for additive side-table callers that
+/// authenticate and publish generated invocations without `FrozenTypedTrees` or
+/// `ExpressionHandle`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceFreeInvocationSite {
+    pub entry: MachineId,
+    pub machine: SymbolHandle,
+    pub requester: SymbolHandle,
+    pub caller: SymbolHandle,
+    pub emitted: Option<(MachineId, InvocationSite)>,
+    pub template: Option<SymbolHandle>,
+}
+
+/// Published source-free invocation pairing authenticated call metadata with
+/// its executable Psi program view.
+pub struct PublishedSourceFreeInvocation<'a> {
+    site: SourceFreeInvocationSite,
+    program: PublishedInvocationProgram<'a>,
+}
+
+impl<'a> PublishedSourceFreeInvocation<'a> {
+    pub const fn site(&self) -> &SourceFreeInvocationSite {
+        &self.site
+    }
+
+    pub fn into_parts(self) -> (SourceFreeInvocationSite, PublishedInvocationProgram<'a>) {
+        (self.site, self.program)
+    }
+}
+
+impl SourceFreeInvocationSite {
+    pub fn issue<'a>(
+        self,
+        _: PublicationIssuer,
+        program: PublishedInvocationProgram<'a>,
+    ) -> PublishedSourceFreeInvocation<'a> {
+        PublishedSourceFreeInvocation {
+            site: self,
+            program,
+        }
+    }
+}
