@@ -60,26 +60,24 @@ pub struct BuildStageAcquisition {
 }
 
 impl BuildStageAcquisition {
+    /// Caller bindings belong to the particular capture and source map that selected them.
+    pub fn supplied_libraries_for_sources(
+        &self,
+        capture: &crate::CapturedLocalSource,
+        sources: &Arc<source_compiler::representations::source_inputs::SourceMap>,
+    ) -> Option<Arc<[crate::source_imports::SuppliedBuildLibrary]>> {
+        (&self.capture == capture && Arc::ptr_eq(&self.sources, sources))
+            .then(|| Arc::clone(&self.supplied_libraries))
+    }
+
     /// Caller bindings belong to the particular capture and typed source map that selected them.
     pub fn supplied_libraries_for(
         &self,
         capture: &crate::CapturedLocalSource,
         typed: &source_compiler::representations::source_state::TypedTrees,
     ) -> Option<Arc<[crate::source_imports::SuppliedBuildLibrary]>> {
-        self.retains(capture, typed)
-            .then(|| Arc::clone(&self.supplied_libraries))
-    }
-
-    fn retains(
-        &self,
-        capture: &crate::CapturedLocalSource,
-        typed: &source_compiler::representations::source_state::TypedTrees,
-    ) -> bool {
-        &self.capture == capture
-            && typed
-                .symbols
-                .source_map()
-                .is_some_and(|selected| Arc::ptr_eq(&self.sources, &selected))
+        let selected = typed.symbols.source_map()?;
+        self.supplied_libraries_for_sources(capture, &selected)
     }
 }
 

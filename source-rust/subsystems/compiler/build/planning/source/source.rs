@@ -593,10 +593,11 @@ pub fn prepare_in_project(
     // non-entry machines has nothing beyond the entry machine already checked.
     let check_only_subject = if execution
         .checks_whole_subject_first(inputs, assembled.anonymous_owner.as_ref())
-        && requires_provisional_subject_check(
-            &interval.program,
+        && interval.requires_provisional_subject_check(
             &assembled.build_scope_sources,
-            assembled.build_source,
+            assembled
+                .build_source
+                .map(package_compilation::source_assembly::BuildSourceSelection::entry),
         ) {
         check_only_subject(
             &assembled,
@@ -646,7 +647,7 @@ pub fn prepare_in_project(
         // provisional owner, so its refusals name those copies.
         match check_only_subject
             .as_ref()
-            .and_then(|subject| subject.program.symbols.source_map())
+            .and_then(|subject| subject.source_map())
         {
             Some(copies) => locate_failure(failure, &copies, inputs),
             None => failure,
@@ -663,7 +664,7 @@ pub fn prepare_in_project(
         );
     }
     let mut file_imports = std::mem::take(&mut preparations.file_imports);
-    file_imports.observe_build(&assembled.parsed, &interval.program);
+    interval.observe_file_imports(&assembled.parsed, &mut file_imports);
     let mut declaration_usage = std::mem::take(&mut preparations.declaration_usage);
     declaration_usage.extend(evaluation.declaration_usage());
     Ok(PreparedPlanningStage {
@@ -673,7 +674,7 @@ pub fn prepare_in_project(
             file_imports,
             declaration_usage,
             supplied_libraries,
-            query_authors: interval.program.symbols.source_map(),
+            query_authors: interval.source_map(),
             query_inputs: Vec::new(),
             query_frontiers: Vec::new(),
             deferred: deferred(assembled)?,
@@ -723,80 +724,6 @@ fn check_only_subject(
         )
         .map(Some)
         .map_err(|rows| locate_failure(rows.into(), &assembled.parsed.files, None))
-}
-
-fn contains_sorted_source_id(build_sources: &[source_text::SourceId], target: usize) -> bool {
-    let Some(first) = build_sources.first() else {
-        return false;
-    };
-    match first.0.cmp(&target) {
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Greater => return false,
-        std::cmp::Ordering::Less => {}
-    }
-    let last_index = build_sources.len() - 1;
-    if last_index == 0 {
-        return false;
-    }
-    match build_sources[last_index].0.cmp(&target) {
-        std::cmp::Ordering::Equal => return true,
-        std::cmp::Ordering::Less => return false,
-        std::cmp::Ordering::Greater => {}
-    }
-    if last_index == 1 {
-        return false;
-    }
-    build_sources[1..last_index]
-        .binary_search_by_key(&target, |id| id.0)
-        .is_ok()
-}
-
-fn requires_provisional_subject_check(
-    typed: &source_compiler::representations::source_state::TypedTrees,
-    build_sources: &[source_text::SourceId],
-    build_source: Option<package_compilation::source_assembly::BuildSourceSelection>,
-) -> bool {
-    let Some(sources) = typed.symbols.source_map() else {
-        return true;
-    };
-    let is_user_build = |span: source_text::SourceSpan| {
-        contains_sorted_source_id(build_sources, span.source_id.0)
-            && sources
-                .get(span.source_id)
-                .is_some_and(|file| file.origin == source_admission::SourceOrigin::User)
-    };
-    if typed.traits().iter().any(|trait_def| {
-        trait_def.is_boundary
-            && typed
-                .symbols
-                .symbol_source_span(trait_def.symbol)
-                .is_some_and(is_user_build)
-    }) {
-        return true;
-    }
-    if typed.conformances().iter().any(|conformance| {
-        typed
-            .symbols
-            .symbol_source_span(conformance.symbol)
-            .is_some_and(is_user_build)
-    }) {
-        return true;
-    }
-    let entry_span =
-        build_source.map(package_compilation::source_assembly::BuildSourceSelection::entry);
-    typed.machines().iter().any(|machine| {
-        let parent = typed.symbols.get(machine.symbol).parent;
-        let is_top_level = !parent.is_valid()
-            || !matches!(
-                typed.symbols.get(parent).kind,
-                symbols::SymbolKind::Machine | symbols::SymbolKind::State
-            );
-        is_top_level
-            && typed
-                .symbols
-                .symbol_source_span(machine.symbol)
-                .is_some_and(|span| is_user_build(span) && Some(span) != entry_span)
-    })
 }
 
 fn resolve(

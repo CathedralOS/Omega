@@ -74,6 +74,89 @@ impl TypedBuildInterval {
     ) -> Result<source_admission::RetainedDeclaration, &'static str> {
         crate::source_symbols::retain_declaration(&self.program.symbols, symbol)
     }
+
+    /// Returns whether the user Build sources declare any boundary trait,
+    /// conformance, or non-entry top-level machine requiring a provisional
+    /// whole-subject check before execution.
+    pub fn requires_provisional_subject_check(
+        &self,
+        build_sources: &[SourceId],
+        entry_span: Option<source_text::SourceSpan>,
+    ) -> bool {
+        let Some(sources) = self.program.symbols.source_map() else {
+            return true;
+        };
+        let contains_source = |source_id: SourceId| {
+            build_sources
+                .binary_search_by_key(&source_id.0, |id| id.0)
+                .is_ok()
+        };
+        let is_user_build = |span: source_text::SourceSpan| {
+            contains_source(span.source_id)
+                && sources
+                    .get(span.source_id)
+                    .is_some_and(|file| file.origin == source_admission::SourceOrigin::User)
+        };
+        if self.program.traits().iter().any(|trait_def| {
+            trait_def.is_boundary
+                && self
+                    .program
+                    .symbols
+                    .symbol_source_span(trait_def.symbol)
+                    .is_some_and(is_user_build)
+        }) {
+            return true;
+        }
+        if self.program.conformances().iter().any(|conformance| {
+            self.program
+                .symbols
+                .symbol_source_span(conformance.symbol)
+                .is_some_and(is_user_build)
+        }) {
+            return true;
+        }
+        self.program.machines().iter().any(|machine| {
+            let parent = self.program.symbols.get(machine.symbol).parent;
+            let is_top_level = !parent.is_valid()
+                || !matches!(
+                    self.program.symbols.get(parent).kind,
+                    symbols::SymbolKind::Machine | symbols::SymbolKind::State
+                );
+            is_top_level
+                && self
+                    .program
+                    .symbols
+                    .symbol_source_span(machine.symbol)
+                    .is_some_and(|span| is_user_build(span) && Some(span) != entry_span)
+        })
+    }
+
+    /// Observe Build import usage for `stage` without exposing `TypedTrees`
+    /// directly to Build planning.
+    pub fn observe_file_imports(
+        &self,
+        stage: &ParsedStageSources,
+        advisories: &mut crate::FileImportAdvisories,
+    ) {
+        advisories.observe_build(stage, &self.program);
+    }
+
+    /// Returns source-free `(source_span, is_selected, symbol)` candidate rows
+    /// for Build entry machine selection without exposing `TypedTrees`.
+    pub fn machine_selection_entries(&self) -> Vec<(source_text::SourceSpan, bool, SymbolHandle)> {
+        self.program
+            .machines()
+            .iter()
+            .filter_map(|machine| {
+                let span = self.program.symbols.symbol_source_span(machine.symbol)?;
+                let selected = self
+                    .program
+                    .symbols
+                    .symbol_source_is_selected(machine.symbol);
+                Some((span, selected, machine.symbol))
+            })
+            .collect()
+    }
 }
 
 /// Zero-`TypedTrees` typed Build interval backed by frozen [`syntax_trees::SyntaxTrees`]
@@ -209,6 +292,82 @@ impl SideTableBuildInterval {
                 symbols::SymbolKind::Machine,
             ),
         )
+    }
+
+    /// Returns whether the user Build sources declare any boundary trait,
+    /// conformance, or non-entry top-level machine directly from frozen
+    /// `SyntaxTrees` + `SourceMap` without touching legacy `TypedTrees`.
+    pub(crate) fn requires_provisional_subject_check(
+        &self,
+        build_sources: &[SourceId],
+        entry_span: Option<source_text::SourceSpan>,
+    ) -> bool {
+        use syntax_trees::item::Item;
+
+        let is_user_build = |span: source_text::SourceSpan| {
+            build_sources
+                .binary_search_by_key(&span.source_id.0, |id| id.0)
+                .is_ok()
+                && self
+                    .files
+                    .get(span.source_id)
+                    .is_some_and(|file| file.origin == source_admission::SourceOrigin::User)
+        };
+        for &item_handle in &self.program.ast.roots.items {
+            match self.program.ast.root_item(item_handle) {
+                Item::Trait(trait_def)
+                    if trait_def.is_boundary && is_user_build(trait_def.name.source_span()) =>
+                {
+                    return true;
+                }
+                Item::Conformance(conformance)
+                    if is_user_build(
+                        conformance
+                            .alias
+                            .as_ref()
+                            .map(|alias| alias.source_span())
+                            .unwrap_or_else(|| conformance.trait_name.source_span()),
+                    ) =>
+                {
+                    return true;
+                }
+                Item::Machine(machine) => {
+                    let span = machine.name.source_span();
+                    if is_user_build(span) && Some(span) != entry_span {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Returns source-free `(source_span, is_selected, item_handle)` candidate
+    /// rows for Build entry machine selection directly from frozen `SyntaxTrees`.
+    pub(crate) fn machine_selection_entries(
+        &self,
+    ) -> Vec<(
+        source_text::SourceSpan,
+        bool,
+        syntax_trees::declarations::ItemHandle,
+    )> {
+        use syntax_trees::item::Item;
+
+        self.program
+            .ast
+            .roots
+            .items
+            .iter()
+            .filter_map(|&item_handle| {
+                let Item::Machine(machine) = self.program.ast.root_item(item_handle) else {
+                    return None;
+                };
+                let span = machine.name.source_span();
+                let selected = self.files.source_is_selected(span.source_id);
+                Some((span, selected, item_handle))
+            })
+            .collect()
     }
 }
 
@@ -1104,5 +1263,44 @@ mod tests {
                 .rejoin_product_query_origin(&authored_files, missing, None)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn side_table_build_interval_checks_provisional_subject_and_machine_selection() {
+        let mut timings = CompileTimings::default();
+
+        // Entry-only user Build needs no provisional whole-subject check.
+        let (entry_only_stage, source_id, entry_span) = build_stage_from_source(
+            "package/build.omg",
+            "package",
+            None,
+            SourceOrigin::User,
+            "machine build() -> u64 { 0u64 }\n",
+        );
+        let entry_only = entry_only_stage.prepare_side_table(&mut timings).unwrap();
+        let entry_source_span = source_text::SourceSpan::new(source_id, entry_span);
+        assert!(
+            !entry_only.requires_provisional_subject_check(&[source_id], Some(entry_source_span))
+        );
+        let entries = entry_only.machine_selection_entries();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, entry_source_span);
+        assert!(entries[0].1);
+
+        // Extra top-level user machine requires provisional subject check.
+        let (extra_machine_stage, source_id, entry_span) = build_stage_from_source(
+            "package/build.omg",
+            "package",
+            None,
+            SourceOrigin::User,
+            "machine helper() -> u64 { 1u64 }\nmachine build() -> u64 { helper() }\n",
+        );
+        let extra_machine = extra_machine_stage
+            .prepare_side_table(&mut timings)
+            .unwrap();
+        assert!(extra_machine.requires_provisional_subject_check(
+            &[source_id],
+            Some(source_text::SourceSpan::new(source_id, entry_span)),
+        ));
     }
 }

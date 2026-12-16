@@ -367,7 +367,8 @@ pub(crate) fn prepare_admitted_build(
     }
     let owner = packages.map(PackageCompilationInputs::root).or_else(|| {
         let source = anonymous_source?;
-        source.acquired_for(typed)?;
+        let source_map = typed.symbols.source_map()?;
+        source.acquired_for_sources(&source_map)?;
         source.build_owner()
     });
     let subject = check_subject.then_some(owner);

@@ -52,16 +52,24 @@ impl AnonymousSourceCapture {
         self.build_owner
     }
 
+    /// The unbound local acquisition whose source map matches `sources`.
+    pub fn acquired_for_sources(
+        &self,
+        sources: &Arc<source_compiler::representations::source_inputs::SourceMap>,
+    ) -> Option<&crate::CapturedLocalSource> {
+        if !Arc::ptr_eq(sources, self.sources()) {
+            return None;
+        }
+        self.acquisition.as_ref()
+    }
+
     /// The unbound local acquisition whose source map this Build actually typed.
     pub fn acquired_for(
         &self,
         program: &source_compiler::representations::source_state::TypedTrees,
     ) -> Option<&crate::CapturedLocalSource> {
         let sources = program.symbols.source_map()?;
-        if !Arc::ptr_eq(&sources, self.sources()) {
-            return None;
-        }
-        self.acquisition.as_ref()
+        self.acquired_for_sources(&sources)
     }
 
     pub fn root(&self) -> &std::path::Path {
