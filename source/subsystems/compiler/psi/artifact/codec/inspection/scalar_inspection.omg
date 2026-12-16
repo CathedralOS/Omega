@@ -141,6 +141,23 @@ public machine inspect_program(
     }
 }
 
+// Keep the index and the catalog tail as disjoint spans of one slice.
+// The decoder may write the tail but must not overwrite evidence keys.
+machine decode_catalog(
+    bytes: @[u8],
+    start: u64,
+    ids: @mutable [|prefix|::IdentitySlot],
+    count: u64,
+    size: u64,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    sites: @mutable |evidence|::SiteMatches,
+    goals: @mutable [|evidence|::GoalLink]
+) -> |catalog|::ModuleCatalogResult
+    requires count <= 4096 && ids.length == 8192 && size <= 8192 - count - count
+{
+    |catalog|::decode_module_catalog_with_sites(bytes, start, @mutable ids[8192 - count..], tables, @ids[count..count + size], sites, goals)
+}
+
 machine close_scalar(
     artifact: @[u8],
     bytes: @[u8],
@@ -158,12 +175,13 @@ machine close_scalar(
     let count: u64 = layout.identity_count;
     mutable sites: |evidence|::SiteMatches;
     sites.work = layout.work;
-    let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog_with_sites(
+    let module: |catalog|::ModuleCatalogResult = decode_catalog(
         bytes,
         layout.next_semantic_table,
-        @mutable scratch.ids[8192 - count..],
+        @mutable scratch.ids[..],
+        count,
+        size,
         @mutable scratch.tables,
-        @scratch.ids[count..count + size],
         @mutable sites,
         @mutable scratch.goals[..]
     );
