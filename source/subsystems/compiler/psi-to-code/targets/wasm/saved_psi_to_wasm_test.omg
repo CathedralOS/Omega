@@ -190,33 +190,27 @@ machine build_constant_add_psiart_v4(
         result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: first_constant,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: second_constant,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.ops[2u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
         result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
         kind: op_kind,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 1u64,
-        right: 2u64
+        right: 2u64,
+        ..
     };
     buffers.publish_input.op_count = 3u64;
     buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
@@ -265,132 +259,108 @@ machine build_arith_bitwise_compare_psiart_v4(
         result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 50u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 8u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.ops[2u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
         result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
         kind: |scalar_body|::WRAPPING_INTEGER_SUBTRACT,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 1u64,
-        right: 2u64
+        right: 2u64,
+        ..
     };
     buffers.publish_input.ops[3u64] = |scalar_body|::ScalarOperation {
         id: 4u64,
         result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_type },
         kind: |scalar_body|::WRAPPING_INTEGER_MULTIPLY,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 3u64,
-        right: 2u64
+        right: 2u64,
+        ..
     };
     buffers.publish_input.ops[4u64] = |scalar_body|::ScalarOperation {
         id: 5u64,
         result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_BITWISE_AND,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 4u64,
-        right: 1u64
+        right: 1u64,
+        ..
     };
     buffers.publish_input.ops[5u64] = |scalar_body|::ScalarOperation {
         id: 6u64,
         result: |scalar_body|::ScalarValue { id: 6u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_BITWISE_OR,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 5u64,
-        right: 2u64
+        right: 2u64,
+        ..
     };
     buffers.publish_input.ops[6u64] = |scalar_body|::ScalarOperation {
         id: 7u64,
         result: |scalar_body|::ScalarValue { id: 7u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_BITWISE_XOR,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 6u64,
-        right: 3u64
+        right: 3u64,
+        ..
     };
     buffers.publish_input.ops[7u64] = |scalar_body|::ScalarOperation {
         id: 8u64,
         result: |scalar_body|::ScalarValue { id: 8u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_BITWISE_NOT,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 7u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.ops[8u64] = |scalar_body|::ScalarOperation {
         id: 9u64,
         result: |scalar_body|::ScalarValue { id: 9u64, scalar_type: word_type },
         kind: |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 8u64,
-        right: 2u64
+        right: 2u64,
+        ..
     };
     buffers.publish_input.ops[9u64] = |scalar_body|::ScalarOperation {
         id: 10u64,
         result: |scalar_body|::ScalarValue { id: 10u64, scalar_type: word_type },
         kind: |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 9u64,
-        right: 2u64
+        right: 2u64,
+        ..
     };
     buffers.publish_input.ops[10u64] = |scalar_body|::ScalarOperation {
         id: 11u64,
         result: |scalar_body|::ScalarValue { id: 11u64, scalar_type: bool_type },
         kind: |scalar_body|::INTEGER_LESS_THAN,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 10u64,
-        right: 1u64
+        right: 1u64,
+        ..
     };
     buffers.publish_input.ops[11u64] = |scalar_body|::ScalarOperation {
         id: 12u64,
         result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: bool_type },
         kind: |scalar_body|::BOOLEAN_NOT,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 11u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.op_count = 12u64;
     buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
@@ -445,33 +415,27 @@ machine build_multi_block_diamond_psiart_v4(
         result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 10u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 20u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.ops[2u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
         result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: bool_type },
         kind: |scalar_body|::INTEGER_LESS_THAN,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 1u64,
-        right: 2u64
+        right: 2u64,
+        ..
     };
     // Block 2 op: index 3
     buffers.publish_input.ops[3u64] = |scalar_body|::ScalarOperation {
@@ -479,11 +443,9 @@ machine build_multi_block_diamond_psiart_v4(
         result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 100u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     // Block 3 op: index 4
     buffers.publish_input.ops[4u64] = |scalar_body|::ScalarOperation {
@@ -491,11 +453,9 @@ machine build_multi_block_diamond_psiart_v4(
         result: |scalar_body|::ScalarValue { id: 5u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 200u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.op_count = 5u64;
 
@@ -627,22 +587,18 @@ machine build_multi_machine_call_psiart_v4(
         result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 17u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
         result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: 25u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.ops[2u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
@@ -653,7 +609,8 @@ machine build_multi_machine_call_psiart_v4(
         argument_count: 2u64,
         argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     // Machine 2 ops: 3..4
     buffers.publish_input.ops[3u64] = |scalar_body|::ScalarOperation {
@@ -661,11 +618,9 @@ machine build_multi_machine_call_psiart_v4(
         result: |scalar_body|::ScalarValue { id: 12u64, scalar_type: word_type },
         kind: |scalar_body|::WRAPPING_INTEGER_ADD,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 10u64,
-        right: 11u64
+        right: 11u64,
+        ..
     };
     buffers.publish_input.op_count = 4u64;
 
@@ -750,11 +705,9 @@ machine build_parameterized_entry_psiart_v4(
         result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
         kind: |scalar_body|::WRAPPING_INTEGER_ADD,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 1u64,
-        right: 2u64
+        right: 2u64,
+        ..
     };
     buffers.publish_input.op_count = 1u64;
     buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {

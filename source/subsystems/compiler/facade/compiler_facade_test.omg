@@ -806,33 +806,27 @@ machine build_constant_add_psiart_v4(
         result: |psi_scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
         kind: |psi_scalar_body|::INTEGER_CONSTANT,
         constant: first_constant,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.ops[1u64] = |psi_scalar_body|::ScalarOperation {
         id: 2u64,
         result: |psi_scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
         kind: |psi_scalar_body|::INTEGER_CONSTANT,
         constant: second_constant,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 0u64,
-        right: 0u64
+        right: 0u64,
+        ..
     };
     buffers.publish_input.ops[2u64] = |psi_scalar_body|::ScalarOperation {
         id: 3u64,
         result: |psi_scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
         kind: |psi_scalar_body|::WRAPPING_INTEGER_ADD,
         constant: 0u64,
-        callee: 0u64,
-        argument_count: 0u64,
-        argument_start: 0u64,
         left: 1u64,
-        right: 2u64
+        right: 2u64,
+        ..
     };
     buffers.publish_input.op_count = 3u64;
     buffers.publish_input.blocks.rows[0u64] = |psi_scalar_body|::ScalarBlock {
