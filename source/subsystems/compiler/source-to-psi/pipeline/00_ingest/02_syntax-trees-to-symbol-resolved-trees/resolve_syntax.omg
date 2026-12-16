@@ -18,6 +18,7 @@ use root_bindings.omg;
 use stored_view.omg;
 use {stage02_service_reaches_and_requirements}/service_reaches.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/intrinsics/builtin_function.omg as functions;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -2053,6 +2054,130 @@ machine resolve_foundation_call(
     }
 }
 
+// product_queries.rs::description_request. A Product path is data for a
+// later selection. Do not demand the reflection stub or walk its argument
+// as a host expression. A file already bound in Build keeps ordinary lookup.
+machine resolve_description(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    call: |exprs|::TableCallExpression,
+    slot: u64,
+    generation: u32,
+    scope: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) -> bool
+    requires slot < MAX_EXPR_SYMS
+{
+    let owner: u64 = resolved.active_module as u64;
+    let at: u64 = call.callee.arena_index as u64;
+    let arg: u64 = call.arguments.start.arena_index as u64;
+    let span: |rel|::SyntaxSpan = call.target.source_span.span;
+    transition {
+        !resolved.has_file_selection || owner == 0 || owner > MAX_SYMBOLS || !resolved.module_in_build_scope[owner - 1] -> false,
+        !call.target_is_static || call.receiver.arena_index != 0 || call.machine_arguments.count != 0 || call.lifetime_arguments.count != 0 || call.evidence_arguments.count != 0 ->
+            false,
+        span.start >= span.end || span.end > source.length || source[span.start] != 124u8 -> false,
+        generation == 0 || call.callee.generation != generation || at == 0 || at > MAX_EXPR_SYMS || at > tables.expressions.count -> false,
+        call.arguments.count != 1 || call.arguments.start.generation != generation || arg == 0 || arg >(tables.expressions.handle_count as u64) || arg > tables.expressions.expression_handles.length ->
+            false,
+        _ -> {
+            // A file-qualified head occupies one path member. Its unique
+            // machine has no overload group, so use the declaration itself.
+            let id: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
+            let target: u32 = candidate(resolved, scope, call.target.source_span.source_id, id).symbol;
+            transition {
+                target == SYMBOL_NONE || target > resolved.symbol_count || (target as u64) > MAX_SYMBOLS -> false,
+                resolved.symbol_kind[(target -1) as u64] != |rside|::KIND_MACHINE || |rside|::overloaded(resolved, target) -> false,
+                _ -> {
+                    let identity: |vocabulary|::CoreVocabularyResult = resolved.core_vocabulary[(target -1) as u64];
+                    let operation: u8 = match identity.vocab.sub {
+                        |vocabulary|::REFL_PARAMETER -> |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION,
+                        |vocabulary|::REFL_FIELD -> |build_ops|::BUILD_OP_FIELD_DESCRIPTION,
+                        |vocabulary|::REFL_CASE_OF -> |build_ops|::BUILD_OP_CASE_DESCRIPTION,
+                        _ -> 0u8
+                    };
+                    transition {
+                        !identity.found || identity.vocab.tag != |vocabulary|::CV_REFLECTION || operation == 0 -> false,
+                        !product_path(source, tables, tables.expressions.expression_handles[arg - 1], generation, call.target.source_span.source_id, resolved) ->
+                            false,
+                        _ -> {
+                            resolved.expr_syms[at - 1] = target;
+                            resolved.expr_syms[slot] = target;
+                            resolved.call_routes[slot] = |rside|::CallRoute { kind: |rside|::CALL_PRODUCT, operation: operation };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine product_path(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        operand: |rel|::PageHandle,
+        generation: u32,
+        source_id: u64,
+        resolved: @mutable ResolvedSyntaxSideTable
+    ) -> bool {
+        let pos: u64 = operand.arena_index as u64;
+        transition {
+            operand.generation != generation || pos == 0 || pos > tables.expressions.count || pos > tables.expressions.nodes.length -> false,
+            _ ->
+                match tables.expressions.nodes[pos - 1] {
+                    |exprs|::ExpressionNode::Name { name, members, application } -> {
+                        let first: u64 = members.start.arena_index as u64;
+                        let offset: u64 = first -| 1;
+                        let last: u64 = offset + (members.count as u64);
+                        transition {
+                            name.source_span.source_id != source_id || members.start.generation != generation || first == 0 || members.count < 2 -> false,
+                            last >(tables.expressions.path_count as u64) || last > tables.expressions.path_members.length || offset >= tables.expressions.path_members.length ->
+                                false,
+                            application.member.arena_index != 0 || |exprs|::has_application(application) -> false,
+                            _ -> {
+                                let head: |ids|::Identifier = tables.expressions.path_members[offset];
+                                let span: |rel|::SyntaxSpan = head.source_span.span;
+                                transition {
+                                    head.source_span.source_id != source_id || span.start >= span.end || span.end > source.length || source[span.start] != 124u8 ->
+                                        false,
+                                    _ -> {
+                                        let id: u32 = intern_identifier(source, @tables.expressions.path_text, head, resolved);
+                                        unbound(resolved, id, source_id)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> false
+                }
+        }
+    }
+    machine unbound(
+        resolved: @ResolvedSyntaxSideTable,
+        id: u32,
+        source_id: u64
+    ) -> bool {
+        transition id > 0 && id <= resolved.names.count && (id as u64) <= MAX_NAMES {
+            false -> false,
+            true -> {
+                let row: u64 = (id - 1) as u64;
+                let start: u64 = resolved.names.starts[row] as u64;
+                let end: u64 = start + (resolved.names.lengths[row] as u64);
+                transition start < end && end <= resolved.names.bytes.length {
+                    false -> false,
+                    true -> {
+                        let spelling: @[u8] = @resolved.names.bytes[start..end];
+                        transition spelling.length >= 1 && spelling[0] == 124u8 {
+                            false -> false,
+                            true -> |declarations|::imported_member(resolved, source_id, spelling, 1).file.scope == SYMBOL_NONE
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // product_selections.rs::test_group_facet. Only the unresolved receiver
 // spelling is supplied by the installed Build namespace. Keep the facet
 // expression itself as the value operand of the ordinary product request.
@@ -3664,8 +3789,21 @@ machine drain_worklist(
                                 request_body(resolved, target, false, demand);
                             },
                             |exprs|::ExpressionNode::Call { value } -> {
-                                enqueue_handle_slice(@tables.expressions.expression_handles[..], value.arguments, WORK_EXPR, scope_symbol, stack, resolved);
+                                let description: bool = resolve_description(source, tables, value, slot, handle.generation, scope_symbol, resolved);
+                                match description {
+                                    true -> {},
+                                    false ->
+                                        enqueue_handle_slice(
+                                            @tables.expressions.expression_handles[..],
+                                            value.arguments,
+                                            WORK_EXPR,
+                                            scope_symbol,
+                                            stack,
+                                            resolved
+                                        )
+                                };
                                 match {
+                                    description -> {},
                                     resolve_foundation_call(source, tables, value, slot, handle.generation, scope_symbol, stack, resolved) -> {},
                                     resolve_namespace_call(source, tables, value, slot, resolved) -> {
                                         let route: |rside|::CallRoute = resolved.call_routes[slot];

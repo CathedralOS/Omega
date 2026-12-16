@@ -131,6 +131,44 @@ public machine is_core(
             },
             |core_files|::BF_CORE_X86_64 -> |bundled|::recognize_core_file(relative, source, |hardware|::x86_64_bytes()),
             |core_files|::BF_CORE_AARCH64 -> |bundled|::recognize_core_file(relative, source, |hardware|::aarch64_bytes()),
+            |core_files|::BF_CORE_REFLECT -> {
+                // source_content_digest of source/library/core/types/reflect.omg.
+                let digest: [u8; 32] = [
+                    146u8,
+                    74u8,
+                    122u8,
+                    25u8,
+                    34u8,
+                    221u8,
+                    251u8,
+                    21u8,
+                    44u8,
+                    104u8,
+                    220u8,
+                    220u8,
+                    112u8,
+                    63u8,
+                    199u8,
+                    200u8,
+                    149u8,
+                    3u8,
+                    170u8,
+                    110u8,
+                    125u8,
+                    189u8,
+                    86u8,
+                    158u8,
+                    247u8,
+                    21u8,
+                    147u8,
+                    31u8,
+                    143u8,
+                    224u8,
+                    26u8,
+                    52u8
+                ];
+                |bundled|::recognize_core_file_by_digest(@mutable enc, relative, source, 19120, digest)
+            },
             |core_files|::BF_CORE_EXTERNAL_BINDING -> {
                 // source_content_digest of source/library/core/process/external_binding.omg.
                 let digest: [u8; 32] = [
