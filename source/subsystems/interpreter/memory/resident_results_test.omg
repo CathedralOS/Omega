@@ -1,0 +1,172 @@
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_wire_block_wire}/block_wire.omg as ops;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use engine.omg as eng;
+use engine_test.omg as fixtures;
+use instructions/values.omg as vals;
+use memory/resident_results.omg as resident;
+use memory/storage.omg as st;
+use record_requests.omg as requests;
+
+public trait ResidentResultTests {
+    machine run(
+        bufs: @mutable |fixtures|::EngineTestBufs
+    )
+        terminates?
+        crashes? Trap;
+}
+
+// Populate the indexed shape of a record containing a flag and a nested
+// record with another flag. Field IDs deliberately differ from identities.
+machine records(
+    b: @mutable |fixtures|::EngineTestBufs
+)
+    crashes? Trap
+{
+    b.tables.structural_types[0].header.type_id = 15;
+    b.tables.structural_types[0].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    b.tables.structural_types[0].header.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    b.tables.structural_types[0].header.descriptor_cleanup = true;
+    b.tables.structural_types[0].header.no_code_affine_cleanup = true;
+    b.tables.structural_types[0].field_count = 1;
+    b.tables.structural_types[1] = b.tables.structural_types[0];
+    b.tables.structural_types[1].header.type_id = 21;
+    b.tables.structural_types[1].field_count = 2;
+    b.tables.structural_types[2].header.type_id = 22;
+    b.tables.structural_types[2].header.shape.shape_tag = |types|::TAG_REFERENCE;
+    b.tables.structural_types[2].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    b.tables.structural_types[2].header.descriptor_cleanup = true;
+    b.tables.structural_types[2].header.no_code_affine_cleanup = true;
+    b.tables.structural_types[2].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    b.tables.structural_types[2].target_type = 21;
+    |fixtures|::require_ok(|st|::register_field_map(@mutable b.vm, 15, 65, 3, 0, |st|::plain_layout()));
+    |fixtures|::require_ok(|st|::register_field_map(@mutable b.vm, 21, 67, 4, 0, |st|::plain_layout()));
+    |fixtures|::require_ok(|st|::register_field_map(@mutable b.vm, 21, 68, 7, 15, |st|::plain_layout()));
+    b.vm.field_zeros[0] = |vals|::bool_val(false);
+    b.vm.field_zeros[1] = |vals|::bool_val(false);
+    b.vm.zero_shapes[0] = |st|::ZeroShape { fields_start: 0, fields_end: 1, payload_start: 1, .. };
+    b.vm.zero_shapes[1] = |st|::ZeroShape { fields_start: 1, fields_end: 3, payload_start: 3, .. };
+}
+
+// Supply the suspended cursor after a response has been consumed. The next
+// instruction is a wire operation in an indexed machine with a real meter.
+machine prepare(
+    b: @mutable |fixtures|::EngineTestBufs,
+    place: u64,
+    budget: u64
+) -> |mi|::ModuleSummary
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable b.semantic[..], 0);
+    let start: u64 = writer.offset;
+    |fixtures|::write_block_prefix(@mutable writer, @mutable b.semantic[..], 10, 1);
+    |fixtures|::write_op_header_unit(@mutable writer, @mutable b.semantic[..], 203);
+    _ = |wire|::write_u8(@mutable writer, @mutable b.semantic[..], |ops|::OP_RELEASE_REFERENCE);
+    _ = |wire|::write_id(@mutable writer, @mutable b.semantic[..], place);
+    |fixtures|::write_op_trailer(@mutable writer, @mutable b.semantic[..]);
+    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable b.semantic[..], 902);
+    |fixtures|::register_entry_machine(b, 0, start, writer.offset);
+    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
+    |fixtures|::require_ok(|eng|::init(@b.semantic[..], @summary, @b.tables, budget, @mutable b.vm) == |eng|::INIT_OK);
+    records(b);
+    summary.counts.structural_type_count = 3;
+    b.vm.next_root_id = 41;
+    |fixtures|::require_ok(|st|::frame_set_place(
+        @mutable b.vm,
+        8,
+        |st|::PlaceBinding {
+            root_id: 41,
+            type_id: 31,
+            access: |tags|::ACCESS_MUTABLE_BORROW,
+            kind: |st|::PLACE_HOME,
+            ..
+        }
+    ));
+    b.vm.waiting.serial = 17;
+    b.vm.waiting.call = |requests|::Pending {
+        serial: 17,
+        site: |requests|::Site { machine_id: 1, operation_id: 202, boundary_id: 13 },
+        receiver_root: 41,
+        result_place: 9,
+        result_type: 22,
+        ..
+    };
+    b.vm.waiting.depth = b.vm.frame_depth;
+    b.vm.waiting.offset = b.vm.frames[0].op_offset;
+    b.vm.waiting.used = b.vm.work.usage.total_units;
+    summary
+}
+
+machine supply(
+    b: @mutable |fixtures|::EngineTestBufs,
+    summary: @|mi|::ModuleSummary,
+    serial: u64
+) -> |eng|::OpOutcome {
+    |resident|::supply(@b.semantic[..], summary, @b.tables, @mutable b.vm, serial, 22)
+}
+
+machine revoked(
+    vm: @|st|::InterpreterState
+) -> bool {
+    let base: |st|::PlaceLookupResult = |st|::frame_get_place(vm, 8);
+    base.found && base.binding.root_id == 41 && !|st|::frame_get_place(vm, 9).found && vm.place_top == 1 && vm.frames[0].place_count == 1
+}
+
+public machine test_release_charges_once_and_retires_only_the_result(
+    b: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies ResidentResultTests::run
+    terminates?
+    crashes? Trap
+{
+    let summary: |mi|::ModuleSummary = prepare(b, 9, 100);
+    |fixtures|::require_ok(supply(b, @summary, 17).kind == 0);
+    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 42 && b.vm.cell_count == 2 && b.vm.frames[0].ops_remaining == 0);
+    let first: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 4);
+    let parent: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7);
+    let second: |st|::PathKey = |st|::path_append(parent, |st|::SEG_KIND_FIELD, 3);
+    let a: |st|::ScalarLookupResult = |st|::cell_get(@b.vm, 42, first);
+    let z: |st|::ScalarLookupResult = |st|::cell_get(@b.vm, 42, second);
+    |fixtures|::require_ok(a.found && z.found && a.val.tag == |vals|::VAL_BOOL && z.val.tag == |vals|::VAL_BOOL && a.val.lo == 0 && z.val.lo == 0);
+    let cost: u64 = b.vm.work.usage.total_units;
+    |fixtures|::require_ok(cost > 0 && supply(b, @summary, 17).event in |eng|::RunEvent::SynchronizationRefused);
+    |fixtures|::require_ok(revoked(@b.vm) && b.vm.work.usage.total_units == cost && b.vm.next_root_id == 42 && b.vm.cell_count == 2);
+}
+
+public machine test_stale_or_mismatched_loans_never_advance(
+    b: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies ResidentResultTests::run
+    terminates?
+    crashes? Trap
+{
+    let wrong: |mi|::ModuleSummary = prepare(b, 8, 100);
+    |fixtures|::require_ok(supply(b, @wrong, 17).event in |eng|::RunEvent::SynchronizationRefused);
+    let summary: |mi|::ModuleSummary = prepare(b, 9, 100);
+    |fixtures|::require_ok(supply(b, @summary, 16).event in |eng|::RunEvent::SynchronizationRefused);
+    b.tables.structural_types[2].target_access = |tags|::ACCESS_SHARED_BORROW;
+    |fixtures|::require_ok(supply(b, @summary, 17).event in |eng|::RunEvent::SynchronizationRefused);
+    b.tables.structural_types[2].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    b.tables.structural_types[1].header.owns_linear_claim = true;
+    |fixtures|::require_ok(supply(b, @summary, 17).event in |eng|::RunEvent::SynchronizationRefused);
+    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 41 && b.vm.cell_count == 0 && b.vm.frames[0].ops_remaining == 1 && b.vm.work.usage.total_units == 0);
+}
+
+public machine test_failed_materialization_or_exhausted_work_leaves_no_loan(
+    b: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies ResidentResultTests::run
+    terminates?
+    crashes? Trap
+{
+    let summary: |mi|::ModuleSummary = prepare(b, 9, 0);
+    b.vm.cell_count = |st|::MAX_LEAF_CELLS - 1;
+    |fixtures|::require_ok(supply(b, @summary, 17).event in |eng|::RunEvent::Unavailable);
+    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 41 && b.vm.cell_count == |st|::MAX_LEAF_CELLS - 1);
+    b.vm.cell_count = 0;
+    |fixtures|::require_ok(supply(b, @summary, 17).event in |eng|::RunEvent::WorkExhausted);
+    |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 41 && b.vm.cell_count == 0 && b.vm.frames[0].ops_remaining == 1);
+}
