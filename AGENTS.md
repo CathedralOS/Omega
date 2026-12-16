@@ -98,17 +98,19 @@ Keep test inputs under the crate's `tests/fixtures/<feature>/<tier>/<case>/` (sh
 `mbx` (version pinned in `tools/mbx-version`) is mandatory for all Rust builds, Clippy checks, and tests; never fall back to direct `cargo build/test/clippy/run`. For first-time setup or Linux cloud baselines, see [wiki/development/testing.md](wiki/development/testing.md) (`bash tools/agent_setup.sh && mbx xtask doctor` on POSIX; `tools/xtask/bootstrap-mbx.sh` on Windows; `bash tools/cloud_baseline.sh <cmd>` in Linux cloud).
 - Never run `lldb` or `gdb` in headless shells on macOS (`debugserver` hangs silently waiting for TTY/authorization); inspect crashes with `otool -tV` / `objdump -d` and exit-code probes instead.
 - Always redirect `< /dev/null` and set a bounded timeout on test and benchmark commands so no background job can hang silently.
-- On Windows, if `mbx xtask ...` fails with `os error 5` (`Access is denied` removing `target\debug\xtask.exe`) because another running `xtask` holds the binary open, invoke the already-built `.\target\debug\xtask.exe <subcommand>` directly instead of retrying the relink.
+- **Never use debug builds when iterating:** Default to `--release` for all iteration — `xtask` (`mbx build --release -p xtask` / `.\target\release\xtask.exe <subcommand>`), `omega` (`mbx build --release -p omega`), and tests (`mbx test --release ...`).
+- On Windows, build `xtask` in release (`mbx build --release -p xtask`) and invoke `.\target\release\xtask.exe <subcommand>` directly rather than `mbx xtask ...` to avoid debug builds and `os error 5` (`Access is denied`) relink collisions when another running `xtask` holds the binary open.
 - **Batch edits before compiling or testing:** Apply all planned related edits across files before running a build or test pass rather than rebuilding after every small edit.
 - **Batch verification runs:** Group independent tests and pre-push checks instead of running single-edit build loops.
 - **Reuse one built `omega` binary for `.omg`-only work:** When changing only `source/**/*.omg` (no `source-rust/` edits), reuse a single already-built release `omega` binary with `OMEGA_LIBRARY_ROOT=<worktree>/source/library` set for the target worktree rather than running redundant per-worktree `mbx build --release -p omega` Rust builds.
 
 ```bash
-# Default to release when building `omega` (for `.omg`-only work, reuse an existing binary with OMEGA_LIBRARY_ROOT=<worktree>/source/library):
-mbx build --release -p omega < /dev/null
+# Default to --release for all iteration (xtask, omega, and tests); never use debug builds:
+mbx build --release -p xtask < /dev/null
+mbx build --release -p omega < /dev/null  # for .omg-only work, reuse an existing release binary with OMEGA_LIBRARY_ROOT=<worktree>/source/library
 
-# Focused tests and sample native/Psi comparison:
-mbx test -p <crate> --test <test> < /dev/null
+# Focused tests (always --release) and sample native/Psi comparison:
+mbx test --release -p <crate> --test <test> < /dev/null
 mbx xtask sample-gate --filter <sample_path> < /dev/null
 
 # Pre-push rules, formatting, lint, boundary, perf gate, and review packet:
