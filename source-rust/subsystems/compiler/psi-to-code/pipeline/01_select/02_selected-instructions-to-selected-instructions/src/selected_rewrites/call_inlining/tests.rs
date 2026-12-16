@@ -5758,3 +5758,39 @@ fn a_surviving_suspension_call_keeps_a_partially_inlined_helper() {
     assert_eq!(functions[2].calls.len(), 1);
     assert_eq!(candidates, [false; 3]);
 }
+
+#[test]
+fn packed_literal_copy_discount_is_bounded_by_body_and_call_site_cost() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let mut callee = caller_and_callee(&environment).callee;
+    // Only the instruction mix matters to the cost estimate. Count the
+    // terminator, and charge actual operations even in a copy-heavy body.
+    let address = callee.blocks[0].instructions[0].clone();
+    let mut body = callee.blocks[1].clone();
+    body.id = callee.entry_block;
+    body.instructions = vec![address; 163];
+    callee.blocks = vec![body].into();
+    let fits = |f: &SelectedFunction, sites| {
+        super::packed_literal_fits(f, super::total_instructions(f), sites)
+    };
+    assert!(!fits(&callee, 1));
+    for inst in &mut callee.blocks[0].instructions[..35] {
+        inst.kind = SelectedInstructionKind::CopyI64;
+    }
+    assert!(!fits(&callee, 16));
+    callee.blocks[0].instructions[35].kind = SelectedInstructionKind::PackedCopy128Reg;
+    assert!(fits(&callee, 16));
+    assert!(!fits(&callee, 17));
+
+    for inst in &mut callee.blocks[0].instructions {
+        inst.kind = SelectedInstructionKind::CopyI64;
+    }
+    assert!(fits(&callee, 24));
+    assert!(!fits(&callee, 25));
+    assert!(!fits(&callee, usize::MAX));
+    let extra = caller_and_callee(&environment).callee.blocks[1].clone();
+    callee.blocks = vec![callee.blocks[0].clone(), extra].into();
+    assert!(!fits(&callee, 1));
+}
