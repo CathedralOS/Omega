@@ -228,17 +228,20 @@ impl<'a> BlockDisjointInfo<'a> {
                 }
             }
         }
-        for _ in 0..4 {
+        loop {
             let mut progress = false;
             for &(src, dst) in &copies {
                 if let Some(&local) = ptr_slot.get(src.0) {
                     if multi_def.contains(dst.0) {
                         mark_escaped(&mut escaped, local);
-                    } else if ptr_slot.get(dst.0).is_none() {
+                    } else if let Some(&existing) = ptr_slot.get(dst.0) {
+                        if existing != local {
+                            mark_escaped(&mut escaped, local);
+                            mark_escaped(&mut escaped, existing);
+                        }
+                    } else {
                         ptr_slot.insert(dst.0, local);
                         progress = true;
-                    } else if ptr_slot.get(dst.0) != Some(&local) {
-                        mark_escaped(&mut escaped, local);
                     }
                 }
             }
@@ -539,7 +542,11 @@ fn collect_multi_def_stamp(function: &SelectedFunction) -> StampSet {
         }
     }
     for block in &function.blocks {
-        for inst in &block.instructions {
+        for inst in block
+            .instructions
+            .iter()
+            .chain(std::iter::once(terminator_instruction(&block.terminator)))
+        {
             for op in &inst.operands {
                 if op.access.writes() && !seen.insert(op.virtual_register.0) {
                     multi.insert(op.virtual_register.0);
