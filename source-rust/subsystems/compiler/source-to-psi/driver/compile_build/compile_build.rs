@@ -493,8 +493,8 @@ impl SideTableBuildInterval {
                 )
                 .map_err(|refusal| {
                     vec![Diagnostic::error(format!(
-                        "Build side-table lowering refused ({:?})",
-                        refusal.reason
+                        "Build side-table lowering refused ({:?} at {:?}: {})",
+                        refusal.reason, refusal.site, refusal.detail
                     ))]
                 })
             })
@@ -1632,14 +1632,12 @@ machine build(builder: @mutable Build) {
             pending_imports: Vec::new(),
             entry,
         };
-        let result = stage.compile_side_table_with_timings(&mut CompileTimings::default());
-        if let Err(diagnostics) = &result {
-            eprintln!(
-                "BUILD_BIND_SIDE_TABLE_DIAGNOSTICS: {}",
-                diagnostics::join_messages(diagnostics)
-            );
-        }
-        // Must either succeed or fail closed with a structured diagnostic (never panic).
-        assert!(result.is_ok() || !result.err().unwrap().is_empty());
+        let judgment = stage
+            .compile_side_table_with_timings(&mut CompileTimings::default())
+            .expect("Build::bind fixture compiles cleanly via additive side tables");
+        assert!(judgment.invocation.accepted.is_invocation());
+        let module = judgment.invocation.produced.view().module();
+        assert!(module.entry.is_some());
+        assert!(module.identities.invocation_scope().is_some());
     }
 }

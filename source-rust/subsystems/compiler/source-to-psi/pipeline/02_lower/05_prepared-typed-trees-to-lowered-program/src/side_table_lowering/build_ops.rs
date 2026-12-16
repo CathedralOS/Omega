@@ -1,0 +1,212 @@
+//! Designated `Build::*` operation lowering for Stage 05 additive side-table
+//! lowering (`Build::bind`, `Build::select`, `Build::exclude`, etc.).
+//!
+//! Keeps designated Build operations isolated from ordinary runtime call
+//! lowering in `bodies.rs`, validating arity, builder operands, and path
+//! operands fail-closed before recording `SideTableRootBinding` and
+//! `SideTableCallSite` entries.
+
+use syntax_trees::SyntaxTrees;
+use syntax_trees::expression::{ExpressionHandle, ExpressionNode, TableCallExpression};
+use terminal_check_tables::{Checked, Construct};
+
+use crate::body::{ArmGuard, Statement, Target};
+use crate::{Unserved, refuse};
+
+use super::bodies::{BodyLowerer, SideTableCallSite};
+use super::context::SideTableRootBinding;
+
+fn extract_build_operation_name<'a>(
+    syntax: &'a SyntaxTrees,
+    call: &'a TableCallExpression,
+) -> Option<&'a str> {
+    if call.target_is_static && call.receiver.is_valid() {
+        let receiver_leaf = match syntax.expressions.expression(call.receiver) {
+            ExpressionNode::Name { members, .. } => syntax
+                .expressions
+                .identifier_path_members(*members)
+                .last()
+                .map(|ident| ident.as_str(syntax)),
+            ExpressionNode::TypeExpression(type_ref) => {
+                match syntax.type_references.type_reference(*type_ref) {
+                    syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                        Some(ident.as_str(syntax))
+                    }
+                    syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
+                        Some(base_name.as_str(syntax))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(raw) = receiver_leaf {
+            let leaf = raw.rsplit("::").next().unwrap_or(raw);
+            if leaf == "Build" {
+                return Some(call.target.as_str(syntax));
+            }
+        }
+    }
+    if call.callee.is_valid()
+        && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.callee)
+    {
+        let parts = syntax.expressions.identifier_path_members(*members);
+        if parts.len() >= 2 {
+            let head = parts[parts.len() - 2].as_str(syntax);
+            let head_leaf = head.rsplit("::").next().unwrap_or(head);
+            if head_leaf == "Build" {
+                return Some(parts[parts.len() - 1].as_str(syntax));
+            }
+        }
+    }
+    None
+}
+
+fn extract_build_operand_path(syntax: &SyntaxTrees, handle: ExpressionHandle) -> Option<String> {
+    if !handle.is_valid() {
+        return None;
+    }
+    match syntax.expressions.expression(handle) {
+        ExpressionNode::Name { members, .. } => {
+            let parts = syntax.expressions.identifier_path_members(*members);
+            if parts.is_empty() {
+                return None;
+            }
+            Some(
+                parts
+                    .iter()
+                    .map(|ident| ident.as_str(syntax))
+                    .collect::<Vec<_>>()
+                    .join("::"),
+            )
+        }
+        ExpressionNode::TypeExpression(type_ref) => {
+            match syntax.type_references.type_reference(*type_ref) {
+                syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                    Some(ident.as_str(syntax).to_owned())
+                }
+                syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
+                    Some(base_name.as_str(syntax).to_owned())
+                }
+                _ => None,
+            }
+        }
+        ExpressionNode::Member(member) => {
+            let base = extract_build_operand_path(syntax, member.receiver)?;
+            let field = member.member.as_str(syntax);
+            Some(format!("{base}::{field}"))
+        }
+        _ => None,
+    }
+}
+
+/// Attempts to lower a designated `Build::*` statement call (`Build::bind`,
+/// `Build::select`, `Build::exclude`, etc.) without lowering non-runtime
+/// declaration-path operands as value expressions.
+///
+/// Returns `Ok(false)` if `expr_handle` is not a `Build::*` call, `Ok(true)` if
+/// lowered, and `Err(...)` fail-closed on unsupported `Build::*` operations or
+/// malformed operands.
+pub(super) fn try_lower_designated_build_statement(
+    lowerer: &mut BodyLowerer<'_, '_>,
+    expr_handle: ExpressionHandle,
+    is_tail: bool,
+    out: &mut Vec<Statement>,
+) -> Checked<bool> {
+    let syntax = lowerer.context.syntax;
+    let ExpressionNode::Call(call) = syntax.expressions.expression(expr_handle) else {
+        return Ok(false);
+    };
+    let Some(operation_name) = extract_build_operation_name(syntax, call) else {
+        return Ok(false);
+    };
+    let operation_name = operation_name.to_owned();
+    let call_span = syntax.expressions.source_span(expr_handle);
+    let call_origin = lowerer.origin_for_expression(expr_handle);
+    let arguments: Vec<ExpressionHandle> = syntax
+        .expressions
+        .expression_handles(call.arguments)
+        .to_vec();
+
+    match operation_name.as_str() {
+        "bind" => {
+            if arguments.len() != 3 {
+                return Err(refuse(
+                    lowerer.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("Build::bind requires exactly 3 arguments"),
+                ));
+            }
+            // Validate that the builder receiver resolves cleanly in the active scope.
+            let _ = lowerer.lower_expression(arguments[0])?;
+            let Some(slot_path) = extract_build_operand_path(lowerer.context.syntax, arguments[1])
+            else {
+                return Err(refuse(
+                    lowerer.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("Build::bind slot operand must name a target entry slot path"),
+                ));
+            };
+            let Some(implementation_path) =
+                extract_build_operand_path(lowerer.context.syntax, arguments[2])
+            else {
+                return Err(refuse(
+                    lowerer.machine_id,
+                    Construct::Machine,
+                    Unserved::Call(
+                        "Build::bind implementation operand must name a declaration path",
+                    ),
+                ));
+            };
+            lowerer.context.root_bindings.push(SideTableRootBinding {
+                machine: lowerer.machine_id,
+                slot_path,
+                implementation_path,
+                span: call_span,
+            });
+            lowerer.collected_calls.push(SideTableCallSite {
+                machine: lowerer.machine_id,
+                path: format!("Build::{operation_name}"),
+                span: call_span,
+            });
+        }
+        "select"
+        | "exclude"
+        | "enable_unsafe"
+        | "bind_native"
+        | "export_native"
+        | "require_wire_compatibility"
+        | "audit_service"
+        | "describe_service" => {
+            let Some(&builder_arg) = arguments.first() else {
+                return Err(refuse(
+                    lowerer.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("designated Build::* operation requires a builder argument"),
+                ));
+            };
+            let _ = lowerer.lower_expression(builder_arg)?;
+            lowerer.collected_calls.push(SideTableCallSite {
+                machine: lowerer.machine_id,
+                path: format!("Build::{operation_name}"),
+                span: call_span,
+            });
+        }
+        _ => {
+            return Err(refuse(
+                lowerer.machine_id,
+                Construct::Machine,
+                Unserved::Call("unsupported Build::* operation in side-table lowering"),
+            ));
+        }
+    }
+
+    if is_tail {
+        out.push(Statement::Arm {
+            guard: ArmGuard::Always,
+            target: Target::Unit,
+            source: call_origin,
+        });
+    }
+    Ok(true)
+}
