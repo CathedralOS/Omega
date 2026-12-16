@@ -74,6 +74,53 @@ machine init_single_product_manifest(
     manifest.product_name = appended.span;
 }
 
+public machine test_workspace_member_path_components()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable output: [u8; 256];
+    let sibling: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(
+        "source/application",
+        0,
+        "../subsystems/./compiler",
+        @mutable output[..]
+    );
+    require_true(sibling.status == |planner|::PLAN_OK && sibling.normalized_len == 26);
+    require_true(|target_prof|::bytes_eq(@output[..26], "source/subsystems/compiler"));
+    let below: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("app", 0, "lib/", @mutable output[..]);
+    require_true(below.status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
+    let root: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("app", 0, "..", @mutable output[..]);
+    require_true(root.status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
+    let invalid: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("app/../pkg", 0, "lib", @mutable output[..]);
+    require_true(invalid.status == |planner|::PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH);
+}
+
+public machine test_deep_member_preserves_the_entire_requester()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable output: [u8; 256];
+    // The two member paths have 64 and 65 components respectively.
+    let last: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(
+        "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/app",
+        0,
+        "../lib",
+        @mutable output[..]
+    );
+    require_true(last.status == |planner|::PLAN_OK && last.normalized_len == 129);
+    require_true(|target_prof|::bytes_eq(
+        @output[..129],
+        "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/lib"
+    ));
+    let beyond: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(
+        "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/app/child",
+        0,
+        "../lib",
+        @mutable output[..]
+    );
+    require_true(beyond.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED && beyond.normalized_len == 0);
+}
+
 public machine test_positive_package_and_application_manifests()
     satisfies ManifestPlannerTests::run
     crashes? Trap

@@ -636,46 +636,6 @@ machine find_next_slash(
     }
 }
 
-machine seed_base_components(
-    base_dir: @[u8],
-    byte_offset: u64,
-    starts: @mutable [u64],
-    lengths: @mutable [u64],
-    count: u64
-) -> u64
-    requires byte_offset <= base_dir.length
-    requires count <= MAX_PATH_COMPONENTS
-    requires starts.length == MAX_PATH_COMPONENTS && lengths.length == MAX_PATH_COMPONENTS
-    ensures result <= MAX_PATH_COMPONENTS
-    terminates by base_dir.length - byte_offset
-{
-    transition byte_offset < base_dir.length {
-        false -> count,
-        true -> {
-            let separator_pos: u64 = find_next_slash(base_dir, byte_offset);
-            let segment_len: u64 = separator_pos - byte_offset;
-            let next_count: u64 = match segment_len > 0u64 && count < MAX_PATH_COMPONENTS {
-                true -> {
-                    starts[count] = byte_offset;
-                    lengths[count] = segment_len;
-                    count + 1u64
-                },
-                false -> count
-            };
-            transition separator_pos < base_dir.length {
-                true -> {
-                    let next_offset: u64 = separator_pos + 1u64;
-                    transition next_offset <= base_dir.length && base_dir.length - next_offset < base_dir.length - byte_offset {
-                        true -> seed_base_components(base_dir, next_offset, starts, lengths, next_count),
-                        false -> next_count
-                    }
-                },
-                false -> next_count
-            }
-        }
-    }
-}
-
 machine has_forbidden_path_prefix_or_sep(
     path_bytes: @[u8],
     byte_index: u64
@@ -687,7 +647,7 @@ machine has_forbidden_path_prefix_or_sep(
         false -> false,
         true -> {
             let current_byte: u8 = path_bytes[byte_index];
-            transition current_byte == 0u8 || current_byte == 92u8 || current_byte == 58u8 {
+            transition current_byte < 32u8 || current_byte == 127u8 || current_byte == 92u8 || current_byte == 58u8 {
                 true -> true,
                 false -> has_forbidden_path_prefix_or_sep(path_bytes, byte_index + 1u64)
             }
@@ -702,6 +662,7 @@ data ComponentStackEntry [copy] {
 }
 
 machine apply_relative_segments(
+    from_base: bool,
     relative_path: @[u8],
     byte_offset: u64,
     stack: @mutable [ComponentStackEntry],
@@ -738,7 +699,7 @@ machine apply_relative_segments(
                                 true -> {
                                     let next_offset: u64 = separator_pos + 1u64;
                                     transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
-                                        true -> apply_relative_segments(relative_path, next_offset, stack, depth, extra_base_depth),
+                                        true -> apply_relative_segments(from_base, relative_path, next_offset, stack, depth, extra_base_depth),
                                         false -> NormalizePathOutcome {
                                                 status: PLAN_OK,
                                                 normalized_len: depth,
@@ -771,7 +732,14 @@ machine apply_relative_segments(
                                                             let next_offset: u64 = separator_pos + 1u64;
                                                             transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
                                                                 true ->
-                                                                    apply_relative_segments(relative_path, next_offset, stack, 0u64, extra_base_depth - 1u64),
+                                                                    apply_relative_segments(
+                                                                        from_base,
+                                                                        relative_path,
+                                                                        next_offset,
+                                                                        stack,
+                                                                        0u64,
+                                                                        extra_base_depth - 1u64
+                                                                    ),
                                                                 false ->
                                                                     NormalizePathOutcome {
                                                                         status: PLAN_OK,
@@ -794,7 +762,15 @@ machine apply_relative_segments(
                                                 true -> {
                                                     let next_offset: u64 = separator_pos + 1u64;
                                                     transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
-                                                        true -> apply_relative_segments(relative_path, next_offset, stack, depth - 1u64, extra_base_depth),
+                                                        true ->
+                                                            apply_relative_segments(
+                                                                from_base,
+                                                                relative_path,
+                                                                next_offset,
+                                                                stack,
+                                                                depth - 1u64,
+                                                                extra_base_depth
+                                                            ),
                                                         false ->
                                                             NormalizePathOutcome {
                                                                 status: PLAN_OK,
@@ -831,7 +807,7 @@ machine apply_relative_segments(
                                                     },
                                                 true -> {
                                                     stack[depth] = ComponentStackEntry {
-                                                        from_base: false,
+                                                        from_base: from_base,
                                                         start_offset: byte_offset,
                                                         segment_length: segment_len
                                                     };
@@ -840,7 +816,14 @@ machine apply_relative_segments(
                                                             let next_offset: u64 = separator_pos + 1u64;
                                                             transition next_offset <= relative_path.length && relative_path.length - next_offset < relative_path.length - byte_offset {
                                                                 true ->
-                                                                    apply_relative_segments(relative_path, next_offset, stack, depth + 1u64, extra_base_depth),
+                                                                    apply_relative_segments(
+                                                                        from_base,
+                                                                        relative_path,
+                                                                        next_offset,
+                                                                        stack,
+                                                                        depth + 1u64,
+                                                                        extra_base_depth
+                                                                    ),
                                                                 false ->
                                                                     NormalizePathOutcome {
                                                                         status: PLAN_OK,
@@ -968,89 +951,58 @@ machine serialize_stack_components(
     }
 }
 
-machine init_base_stack(
-    starts: @[u64],
-    lengths: @[u64],
-    count: u64,
-    stack: @mutable [ComponentStackEntry],
-    entry_index: u64
-)
-    requires count <= MAX_PATH_COMPONENTS && entry_index <= count
-    requires starts.length == MAX_PATH_COMPONENTS && lengths.length == MAX_PATH_COMPONENTS && stack.length == MAX_PATH_COMPONENTS
-    terminates by count - entry_index
-{
-    transition entry_index < count {
-        false -> {},
-        true -> {
-            stack[entry_index] = ComponentStackEntry {
-                from_base: true,
-                start_offset: starts[entry_index],
-                segment_length: lengths[entry_index]
-            };
-            init_base_stack(starts, lengths, count, stack, entry_index + 1u64)
-        }
-    }
-}
-
-// Normalizes a `Source::Path { location }` relative to `base_dir`, enforcing
-// portable components and rejecting relative escapes above workspace root.
+// The base and its relative request share one bounded component stack.
+// Dropping even one component would change which sibling ".." selects.
 public machine normalize_relative_dependency_path(
     base_dir: @[u8],
     extra_base_depth: u64,
     relative_path: @[u8],
     output_buffer: @mutable [u8]
 ) -> NormalizePathOutcome {
-    transition relative_path.length == 0u64 || relative_path[0u64] == 47u8 || has_forbidden_path_prefix_or_sep(relative_path, 0u64) || !|build_decls|::is_valid_utf8(relative_path) {
-        true -> NormalizePathOutcome {
-                status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH,
-                normalized_len: 0u64,
-                is_self_directory: false
-            },
-        false -> {
-            mutable base_starts: [u64; MAX_PATH_COMPONENTS];
-            mutable base_lengths: [u64; MAX_PATH_COMPONENTS];
-            let base_count: u64 = seed_base_components(base_dir, 0u64, @mutable base_starts[..], @mutable base_lengths[..], 0u64);
+    transition {
+        base_dir.length > 0 && |portable_paths|::validate_canonical_relative_path(base_dir) != |portable_paths|::PATH_OK ->
+            NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
+        relative_path.length == 0 || relative_path[0] == 47u8 || relative_path[relative_path.length - 1] == 47u8 || has_forbidden_path_prefix_or_sep(relative_path, 0) || !|build_decls|::is_valid_utf8(relative_path) ->
+            NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
+        _ -> {
             mutable stack: [ComponentStackEntry; MAX_PATH_COMPONENTS];
-            init_base_stack(@base_starts[..], @base_lengths[..], base_count, @mutable stack[..], 0u64);
-            let applied: NormalizePathOutcome = apply_relative_segments(relative_path, 0u64, @mutable stack[..], base_count, extra_base_depth);
-            transition applied.status != PLAN_OK {
-                true -> applied,
-                false -> {
-                    transition applied.normalized_len > MAX_PATH_COMPONENTS {
-                        true -> NormalizePathOutcome {
-                                status: PLAN_ERR_CAPACITY_EXCEEDED,
-                                normalized_len: 0u64,
-                                is_self_directory: false
-                            },
-                        false -> {
-                            let serialized: NormalizePathOutcome = serialize_stack_components(
+            let base: NormalizePathOutcome = apply_relative_segments(true, base_dir, 0, @mutable stack[..], 0, 0);
+            transition {
+                base.status != PLAN_OK -> base,
+                base.normalized_len > MAX_PATH_COMPONENTS -> NormalizePathOutcome { status: PLAN_ERR_CAPACITY_EXCEEDED, .. },
+                _ -> {
+                    let applied: NormalizePathOutcome = apply_relative_segments(
+                        false,
+                        relative_path,
+                        0,
+                        @mutable stack[..],
+                        base.normalized_len,
+                        extra_base_depth
+                    );
+                    transition {
+                        applied.status != PLAN_OK -> applied,
+                        applied.normalized_len > MAX_PATH_COMPONENTS -> NormalizePathOutcome { status: PLAN_ERR_CAPACITY_EXCEEDED, .. },
+                        applied.normalized_len == 0 && base_dir.length > 0 && extra_base_depth == 0 ->
+                            NormalizePathOutcome { status: PLAN_ERR_DEPENDENCY_NON_PORTABLE_PATH, .. },
+                        _ -> {
+                            let result: NormalizePathOutcome = serialize_stack_components(
                                 base_dir,
                                 relative_path,
                                 @stack[..],
-                                0u64,
+                                0,
                                 applied.normalized_len,
                                 output_buffer,
-                                0u64
+                                0
                             );
-                            transition serialized.status != PLAN_OK {
-                                true -> serialized,
-                                false -> {
-                                    transition serialized.normalized_len <= output_buffer.length {
-                                        false -> NormalizePathOutcome {
-                                                status: PLAN_ERR_CAPACITY_EXCEEDED,
-                                                normalized_len: 0u64,
-                                                is_self_directory: false
-                                            },
-                                        true -> {
-                                            let same_as_base: bool = |target_prof|::bytes_eq(@output_buffer[0u64..serialized.normalized_len], base_dir);
-                                            NormalizePathOutcome {
-                                                status: PLAN_OK,
-                                                normalized_len: serialized.normalized_len,
-                                                is_self_directory: same_as_base
-                                            }
-                                        }
+                            transition {
+                                result.status != PLAN_OK -> result,
+                                result.normalized_len > output_buffer.length -> NormalizePathOutcome { status: PLAN_ERR_CAPACITY_EXCEEDED, .. },
+                                _ ->
+                                    NormalizePathOutcome {
+                                        status: PLAN_OK,
+                                        normalized_len: result.normalized_len,
+                                        is_self_directory: |target_prof|::bytes_eq(@output_buffer[..result.normalized_len], base_dir)
                                     }
-                                }
                             }
                         }
                     }
