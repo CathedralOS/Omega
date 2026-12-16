@@ -157,6 +157,75 @@ public machine gpr_hoist_allowed(
     }
 }
 
+// Mirrors `licm.rs::hoist_invariants` preheader settlement guard (`#19198`):
+// appending hoisted instructions into a settled preheader shifts settlement
+// instruction indices, so only unsettled jump-terminated preheaders admit hoisting.
+public machine can_hoist_into_preheader(
+    preheader_is_jump: bool,
+    preheader_has_settlement: bool
+) -> bool {
+    preheader_is_jump && !preheader_has_settlement
+}
+
+// Mirrors `licm.rs::hoist_invariants` loop-block settlement guard (`#19198`):
+// removing hoisted or CSE-deleted instructions from a settled loop block
+// shifts settlement instruction indices, so settled loop blocks are skipped.
+public machine can_hoist_from_loop_block(
+    block_has_settlement: bool
+) -> bool {
+    !block_has_settlement
+}
+
+machine slice_contains_u32(
+    values: @[u32],
+    target: u32,
+    index: u64
+) -> bool
+    requires index <= values.length
+    terminates by values.length - index
+{
+    transition index < values.length {
+        false -> false,
+        true ->
+            match values[index] == target {
+                true -> true,
+                false -> slice_contains_u32(values, target, index + 1u64)
+            }
+    }
+}
+
+// Mirrors `licm.rs::hoist_invariants` `term_used_vregs` protection set (`#19198`):
+// virtual registers referenced by `VirtualRegisterOrigin::SpillAddress`,
+// `LocalStorageSlotId::Spill`, spill `SelectedMemoryAccess` roles,
+// `EdgeRegister::Structural` bindings, or block terminators cannot be
+// remapped/deleted by LICM CSE.
+public machine is_cse_vreg_protected(
+    dst_vreg: u32,
+    spill_address_vregs: @[u32],
+    spill_slot_vregs: @[u32],
+    spill_access_vregs: @[u32],
+    structural_edge_vregs: @[u32],
+    terminator_used_vregs: @[u32]
+) -> bool {
+    slice_contains_u32(spill_address_vregs, dst_vreg, 0u64) || slice_contains_u32(spill_slot_vregs, dst_vreg, 0u64) || slice_contains_u32(
+        spill_access_vregs,
+        dst_vreg,
+        0u64
+    ) || slice_contains_u32(structural_edge_vregs, dst_vreg, 0u64) || slice_contains_u32(terminator_used_vregs, dst_vreg, 0u64)
+}
+
+// Mirrors `licm.rs::hoist_invariants` CSE deletion gate (`#19198`):
+// requires an unsettled block, an unprotected destination vreg, no other
+// `OriginInstructionIndex` dependent on `dst_vreg`, and matching register classes.
+public machine can_cse_delete_invariant_candidate(
+    block_has_settlement: bool,
+    dst_vreg_protected: bool,
+    has_other_origin_dependent: bool,
+    reg_classes_match: bool
+) -> bool {
+    !block_has_settlement && !dst_vreg_protected && !has_other_origin_dependent && reg_classes_match
+}
+
 public machine bit_u64(
     idx: u64
 ) -> u64
