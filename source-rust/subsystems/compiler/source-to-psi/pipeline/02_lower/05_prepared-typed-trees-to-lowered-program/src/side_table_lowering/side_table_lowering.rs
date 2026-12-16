@@ -392,6 +392,19 @@ pub fn attach_side_table_program_entry_contracts(
         {
             continue;
         }
+        // The service surface and calling storage describe the same arrivals.
+        // A shared physical/semantic requirement has only one declaration.
+        let arrivals = std::iter::once((
+            entry.semantic_arrival_requirement,
+            &["Extent", "Extent"][..],
+            None,
+        ))
+        .chain(
+            entry
+                .physical_arrival_requirement
+                .filter(|&name| name != entry.semantic_arrival_requirement)
+                .map(|name| (name, entry.physical_parameters, entry.physical_result)),
+        );
         let declaration_id = identities.intern(entry.boundary_schema);
         let application_id = identities.intern(entry.boundary_schema);
         if !elaboration
@@ -444,13 +457,8 @@ pub fn attach_side_table_program_entry_contracts(
                     });
                     requirement_identities.push(req_id);
                 };
-            push_requirement(
-                entry.semantic_arrival_requirement,
-                &["Extent", "Extent"],
-                None,
-            );
-            if let Some(physical) = entry.physical_arrival_requirement {
-                push_requirement(physical, entry.physical_parameters, entry.physical_result);
+            for (name, parameters, result) in arrivals.clone() {
+                push_requirement(name, parameters, result);
             }
             surface
                 .receiver_applications
@@ -479,28 +487,66 @@ pub fn attach_side_table_program_entry_contracts(
                 .proof_scope
                 .callable_declaration(terminal_psi::TargetMachineCallable::Machine(policy_machine))
         {
-            let extent_type =
-                ensure_side_table_extent_structural_type(&mut elaboration.module, &mut identities);
             let mut signature_ids = Vec::new();
-            let semantic_key = semantic_vocabulary::CallingAbiIdentity {
-                requirement_identity: entry.semantic_arrival_requirement.to_owned(),
-                declaring_application: entry.boundary_schema.to_owned(),
-                operands: Vec::new(),
-            };
-            let semantic_id = semantic_key.id();
-            signature_ids.push(semantic_id);
-            if !elaboration
-                .module
-                .interfaces
-                .calling_abi_signatures
-                .iter()
-                .any(|row| row.id == semantic_id)
-            {
-                let req_identity = identities.intern(entry.semantic_arrival_requirement);
+            for (requirement, names, result) in arrivals {
+                let id = semantic_vocabulary::CallingAbiIdentity {
+                    requirement_identity: requirement.to_owned(),
+                    declaring_application: entry.boundary_schema.to_owned(),
+                    operands: Vec::new(),
+                }
+                .id();
+                signature_ids.push(id);
+                if elaboration
+                    .module
+                    .interfaces
+                    .calling_abi_signatures
+                    .iter()
+                    .any(|row| row.id == id)
+                {
+                    continue;
+                }
+                let mut storage_type = |name: &str| {
+                    if name == "Extent" {
+                        return ensure_side_table_extent_structural_type(
+                            &mut elaboration.module,
+                            &mut identities,
+                        );
+                    }
+                    let (sign, bits) = match name {
+                        "i32" => (semantic_vocabulary::IntegerSign::Signed, 32),
+                        "u64" | "address" => (semantic_vocabulary::IntegerSign::Unsigned, 64),
+                        _ => (semantic_vocabulary::IntegerSign::Unsigned, 32),
+                    };
+                    let scalar = semantic_vocabulary::ScalarType::Integer(
+                        semantic_vocabulary::IntegerType::new(sign, bits).expect("integer type"),
+                    );
+                    ensure_side_table_structural_scalar(
+                        &mut elaboration.module,
+                        &mut identities,
+                        scalar,
+                        name,
+                    )
+                };
+                let result = result.map(&mut storage_type);
+                let mut parameters = Vec::with_capacity(names.len());
+                let mut formals = Vec::with_capacity(names.len());
+                for (idx, &name) in names.iter().enumerate() {
+                    let structural_type = storage_type(name);
+                    parameters.push(terminal_psi::CallingAbiParameter {
+                        structural_type,
+                        callback_backing: Some(structural_type),
+                        access: terminal_psi::StructuralAccess::Owned,
+                    });
+                    formals.push(terminal_psi::CallingRuntimeFormal {
+                        identity: semantic_vocabulary::NativeParameterId::new((idx as u64) + 1)
+                            .expect("nonzero param"),
+                        native_ordinal: idx as u32,
+                    });
+                }
                 elaboration.module.interfaces.calling_abi_signatures.push(
                     terminal_psi::CallingAbiDeclaration {
-                        id: semantic_id,
-                        requirement_identity: req_identity,
+                        id,
+                        requirement_identity: identities.intern(requirement),
                         declaring_application: application_id,
                         operands: Vec::new(),
                         formals: Vec::new(),
@@ -509,120 +555,16 @@ pub fn attach_side_table_program_entry_contracts(
                             semantic_vocabulary::CallingDeclarationOwner::TopLevelRequirement,
                         ),
                         storage: Ok(terminal_psi::CallingAbiStorage {
-                            parameters: vec![
-                                terminal_psi::CallingAbiParameter {
-                                    structural_type: extent_type,
-                                    callback_backing: None,
-                                    access: terminal_psi::StructuralAccess::Owned,
-                                },
-                                terminal_psi::CallingAbiParameter {
-                                    structural_type: extent_type,
-                                    callback_backing: None,
-                                    access: terminal_psi::StructuralAccess::Owned,
-                                },
-                            ],
-                            result: None,
+                            parameters,
+                            result,
                             telescope: terminal_psi::CallingSignatureTelescope {
-                                parameters: vec![
-                                    terminal_psi::CallingRuntimeFormal {
-                                        identity: semantic_vocabulary::NativeParameterId::new(1)
-                                            .expect("param 1"),
-                                        native_ordinal: 0,
-                                    },
-                                    terminal_psi::CallingRuntimeFormal {
-                                        identity: semantic_vocabulary::NativeParameterId::new(2)
-                                            .expect("param 2"),
-                                        native_ordinal: 1,
-                                    },
-                                ],
+                                parameters: formals,
                                 binders: Vec::new(),
                                 direct_callbacks: Vec::new(),
                             },
                         }),
                     },
                 );
-            }
-
-            if let Some(physical_req) = entry.physical_arrival_requirement
-                && physical_req != entry.semantic_arrival_requirement
-            {
-                let physical_key = semantic_vocabulary::CallingAbiIdentity {
-                    requirement_identity: physical_req.to_owned(),
-                    declaring_application: entry.boundary_schema.to_owned(),
-                    operands: Vec::new(),
-                };
-                let physical_id = physical_key.id();
-                signature_ids.push(physical_id);
-                if !elaboration
-                    .module
-                    .interfaces
-                    .calling_abi_signatures
-                    .iter()
-                    .any(|row| row.id == physical_id)
-                {
-                    let req_identity = identities.intern(physical_req);
-                    let integer_type = |name: &str| {
-                        let (sign, bits) = match name {
-                            "i32" => (semantic_vocabulary::IntegerSign::Signed, 32),
-                            "u64" | "address" => (semantic_vocabulary::IntegerSign::Unsigned, 64),
-                            _ => (semantic_vocabulary::IntegerSign::Unsigned, 32),
-                        };
-                        semantic_vocabulary::ScalarType::Integer(
-                            semantic_vocabulary::IntegerType::new(sign, bits)
-                                .expect("integer type"),
-                        )
-                    };
-                    let result_type = entry.physical_result.map(|res_name| {
-                        ensure_side_table_structural_scalar(
-                            &mut elaboration.module,
-                            &mut identities,
-                            integer_type(res_name),
-                            res_name,
-                        )
-                    });
-                    let mut phys_params = Vec::with_capacity(entry.physical_parameters.len());
-                    let mut phys_formals = Vec::with_capacity(entry.physical_parameters.len());
-                    for (idx, &param_name) in entry.physical_parameters.iter().enumerate() {
-                        let st = ensure_side_table_structural_scalar(
-                            &mut elaboration.module,
-                            &mut identities,
-                            integer_type(param_name),
-                            param_name,
-                        );
-                        phys_params.push(terminal_psi::CallingAbiParameter {
-                            structural_type: st,
-                            callback_backing: None,
-                            access: terminal_psi::StructuralAccess::Owned,
-                        });
-                        phys_formals.push(terminal_psi::CallingRuntimeFormal {
-                            identity: semantic_vocabulary::NativeParameterId::new((idx as u64) + 1)
-                                .expect("nonzero param"),
-                            native_ordinal: idx as u32,
-                        });
-                    }
-                    elaboration.module.interfaces.calling_abi_signatures.push(
-                        terminal_psi::CallingAbiDeclaration {
-                            id: physical_id,
-                            requirement_identity: req_identity,
-                            declaring_application: application_id,
-                            operands: Vec::new(),
-                            formals: Vec::new(),
-                            default_eligible: true,
-                            physical_owner: Ok(
-                                semantic_vocabulary::CallingDeclarationOwner::TopLevelRequirement,
-                            ),
-                            storage: Ok(terminal_psi::CallingAbiStorage {
-                                parameters: phys_params,
-                                result: result_type,
-                                telescope: terminal_psi::CallingSignatureTelescope {
-                                    parameters: phys_formals,
-                                    binders: Vec::new(),
-                                    direct_callbacks: Vec::new(),
-                                },
-                            }),
-                        },
-                    );
-                }
             }
 
             elaboration.module.interfaces.calling_policy_requests.push(

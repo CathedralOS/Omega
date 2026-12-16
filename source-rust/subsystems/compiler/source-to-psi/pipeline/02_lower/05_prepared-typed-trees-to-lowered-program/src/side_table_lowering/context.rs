@@ -123,6 +123,8 @@ pub(crate) struct SideTableContext<'a> {
     /// Dense map from 1-based `TypeId` (`type_id - 1`) to synthesized `StructuralTypeId`
     /// (for arrays, slices, strings, tuples, and generic data instances).
     type_to_record: Vec<Option<StructuralTypeId>>,
+    /// Concrete applications, including substitutions that have no dedicated TypeId.
+    data_instances: Vec<(u32, Vec<u32>, StructuralTypeId)>,
     /// Small flat cache of `StorageShape::PrimitiveScalar` element types for arrays/slices.
     scalar_element_records: Vec<(ScalarType, StructuralTypeId)>,
     /// Shared canonical `RecordType` for `str` and `@[u8]` (`BorrowedView { access: Some(SharedBorrow) }`).
@@ -190,6 +192,7 @@ impl<'a> SideTableContext<'a> {
             symbol_to_item: vec![None; initial_symbol_capacity],
             symbol_to_conformance_member: vec![None; initial_symbol_capacity],
             type_to_record: vec![None; initial_type_capacity],
+            data_instances: Vec::new(),
             scalar_element_records: Vec::new(),
             shared_byte_view_record: None,
             state_machines: Vec::new(),
@@ -1928,8 +1931,13 @@ impl<'a> SideTableContext<'a> {
                         ));
                     }
                     self.materializing_data_symbols.push(row.data_first);
-                    let result =
-                        self.materialize_data_record(machine_id, definition, &[], Some(type_id));
+                    let result = self.materialize_data_record(
+                        machine_id,
+                        row.data_first,
+                        definition,
+                        &[],
+                        Some(type_id),
+                    );
                     self.materializing_data_symbols.pop();
                     let id = result?;
                     self.bind_symbol_record(row.data_first, id);
@@ -1997,8 +2005,13 @@ impl<'a> SideTableContext<'a> {
                 }
                 let cache_key = (!substituted_any).then_some(type_id);
                 self.materializing_data_symbols.push(owner_symbol);
-                let result =
-                    self.materialize_data_record(machine_id, definition, &instance_args, cache_key);
+                let result = self.materialize_data_record(
+                    machine_id,
+                    owner_symbol,
+                    definition,
+                    &instance_args,
+                    cache_key,
+                );
                 self.materializing_data_symbols.pop();
                 let record_id = result?;
                 Ok(Some(ValueType::record(record_id)))
@@ -2514,18 +2527,18 @@ impl<'a> SideTableContext<'a> {
         Ok(Some(ValueType::record(record_id)))
     }
 
-    /// Materializes a `DataDefinition` (monomorphic or instantiated with `type_args`)
-    /// into `self.records` and `self.record_metadata` in topological order.
-    pub(crate) fn materialize_data_record(
+    /// Both eager declarations and on-demand instantiations use the resolved
+    /// owner. The spelling alone can denote unrelated data in different files.
+    pub(crate) fn declare_data_record(
         &mut self,
         machine_id: MachineId,
+        owner_symbol: u32,
         definition: &DataDefinition,
         type_args: &[u32],
-        cache_type_id: Option<TypeId>,
     ) -> Checked<StructuralTypeId> {
-        let base_name = definition.name.as_str(self.syntax);
+        let base_name = format!("{}@{owner_symbol}", definition.name.as_str(self.syntax));
         let record_name = if type_args.is_empty() {
-            base_name.to_owned()
+            base_name
         } else {
             let formatted_args: Vec<String> = type_args
                 .iter()
@@ -2558,6 +2571,30 @@ impl<'a> SideTableContext<'a> {
             case_names,
             case_field_names,
         });
+        Ok(record_id)
+    }
+
+    fn materialize_data_record(
+        &mut self,
+        machine_id: MachineId,
+        owner_symbol: u32,
+        definition: &DataDefinition,
+        type_args: &[u32],
+        cache_type_id: Option<TypeId>,
+    ) -> Checked<StructuralTypeId> {
+        if !type_args.is_empty()
+            && let Some(&(_, _, id)) = self
+                .data_instances
+                .iter()
+                .find(|(owner, args, _)| *owner == owner_symbol && args == type_args)
+        {
+            if let Some(type_id) = cache_type_id {
+                self.bind_type_record(type_id, id);
+            }
+            return Ok(id);
+        }
+        let record_id =
+            self.declare_data_record(machine_id, owner_symbol, definition, type_args)?;
         if let Some(type_id) = cache_type_id {
             self.bind_type_record(type_id, record_id);
         }
@@ -2569,10 +2606,14 @@ impl<'a> SideTableContext<'a> {
                 record_row.requires = data_requires;
             }
         }
+        if !type_args.is_empty() {
+            self.data_instances
+                .push((owner_symbol, type_args.to_vec(), record_id));
+        }
         Ok(record_id)
     }
 
-    pub(crate) fn lower_data_shape(
+    fn lower_data_shape(
         &mut self,
         machine_id: MachineId,
         definition: &DataDefinition,
