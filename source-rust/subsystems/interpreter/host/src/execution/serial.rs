@@ -44,6 +44,29 @@ impl Projection {
             &adapters.timers,
             &adapters.synchronous,
             |owner, row, fact, provider| {
+                // An absent ordinary import alone (253) never authorizes a
+                // call. Require the authenticated operation and the very
+                // ledger resolver installed by this host before issuing 12.
+                let module = instance.program().module();
+                let fact = match row {
+                    terminal_codec::SynchronizationRow::BoundaryCall(boundary)
+                        if module
+                            .boundary_machine(boundary)
+                            .is_some_and(|declaration| {
+                                TerminalInstance::is_sealed_byte_run(module, declaration)
+                            }) =>
+                    {
+                        if fact != 253
+                            || provider.is_some()
+                            || !instance.uses_local_storage(boundary, adapters.storage())
+                        {
+                            complete = false;
+                            return;
+                        }
+                        12
+                    }
+                    _ => fact,
+                };
                 let tag = row.tag();
                 if let terminal_codec::SynchronizationRow::ProcessExit(id) = row {
                     let Some(required) = row.exit_requirement(instance.program().module()) else {
@@ -192,7 +215,8 @@ impl Projection {
                         if fact == 12
                             && !module.boundary_machine(boundary_id).is_some_and(|boundary| {
                                 match &boundary.declaration {
-                                    Some(callable) => callable.execution.placement_operation().is_some(),
+                                    Some(callable) => callable.execution.placement_operation().is_some()
+                                        || TerminalInstance::is_sealed_byte_run(module, boundary),
                                     None => terminal_semantics::static_reach::is_generated_accessor_boundary(module, boundary_id),
                                 }
                             })

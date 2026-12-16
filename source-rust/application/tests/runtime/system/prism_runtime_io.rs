@@ -218,6 +218,17 @@ machine entry_start()
     let reopened = inspect();
     assert!(reopened.status.success(), "{}", show(&reopened));
 
+    // Publication alone used to pass while the serial admission guard
+    // treated all four interpreter-owned run operations as unbound.
+    let execution = Command::new(omega_bin())
+        .current_dir(project)
+        .env("OMEGA_LIBRARY_ROOT", library_root())
+        .stdin(Stdio::null())
+        .args(["run", "--target", host_target(), "build.omg"])
+        .output()
+        .unwrap();
+    assert!(execution.status.success(), "{}", show(&execution));
+
     let main = project.join("main.omg");
     let original = fs::read_to_string(&main).unwrap();
     let store = original.replace(

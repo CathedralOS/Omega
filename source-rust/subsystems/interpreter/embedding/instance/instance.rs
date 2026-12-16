@@ -354,6 +354,56 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             .unwrap_or_default()
     }
 
+    /// The interpreter dispatches these sealed operations before provider
+    /// lookup. Use its exact contracts, including the byte carrier for views.
+    /// A plain run, a user-named method or a generic element view does not count.
+    pub fn is_sealed_byte_run(
+        module: &terminal_psi::TerminalModule,
+        boundary: &terminal_psi::BoundaryMachineDeclaration,
+    ) -> bool {
+        use language_core::sealed_intrinsics::ByteRunOperation;
+        use terminal_psi::CheckedBoundaryExecution;
+
+        let types = &module.types.structural_types;
+        match boundary
+            .declaration
+            .as_ref()
+            .map(|callable| callable.execution)
+        {
+            Some(CheckedBoundaryExecution::ByteRun(ByteRunOperation::InitializeZeroedBytes)) => {
+                terminal_semantics::byte_run_initialize_contract(types, boundary).is_ok()
+            }
+            Some(CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetireByteRun)) => {
+                terminal_semantics::byte_run_retire_contract(types, boundary).is_ok()
+            }
+            Some(CheckedBoundaryExecution::RunSlice(_)) => {
+                terminal_semantics::run_slice_contract(types, boundary).is_ok_and(|contract| {
+                    module
+                        .structural_type(contract.result.structural_type)
+                        .is_some_and(|descriptor| descriptor.shape.is_borrowed_byte_view())
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// A sealed storage call must use this instance's actual resolver. No
+    /// provider or competing supply may stand in for local interpreter work.
+    pub fn uses_local_storage(
+        &self,
+        boundary: BoundaryMachineId,
+        resolver: &dyn crate::TerminalProviderStorageResolver,
+    ) -> bool {
+        self.storage_resolver
+            .as_deref()
+            .is_some_and(|installed| std::ptr::addr_eq(installed, resolver))
+            && self.execution.as_ref().is_some_and(|execution| {
+                !execution.boundary_supplies.contains_key(&boundary)
+                    && !execution.external_bindings.contains_key(&boundary)
+            })
+            && !self.program.program.has_provider(&boundary)
+    }
+
     pub fn bind_storage_resolver(
         &mut self,
         resolver: std::rc::Rc<dyn crate::TerminalProviderStorageResolver + 'host>,
