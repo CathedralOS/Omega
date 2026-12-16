@@ -1,3 +1,5 @@
+use {build_evaluation_host_results}/service_catalog.omg as reflection;
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use executed_bindings.omg as bindings;
@@ -79,6 +81,9 @@ public machine test_paths_follow_execution_and_outlive_the_build_name_pool()
     check(|tickets|::install(@mutable host, first));
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 5, boundary_id: 5 };
     let describe: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 6, boundary_id: 6 };
+    let declarations: [|wire|::ServiceDeclarationRow; 1] = [|wire|::ServiceDeclarationRow { service_id: 7, identity: 2,.. }];
+    let parents: [u64; 0] = [];
+    check(|reflection|::load(@mutable host.catalog, @declarations[..], @parents[..], 3));
     check(|tickets|::install_service(@mutable host, prepare, describe, 1, 7));
     check(|tickets|::install(@mutable host, second));
     check(|tickets|::dispatch(@mutable host, owner, prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);

@@ -1,0 +1,143 @@
+// IssuedDependencyOptions::from_module. The wire orders services by ID.
+// Issued markers use application identities, and their closure uses slots
+// in identity order. Retain the IDs only for resolving checked call sites.
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
+use {build_host_requests}/dependency_options.omg as options;
+
+public data Catalog {
+    count: u64;
+    ids: [u64; 128];
+    services: [|options|::ServiceNode; 128];
+    parent_count: u64;
+    parents: [u64; 256];
+}
+
+machine slot(
+    ids: @[u64],
+    service: u64,
+    index: u64
+) -> u64
+    requires index <= ids.length
+    terminates by ids.length - index
+{
+    transition {
+        index == ids.length || ids[index] == service -> index,
+        _ -> slot(ids, service, index + 1)
+    }
+}
+
+public machine identity(
+    catalog: @Catalog,
+    service: u64
+) -> u32 {
+    let count: u64 = catalog.count;
+    transition {
+        service == 0 || count > catalog.ids.length -> 0,
+        _ -> {
+            let index: u64 = slot(@catalog.ids[..count], service, 0);
+            match index < count && index < catalog.services.length {
+                true -> catalog.services[index].identity_index,
+                false -> 0
+            }
+        }
+    }
+}
+
+// An inspected module has unique declaration names and strictly
+// increasing service IDs. Reject ambiguous rows before issuing markers.
+public machine load(
+    catalog: @mutable Catalog,
+    rows: @[|wire|::ServiceDeclarationRow],
+    parents: @[u64],
+    identity_count: u64
+) -> bool {
+    transition {
+        catalog.count != 0 || catalog.parent_count != 0 -> false,
+        rows.length > catalog.services.length || rows.length > catalog.ids.length || parents.length > catalog.parents.length -> false,
+        !index_rows(catalog, rows, parents.length, identity_count, 0, 0, 0) -> false,
+        !resolve_parents(@catalog.ids[..rows.length], parents, @mutable catalog.parents[..], 0) -> false,
+        _ -> {
+            catalog.count = rows.length;
+            catalog.parent_count = parents.length;
+            true
+        }
+    }
+}
+
+machine index_rows(
+    catalog: @mutable Catalog,
+    rows: @[|wire|::ServiceDeclarationRow],
+    parent_count: u64,
+    identities: u64,
+    index: u64,
+    previous: u64,
+    first: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition {
+        index == rows.length -> first == parent_count,
+        _ -> {
+            let row: |wire|::ServiceDeclarationRow = rows[index];
+            transition {
+                row.service_id <= previous || row.identity == 0 || (row.identity as u64) >= identities -> false,
+                row.parents_start != first || first > parent_count || row.parents_count > parent_count - first -> false,
+                !insert(catalog, row, index) -> false,
+                _ -> index_rows(catalog, rows, parent_count, identities, index + 1, row.service_id, first + row.parents_count)
+            }
+        }
+    }
+}
+
+machine insert(
+    catalog: @mutable Catalog,
+    row: |wire|::ServiceDeclarationRow,
+    index: u64
+) -> bool
+    terminates by index
+{
+    transition {
+        index >= catalog.services.length || index >= catalog.ids.length -> false,
+        index > 0 && catalog.services[index - 1].identity_index == row.identity -> false,
+        index > 0 && catalog.services[index - 1].identity_index > row.identity -> {
+            catalog.services[index] = catalog.services[index - 1];
+            catalog.ids[index] = catalog.ids[index - 1];
+            insert(catalog, row, index - 1)
+        },
+        _ -> {
+            catalog.ids[index] = row.service_id;
+            catalog.services[index] = |options|::ServiceNode {
+                identity_index: row.identity,
+                parent_start: row.parents_start,
+                parent_count: row.parents_count
+            };
+            true
+        }
+    }
+}
+
+machine resolve_parents(
+    ids: @[u64],
+    parents: @[u64],
+    output: @mutable [u64],
+    index: u64
+) -> bool
+    requires index <= parents.length
+    terminates by parents.length - index
+{
+    transition {
+        index == parents.length -> true,
+        index >= output.length -> false,
+        _ -> {
+            let parent: u64 = slot(ids, parents[index], 0);
+            transition parent < ids.length {
+                false -> false,
+                true -> {
+                    output[index] = parent;
+                    resolve_parents(ids, parents, output, index + 1)
+                }
+            }
+        }
+    }
+}
