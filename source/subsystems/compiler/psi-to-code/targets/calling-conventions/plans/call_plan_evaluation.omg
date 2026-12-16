@@ -1018,7 +1018,7 @@ public machine validate_call_plan_structure(
                                             regs: st.regs,
                                             stack_count: st.stack_count
                                         },
-                                    has_slot && !alpha_locations_match(locs, |alpha|::ARGUMENT_FIRST +% (alpha_slot as u8), true, 0) ->
+                                    has_slot && alpha_slot < |alpha|::ARGUMENT_COUNT && !alpha_locations_match(locs, |alpha|::ARGUMENT_FIRST +% (alpha_slot as u8), true, 0) ->
                                         ValLoopState {
                                             error: PLAN_ERR_ALPHA_REGISTER,
                                             regs: st.regs,
@@ -1155,7 +1155,12 @@ public machine bank_int_reg(
     idx: u64
 ) -> |na|::MachineRegister {
     transition policy {
-        |voc|::POLICY_ALPHA -> |na|::reg_alpha(|alpha|::ARGUMENT_FIRST +% (idx as u8)),
+        |voc|::POLICY_ALPHA -> {
+            transition idx < |alpha|::ARGUMENT_COUNT {
+                true -> |na|::reg_alpha(|alpha|::ARGUMENT_FIRST +% (idx as u8)),
+                false -> |na|::MachineRegister { wire_class: 0, index: 0 }
+            }
+        },
         0u8 -> {
             transition idx {
                 0u64 -> |na|::reg_x86_gpr(1u8),

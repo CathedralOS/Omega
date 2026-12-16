@@ -1815,6 +1815,7 @@ machine test_alpha_call_registers_and_preservation(
     assert_true(|voc|::reg_eq(bufs.clobbers[1], |na|::reg_alpha(3)) && |voc|::reg_eq(bufs.clobbers[21], |na|::reg_alpha(23)));
     assert_true(|voc|::reg_eq(bufs.clobbers[22], |na|::reg_alpha(32)) && |voc|::reg_eq(bufs.clobbers[245], |na|::reg_alpha(255)));
     assert_true(|cpe|::bank_int_count(policy) == 8 && |voc|::reg_eq(|cpe|::bank_int_reg(policy, 7), |na|::reg_alpha(23)));
+    assert_true(|cpe|::bank_int_reg(policy, 8).wire_class == 0 && |cpe|::bank_int_reg(policy, 256).wire_class == 0);
     bufs.locs_out[0].register = |na|::reg_alpha(24);
     assert_true(validate(bufs, ok, @args[..8]) == |cpe|::PLAN_ERR_ALPHA_REGISTER);
     bufs.locs_out[0].register = |na|::reg_alpha(16);
