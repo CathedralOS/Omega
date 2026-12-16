@@ -10,6 +10,8 @@ Fixed arrays have a declared extent. For a view the minimum supplies a premise a
 
 For a shared list of byte views, the publisher emits `ElementViewLength` immediately before `StructuralLeafCopy`. The copy selects a descriptor with the checked index. Its runtime path and [proof](../../../../psi/artifact/codec/measured_index_evidence.omg) share an obligation ID. A later byte length uses the copied descriptor, even if another argument has since replaced the original field.
 
+Reading a byte from that descriptor adds a fresh `ByteSequenceLength` and a `ByteSequenceRead` with the same structural argument. The read consumes the measured length and owns a second proof for its byte index. The single-byte rule yields `u8`. Wider reads require an end bound that includes the width.
+
 ## Exact shifts
 
 Exact addition, subtraction and multiplication use the same machine-local obligation sequence as indexing and shifts. Stage 07 checks the instruction slot and attaches a seal derived from the operand definitions. Literal definitions support equality transport. For computed values the proof uses checked operand bounds and the direct integer affine rule. Only an explicit wrapping policy produces a wrapping arithmetic leaf.

@@ -1508,6 +1508,65 @@ machine emit_array_access(
     }
 }
 
+// The read reuses the length operation's argument. No path, source or
+// selector is reconstructed from the original expression.
+machine emit_byte_read(
+    fact: |facts|::OperandFact,
+    minimum: u64,
+    slot: u64,
+    index: u64,
+    argument: u64,
+    length: u64,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
+{
+    let item: u64 = workspace.input.struct_op_count;
+    let target: u64 = workspace.input.op_count;
+    let obligation: u64 = state.next_obligation_id;
+    transition {
+        argument >= workspace.input.struct_args.length || item >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+            block_state_error(CANONICAL_PUB_CAPACITY),
+        !|measured_index|::prove_element(@mutable workspace.input, state.machine_id, index, obligation, length, minimum, fact) ->
+            block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+        _ -> {
+            let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                id: state.next_value_id,
+                scalar_type: |scalar_body|::unsigned_type(8u16)
+            };
+            workspace.input.struct_ops[item] = |canonical_publish|::PublishedStructOp {
+                op_tag: |structural|::OP_BYTE_SEQUENCE_READ,
+                result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+                first_a: argument as u32,
+                count_a: 1,
+                id_a: index,
+                id_b: length,
+                id_c: obligation,
+                ..
+            };
+            workspace.input.struct_op_count = item + 1;
+            workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                id: state.next_op_id,
+                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                constant: item,
+                result: result,
+                ..
+            };
+            workspace.input.op_count = target + 1;
+            workspace.val_remap[slot] = result.id;
+            workspace.val_types[slot] = result.scalar_type;
+            mutable next: MachineBlockState = block_state_with_op_and_value(
+                state,
+                increment_u64_clamped(state.next_op_id),
+                increment_u64_clamped(state.next_value_id)
+            );
+            next.next_obligation_id = increment_u64_clamped(obligation);
+            next
+        }
+    }
+}
+
 // An omitted end denotes the measured length of this argument. The
 // checked lower bound proves start <= length but cannot replace length.
 machine emit_element_view(
@@ -1540,6 +1599,8 @@ machine emit_element_view(
                 false -> |collection_views|::length_tag(@typed.pool, ty, source, @workspace.input)
             };
             let storage: u64 = source.storage;
+            let byte: bool = read && tag == |structural|::OP_BYTE_SEQUENCE_LENGTH;
+            let argument: u64 = workspace.input.struct_arg_count;
             let element: u64 = match read && record == 0 && tag == |structural|::OP_ELEMENT_VIEW_LENGTH && storage > 0 && storage <= workspace.input.structural_types.length {
                 true -> workspace.input.structural_types[storage - 1].target_type,
                 false -> record
@@ -1558,7 +1619,7 @@ machine emit_element_view(
                 increment_u64_clamped(state.next_value_id)
             );
             transition {
-                tag == 0 || (!length && element == 0) -> invalid,
+                tag == 0 || (!length && !byte && element == 0) -> invalid,
                 read && record == 0 && (|projection|::whole(source) == 0 || verdict.index_minimum_length[slot] == 0) -> invalid,
                 read && inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
                 !|collection_views|::measure(@mutable workspace.input, source, tag, state.next_op_id, measured) -> block_state_error(CANONICAL_PUB_CAPACITY),
@@ -1568,6 +1629,11 @@ machine emit_element_view(
                     next
                 },
                 b == 0 || b > slot || workspace.val_remap[b - 1] == 0 || !|scalar_body|::same_type(workspace.val_types[b - 1], measured.scalar_type) -> invalid,
+                byte -> {
+                    let index: u64 = workspace.val_remap[b - 1];
+                    let bound: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, index, @workspace.input, state.first_op);
+                    emit_byte_read(bound, verdict.index_minimum_length[slot], slot, index, argument, measured.id, next, workspace)
+                },
                 _ -> {
                     let selector: u64 = workspace.val_remap[b - 1];
                     let fact: |facts|::OperandFact = |evidence|::fact(verdict, inst.arg_b, selector, @workspace.input, state.first_op);
@@ -1846,6 +1912,8 @@ machine emit_place(
                     }
             }
         },
+        inst.op == |lowered_ir|::OP_INDEX_READ && a != 0 && a <= slot && |views|::shared_bytes(@typed.pool, program.insts[a - 1].type_id) ->
+            emit_element_view(typed, verdict, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_INDEX_WRITE -> emit_array_access(typed, verdict, program, slot, state, workspace),
         a == 0 || a > program.locals.length || a >(program.local_count as u64) || a - 1 < local_start || a - 1 - local_start >= local_count -> invalid,
         _ -> {
