@@ -964,3 +964,133 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
     );
     require_true(res_oob_dest.reused_count == 0u64);
 }
+
+// Mirrors Rust #19125 (`register_usage_counts_entry_defs_and_spill_address_uses`):
+// positive/negative twins for entry-defined SSA, entry-def + inst-def non-SSA,
+// edge-only vs entry-defined parameter classification, and SpillAddress use counts.
+public machine test_register_usage_counts_entry_defs_edge_defs_and_spill_addresses()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    // v0: pure EntryParameter (1 entry def, 0 inst defs) -> SSA, NOT edge-only.
+    // v1: EntryParameter overwritten once by instruction Def (1 entry + 1 inst = 2) -> NOT SSA.
+    // v2: InstructionResult defined by instruction Def, no operand uses, referenced by v3 SpillAddress -> uses >= 1.
+    // v3: SpillAddress referencing v2 -> uses >= 1.
+    // v4: pure edge parameter (0 entry defs, 0 inst defs, 1 edge def) -> SSA AND edge-only.
+    // v5: entry_fixed_view + 1 edge def (defs == 2, edge_defs == 1) -> NOT SSA, NOT edge-only.
+    let vregs: [|vdl|::VdlVregMeta; 6] = [
+        |vdl|::VdlVregMeta {
+            vreg_id: 0u32,
+            is_entry_defined: true,
+            has_entry_fixed_view: false,
+            is_spill_address: false,
+            spill_target_vreg: 0u32
+        },
+        |vdl|::VdlVregMeta {
+            vreg_id: 1u32,
+            is_entry_defined: true,
+            has_entry_fixed_view: false,
+            is_spill_address: false,
+            spill_target_vreg: 0u32
+        },
+        |vdl|::VdlVregMeta {
+            vreg_id: 2u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_spill_address: false,
+            spill_target_vreg: 0u32
+        },
+        |vdl|::VdlVregMeta {
+            vreg_id: 3u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_spill_address: true,
+            spill_target_vreg: 2u32
+        },
+        |vdl|::VdlVregMeta {
+            vreg_id: 4u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: false,
+            is_spill_address: false,
+            spill_target_vreg: 0u32
+        },
+        |vdl|::VdlVregMeta {
+            vreg_id: 5u32,
+            is_entry_defined: false,
+            has_entry_fixed_view: true,
+            is_spill_address: false,
+            spill_target_vreg: 0u32
+        }
+    ];
+    let inst_ops: [|vdl|::VdlOperandRecord; 4] = [
+        |vdl|::VdlOperandRecord {
+            vreg_id: 0u32,
+            access: |vdl|::VDL_ACCESS_USE,
+            is_fixed: false,
+            is_tied: false
+        },
+        |vdl|::VdlOperandRecord {
+            vreg_id: 1u32,
+            access: |vdl|::VDL_ACCESS_DEF,
+            is_fixed: false,
+            is_tied: false
+        },
+        |vdl|::VdlOperandRecord {
+            vreg_id: 0u32,
+            access: |vdl|::VDL_ACCESS_USE,
+            is_fixed: false,
+            is_tied: false
+        },
+        |vdl|::VdlOperandRecord {
+            vreg_id: 2u32,
+            access: |vdl|::VDL_ACCESS_DEF,
+            is_fixed: false,
+            is_tied: false
+        }
+    ];
+    let term_ops: [|vdl|::VdlOperandRecord; 0] = [];
+    let edges: [|vdl|::VdlEdgeRegister; 2] = [
+        |vdl|::VdlEdgeRegister { vreg_id: 4u32, is_parameter_def: true },
+        |vdl|::VdlEdgeRegister { vreg_id: 5u32, is_parameter_def: true }
+    ];
+    mutable defs: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
+    mutable inst_defs: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
+    mutable edge_defs: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
+    mutable uses: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
+    mutable use_def: [bool; 6] = [true, true, true, true, true, true];
+    mutable tied_use: [bool; 6] = [true, true, true, true, true, true];
+    mutable fixed_op: [bool; 6] = [true, true, true, true, true, true];
+
+    |vdl|::vdl_collect_register_usage(
+        @vregs[..],
+        @inst_ops[..],
+        @term_ops[..],
+        @edges[..],
+        @mutable defs[..],
+        @mutable inst_defs[..],
+        @mutable edge_defs[..],
+        @mutable uses[..],
+        @mutable use_def[..],
+        @mutable tied_use[..],
+        @mutable fixed_op[..]
+    );
+
+    // v0: pure EntryParameter -> SSA, NOT edge-only parameter.
+    require_true(|vdl|::vdl_is_ssa_value(@defs[..], @use_def[..], 0u32));
+    require_true(!|vdl|::vdl_is_edge_only_parameter(@defs[..], @inst_defs[..], @edge_defs[..], @use_def[..], 0u32));
+    // v1: EntryParameter + 1 instruction Def -> NOT SSA.
+    require_true(!|vdl|::vdl_is_ssa_value(@defs[..], @use_def[..], 1u32));
+    // v2 & v3: SpillAddress target and address both have uses >= 1.
+    require_true(|vdl|::vdl_uses_of(@uses[..], 2u32) == 1u32);
+    require_true(|vdl|::vdl_uses_of(@uses[..], 3u32) == 1u32);
+    // v4: pure edge parameter -> SSA AND edge-only parameter.
+    require_true(|vdl|::vdl_is_ssa_value(@defs[..], @use_def[..], 4u32));
+    require_true(|vdl|::vdl_is_edge_only_parameter(@defs[..], @inst_defs[..], @edge_defs[..], @use_def[..], 4u32));
+    // v5: entry_fixed_view + edge def -> NOT SSA, NOT edge-only parameter.
+    require_true(!|vdl|::vdl_is_ssa_value(@defs[..], @use_def[..], 5u32));
+    require_true(!|vdl|::vdl_is_edge_only_parameter(@defs[..], @inst_defs[..], @edge_defs[..], @use_def[..], 5u32));
+    // Out-of-bounds fails closed.
+    require_true(!|vdl|::vdl_is_ssa_value(@defs[..], @use_def[..], 6u32));
+    require_true(!|vdl|::vdl_is_edge_only_parameter(@defs[..], @inst_defs[..], @edge_defs[..], @use_def[..], 6u32));
+    require_true(|vdl|::vdl_uses_of(@uses[..], 6u32) == 1u32);
+}
