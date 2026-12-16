@@ -2568,8 +2568,14 @@ machine drain_with_initializers(
                                                                     let selection: |tside|::BuildSelection = typed.selections[selected];
                                                                     let target: u32 = typed.call_targets[expr_slot];
                                                                     let commit: u64 = selection.commit as u64;
-                                                                    match selection.builder.generation == work.handle.generation && commit > 0
-                                                                            && commit <= typed.boundary_count && commit <= typed.boundary_applications.length
+                                                                    let current: bool = match selection.receiver {
+                                                                        |tside|::SelectionReceiver::Description { .. } ->
+                                                                            |tside|::valid_description(typed, selection) && selection.names.start.generation == work.handle.generation
+                                                                                && selection.names.start.arena_index == value.arguments.start.arena_index
+                                                                                && selection.names.count == value.arguments.count,
+                                                                        _ -> selection.builder.generation == work.handle.generation
+                                                                    };
+                                                                    match current && commit > 0 && commit <= typed.boundary_count && commit <= typed.boundary_applications.length
                                                                             && typed.boundary_applications[commit - 1].symbol == target && target != 0
                                                                             && permits_boundary_wait(typed, caller, target, value.operational_acknowledgement) {
                                                                         false ->
@@ -2580,16 +2586,20 @@ machine drain_with_initializers(
                                                                                 span.end,
                                                                                 selection.commit
                                                                             ),
-                                                                        true -> {
-                                                                            push_expr_handles(
-                                                                                @tables.expressions.expression_handles[..],
-                                                                                selection.values,
-                                                                                false,
-                                                                                stack,
-                                                                                prepared
-                                                                            );
-                                                                            push_work(stack, WORK_EXPR_EXPAND, selection.builder, false, prepared);
-                                                                        }
+                                                                        true ->
+                                                                            match selection.receiver {
+                                                                                |tside|::SelectionReceiver::Description { .. } -> {},
+                                                                                _ -> {
+                                                                                    push_expr_handles(
+                                                                                        @tables.expressions.expression_handles[..],
+                                                                                        selection.values,
+                                                                                        false,
+                                                                                        stack,
+                                                                                        prepared
+                                                                                    );
+                                                                                    push_work(stack, WORK_EXPR_EXPAND, selection.builder, false, prepared);
+                                                                                }
+                                                                            }
                                                                     }
                                                                 }
                                                             }

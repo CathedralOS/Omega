@@ -5,6 +5,7 @@
 // pipeline stages never import each other (`check-boundary`).
 
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/language-core/build_ops.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as rel;
@@ -208,6 +209,10 @@ public data ProjectionSymbols [copy] {
 // Two applications may share both the member and its function type while
 // selecting different providers. Keep the applied trait identity as well.
 public data BoundaryApplication [copy] {
+    // A core Product description is commit-only. Its protocol is retained
+    // so losing the occurrence cannot turn it into an ordinary nullary call.
+    description_protocol: u8;
+    description_declaration: u32;
     // Trait and member arguments have distinct binders.
     member_arguments: u32;
     symbol: u32;
@@ -227,6 +232,9 @@ public data WaitingContract [copy] {
 public data SelectionReceiver [copy] {
     case Helper(symbol: u32);
     case Tests(shared: u32);
+    // The author called this core reflection declaration. Its Product
+    // operand stays symbolic. The protocol needs no receiver or preparation.
+    case Description(declaration: u32);
 }
 
 // Both IDs index the typed selection_names pool. An implementation ID
@@ -689,6 +697,8 @@ public machine retain_boundary_application(
         },
         _ -> {
             typed.boundary_applications[index] = BoundaryApplication {
+                description_protocol: 0,
+                description_declaration: 0,
                 symbol: symbol,
                 receiver: receiver,
                 member_arguments: member_arguments,
@@ -732,6 +742,47 @@ public machine applied_boundary_signature(
                 _ -> row.signature
             }
         }
+    }
+}
+
+public machine description_route(
+    route: |symbols|::CallRoute
+) -> bool {
+    route.kind == |symbols|::CALL_PRODUCT && (route.operation == |build_ops|::BUILD_OP_PARAMETER_DESCRIPTION || route.operation == |build_ops|::BUILD_OP_FIELD_DESCRIPTION
+        || route.operation == |build_ops|::BUILD_OP_CASE_DESCRIPTION)
+}
+
+// Only a closed, zero-argument description can omit the prepared activation.
+// The source span and interned spelling survive reuse of the syntax page.
+public machine valid_description(
+    typed: @TypedSyntaxSideTable,
+    row: BuildSelection
+) -> bool {
+    let recording: |build_ops|::ProductRecordingOperation = |build_ops|::build_op_product_recording_operation(row.route.operation);
+    let operand: ProductOperand = row.operands.subject;
+    let signature: u32 = applied_boundary_signature(typed, row.commit);
+    let result: u32 = type_data_c(@typed.pool, signature);
+    let owner: u64 = type_data_a(@typed.pool, result) as u64;
+    transition row.receiver {
+        SelectionReceiver::Description { declaration } -> {
+            let commit: u64 = row.commit as u64;
+            transition {
+                !description_route(row.route) || !recording.found || recording.protocol_op != row.protocol || recording.ordinary_operand_count != 0 -> false,
+                commit == 0 || commit > typed.boundary_applications.length -> false,
+                typed.boundary_applications[commit - 1].description_protocol != row.protocol || typed.boundary_applications[commit - 1].description_declaration != declaration ->
+                    false,
+                declaration == 0 || row.prepare != 0 || row.target != 0 || row.requirement_symbol != 0 -> false,
+                row.builder.arena_index != 0 || row.values.count != 0 || row.names.count != 1 || row.names.start.arena_index == 0 -> false,
+                operand.applied || operand.name == 0 || operand.name > typed.selection_names.count || row.operands.provider.name != 0 -> false,
+                operand.written.start >= operand.written.end || row.operands.source_span.span.end >= operand.written.start -> false,
+                type_kind(@typed.pool, signature) != TY_KIND_MACHINE || type_data_b(@typed.pool, signature) != 0 -> false,
+                // Each installed result has one elided text lifetime and
+                // no type arguments. A bare data symbol is not an instance.
+                owner == 0 || owner > typed.data_parameters.length -> false,
+                _ -> valid_data_application(typed, result) && typed.data_parameters[owner - 1].lifetimes == 1 && type_data_c(@typed.pool, result) == 0
+            }
+        },
+        _ -> false
     }
 }
 
