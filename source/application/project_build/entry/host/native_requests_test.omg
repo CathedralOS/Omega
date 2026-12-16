@@ -46,14 +46,27 @@ machine check(
     }
 }
 
+machine imported(
+    locator: |adapter|::Locator
+) -> |decoder|::DecodedImportLocator
+    crashes? Trap
+{
+    transition locator {
+        |adapter|::Locator::Import { value } -> value,
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
 data Fixture {
     semantic: [u8; 256];
     identities: [|prefix|::IdentitySlot; 3];
     records: [|catalog|::StructuralRow; 1];
     host: |tickets|::Activation;
     owner: |tickets|::Owner;
-    published: |adapter|::Import;
-    rows: [|decoder|::DecodedImportLocator; 2];
+    published: |adapter|::Published;
+    rows: [|adapter|::Locator; 2];
     pool: |imports|::Pool;
 }
 
@@ -107,6 +120,7 @@ machine stage(
     let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 8, boundary_id: 3 };
     f.owner.invocation = 4;
     f.published.storage = 8;
+    f.published.locator = |native|::Locator::Import { object_length: 0, symbol_length: 0, version_length: 0 };
     f.published.site = |tickets|::Site { machine_id: 1, operation_id: 9, boundary_id: 4 };
     |tickets|::begin(@mutable f.host, f.owner, original);
     check(|tickets|::install_native(@mutable f.host, prepare, f.published.site, 0, |vocabulary|::EXT_BIND_FOREIGN));
@@ -141,7 +155,7 @@ machine commit(
     f: @mutable Fixture,
     vm: @|storage|::InterpreterState
 ) -> bool {
-    let result: |tickets|::Result = |adapter|::commit_import(
+    let result: |tickets|::Result = |adapter|::commit(
         @mutable f.host,
         f.owner,
         @mutable f.rows[..],
@@ -174,7 +188,9 @@ public machine test_native_syscall_matches_the_active_case_and_retains_zero_once
     mutable f: Fixture;
     stage(@mutable f, @mutable buffers.vm);
     declaration(@mutable f, |places|::INT_WIRE_UNSIGNED);
-    f.rows[0].syscall_number = 33;
+    f.rows[0] = |adapter|::Locator::Import {
+        value: |decoder|::DecodedImportLocator { syscall_number: 33, .. }
+    };
     // A field under the structural payload path cannot supply a number.
     let payload: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_CASE, 47);
     check(|storage|::cell_set(@mutable buffers.vm, 5, |storage|::path_append(payload, |storage|::SEG_KIND_FIELD, 2), |values|::u64_val(73)));
@@ -190,16 +206,16 @@ public machine test_native_syscall_matches_the_active_case_and_retains_zero_once
     declaration(@mutable f, |places|::INT_WIRE_SIGNED);
     check(!commit(@mutable f, @buffers.vm));
     declaration(@mutable f, |places|::INT_WIRE_UNSIGNED);
-    f.published.widths.w1 = 1;
+    f.published.locator = |native|::Locator::Import { object_length: 0, symbol_length: 1, version_length: 0 };
     check(!commit(@mutable f, @buffers.vm));
-    f.published.widths.w1 = 0;
-    check(f.host.native_count == 0 && f.rows[0].syscall_number == 33);
+    f.published.locator = |native|::Locator::Import { object_length: 0, symbol_length: 0, version_length: 0 };
+    check(f.host.native_count == 0 && imported(f.rows[0]).syscall_number == 33);
     check(commit(@mutable f, @buffers.vm));
     store(@mutable buffers.vm, |values|::u64_val(70));
     check(!commit(@mutable f, @buffers.vm));
     check(|tickets|::finish(@mutable f.host, f.owner, true) in |tickets|::Completion::Returned);
     check(f.host.native_count == 1 && f.host.native_rows[0].locator_id == 1);
-    check(f.rows[0].binding_kind == |decoder|::BINDING_SYSCALL && f.rows[0].syscall_number == 0);
+    check(imported(f.rows[0]).binding_kind == |decoder|::BINDING_SYSCALL && imported(f.rows[0]).syscall_number == 0);
 }
 
 public machine test_native_syscall_requires_the_original_suspension_and_owned_locator(
@@ -236,7 +252,7 @@ public machine test_native_syscall_requires_the_original_suspension_and_owned_lo
     f.owner.invocation = 4;
     check(f.host.native_count == 0);
     check(commit(@mutable f, @buffers.vm));
-    check(f.rows[0].syscall_number == 18446744073709551615);
+    check(imported(f.rows[0]).syscall_number == 18446744073709551615);
 }
 
 machine publish(
@@ -299,7 +315,7 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
 {
     mutable f: Fixture;
     mutable bindings: |sites|::Bindings;
-    check(bindings.selections.length == f.host.pairs.length && bindings.imports.length == f.host.native_rows.length);
+    check(bindings.selections.length == f.host.pairs.length && bindings.locators.length == f.host.native_rows.length);
     stage(@mutable f, @mutable buffers.vm);
     declaration(@mutable f, |places|::INT_WIRE_UNSIGNED);
     store(@mutable buffers.vm, |values|::u64_val(257));
@@ -351,7 +367,7 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     bindings.owner.invocation = f.owner.invocation;
     check(execute(@mutable f, @mutable bindings, @buffers.vm) in |sites|::Outcome::Committed);
     check(|tickets|::finish(@mutable f.host, f.owner, true) in |tickets|::Completion::Returned);
-    check(f.host.native_count == 1 && f.host.native_rows[0].index == 0 && bindings.imports[0].syscall_number == 257);
+    check(f.host.native_count == 1 && f.host.native_rows[0].index == 0 && imported(bindings.locators[0]).syscall_number == 257);
 
     // The checked widths belong to this publication, even when a previous
     // activation used the same home and operation with a valid locator.
@@ -441,7 +457,7 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     );
     check(completed.event in |engine|::RunEvent::CompleteUnit);
     check(buffers.session.host.roots.returned && buffers.session.host.roots.native_count == 1);
-    check(buffers.session.host.native_bindings.imports[0].syscall_number == 257);
+    check(imported(buffers.session.host.native_bindings.locators[0]).syscall_number == 257);
     let declaration: |sites|::Declaration = buffers.session.host.native_bindings.selections[0].declaration;
     check(declaration.occurrence == 5 && declaration.selecting_machine.source_id == 2);
     check(|symbols|::lookup_name_id(@buffers.session.host.native_bindings.names, "|io|::Read") == declaration.operand.subject.name);

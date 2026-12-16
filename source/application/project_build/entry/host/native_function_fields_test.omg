@@ -1,0 +1,345 @@
+use activation/receiver_inputs_test.omg as fixtures;
+use activation/returned_native_test.omg as returned;
+use host/native_requests_test.omg as imports;
+use host/native_requests.omg as requests;
+use host/native_sites.omg as sites;
+use host/installed_requests.omg as installed;
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/native_selections.omg as native;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as targets;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {omega_interpreter}/record_requests.omg as pending;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+
+public trait NativeFunctionFieldTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+data Fixture {
+    writer: |wire|::WireWriter;
+    bytes: [u8; 4096];
+    names: [|prefix|::IdentitySlot; 17];
+    records: [|catalog|::StructuralRow; 3];
+}
+
+machine name(
+    f: @mutable Fixture,
+    id: u64,
+    text: @[u8]
+)
+    requires id < f.names.length
+    crashes? Trap
+{
+    let start: u64 = f.writer.offset;
+    |imports|::check(|wire|::write_bytes(@mutable f.writer, @mutable f.bytes[..], text) == |codec|::CODEC_OK);
+    f.names[id] = |prefix|::IdentitySlot { start: start, end: f.writer.offset };
+}
+
+machine declaration(
+    f: @mutable Fixture,
+    row: u64,
+    ids: @[u32]
+)
+    requires row < 3
+    requires ids.length <= 11
+    crashes? Trap
+{
+    f.records[row].header.type_id = 8 + row;
+    f.records[row].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    f.records[row].header.shape.offset = f.writer.offset;
+    f.records[row].field_count = ids.length;
+    |imports|::check(|wire|::write_u32(@mutable f.writer, @mutable f.bytes[..], ids.length as u32) == |codec|::CODEC_OK);
+    encode(f, ids, 0);
+    f.records[row].payload_end = f.writer.offset;
+}
+
+machine encode(
+    f: @mutable Fixture,
+    ids: @[u32],
+    index: u64
+)
+    requires index <= ids.length && ids.length <= 11
+    terminates by ids.length - index
+    crashes? Trap
+{
+    transition index == ids.length {
+        true -> {},
+        false -> {
+            let id: u32 = ids[index];
+            mutable field: |fields|::FieldDeclaration;
+            field.header = |fields|::StructuralFieldHeader {
+                field_id: 80 + index,
+                identity: id,
+                declaration_identity: id,
+                relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+                ..
+            };
+            field.field_type = match {
+                id == 1 || id == 2 -> |fields|::FieldType::Structural { type_id: 8 + (id as u64) },
+                id == 7 || id == 16 ->
+                    |fields|::FieldType::Scalar {
+                        value: |places|::ScalarTypeWire {
+                            tag: |places|::SCALAR_INTEGER,
+                            sub_tag: |places|::INT_WIRE_UNSIGNED,
+                            width_bits: 64,
+                            ..
+                        }
+                    },
+                id == 14 || id == 15 -> |fields|::FieldType::Scalar {
+                        value: |places|::ScalarTypeWire { tag: |places|::SCALAR_BOOLEAN, .. }
+                    },
+                _ -> {
+                    field.header.has_inline_carrier = true;
+                    field.header.inline_carrier = 22;
+                    |fields|::FieldType::ByteSequence {
+                        carrier: |fields|::ByteSequenceCarrierRecord {
+                            tag: |fields|::TAG_CARRIER_BORROWED_VIEW,
+                            access: |fields|::TAG_ACCESS_SHARED_BORROW,
+                            ..
+                        }
+                    }
+                }
+            };
+            |imports|::check(|fields|::encode_field(@mutable f.writer, @mutable f.bytes[..], @field) == |codec|::CODEC_OK);
+            encode(f, ids, index + 1)
+        }
+    }
+}
+
+machine path(
+    owner: u64,
+    member: u64
+) -> |storage|::PathKey {
+    let outer: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, owner);
+    |storage|::path_append(outer, |storage|::SEG_KIND_FIELD, member)
+}
+
+machine text(
+    vm: @mutable |storage|::InterpreterState,
+    owner: u64,
+    member: u64,
+    offset: u64
+)
+    crashes? Trap
+{
+    let binding: |storage|::PlaceBinding = |storage|::PlaceBinding {
+        type_id: 22,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        kind: |storage|::PLACE_BYTES_ARENA,
+        offset: offset,
+        cap: 1,
+        len: 1,
+        ..
+    };
+    |imports|::check(|storage|::byte_field_set(vm, 5, path(owner, member), binding));
+}
+
+machine prepare(
+    host: @mutable |tickets|::Activation
+)
+    crashes? Trap
+{
+    let issuer: |tickets|::Owner = host.owner;
+    let site: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 7, boundary_id: 3 };
+    let args: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: host.original };
+    |imports|::check(|tickets|::dispatch(host, issuer, site, args) in |tickets|::Result::Ticket);
+}
+
+machine stage(
+    f: @mutable Fixture,
+    buffers: @mutable |fixtures|::Buffers
+)
+    crashes? Trap
+{
+    name(f, 1, "table");
+    name(f, 2, "field");
+    name(f, 3, "requirement_identity");
+    name(f, 4, "requirement_application");
+    name(f, 5, "parameter_identity");
+    name(f, 6, "qualified_type");
+    name(f, 7, "declaration_position");
+    name(f, 8, "source_revision");
+    name(f, 9, "member_identity");
+    name(f, 10, "case_identity");
+    name(f, 11, "owner_identity");
+    name(f, 12, "owner_application");
+    name(f, 13, "name");
+    name(f, 14, "has_stable_number");
+    name(f, 15, "is_erased");
+    name(f, 16, "stable_number");
+    // Field IDs and names are distinct. Both descriptions use a different
+    // order and contain their own qualified_type and source_revision.
+    let locator: [u32; 2] = [2, 1];
+    let table: [u32; 6] = [8, 7, 6, 5, 4, 3];
+    let field: [u32; 11] = [6, 7, 14, 15, 16, 8, 9, 10, 11, 12, 13];
+    declaration(f, 0, @locator[..]);
+    declaration(f, 1, @table[..]);
+    declaration(f, 2, @field[..]);
+    |imports|::publish(@mutable buffers.companion, 5, 1, 0);
+    buffers.companion.entry_id = 1;
+    buffers.companion.calls[2].request = |source|::Request::CommitNative {
+        occurrence: 5,
+        preparation: 1,
+        storage: 8,
+        locator: |native|::Locator::FunctionField
+    };
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    |imports|::check(|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session));
+    let owner: |tickets|::Owner = |tickets|::Owner {
+        invocation: buffers.session.last_activation,
+        fingerprint: fingerprint
+    };
+    |tickets|::begin(@mutable buffers.session.host.roots, owner, |tickets|::Receiver { root: 2, record_type: 7 });
+    |imports|::check(|sites|::install(@mutable buffers.session.host.native_bindings, @mutable buffers.session.host.roots, @buffers.companion));
+    prepare(@mutable buffers.session.host.roots);
+    pause(@mutable buffers.vm);
+}
+
+machine pause(
+    vm: @mutable |storage|::InterpreterState
+)
+    crashes? Trap
+{
+    vm.next_root_id = 5;
+    vm.waiting.serial = 3;
+    vm.waiting.call = |pending|::Pending {
+        available: true,
+        serial: 3,
+        receiver_root: 2,
+        site: |pending|::Site { machine_id: 1, operation_id: 9, boundary_id: 4 },
+        scalar_count: 2,
+        structural_count: 1,
+        result_tag: |tags|::CALL_RESULT_UNIT,
+        ..
+    };
+    vm.tmp_scalars[0] = |values|::u64_val(0);
+    vm.tmp_scalars[1] = |values|::u64_val(|targets|::TARGET_UEFI_X86_64 as u64);
+    vm.tmp_places[0] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        access: |tags|::ACCESS_OWNED,
+        type_id: 8,
+        root_id: 5,
+        ..
+    };
+    vm.byte_arena_used = 12;
+    vm.byte_arena[0] = 65;
+    vm.byte_arena[11] = 90;
+    text(vm, 1, 3, 0);
+    text(vm, 1, 4, 1);
+    text(vm, 1, 5, 2);
+    text(vm, 1, 6, 3);
+    text(vm, 1, 8, 4);
+    text(vm, 2, 9, 5);
+    text(vm, 2, 10, 6);
+    text(vm, 2, 11, 7);
+    text(vm, 2, 12, 8);
+    text(vm, 2, 13, 9);
+    text(vm, 2, 6, 10);
+    text(vm, 2, 8, 11);
+    |imports|::check(|storage|::cell_set(vm, 5, path(1, 7), |values|::u64_val(3)));
+    |imports|::check(|storage|::cell_set(vm, 5, path(2, 7), |values|::u64_val(6)));
+    |imports|::check(|storage|::cell_set(vm, 5, path(2, 14), |values|::bool_val(true)));
+    |imports|::check(|storage|::cell_set(vm, 5, path(2, 15), |values|::bool_val(false)));
+    |imports|::check(|storage|::cell_set(vm, 5, path(2, 16), |values|::u64_val(18446744073709551615)));
+}
+
+machine commit(
+    f: @Fixture,
+    buffers: @mutable |fixtures|::Buffers
+) -> bool {
+    let issuer: u64 = buffers.session.last_activation;
+    |sites|::commit(
+        @mutable buffers.session.host.native_bindings,
+        @mutable buffers.session.host.roots,
+        issuer,
+        @f.bytes[..],
+        @f.names[..],
+        @f.records[..],
+        @buffers.vm
+    ) in |sites|::Outcome::Committed
+}
+
+public machine test_function_field_keeps_the_two_reflected_owners_and_their_execution_order(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies NativeFunctionFieldTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable f: Fixture;
+    stage(@mutable f, buffers);
+    |imports|::check(commit(@f, buffers));
+    |imports|::check(!commit(@f, buffers));
+    prepare(@mutable buffers.session.host.roots);
+    buffers.vm.tmp_scalars[0] = |values|::u64_val(1);
+    buffers.vm.byte_arena[0] = 66;
+    |imports|::check(commit(@f, buffers));
+    |returned|::finish(@mutable buffers.session.host.roots);
+    |imports|::check(|returned|::retain(buffers, 2, 7));
+    |imports|::check(buffers.session.native.count == 2 && buffers.session.native.pool.used == 24);
+    |imports|::check(buffers.session.native.rows[0].target == |targets|::TARGET_UEFI_X86_64);
+    |imports|::check(buffers.session.native.pool.bytes[0] == 65 && buffers.session.native.pool.bytes[11] == 90 && buffers.session.native.pool.bytes[12] == 66);
+    transition buffers.session.native.rows[1].locator {
+        |requests|::Locator::FunctionField { value, end } -> {
+            |imports|::check(end == 24 && value.table.requirement_identity.start == 12 && value.field.source_revision.start == 23);
+            |imports|::check(value.table.qualified_type.start == 15 && value.field.qualified_type.start == 22);
+            |imports|::check(value.table.declaration_position == 3 && value.field.declaration_position == 6);
+            |imports|::check(value.field.has_stable_number && !value.field.is_erased && value.field.stable_number == 18446744073709551615);
+            // No commit can claim another invocation of the same site's bytes.
+            buffers.session.host.native_bindings.locators[0] = |requests|::Locator::FunctionField { value: value, end: end };
+            |imports|::check(!|returned|::retain(buffers, 2, 7) && buffers.session.native.count == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_function_field_refuses_wrong_owners_shapes_storage_and_ticket_kind(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies NativeFunctionFieldTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable f: Fixture;
+    stage(@mutable f, buffers);
+    let alias: |prefix|::IdentitySlot = f.names[3];
+    f.names[3] = f.names[4];
+    |imports|::check(!commit(@f, buffers));
+    f.names[3] = alias;
+    f.records[1].field_count = 5;
+    |imports|::check(!commit(@f, buffers));
+    f.records[1].field_count = 6;
+    buffers.vm.byte_arena_used = 11;
+    |imports|::check(!commit(@f, buffers));
+    buffers.vm.byte_arena_used = 12;
+    |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), |values|::u64_val(1)));
+    |imports|::check(!commit(@f, buffers));
+    |imports|::check(|storage|::cell_set(@mutable buffers.vm, 5, path(2, 14), |values|::bool_val(true)));
+    buffers.vm.tmp_places[0].access = |tags|::ACCESS_SHARED_BORROW;
+    |imports|::check(!commit(@f, buffers));
+    buffers.vm.tmp_places[0].access = |tags|::ACCESS_OWNED;
+    buffers.vm.waiting.summary.identity.program_fingerprint[1] = 1;
+    |imports|::check(!commit(@f, buffers));
+    buffers.vm.waiting.summary.identity.program_fingerprint[1] = 0;
+    |imports|::check(buffers.session.host.native_bindings.pool.used == 0 && buffers.session.host.roots.native_count == 0);
+    |imports|::check(commit(@f, buffers));
+    buffers.session.host.roots.native_rows[0].kind = |vocabulary|::EXT_BIND_FOREIGN;
+    |returned|::finish(@mutable buffers.session.host.roots);
+    |imports|::check(!|returned|::retain(buffers, 2, 7));
+}

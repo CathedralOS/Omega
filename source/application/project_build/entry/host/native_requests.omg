@@ -1,5 +1,8 @@
 // build/evaluation/host/bindings/native_bindings/locator.rs. The checked
 // site supplies the type and widths. Only the waiting VM supplies a value.
+use host/native_function_fields.omg as functions;
+use {checked_program_to_psi}/production/native_selections.omg as native;
+use {compiler_foundation}/semantic-records/source/source_records.omg as source;
 use host/binding_arguments.omg as binding;
 use host/native_imports.omg as imports;
 use {build_host_native_bindings}/snapshot_reader.omg as snapshot;
@@ -16,20 +19,26 @@ use {psi_declaration_encoding}/tags.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {wire}/record_views.omg as views;
 
-public data Import [copy] {
+public data Locator [copy] {
+    case Invalid;
+    case Import(value: |decoder|::DecodedImportLocator);
+    case FunctionField(value: |source|::FunctionFieldBinding, end: u64);
+}
+
+public data Published [copy] {
     site: |tickets|::Site;
     storage: u64;
-    widths: |decoder|::LocatorWidths;
+    locator: |native|::Locator;
 }
 
 // The activation owns the prefix of rows named by host.native_count.
 // A refused dispatch must leave both that prefix and the ticket intact.
-public machine commit_import(
+public machine commit(
     host: @mutable |tickets|::Activation,
     owner: |tickets|::Owner,
-    rows: @mutable [|decoder|::DecodedImportLocator],
+    rows: @mutable [Locator],
     pool: @mutable |imports|::Pool,
-    published: Import,
+    published: Published,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
@@ -40,8 +49,6 @@ public machine commit_import(
         true -> 0,
         false -> pool.used
     };
-    let widths: |decoder|::LocatorWidths = published.widths;
-    let budget: |snapshot|::BudgetResult = |snapshot|::compute_widths_budget(widths.w0, widths.w1, widths.w2);
     let call: |requests|::Pending = vm.waiting.call;
     let home: |storage|::PlaceBinding = vm.tmp_places[0];
     let site: |tickets|::Site = published.site;
@@ -57,22 +64,28 @@ public machine commit_import(
         home.kind != |storage|::PLACE_HOME || home.access != |tags|::ACCESS_OWNED || home.path.len != 0 -> |tickets|::Result::Refused,
         home.root_id == 0 || home.root_id == call.receiver_root || home.root_id > vm.next_root_id -> |tickets|::Result::Refused,
         published.storage == 0 || home.type_id != published.storage -> |tickets|::Result::Refused,
-        budget.status != |snapshot|::SNAP_OK || start > pool.bytes.length || budget.total_bytes > pool.bytes.length - start -> |tickets|::Result::Refused,
+        start > pool.bytes.length -> |tickets|::Result::Refused,
         _ -> {
-            let value: |decoder|::DecodedImportLocator = read_import(semantic, identities, records, vm, home, widths, @mutable pool.bytes[..], start);
-            transition value.status == |decoder|::LOC_OK {
-                false -> |tickets|::Result::Refused,
-                true -> {
+            let value: Locator = read(semantic, identities, records, vm, home, published.locator, @mutable pool.bytes[..], start);
+            let kind: u8 = match value {
+                Locator::Import { .. } -> |vocabulary|::EXT_BIND_FOREIGN,
+                Locator::FunctionField { .. } -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,
+                _ -> 0
+            };
+            let next: u64 = end_offset(value, start);
+            transition {
+                value in Locator::Invalid || next < start || next > pool.bytes.length -> |tickets|::Result::Refused,
+                _ -> {
                     let args: |tickets|::Arguments = |tickets|::Arguments::Native {
                         ticket: vm.tmp_scalars[0].lo,
                         code: vm.tmp_scalars[1].lo,
-                        kind: |vocabulary|::EXT_BIND_FOREIGN,
+                        kind: kind,
                         locator_id: at + 1
                     };
                     transition |tickets|::dispatch(host, owner, site, args) {
                         |tickets|::Result::Unit -> {
                             rows[at] = value;
-                            pool.used = start + budget.total_bytes;
+                            pool.used = next;
                             |tickets|::Result::Unit
                         },
                         _ -> |tickets|::Result::Refused
@@ -80,6 +93,51 @@ public machine commit_import(
                 }
             }
         }
+    }
+}
+
+machine end_offset(
+    locator: Locator,
+    start: u64
+) -> u64 {
+    transition locator {
+        Locator::Import { value } -> start +| value.part0.len +| value.part1.len +| value.part2.len,
+        Locator::FunctionField { end,.. } -> end,
+        _ -> 0
+    }
+}
+
+machine read(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    home: |storage|::PlaceBinding,
+    published: |native|::Locator,
+    bytes: @mutable [u8],
+    start: u64
+) -> Locator {
+    transition published {
+        |native|::Locator::Import { object_length, symbol_length, version_length } -> {
+            let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: object_length, w1: symbol_length, w2: version_length };
+            let budget: |snapshot|::BudgetResult = |snapshot|::compute_widths_budget(widths.w0, widths.w1, widths.w2);
+            transition {
+                budget.status != |snapshot|::SNAP_OK || start > bytes.length || budget.total_bytes > bytes.length - start -> Locator::Invalid,
+                _ -> {
+                    let value: |decoder|::DecodedImportLocator = read_import(semantic, identities, records, vm, home, widths, bytes, start);
+                    transition value.status == |decoder|::LOC_OK {
+                        true -> Locator::Import { value: value },
+                        false -> Locator::Invalid
+                    }
+                }
+            }
+        },
+        |native|::Locator::FunctionField ->
+            match |functions|::read(semantic, identities, records, vm, home, bytes, start) {
+                |functions|::Result::Read { value, end } -> Locator::FunctionField { value: value, end: end },
+                _ -> Locator::Invalid
+            },
+        _ -> Locator::Invalid
     }
 }
 
