@@ -885,7 +885,6 @@ public machine test_normalized_foreign_callbacks_and_trapping_arithmetic(
     let wrapping_subtract: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
         policy: |integer|::OVERFLOW_WRAPPING,
         operator: |integer|::OP_SUBTRACT,
-        has_obligation: false,
         obligation: 0
     };
     let wrapping_subtract_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
@@ -899,7 +898,6 @@ public machine test_normalized_foreign_callbacks_and_trapping_arithmetic(
     let wrapping_divide_u128: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
         policy: |integer|::OVERFLOW_WRAPPING,
         operator: |integer|::OP_DIVIDE,
-        has_obligation: true,
         obligation: 5
     };
     let wrapping_divide_u128_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
@@ -921,7 +919,6 @@ public machine test_normalized_foreign_callbacks_and_trapping_arithmetic(
     let wrapping_divide_oversized: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
         policy: |integer|::OVERFLOW_WRAPPING,
         operator: |integer|::OP_DIVIDE,
-        has_obligation: true,
         obligation: 5
     };
     let wrapping_divide_oversized_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
@@ -940,7 +937,6 @@ public machine test_normalized_foreign_callbacks_and_trapping_arithmetic(
     let exact_subtract_specification: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
         policy: |integer|::OVERFLOW_EXACT,
         operator: |integer|::OP_SUBTRACT,
-        has_obligation: true,
         obligation: 5
     };
     let exact_subtract_specification_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
@@ -961,7 +957,6 @@ public machine test_normalized_foreign_callbacks_and_trapping_arithmetic(
     let saturating_remainder_specification: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
         policy: |integer|::OVERFLOW_SATURATING,
         operator: |integer|::OP_REMAINDER,
-        has_obligation: true,
         obligation: 6
     };
     let saturating_remainder_specification_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
@@ -983,7 +978,6 @@ public machine test_normalized_foreign_callbacks_and_trapping_arithmetic(
     let exact_missing_obligation: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
         policy: |integer|::OVERFLOW_EXACT,
         operator: |integer|::OP_SUBTRACT,
-        has_obligation: false,
         obligation: 0
     };
     let exact_missing_obligation_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
@@ -996,7 +990,6 @@ public machine test_normalized_foreign_callbacks_and_trapping_arithmetic(
     let wrapping_divide_missing_fact: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
         policy: |integer|::OVERFLOW_WRAPPING,
         operator: |integer|::OP_DIVIDE,
-        has_obligation: true,
         obligation: 999
     };
     let wrapping_divide_missing_fact_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {

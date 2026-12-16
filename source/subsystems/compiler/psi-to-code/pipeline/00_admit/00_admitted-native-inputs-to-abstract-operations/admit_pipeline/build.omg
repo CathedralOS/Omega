@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "admit_native_pipeline" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/operation-operands" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../abstract_lowering" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling_policy_plans" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../calling_policy_plans/calling-policy-selection" }));

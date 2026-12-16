@@ -1,3 +1,4 @@
+use {operation_operands}/integer_arithmetic.omg as integer;
 use machine_and_scalar_lowering.omg;
 
 public trait AdmitMachineAndScalarLoweringTests {
@@ -23,34 +24,15 @@ machine test_scalar_arithmetic_shift_float_and_application_rules()
     crashes? Trap
 {
     // Exact add requires obligation; wrapping add rejects obligation; divide always requires obligation.
-    assert_true(|machine_and_scalar_lowering|::admit_integer_arithmetic(
-        true,
-        |machine_and_scalar_lowering|::OVERFLOW_EXACT,
-        |machine_and_scalar_lowering|::ARITH_ADD,
-        true
-    ));
-    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(
-        true,
-        |machine_and_scalar_lowering|::OVERFLOW_WRAPPING,
-        |machine_and_scalar_lowering|::ARITH_ADD,
-        true
-    ));
-    assert_true(|machine_and_scalar_lowering|::admit_integer_arithmetic(
-        true,
-        |machine_and_scalar_lowering|::OVERFLOW_WRAPPING,
-        |machine_and_scalar_lowering|::ARITH_DIVIDE,
-        true
-    ));
-    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(
-        true,
-        |machine_and_scalar_lowering|::OVERFLOW_SATURATING,
-        |machine_and_scalar_lowering|::ARITH_REMAINDER,
-        false
-    ));
+    assert_true(|machine_and_scalar_lowering|::admit_integer_arithmetic(true, |integer|::OVERFLOW_EXACT, |integer|::OP_ADD, true));
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(true, |integer|::OVERFLOW_WRAPPING, |integer|::OP_ADD, true));
+    assert_true(|machine_and_scalar_lowering|::admit_integer_arithmetic(true, |integer|::OVERFLOW_WRAPPING, |integer|::OP_DIVIDE, true));
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(true, |integer|::OVERFLOW_SATURATING, |integer|::OP_REMAINDER, false));
 
     // Shift and IEEE float comparison checks.
-    assert_true(|machine_and_scalar_lowering|::admit_integer_shift(true, true, true, true));
-    assert_true(!|machine_and_scalar_lowering|::admit_integer_shift(true, false, false, false));
+    assert_true(|machine_and_scalar_lowering|::admit_integer_shift(true, true, |integer|::shift_policy_exact(1)));
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_shift(true, false, |integer|::shift_policy_wrapping()));
+    assert_true(!|integer|::shift_policy_valid(|integer|::IntegerShiftPolicy { kind: |integer|::SHIFT_POLICY_WRAPPING, obligation: 1 }));
     assert_true(|machine_and_scalar_lowering|::admit_ieee_float_compare(true, true, true, 64u32, 64u32));
     assert_true(!|machine_and_scalar_lowering|::admit_ieee_float_compare(true, true, true, 32u32, 64u32));
 
@@ -137,8 +119,8 @@ machine test_machine_and_scalar_lowering_fail_closed_guards()
     crashes? Trap
 {
     // 1. Unknown overflow_policy or operator_kind fails closed even when has_obligation is false.
-    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(true, 99u8, |machine_and_scalar_lowering|::ARITH_ADD, false));
-    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(true, |machine_and_scalar_lowering|::OVERFLOW_WRAPPING, 99u8, false));
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(true, 99u8, |integer|::OP_ADD, false));
+    assert_true(!|machine_and_scalar_lowering|::admit_integer_arithmetic(true, |integer|::OVERFLOW_WRAPPING, 99u8, false));
 
     // 2. Unknown return-kind tags fail closed instead of matching each other or unit.
     assert_true(|machine_and_scalar_lowering|::check_return_terminator_kind(99u8, |machine_and_scalar_lowering|::MACHINE_RESULT_UNIT) == |machine_and_scalar_lowering|::TERMINATOR_RETURN_MISMATCH);

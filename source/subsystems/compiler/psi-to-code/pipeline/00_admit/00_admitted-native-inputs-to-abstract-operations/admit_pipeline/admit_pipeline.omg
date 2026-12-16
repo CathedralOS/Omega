@@ -3,6 +3,7 @@
 // `calling-policy-selection`, `machine-and-scalar-lowering`, `storage-lowering`,
 // `abstract-lowering`, `target-supply`) into `representations/abstract-operations`.
 
+use {operation_operands}/integer_arithmetic.omg as integer;
 use {admit_abstract_lowering}/establishment_and_atomics.omg as abstract_lower;
 use {admit_calling_policy_plans}/calling_policies.omg as call_plans;
 use {admit_calling_policy_selection}/calling_policy_selection.omg as call_select;
@@ -50,11 +51,11 @@ machine to_arithmetic_operator(
     operation_kind: u8
 ) -> u8 {
     match operation_kind {
-        2u8 -> |scalar_lower|::ARITH_ADD,
-        3u8 -> |scalar_lower|::ARITH_SUBTRACT,
-        4u8 -> |scalar_lower|::ARITH_MULTIPLY,
-        5u8 -> |scalar_lower|::ARITH_DIVIDE,
-        6u8 -> |scalar_lower|::ARITH_REMAINDER,
+        |abstract_ir|::ADMIT_OP_ADD -> |integer|::OP_ADD,
+        |abstract_ir|::ADMIT_OP_SUB -> |integer|::OP_SUBTRACT,
+        |abstract_ir|::ADMIT_OP_MUL -> |integer|::OP_MULTIPLY,
+        |abstract_ir|::ADMIT_OP_DIV -> |integer|::OP_DIVIDE,
+        |abstract_ir|::ADMIT_OP_REM -> |integer|::OP_REMAINDER,
         _ -> 255u8
     }
 }
@@ -172,7 +173,7 @@ machine valid_trapping_site(
     op: @|abstract_ir|::AdmittedOpInput
 ) -> bool {
     |abstract_ir|::valid_trapping_integer(op.trapping, op.result_scalar_type, op.right_value_id) && op.left_value_id != 0 && op.result_value_id != 0
-        && !op.has_immediate && !op.has_obligation && op.overflow_policy == 0
+        && !op.has_immediate && op.obligation == 0 && op.overflow_policy == 0
 }
 
 machine lower_operation_entry(
@@ -202,16 +203,18 @@ machine lower_operation_entry(
         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
         true -> {
             let result_is_int: bool = is_integer_scalar_type(source_op.result_scalar_type);
-            let arith_ok: bool = match is_arithmetic {
-                true ->
-                    |scalar_lower|::admit_integer_arithmetic(
-                        result_is_int,
-                        source_op.overflow_policy,
-                        to_arithmetic_operator(op_kind),
-                        source_op.has_obligation
-                    ),
-                false -> true
+            let arithmetic: |integer|::OptIntegerArithmetic = match is_arithmetic {
+                true -> |integer|::integer_arithmetic_new(source_op.overflow_policy, to_arithmetic_operator(op_kind), source_op.obligation),
+                false -> |integer|::OptIntegerArithmetic { .. }
             };
+            let shift: |integer|::IntegerShiftPolicy = match is_shift {
+                true -> |integer|::IntegerShiftPolicy {
+                        kind: source_op.overflow_policy,
+                        obligation: source_op.obligation
+                    },
+                false -> |integer|::shift_policy_wrapping()
+            };
+            let arith_ok: bool = !is_arithmetic || (result_is_int && arithmetic.some);
             match arith_ok {
                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC, operation_index),
                 true -> {
@@ -219,13 +222,8 @@ machine lower_operation_entry(
                         op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_site(@source_op),
                         source_op.trapping.primitive != 0 || source_op.trapping.psi_operation != 0 || source_op.trapping.result_bits != 0 || source_op.trapping.operand_bits != 0 || source_op.trapping.operand_signed ->
                             false,
-                        is_shift ->
-                            |scalar_lower|::admit_integer_shift(
-                                result_is_int,
-                                true,
-                                source_op.overflow_policy == |scalar_lower|::OVERFLOW_EXACT,
-                                source_op.has_obligation
-                            ),
+                        is_shift -> |scalar_lower|::admit_integer_shift(result_is_int, true, shift),
+                        !is_arithmetic && (source_op.obligation != 0 || source_op.overflow_policy != 0) -> false,
                         _ -> true
                     };
                     match shift_ok {
@@ -292,7 +290,10 @@ machine lower_operation_entry(
                                                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, operation_index),
                                                 true -> {
                                                     out_program.operations[operation_index] = |abstract_ir|::AbstractOperationEntry {
-                                                        operation_kind: op_kind,
+                                                        operation_kind: match is_arithmetic {
+                                                            true -> |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC,
+                                                            false -> op_kind
+                                                        },
                                                         result_value_id: source_op.result_value_id,
                                                         result_scalar_type: source_op.result_scalar_type,
                                                         register_class: source_op.register_class,
@@ -301,9 +302,9 @@ machine lower_operation_entry(
                                                         has_immediate: source_op.has_immediate,
                                                         immediate_negative: source_op.immediate_negative,
                                                         immediate_magnitude: source_op.immediate_magnitude,
-                                                        overflow_policy: source_op.overflow_policy,
+                                                        arithmetic: arithmetic.value,
                                                         trapping: source_op.trapping,
-                                                        has_obligation: source_op.has_obligation,
+                                                        shift: shift,
                                                         call_target_id: source_op.call_target_id,
                                                         call_arg_count: source_op.call_arg_count,
                                                         call_arg_0: source_op.call_arg_0,

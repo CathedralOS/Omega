@@ -64,18 +64,22 @@ public machine test_values_calls_and_integer_arithmetic()
     require_true(rc.ok && rc.len == 17u64 && buf[0u64] == 2u8 && buf[1u64] == 5u8 && buf[9u64] == 99u8);
 
     // IntegerArithmetic obligation invariants.
-    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_ADD, false, 0u64).some);
-    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_ADD, true, 1u64).some);
-    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_EXACT, |ia|::OP_ADD, false, 0u64).some);
-    let ex_add: |ia|::OptIntegerArithmetic = |ia|::integer_arithmetic_new(|ia|::OVERFLOW_EXACT, |ia|::OP_ADD, true, 42u64);
+    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_ADD, 0u64).some);
+    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_ADD, 1u64).some);
+    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_EXACT, |ia|::OP_ADD, 0u64).some);
+    let ex_add: |ia|::OptIntegerArithmetic = |ia|::integer_arithmetic_new(|ia|::OVERFLOW_EXACT, |ia|::OP_ADD, 42u64);
     require_true(ex_add.some && |ia|::integer_arithmetic_is(ex_add.value, |ia|::OVERFLOW_EXACT, |ia|::OP_ADD));
     require_true(|ia|::integer_arithmetic_obligation(ex_add.value).some && |ia|::integer_arithmetic_obligation(ex_add.value).value == 42u64);
     // Division/remainder always require an obligation under every overflow policy.
-    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_DIVIDE, false, 0u64).some);
-    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_DIVIDE, true, 7u64).some);
-    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_SATURATING, |ia|::OP_REMAINDER, false, 0u64).some);
-    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_SATURATING, |ia|::OP_REMAINDER, true, 8u64).some);
+    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_DIVIDE, 0u64).some);
+    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_WRAPPING, |ia|::OP_DIVIDE, 7u64).some);
+    require_true(!|ia|::integer_arithmetic_new(|ia|::OVERFLOW_SATURATING, |ia|::OP_REMAINDER, 0u64).some);
+    require_true(|ia|::integer_arithmetic_new(|ia|::OVERFLOW_SATURATING, |ia|::OP_REMAINDER, 8u64).some);
     require_true(|ia|::shift_policy_overflow(|ia|::shift_policy_exact(9u64)) == |ia|::OVERFLOW_EXACT);
+    require_true(!|ia|::shift_policy_valid(|ia|::shift_policy_exact(0)));
+    require_true(|ia|::shift_policy_valid(|ia|::shift_policy_exact(18446744073709551615u64)));
+    require_true(|ia|::shift_policy_valid(|ia|::shift_policy_wrapping()));
+    require_true(!|ia|::shift_policy_valid(|ia|::IntegerShiftPolicy { kind: 2, obligation: 0 }));
     require_true(!|ia|::shift_policy_obligation(|ia|::shift_policy_wrapping()).some);
 }
 

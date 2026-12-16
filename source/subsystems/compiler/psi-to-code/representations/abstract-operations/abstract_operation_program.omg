@@ -2,6 +2,7 @@
 // Stage 00 validates admitted native inputs and writes `AbstractOperationProgram`;
 // Stage 01 reads `AbstractOperationProgram` by immutable reference with zero cross-stage imports.
 
+use {operation_operands}/integer_arithmetic.omg as integer;
 use calls.omg as call_defs;
 use control_flow.omg as control_defs;
 
@@ -57,6 +58,8 @@ public const ADMIT_OP_MIN: u8 = 23u8;
 public const ADMIT_OP_MAX: u8 = 24u8;
 
 public const ADMIT_OP_TRAPPING_INTEGER: u8 = 25u8;
+// Stage 00 folds the five admitted opcodes into Rust's IntegerArithmetic.
+public const ABSTRACT_OP_INTEGER_ARITHMETIC: u8 = 26u8;
 
 // TrappingInteger tags follow the checked Psi primitive. Zero is
 // reserved for absent metadata. Shifts can have a separate count carrier.
@@ -209,7 +212,7 @@ public data AdmittedOpInput [copy] {
     immediate_magnitude: u64;
     overflow_policy: u8;
     trapping: TrappingInteger;
-    has_obligation: bool;
+    obligation: u64;
     scalar_application_kind: u8;
     carrier_matches_result: bool;
     call_target_id: u64;
@@ -279,9 +282,9 @@ public data AbstractOperationEntry [copy] {
     has_immediate: bool;
     immediate_negative: bool;
     immediate_magnitude: u64;
-    overflow_policy: u8;
+    arithmetic: |integer|::IntegerArithmetic;
+    shift: |integer|::IntegerShiftPolicy;
     trapping: TrappingInteger;
-    has_obligation: bool;
     call_target_id: u64;
     call_arg_count: u64;
     call_arg_0: u64;
