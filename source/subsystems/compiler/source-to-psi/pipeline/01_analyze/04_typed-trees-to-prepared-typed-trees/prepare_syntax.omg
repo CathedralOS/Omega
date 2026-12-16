@@ -1830,6 +1830,16 @@ machine prepare_call_expression(
                 true -> target_sym,
                 false -> callee_sym
             };
+            // Typing chose one member of the visible overloads. Mark its
+            // body once, before processing any recursive edges.
+            let body: u64 = body_sym as u64;
+            match |pside|::needs_call(resolved, body_sym) && body > 0 && body <= prepared.bodies.length && prepared.bodies[body - 1] in |pside|::BodyDemand::Unselected {
+                true -> {
+                    prepared.bodies[body - 1] = |pside|::BodyDemand::Pending;
+                    prepared.pending_bodies = prepared.pending_bodies +| 1;
+                },
+                false -> {}
+            };
 
             let inferred: u32 = typed.inferred_calls[expr_slot];
             let supplied_static_count: u32 = match inferred == |tside|::TYPE_NONE {

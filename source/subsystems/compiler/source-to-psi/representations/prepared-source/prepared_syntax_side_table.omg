@@ -156,7 +156,18 @@ public data ClosedCall [copy] {
     target: CallTarget;
 }
 
+// Calls can point back to a page already prepared. These states belong
+// to the shared symbol table, not to an individual syntax page.
+public data BodyDemand [copy] {
+    case Unselected;
+    case Pending;
+    case Prepared;
+}
+
 public data PreparedSyntaxSideTable {
+    bodies: [BodyDemand; MAX_PREPARED_SYMS];
+    pending_bodies: u64;
+    prepared_bodies: u64;
     open_calls: [OpenCall; MAX_SPEC_ARGS];
     open_count: u32;
     open_arguments: [u32; MAX_SPEC_ARGS];
@@ -262,6 +273,9 @@ public machine record_refusal(
 public machine init_prepared_side_table(
     prepared: @mutable PreparedSyntaxSideTable
 ) {
+    prepared.bodies = zero_value::<[BodyDemand; MAX_PREPARED_SYMS]>();
+    prepared.pending_bodies = 0;
+    prepared.prepared_bodies = 0;
     prepared.sym_const = zero_value::<[ConstValue; MAX_PREPARED_SYMS]>();
     prepared.expr_const = zero_value::<[ConstValue; MAX_PREPARED_EXPRS]>();
     prepared.sym_field_offset = zero_value::<[u32; MAX_PREPARED_SYMS]>();
@@ -280,6 +294,23 @@ public machine init_prepared_side_table(
     prepared.specs.type_args_count = 0;
     prepared.refusal = PrepareRefusal { .. };
     prepared.metrics = PreparedMetrics { .. };
+}
+
+public machine needs_call(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let id: u64 = symbol as u64;
+    resolved.demand_imported_bodies && id > 0 && id <= MAX_PREPARED_SYMS && resolved.call_demanded[id - 1]
+}
+
+public machine body_prepared(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    prepared: @PreparedSyntaxSideTable,
+    symbol: u32
+) -> bool {
+    let id: u64 = symbol as u64;
+    !needs_call(resolved, symbol) || (id > 0 && id <= prepared.bodies.length && prepared.bodies[id - 1] in BodyDemand::Prepared)
 }
 
 public machine find_monomorphic_spec(
