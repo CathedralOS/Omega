@@ -1660,6 +1660,27 @@ public machine image_shift_left(
     }
 }
 
+public machine image_wrapping_shift_left(
+    value_interval: ExactInterval,
+    count_interval: ExactInterval,
+    carrier: IntegerCarrierSpec
+) -> ExactInterval {
+    wrap_interval_to_carrier(image_shift_left(value_interval, count_interval, carrier), carrier)
+}
+
+public machine image_saturating_shift_left(
+    value_interval: ExactInterval,
+    count_interval: ExactInterval,
+    carrier: IntegerCarrierSpec
+) -> ExactInterval {
+    let bounds: ExactInterval = carrier_interval(carrier);
+    let shifted: ExactInterval = image_shift_left(value_interval, count_interval, carrier);
+    match bounds.valid && shifted.valid {
+        false -> interval_empty(),
+        true -> interval_make(clamp_exact_to_interval(shifted.lower, bounds), clamp_exact_to_interval(shifted.upper, bounds))
+    }
+}
+
 // Exact right-shift image (`ranges.rs::shift_image` for `ExactIntegerShiftRight`):
 // arithmetic right shift for signed/mathematical carriers, logical right shift for unsigned/address.
 public machine image_shift_right(

@@ -3430,3 +3430,84 @@ public machine test_boundary_call_enforces_trap_and_abort_crash_contracts()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict));
 }
+
+public machine test_policy_shift_and_trapping_normal_intervals_and_refusal()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let ty_u8: u32 = |tside|::TYPE_U8;
+
+    // 1. Saturating left shift `[50, 100]u8 <<| 2` -> `[200, 255]`.
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let lhs_l: u32 = |lpir|::append_local(@mutable program, 2u32, ty_u8, true, false);
+    let blk: u32 = |lpir|::append_block(@mutable program);
+    let lhs_v: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_PARAM, ty_u8, lhs_l, 0u32, 0u64);
+    let cnt_v: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_CONST_UINT, ty_u8, 0u32, 0u32, 2u64);
+    let shl_v: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_SHL, ty_u8, lhs_v, cnt_v, 2u64);
+    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, shl_v, 0u32, 0u32, 0u32);
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 50i128, maximum: 100i128 };
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 200i128, maximum: 255i128 };
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_count: 1u32,
+        local_count: 1u32,
+        return_type: ty_u8,
+        entry_block: blk,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: `[200, 255]` fails closed on `<= 254`.
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 200i128, maximum: 254i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    // 2. Wrapping left shift `[200, 255]u8 <<% 1` -> `[144, 254]` (single wrapped residue window).
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 200i128, maximum: 255i128 };
+    program.insts[1].imm_u64 = 1u64;
+    program.insts[2].imm_u64 = 1u64;
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 144i128, maximum: 254i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 2: `[100, 200]u8 <<% 1` crosses wrap boundary -> `[0, 255]`, refuses `>= 100`.
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 100i128, maximum: 200i128 };
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 100i128, maximum: 255i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    // 3. Covered trapping add `[200, 250]u8 +! 10u8` -> normal-path interval `[210, 255]`.
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 200i128, maximum: 250i128 };
+    program.insts[1].imm_u64 = 10u64;
+    program.insts[2].op = |lpir|::OP_ADD;
+    program.insts[2].imm_u64 = 3u64;
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 210i128, maximum: 255i128 };
+    // Without Trap coverage: fails closed with CHECK_REFUSAL_UNCOVERED_CRASH.
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+
+    // With Trap coverage: normal path proves `[210, 255]`.
+    program.crash_routes[0] = |lpir|::LoweredCrashRoute {
+        machine_id: 1u32,
+        cause: |lpir|::CRASH_TRAP,
+        unconditional: true,
+        guaranteed: false
+    };
+    program.crash_route_count = 1u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 3: covered trapping add `[210, 255]` fails closed on `<= 250`.
+    program.result_ranges[0] = |lpir|::EntryRange::Bounded { minimum: 210i128, maximum: 250i128 };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+}
