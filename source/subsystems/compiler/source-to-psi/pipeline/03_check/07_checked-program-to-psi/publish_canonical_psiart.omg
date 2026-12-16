@@ -549,7 +549,7 @@ machine emit_integer_site(
     let right: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_b);
     let value: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_a);
     let rhs: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
-    let shift: bool = primitive == |structural|::TRAPPING_SHIFT_LEFT || primitive == |structural|::TRAPPING_SHIFT_RIGHT;
+    let shift: bool = instruction.op == |lowered_ir|::OP_SHL || instruction.op == |lowered_ir|::OP_SHR;
     let ty: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
     let lhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_a, left, @workspace.input, state.first_op);
     let rhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_b, right, @workspace.input, state.first_op);
@@ -635,10 +635,8 @@ machine map_scalar_op_kind(
         opcode == |lowered_ir|::OP_BIT_OR -> |scalar_body|::INTEGER_BITWISE_OR,
         opcode == |lowered_ir|::OP_BIT_XOR -> |scalar_body|::INTEGER_BITWISE_XOR,
         opcode == |lowered_ir|::OP_BIT_NOT -> |scalar_body|::INTEGER_BITWISE_NOT,
-        // After checking the exact count and result, the ordinary shift
-        // leaf cannot reduce an out-of-range count or discard significant bits.
-        opcode == |lowered_ir|::OP_SHL && immediate <= 1 -> |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT,
-        opcode == |lowered_ir|::OP_SHR && immediate <= 1 -> |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT,
+        opcode == |lowered_ir|::OP_SHL && immediate == 1 -> |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT,
+        opcode == |lowered_ir|::OP_SHR && immediate == 1 -> |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT,
         opcode == |lowered_ir|::OP_LOG_NOT -> |scalar_body|::BOOLEAN_NOT,
         opcode == |lowered_ir|::OP_EQ && operand_is_boolean -> |scalar_body|::BOOLEAN_EQUAL,
         opcode == |lowered_ir|::OP_EQ -> |scalar_body|::INTEGER_EQUAL,
@@ -2425,7 +2423,7 @@ machine publish_selected(
                 let inst_slot: u64 = inst_base + offset;
                 let instruction: |lowered_ir|::LoweredInst = program.insts[inst_slot];
                 let opcode: u8 = instruction.op;
-                let safety: u8 = |evidence|::division_operation(instruction);
+                let safety: u8 = |evidence|::safety_operation(instruction);
                 let trapping: u8 = match instruction.imm_u64 == 3 {
                     true -> trapping_primitive(opcode),
                     false -> 0u8
