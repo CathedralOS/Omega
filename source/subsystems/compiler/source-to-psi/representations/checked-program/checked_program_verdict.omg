@@ -35,6 +35,8 @@ public const CHECK_REFUSAL_UNPROVED_ARITHMETIC: u8 = 20;
 public const CHECK_REFUSAL_DOMAIN_RESTORATION: u8 = 21;
 // The related ID is the lowered callee, even when the call has no arguments.
 public const CHECK_REFUSAL_TERMINATION_CEILING: u8 = 22;
+public const CHECK_REFUSAL_MUST_SUSPEND: u8 = 23;
+public const CHECK_REFUSAL_MUST_BLOCK: u8 = 24;
 
 public data CheckRefusal [copy] {
     kind: u8;
