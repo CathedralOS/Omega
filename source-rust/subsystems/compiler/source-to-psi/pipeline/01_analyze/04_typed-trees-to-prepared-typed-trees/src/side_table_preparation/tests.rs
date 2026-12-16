@@ -1528,3 +1528,181 @@ fn side_table_const_division_accepts_exact_untyped_quotient_and_refuses_fraction
         frac_prepared.refusals()
     );
 }
+
+#[test]
+fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_generics() {
+    use super::is_builtin_atomic_method;
+    use syntax_trees::expression::{EvidenceProjection, StaticMachineArgument};
+    use syntax_trees::item::TypeParameter;
+
+    // 1. Atomic `compare_exchange_once` / `try_exchange_once` close cleanly.
+    assert!(is_builtin_atomic_method("compare_exchange_once"));
+    assert!(is_builtin_atomic_method("try_exchange_once"));
+    assert!(!is_builtin_atomic_method("not_an_atomic_op"));
+
+    // 2. Indirect callable expression (`(s.step)(s.state)`) closes cleanly;
+    //    non-callable expression fails closed with UnresolvedCallTarget.
+    let build_indirect_call = |callee_is_callable: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(0));
+        let callee_expr = syntax.expressions.insert(ExpressionNode::Name {
+            members: Default::default(),
+            application: None,
+        });
+        let call_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: callee_expr,
+                    receiver: ExpressionHandle::default(),
+                    target: Default::default(),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: Box::new([]),
+                    arguments: Default::default(),
+                    evidence_arguments: Default::default(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(call_expr));
+        let stmt_ref = syntax.items.append_statement_handle(stmt);
+        let state = syntax.items.insert_state(&State {
+            name: Identifier::generated("entry"),
+            statements: HandleSpan::from_parts(stmt_ref, 1),
+            ..Default::default()
+        });
+        let state_ref = syntax.items.append_state_handle(state);
+        let main_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("main"),
+            states: HandleSpan::from_parts(state_ref, 1),
+            ..Default::default()
+        }));
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        resolved.bind_item_symbol(&dense, main_item, SymbolId::from_zero_based(1));
+        let mut typed = build_typed_side_table(&syntax, 4);
+        let callee_ty = if callee_is_callable {
+            typed.type_pool.intern(TypeKind::Machine, 0, 0, 0)
+        } else {
+            TypeId::U32
+        };
+        typed.bind_expression_type(dense.expression_slot(callee_expr).unwrap(), callee_ty);
+        prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
+    };
+    assert!(
+        build_indirect_call(true).is_ok(),
+        "callable-typed expression call must close cleanly"
+    );
+    assert!(
+        build_indirect_call(false)
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::UnresolvedCallTarget),
+        "non-callable expression call must fail closed with UnresolvedCallTarget"
+    );
+
+    // 3. Evidence-projection static argument (`read_at::<held.count>(items)`) preserves arity,
+    //    and partial explicit static arguments with inferred trailing parameter close cleanly,
+    //    while excess explicit static arguments still fail closed with StaticArityMismatch.
+    let build_generic_call = |explicit_arg_count: usize, use_evidence_projection: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(0));
+        let param_a = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("T"),
+            ..Default::default()
+        });
+        let _param_b = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Context"),
+            ..Default::default()
+        });
+        let param_count = if use_evidence_projection { 1 } else { 2 };
+        let callee_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("helper"),
+            type_parameters: HandleSpan::from_parts(param_a, param_count),
+            ..Default::default()
+        }));
+        let callee_expr = syntax.expressions.insert(ExpressionNode::Name {
+            members: Default::default(),
+            application: None,
+        });
+        let value_arg = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+        let value_arg_ref = syntax.expressions.append_expression_handle(value_arg);
+        let args_span = HandleSpan::from_parts(value_arg_ref, 1);
+        let machine_arguments: Vec<StaticMachineArgument> = if use_evidence_projection {
+            vec![StaticMachineArgument {
+                type_reference: Default::default(),
+                path: Box::new([]),
+                application: None,
+                const_literal: None,
+                evidence_projection: Some(EvidenceProjection {
+                    term: Identifier::generated("held"),
+                    member: Identifier::generated("count"),
+                }),
+            }]
+        } else {
+            (0..explicit_arg_count)
+                .map(|_| StaticMachineArgument {
+                    type_reference: Default::default(),
+                    path: Box::new([Identifier::generated("u32")]),
+                    application: None,
+                    const_literal: None,
+                    evidence_projection: None,
+                })
+                .collect()
+        };
+        let call_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: callee_expr,
+                    receiver: ExpressionHandle::default(),
+                    target: Default::default(),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: machine_arguments.into_boxed_slice(),
+                    arguments: args_span,
+                    evidence_arguments: Default::default(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(call_expr));
+        let stmt_ref = syntax.items.append_statement_handle(stmt);
+        let state = syntax.items.insert_state(&State {
+            name: Identifier::generated("entry"),
+            statements: HandleSpan::from_parts(stmt_ref, 1),
+            ..Default::default()
+        });
+        let state_ref = syntax.items.append_state_handle(state);
+        let main_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("main"),
+            states: HandleSpan::from_parts(state_ref, 1),
+            ..Default::default()
+        }));
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_helper = SymbolId::from_zero_based(1);
+        let sym_main = SymbolId::from_zero_based(2);
+        resolved.bind_item_symbol(&dense, callee_item, sym_helper);
+        resolved.bind_item_symbol(&dense, main_item, sym_main);
+        resolved.bind_expression_symbol(&dense, callee_expr, sym_helper);
+        let typed = build_typed_side_table(&syntax, 4);
+        prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
+    };
+    assert!(
+        build_generic_call(1, true).is_ok(),
+        "evidence-projection static argument must preserve arity"
+    );
+    assert!(
+        build_generic_call(1, false).is_ok(),
+        "partial explicit static arguments with inferred trailing parameter must close cleanly"
+    );
+    assert!(
+        build_generic_call(3, false)
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::StaticArityMismatch),
+        "excess explicit static arguments must fail closed with StaticArityMismatch"
+    );
+}

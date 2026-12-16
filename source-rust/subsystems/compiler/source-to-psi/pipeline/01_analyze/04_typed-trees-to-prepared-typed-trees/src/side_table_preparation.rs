@@ -23,7 +23,7 @@ use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern,
     StaticMachineArgument, UnaryOperator,
 };
-use syntax_trees::item::{ConformanceMember, Item, ItemHandle, Machine, ProofFact};
+use syntax_trees::item::{ConformanceMember, DataMember, Item, ItemHandle, Machine, ProofFact};
 use syntax_trees::statement::{StatementHandle, StatementNode, TransitionGuardNode};
 use syntax_trees::types::TypeReferenceNode;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
@@ -1107,50 +1107,63 @@ fn evaluate_const_expression(
             }
         }
         ExpressionNode::Binary(binary) => {
-            let left_id = evaluate_const_expression(
-                syntax,
-                dense_index,
-                resolved,
-                typed,
-                index,
-                prepared,
-                binary.left,
-                require_const,
-                owner_symbol_id,
-            )?;
-            let right_id = evaluate_const_expression(
-                syntax,
-                dense_index,
-                resolved,
-                typed,
-                index,
-                prepared,
-                binary.right,
-                require_const,
-                owner_symbol_id,
-            )?;
-            let left_value = prepared.const_value(left_id)?;
-            let right_value = prepared.const_value(right_id)?;
-            let result_bit_width = typed
-                .expression_type(expression_slot)
-                .and_then(|type_id| integer_carrier_bit_width(type_id, typed));
-            let untyped_division = binary.operator == BinaryOperator::Divide
-                && is_untyped_numeric_const_expr(syntax, binary.left)
-                && is_untyped_numeric_const_expr(syntax, binary.right);
-            evaluate_binary_const(
-                binary.operator,
-                binary.policy,
-                binary.negation,
-                result_bit_width,
-                untyped_division,
-                left_value,
-                right_value,
-                span_start,
-                span_end,
-                owner_symbol_id,
-                require_const,
-                prepared,
-            )
+            if !require_const
+                && binary.policy == ArithmeticDomain::Exact
+                && let Some((numerator, 1)) = evaluate_exact_rational_const(syntax, expression)
+            {
+                if let Ok(unsigned_value) = u64::try_from(numerator) {
+                    Some(PreparedConstValue::Uint(unsigned_value))
+                } else if let Ok(signed_value) = i64::try_from(numerator) {
+                    Some(PreparedConstValue::Int(signed_value))
+                } else {
+                    None
+                }
+            } else {
+                let left_id = evaluate_const_expression(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    binary.left,
+                    require_const,
+                    owner_symbol_id,
+                )?;
+                let right_id = evaluate_const_expression(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    binary.right,
+                    require_const,
+                    owner_symbol_id,
+                )?;
+                let left_value = prepared.const_value(left_id)?;
+                let right_value = prepared.const_value(right_id)?;
+                let result_bit_width = typed
+                    .expression_type(expression_slot)
+                    .and_then(|type_id| integer_carrier_bit_width(type_id, typed));
+                let untyped_division = binary.operator == BinaryOperator::Divide
+                    && is_untyped_numeric_const_expr(syntax, binary.left)
+                    && is_untyped_numeric_const_expr(syntax, binary.right);
+                evaluate_binary_const(
+                    binary.operator,
+                    binary.policy,
+                    binary.negation,
+                    result_bit_width,
+                    untyped_division,
+                    left_value,
+                    right_value,
+                    span_start,
+                    span_end,
+                    owner_symbol_id,
+                    require_const,
+                    prepared,
+                )
+            }
         }
         ExpressionNode::Cast(cast) => {
             let inner_id = evaluate_const_expression(
@@ -1272,7 +1285,125 @@ fn is_builtin_atomic_method(name: &str) -> bool {
             | "fetch_max"
             | "compare_exchange"
             | "compare_exchange_weak"
+            | "compare_exchange_once"
+            | "try_exchange_once"
     )
+}
+
+fn gcd_i128(mut left: i128, mut right: i128) -> i128 {
+    left = left.abs();
+    right = right.abs();
+    while right != 0 {
+        let remainder = left % right;
+        left = right;
+        right = remainder;
+    }
+    if left == 0 { 1 } else { left }
+}
+
+fn reduce_rational(numerator: i128, denominator: i128) -> Option<(i128, i128)> {
+    if denominator == 0 {
+        return None;
+    }
+    let (num, den) = if denominator < 0 {
+        (numerator.checked_neg()?, denominator.checked_neg()?)
+    } else {
+        (numerator, denominator)
+    };
+    let divisor = gcd_i128(num, den);
+    Some((num / divisor, den / divisor))
+}
+
+fn evaluate_exact_rational_const(
+    syntax: &SyntaxTrees,
+    expression: ExpressionHandle,
+) -> Option<(i128, i128)> {
+    match syntax.expressions.expression(expression) {
+        ExpressionNode::Integer(literal) => {
+            if literal.landing().is_some() {
+                return None;
+            }
+            let value = i128::from(literal.value_u64()?);
+            Some((value, 1))
+        }
+        ExpressionNode::Block(block) if block.statements.is_empty() && block.tail.is_valid() => {
+            evaluate_exact_rational_const(syntax, block.tail)
+        }
+        ExpressionNode::Binary(binary) if binary.policy == ArithmeticDomain::Exact => {
+            let (l_num, l_den) = evaluate_exact_rational_const(syntax, binary.left)?;
+            let (r_num, r_den) = evaluate_exact_rational_const(syntax, binary.right)?;
+            match binary.operator {
+                BinaryOperator::Add => {
+                    let num = l_num
+                        .checked_mul(r_den)?
+                        .checked_add(r_num.checked_mul(l_den)?)?;
+                    let den = l_den.checked_mul(r_den)?;
+                    reduce_rational(num, den)
+                }
+                BinaryOperator::Subtract => {
+                    let num = l_num
+                        .checked_mul(r_den)?
+                        .checked_sub(r_num.checked_mul(l_den)?)?;
+                    let den = l_den.checked_mul(r_den)?;
+                    reduce_rational(num, den)
+                }
+                BinaryOperator::Multiply => {
+                    let num = l_num.checked_mul(r_num)?;
+                    let den = l_den.checked_mul(r_den)?;
+                    reduce_rational(num, den)
+                }
+                BinaryOperator::Divide => {
+                    if r_num == 0 {
+                        return None;
+                    }
+                    let num = l_num.checked_mul(r_den)?;
+                    let den = l_den.checked_mul(r_num)?;
+                    reduce_rational(num, den)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn is_callable_type(type_id: u32, typed: &TypedSideTable) -> bool {
+    unwrap_reference_carrier(type_id, typed)
+        .and_then(|carrier| typed.type_pool.row(carrier))
+        .is_some_and(|row| row.kind == TypeKind::Machine)
+}
+
+fn data_symbol_has_callable_field(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    data_symbol_id: u32,
+    field_name: &str,
+) -> bool {
+    for &item_handle in &syntax.roots.items {
+        let Item::Data(data) = syntax.items.item(item_handle) else {
+            continue;
+        };
+        if resolved
+            .item_symbol(dense_index, item_handle)
+            .map(|symbol| symbol.raw())
+            != Some(data_symbol_id)
+        {
+            continue;
+        }
+        for member in syntax.items.data_members(data.members) {
+            if let DataMember::Field(field) = member
+                && field.name.as_str(syntax) == field_name
+                && let Some(type_ref_slot) = dense_index.type_reference_slot(field.type_reference)
+                && let Some(field_type) = typed.type_reference_type(type_ref_slot)
+                && is_callable_type(field_type.raw(), typed)
+            {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn unwrap_reference_carrier(type_id: u32, typed: &TypedSideTable) -> Option<TypeId> {
@@ -2178,6 +2309,21 @@ fn close_specializations(
                     .unwrap_or(NONE_SENTINEL);
 
                 if callee_symbol_id == NONE_SENTINEL {
+                    if call.callee.is_valid()
+                        && let Some(callee_slot) = dense_index.expression_slot(call.callee)
+                        && let Some(callee_type) = typed.expression_type(callee_slot)
+                    {
+                        let specialized_callee =
+                            substitute_type_id(callee_type, typed, &active_spec_args);
+                        if is_callable_type(specialized_callee, typed) {
+                            prepared.record_closed_call(
+                                caller_spec,
+                                local_index,
+                                PreparedCallTarget::Boundary { application_id: 0 },
+                            );
+                            return;
+                        }
+                    }
                     if call.receiver.is_valid() {
                         if call.target_is_static {
                             // Applied trait requirement call (e.g. `Identity::<Value>::identity(v)`):
@@ -2211,7 +2357,18 @@ fn close_specializations(
                             ) && index
                                 .is_atomic_type_symbol(carrier_row.data_first)
                                 && is_builtin_atomic_method(method_name);
-                            if is_builtin_slice_len || is_builtin_atomic {
+                            let is_callable_field = matches!(
+                                carrier_row.kind,
+                                TypeKind::Data | TypeKind::GenericInstance
+                            ) && data_symbol_has_callable_field(
+                                syntax,
+                                dense_index,
+                                resolved,
+                                typed,
+                                carrier_row.data_first,
+                                method_name,
+                            );
+                            if is_builtin_slice_len || is_builtin_atomic || is_callable_field {
                                 prepared.record_closed_call(
                                     caller_spec,
                                     local_index,
@@ -2297,13 +2454,22 @@ fn close_specializations(
                             },
                         );
                     } else if callee_template.generic_param_count != call_type_args.len() {
-                        if call.machine_arguments.is_empty() && call_type_args.is_empty() {
-                            // Generic call with inferred static arguments (e.g. `f(arr)` inferring
-                            // element type or array extent from value operands).
-                            let arg_handles = syntax.expressions.expression_handles(call.arguments);
-                            for param_index in 0..callee_template.generic_param_count {
+                        let arg_handles = syntax.expressions.expression_handles(call.arguments);
+                        let can_infer_all =
+                            call.machine_arguments.is_empty() && call_type_args.is_empty();
+                        let can_infer_trailing = call_type_args.len()
+                            < callee_template.generic_param_count
+                            && call_type_args.len() == call.machine_arguments.len()
+                            && !arg_handles.is_empty();
+                        if can_infer_all || can_infer_trailing {
+                            // Generic call with inferred static arguments (all omitted, or trailing
+                            // type parameters inferred from value operands such as
+                            // `visit_runtime_fields::<T, Visitor>(@value, @mutable ctx)`).
+                            let start_param = call_type_args.len();
+                            for param_index in start_param..callee_template.generic_param_count {
                                 let inferred = arg_handles
                                     .get(param_index)
+                                    .or_else(|| arg_handles.last())
                                     .and_then(|&arg_expr| dense_index.expression_slot(arg_expr))
                                     .and_then(|slot| typed.expression_type(slot))
                                     .map(|raw_ty| {
@@ -2462,6 +2628,18 @@ fn collect_static_call_args(
                 .type_reference_slot(static_arg.type_reference)
                 .unwrap_or(1);
             out.push((slot & 0x3fff_ffff) | 0x4000_0000);
+        } else if static_arg.evidence_projection.is_some() || static_arg.application.is_some() {
+            // Runtime value projection or applied static symbol argument (e.g. `held.count`):
+            // encode stably by its selected member path so specialization arity is preserved.
+            let mut hash: u32 = 2_166_136_261;
+            for member in static_arg.selected_members(syntax) {
+                for byte in member.as_str(syntax).as_bytes() {
+                    hash ^= u32::from(*byte);
+                    hash = hash.wrapping_mul(16_777_619);
+                }
+                hash ^= 0xff;
+            }
+            out.push((hash & 0x3fff_ffff) | 0x4000_0000);
         }
     }
 }
