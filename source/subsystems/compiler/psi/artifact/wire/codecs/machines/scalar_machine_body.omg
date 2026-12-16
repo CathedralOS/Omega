@@ -1191,6 +1191,25 @@ machine read_initializers(
     }
 }
 
+machine read_scalar_inputs(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    op: @mutable ScalarOperation,
+    unary: bool
+) -> bool {
+    let left: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+    op.left = left.value;
+    transition {
+        !left.ok || left.value == 0 -> false,
+        unary -> true,
+        _ -> {
+            let right: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            op.right = right.value;
+            right.ok && right.value != 0
+        }
+    }
+}
+
 machine operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1219,29 +1238,12 @@ machine operands(
         op.kind == |structural|::OP_TRAPPING_INTEGER -> {
             let primitive: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
             op.constant = primitive.value as u64;
-            transition primitive.ok && is_trapping_binary(op) {
-                false -> false,
-                true -> {
-                    let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-                    let count: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-                    op.left = value.value;
-                    op.right = count.value;
-                    value.ok && value.value != 0 && count.ok && count.value != 0
-                }
-            }
+            let unary: bool = is_trapping_conversion(op);
+            primitive.ok && is_trapping_integer(op) && read_scalar_inputs(bytes, pos, op, unary)
         },
         leaf_arity(op.kind) > 0 || needs_safety_obligation(op.kind) -> {
-            let left: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-            op.left = left.value;
-            let operands_ok: bool = match {
-                !left.ok || left.value == 0 -> false,
-                leaf_arity(op.kind) == 1 || op.kind == |structural|::OP_INTEGER_EXACT_CAST -> true,
-                _ -> {
-                    let right: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
-                    op.right = right.value;
-                    right.ok && right.value != 0
-                }
-            };
+            let unary: bool = leaf_arity(op.kind) == 1 || op.kind == |structural|::OP_INTEGER_EXACT_CAST;
+            let operands_ok: bool = read_scalar_inputs(bytes, pos, op, unary);
             transition operands_ok && needs_safety_obligation(op.kind) {
                 false -> operands_ok,
                 true -> {
@@ -2683,12 +2685,16 @@ machine valid_ops(
     }
 }
 
-// Binary trapping primitives share the two-operand wire layout. Convert
-// carries a different payload and is deliberately excluded.
-public machine is_trapping_binary(
+public machine is_trapping_integer(
     operation: @ScalarOperation
 ) -> bool {
-    operation.kind == |structural|::OP_TRAPPING_INTEGER && operation.constant >= (|structural|::TRAPPING_ADD as u64) && operation.constant <= (|structural|::TRAPPING_SHIFT_RIGHT as u64)
+    operation.kind == |structural|::OP_TRAPPING_INTEGER && operation.constant >= (|structural|::TRAPPING_ADD as u64) && operation.constant <= (|structural|::TRAPPING_CONVERT as u64)
+}
+
+public machine is_trapping_conversion(
+    operation: @ScalarOperation
+) -> bool {
+    operation.kind == |structural|::OP_TRAPPING_INTEGER && operation.constant == (|structural|::TRAPPING_CONVERT as u64)
 }
 
 public machine is_trapping_shift(
@@ -2714,9 +2720,9 @@ machine valid_scalar_operation(
     let result: ScalarType = operation.result.scalar_type;
     transition {
         is_trapping_shift(operation) -> valid_shift(left, right, result),
-        !needs_safety_obligation(kind) && !is_trapping_binary(operation) -> valid_leaf(operation, left, right),
+        !needs_safety_obligation(kind) && !is_trapping_integer(operation) -> valid_leaf(operation, left, right),
         needs_safety_obligation(kind) && operation.obligation == 0 -> false,
-        kind == |structural|::OP_INTEGER_EXACT_CAST -> fixed_integer(left) && fixed_integer(result),
+        kind == |structural|::OP_INTEGER_EXACT_CAST || is_trapping_conversion(operation) -> operation.right == 0 && fixed_integer(left) && fixed_integer(result),
         kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> valid_shift(left, right, result),
         _ -> fixed_integer(left) && same_type(left, right) && same_type(left, result)
     }

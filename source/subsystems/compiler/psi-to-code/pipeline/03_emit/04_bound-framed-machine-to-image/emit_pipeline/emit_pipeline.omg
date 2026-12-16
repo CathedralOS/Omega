@@ -2190,6 +2190,8 @@ machine encode_trapping_integer(
     let form: |arithmetic|::TrappingForm = site_info.form;
     let layout: |selected_ir|::TrappingRegisters = |selected_ir|::trapping_registers(arch, form);
     let pair: bool = layout.fixed_pair;
+    let unary: bool = |arithmetic|::trapping_form_source_count(form) == 1;
+    let x86: bool = arch == |selected_ir|::SEL_ARCH_X86_64;
     let dst: u8 = inst.destination_preg;
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
@@ -2201,9 +2203,10 @@ machine encode_trapping_integer(
     };
     transition {
         site_info.psi_operation == 0 || inst.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || !inst.writes_flags || inst.reads_flags -> bad_form,
-        form.operation > |arithmetic|::TRAP_OP_SHIFT_RIGHT || form.carrier >= |arithmetic|::SAT_CARRIER_COUNT || site_info.right_carrier >= |arithmetic|::SAT_CARRIER_COUNT || (form.operation < |arithmetic|::TRAP_OP_SHIFT_LEFT && form.carrier != site_info.right_carrier) ->
+        form.operation >= |arithmetic|::TRAP_OP_COUNT || form.carrier >= |arithmetic|::SAT_CARRIER_COUNT || site_info.operand_carrier >= |arithmetic|::SAT_CARRIER_COUNT || (form.operation < |arithmetic|::TRAP_OP_SHIFT_LEFT && form.carrier != site_info.operand_carrier) ->
             bad_form,
-        (arch == |selected_ir|::SEL_ARCH_X86_64 && (lhs >= 16 || rhs >= 16 || dst >= 16 || lhs == 4 || rhs == 4 || dst == 4)) || lhs > 30 || rhs > 30 || dst > 30 || layout.left > 30 || layout.right > 30 || layout.scratch > 30 || (pair && lhs == layout.right) || (!pair && (rhs == layout.left || dst == layout.left || dst == layout.right || dst == layout.scratch)) || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
+        unary && ((form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED) != |arithmetic|::saturating_carrier_is_signed(site_info.operand_carrier)) -> bad_form,
+        !valid_reg(lhs, x86) || !valid_reg(dst, x86) || (unary && rhs != |bound_ir|::PHYS_REG_NONE) || (!unary && !valid_reg(rhs, x86)) || (pair && lhs == layout.right) || (!pair && (dst == layout.left || (!unary && (rhs == layout.left || dst == layout.right)) || ((x86 || !unary) && dst == layout.scratch))) || inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE || inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE ->
             EncodeCursor {
                 status: EMIT_REFUSAL_INVALID_PREG,
                 site: site,
@@ -2211,21 +2214,36 @@ machine encode_trapping_integer(
                 encoded_count: cursor.encoded_count
             },
         _ -> {
-            let bits: u16 = |arithmetic|::saturating_carrier_bits(form.carrier);
-            let signed: bool = |arithmetic|::saturating_carrier_is_signed(form.carrier);
-            let right_bits: u16 = |arithmetic|::saturating_carrier_bits(site_info.right_carrier);
-            let right_signed: bool = |arithmetic|::saturating_carrier_is_signed(site_info.right_carrier);
+            let source: u8 = match unary {
+                true -> site_info.operand_carrier,
+                false -> form.carrier
+            };
+            let bits: u16 = |arithmetic|::saturating_carrier_bits(source);
+            let signed: bool = |arithmetic|::saturating_carrier_is_signed(source);
+            let operand_bits: u16 = |arithmetic|::saturating_carrier_bits(site_info.operand_carrier);
+            let operand_signed: bool = |arithmetic|::saturating_carrier_is_signed(site_info.operand_carrier);
             transition {
-                arch == |selected_ir|::SEL_ARCH_AARCH64 && lhs <= 30 && rhs <= 30 && layout.left <= 30 && layout.right <= 30 -> {
+                arch == |selected_ir|::SEL_ARCH_AARCH64 && lhs <= 30 && layout.left <= 30 && layout.right <= 30 -> {
                     let first: u64 = append_aarch64_trapping_input(text_store, lhs, layout.left, bits, signed, cursor.text_len, workspace);
-                    let second: u64 = append_aarch64_trapping_input(text_store, rhs, layout.right, right_bits, right_signed, first, workspace);
+                    let second: u64 = match {
+                        unary -> first,
+                        rhs <= 30 -> append_aarch64_trapping_input(text_store, rhs, layout.right, operand_bits, operand_signed, first, workspace),
+                        _ -> INVALID_OFFSET
+                    };
                     // The AArch64 table numbers unsigned carriers first. The target vocabulary numbers signed carriers first.
                     let carrier: u8 = form.carrier ^ |arm64_scalar|::CARRIER_I8;
                     let enc: |arm64_offset|::AppendBytesResult = |arm64_scalar|::encode_trapping_integer_form(
-                        form.operation,
+                        match {
+                            !unary -> form.operation,
+                            signed -> |arm64_scalar|::TRAP_OP_CONVERT_SIGNED,
+                            _ -> |arm64_scalar|::TRAP_OP_CONVERT_UNSIGNED
+                        },
                         carrier,
                         layout.left,
-                        layout.right,
+                        match unary {
+                            true -> dst,
+                            false -> layout.right
+                        },
                         dst,
                         layout.scratch,
                         @mutable workspace.instruction_scratch[..]
@@ -2236,15 +2254,17 @@ machine encode_trapping_integer(
                     };
                     finish(end, cursor, site)
                 },
-                arch == |selected_ir|::SEL_ARCH_X86_64 && lhs < 16 && rhs < 16 && dst < 16 && layout.left < 16 && layout.right < 16 && layout.scratch < 16 -> {
-                    let prepared: u64 = match pair {
-                        true -> {
-                            let first: u64 = append_x86_trapping_input(text_store, rhs, layout.right, right_bits, right_signed, cursor.text_len, workspace);
+                x86 && lhs < 16 && dst < 16 && layout.left < 16 && layout.right < 16 && layout.scratch < 16 -> {
+                    let prepared: u64 = match {
+                        unary -> append_x86_trapping_input(text_store, lhs, layout.left, bits, signed, cursor.text_len, workspace),
+                        rhs >= 16 -> INVALID_OFFSET,
+                        pair -> {
+                            let first: u64 = append_x86_trapping_input(text_store, rhs, layout.right, operand_bits, operand_signed, cursor.text_len, workspace);
                             append_x86_trapping_input(text_store, lhs, layout.left, bits, signed, first, workspace)
                         },
-                        false -> {
+                        _ -> {
                             let first: u64 = append_x86_trapping_input(text_store, lhs, layout.left, bits, signed, cursor.text_len, workspace);
-                            append_x86_trapping_input(text_store, rhs, layout.right, right_bits, right_signed, first, workspace)
+                            append_x86_trapping_input(text_store, rhs, layout.right, operand_bits, operand_signed, first, workspace)
                         }
                     };
                     let result_reg: u8 = match pair {
@@ -2252,12 +2272,22 @@ machine encode_trapping_integer(
                         false -> dst
                     };
                     // Binary target forms start at Add. The x86 table reserves zero for Convert.
-                    let regs: [u8; 4] = [layout.left, layout.right, result_reg, layout.scratch];
+                    let regs: [u8; 4] = match unary {
+                        true -> [layout.left, dst, layout.scratch, 0],
+                        false -> [layout.left, layout.right, result_reg, layout.scratch]
+                    };
+                    let count: u64 = match unary {
+                        true -> 3,
+                        false -> 4
+                    };
                     let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_trapping_integer_form(
-                        form.operation +% |x86_effects|::TRAP_OP_ADD,
+                        match unary {
+                            true -> |x86_effects|::TRAP_OP_CONVERT,
+                            false -> form.operation +% |x86_effects|::TRAP_OP_ADD
+                        },
                         form.carrier,
                         signed,
-                        @regs[..],
+                        @regs[..count],
                         @mutable workspace.instruction_scratch[..]
                     );
                     let encoded: u64 = match enc.ok && prepared <= REL32_SPAN && enc.next_len <= workspace.instruction_scratch.length {
@@ -2271,6 +2301,16 @@ machine encode_trapping_integer(
                 },
                 _ -> bad_form
             }
+        }
+    }
+
+    machine valid_reg(
+        reg: u8,
+        x86: bool
+    ) -> bool {
+        match x86 {
+            true -> reg < 16 && reg != 4,
+            false -> reg <= 30
         }
     }
 

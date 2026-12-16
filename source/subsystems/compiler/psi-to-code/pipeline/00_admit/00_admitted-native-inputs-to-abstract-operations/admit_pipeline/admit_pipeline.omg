@@ -171,7 +171,7 @@ machine find_input_entry_function(
 machine valid_trapping_site(
     op: @|abstract_ir|::AdmittedOpInput
 ) -> bool {
-    |abstract_ir|::valid_trapping_binary(op.trapping, op.result_scalar_type) && op.left_value_id != 0 && op.right_value_id != 0 && op.result_value_id != 0
+    |abstract_ir|::valid_trapping_integer(op.trapping, op.result_scalar_type, op.right_value_id) && op.left_value_id != 0 && op.result_value_id != 0
         && !op.has_immediate && !op.has_obligation && op.overflow_policy == 0
 }
 
@@ -217,7 +217,7 @@ machine lower_operation_entry(
                 true -> {
                     let shift_ok: bool = match {
                         op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_site(@source_op),
-                        source_op.trapping.primitive != 0 || source_op.trapping.psi_operation != 0 || source_op.trapping.value_bits != 0 || source_op.trapping.right_bits != 0 || source_op.trapping.right_signed ->
+                        source_op.trapping.primitive != 0 || source_op.trapping.psi_operation != 0 || source_op.trapping.result_bits != 0 || source_op.trapping.operand_bits != 0 || source_op.trapping.operand_signed ->
                             false,
                         is_shift ->
                             |scalar_lower|::admit_integer_shift(

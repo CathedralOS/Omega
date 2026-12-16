@@ -58,7 +58,7 @@ public const ADMIT_OP_MAX: u8 = 24u8;
 
 public const ADMIT_OP_TRAPPING_INTEGER: u8 = 25u8;
 
-// Binary TrappingInteger tags follow the checked Psi primitive. Zero is
+// TrappingInteger tags follow the checked Psi primitive. Zero is
 // reserved for absent metadata. Shifts can have a separate count carrier.
 public const TRAPPING_ADD: u8 = 1;
 public const TRAPPING_SUBTRACT: u8 = 2;
@@ -67,25 +67,29 @@ public const TRAPPING_DIVIDE: u8 = 4;
 public const TRAPPING_REMAINDER: u8 = 5;
 public const TRAPPING_SHIFT_LEFT: u8 = 6;
 public const TRAPPING_SHIFT_RIGHT: u8 = 7;
+public const TRAPPING_CONVERT: u8 = 8;
 
 public data TrappingInteger [copy] {
     psi_operation: u64;
     primitive: u8;
-    value_bits: u16;
-    right_bits: u16;
-    right_signed: bool;
+    result_bits: u16;
+    // The last source can have its own carrier on shifts and conversion.
+    operand_bits: u16;
+    operand_signed: bool;
 }
 
-public machine valid_trapping_binary(
+public machine valid_trapping_integer(
     site: TrappingInteger,
-    result_type: u8
+    result_type: u8,
+    right_value_id: u64
 ) -> bool {
     let signed: bool = result_type == SCALAR_TYPE_I32 || result_type == SCALAR_TYPE_I64;
     let wide: bool = result_type == SCALAR_TYPE_I64 || result_type == SCALAR_TYPE_U64;
+    let convert: bool = site.primitive == TRAPPING_CONVERT;
     let shift: bool = site.primitive == TRAPPING_SHIFT_LEFT || site.primitive == TRAPPING_SHIFT_RIGHT;
-    site.psi_operation != 0 && site.primitive >= TRAPPING_ADD && site.primitive <= TRAPPING_SHIFT_RIGHT && (signed || result_type == SCALAR_TYPE_U32
-        || result_type == SCALAR_TYPE_U64) && wide == (site.value_bits == 64) && word(site.value_bits) && word(site.right_bits) && (shift || (site.right_bits == site.value_bits
-        && site.right_signed == signed))
+    site.psi_operation != 0 && site.primitive >= TRAPPING_ADD && site.primitive <= TRAPPING_CONVERT && convert == (right_value_id == 0) && (signed
+        || result_type == SCALAR_TYPE_U32 || result_type == SCALAR_TYPE_U64) && wide == (site.result_bits == 64) && word(site.result_bits) && word(site.operand_bits)
+        && (convert || shift || (site.operand_bits == site.result_bits && site.operand_signed == signed))
 
     machine word(
         bits: u16

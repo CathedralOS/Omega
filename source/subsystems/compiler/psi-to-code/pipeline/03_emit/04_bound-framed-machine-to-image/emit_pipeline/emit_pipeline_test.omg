@@ -4985,7 +4985,7 @@ public machine test_aarch64_trapping_shift_image_words(
                 operation: |arithmetic|::TRAP_OP_SHIFT_LEFT,
                 carrier: |arithmetic|::SAT_I16
             },
-            right_carrier: |arithmetic|::SAT_U8
+            operand_carrier: |arithmetic|::SAT_U8
         },
         ..
     };

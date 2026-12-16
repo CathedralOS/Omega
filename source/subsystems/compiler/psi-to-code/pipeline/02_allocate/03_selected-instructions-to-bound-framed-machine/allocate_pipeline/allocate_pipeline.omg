@@ -987,14 +987,20 @@ machine scan_reverse(
                 true -> {
                     let layout: |selected_ir|::TrappingRegisters = |selected_ir|::trapping_registers(program.target_arch, inst.trapping.form);
                     let lhs: u64 = pinned_mask(state, layout.left, 0);
-                    let rhs: u64 = pinned_mask(state, layout.right, 0);
-                    let fixed: u64 = lhs | rhs | pinned_mask(state, layout.scratch, 0);
+                    let fixed: u64 = match inst.source_right_vreg == 0 {
+                        true ->
+                            match program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                                true -> lhs,
+                                false -> lhs | pinned_mask(state, layout.scratch, 0)
+                            },
+                        false -> lhs | pinned_mask(state, layout.right, 0) | pinned_mask(state, layout.scratch, 0)
+                    };
                     let second: u64 = match layout.fixed_pair {
                         true -> domain_bit(state, inst.source_left_vreg, word),
                         false -> domain_bit(state, inst.source_right_vreg, word)
                     };
                     let first_mask: u64 = match layout.fixed_pair {
-                        true -> rhs,
+                        true -> pinned_mask(state, layout.right, 0),
                         false -> lhs
                     };
                     let protected: u64 = match layout.fixed_pair {
@@ -1771,7 +1777,7 @@ public machine allocate_selected_instructions(
                                                     trapping: |bound_ir|::TrappingInteger {
                                                         psi_operation: inst.trapping.psi_operation,
                                                         form: inst.trapping.form,
-                                                        right_carrier: inst.trapping.right_carrier
+                                                        operand_carrier: inst.trapping.operand_carrier
                                                     },
                                                     register_class: inst.register_class,
                                                     destination_preg: dst_bind.preg,

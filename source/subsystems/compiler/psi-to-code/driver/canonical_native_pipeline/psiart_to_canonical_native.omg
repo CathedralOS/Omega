@@ -1248,9 +1248,10 @@ machine lower_one_scalar_op(
                     }
                 }
             },
-        // TrappingInteger keeps both original carriers. In particular, never
-        // mask the count or normalize the input through wrapping shift lowering.
-        |scalar_body|::is_trapping_binary(@op) -> {
+        // Rust's trapping_form takes the result and the independently
+        // typed operand (the count for a shift, the input for Convert).
+        |scalar_body|::is_trapping_integer(@op) -> {
+            let convert: bool = |scalar_body|::is_trapping_conversion(@op);
             let left_raw: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
                 blocks_table,
                 first_block,
@@ -1263,20 +1264,27 @@ machine lower_one_scalar_op(
                 machine_op_count,
                 op.left
             );
-            let right_raw: RawScalarTypeLookup = lookup_machine_value_raw_scalar_type(
-                blocks_table,
-                first_block,
-                block_count,
-                params,
-                machine_param_base,
-                machine_param_count,
-                ops,
-                machine_op_base,
-                machine_op_count,
-                op.right
-            );
-            match op.constant <= 255 && dest_cursor < OP_CAPACITY && left_raw.found && right_raw.found && is_supported_fixed_int(left_raw.scalar_type)
-                    && is_supported_fixed_int(right_raw.scalar_type) && |scalar_body|::same_type(left_raw.scalar_type, op.result.scalar_type) {
+            let operand: RawScalarTypeLookup = match convert {
+                true -> left_raw,
+                false ->
+                    lookup_machine_value_raw_scalar_type(
+                        blocks_table,
+                        first_block,
+                        block_count,
+                        params,
+                        machine_param_base,
+                        machine_param_count,
+                        ops,
+                        machine_op_base,
+                        machine_op_count,
+                        op.right
+                    )
+            };
+            match op.constant <= 255 && dest_cursor < OP_CAPACITY && left_raw.found && operand.found && is_supported_fixed_int(left_raw.scalar_type)
+                    && is_supported_fixed_int(operand.scalar_type) && is_supported_fixed_int(op.result.scalar_type) && (convert || |scalar_body|::same_type(
+                    left_raw.scalar_type,
+                    op.result.scalar_type
+                )) {
                 false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                 true -> {
                     out_input.operations[dest_cursor] = |abstract_ir|::AdmittedOpInput {
@@ -1289,9 +1297,9 @@ machine lower_one_scalar_op(
                         trapping: |abstract_ir|::TrappingInteger {
                             psi_operation: op.id,
                             primitive: op.constant as u8,
-                            value_bits: left_raw.scalar_type.width,
-                            right_bits: right_raw.scalar_type.width,
-                            right_signed: right_raw.scalar_type.signed
+                            result_bits: op.result.scalar_type.width,
+                            operand_bits: operand.scalar_type.width,
+                            operand_signed: operand.scalar_type.signed
                         },
                         ..
                     };
