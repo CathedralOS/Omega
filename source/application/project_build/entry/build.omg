@@ -4,6 +4,7 @@ use product/product_imports_test.omg as deferred;
 use build_entry_test.omg as test;
 use host/group_requests_test.omg as groups;
 use host/installed_requests_test.omg as installed;
+use host/native_requests_test.omg as native;
 use activation/receiver_inputs_test.omg as receiver;
 use activation/returned_product_test.omg as product;
 use host/path_requests_test.omg as paths;
@@ -67,6 +68,10 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/bindings/product-queries" })
     );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/evaluation/host/bindings/native-bindings" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/interpreter" }));
@@ -101,6 +106,7 @@ machine build(
     _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|deferred|::ProductImportTests::run>();
     _ = builder.tests.group::<|installed|::InstalledRequestTests::run, |receiver|::with_buffers>();
+    _ = builder.tests.group::<|native|::NativeRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
     _ = builder.tests.group::<|providers|::ProviderRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|services|::ServiceRequestTests::run, |receiver|::with_buffers>();
