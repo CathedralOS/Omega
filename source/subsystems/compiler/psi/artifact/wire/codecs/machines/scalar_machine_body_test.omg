@@ -4,6 +4,10 @@
 // machine row (1705..2108) without reconstructing either field.
 use codecs/machines/scalar_machine_body.omg as body;
 use {wire}/codec_bytes.omg as bytes;
+use {wire}/cursor.omg;
+use {psi_declaration_encoding}/tags.omg;
+use codecs/layout/native_record_places.omg as homes;
+use codecs/structural/structural_operation_encode.omg as structural;
 
 public trait ScalarMachineBodyTests {
     machine run()
@@ -254,6 +258,43 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
         |body|::reset_blocks(table);
         |body|::read(raw, 59, 1, 0, 59, @mutable types[..], @mutable parameters[..], operations, @sites[..], @mutable arguments[..], 0, table)
     }
+}
+
+public machine test_length_requires_a_live_array_and_shared_access()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+{
+    mutable source: [u8; 13];
+    source[0] = 1;
+    source[8] = |tags|::ACCESS_SHARED_BORROW;
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0].extent = 17;
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: 0 };
+    mutable op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 9,
+        result: |body|::ScalarValue { id: 6, scalar_type: |body|::unsigned_type(64) },
+        kind: |structural|::OP_FIXED_ARRAY_LENGTH,
+        ..
+    };
+    require_true(!|body|::read_fixed_array_length(@source[..], @mutable pos, @mutable op, @locals));
+    locals.slots[0].live = true;
+    locals.slots[0].extent = 0;
+    require_true(!|body|::read_fixed_array_length(@source[..], @mutable pos, @mutable op, @locals));
+    locals.slots[0].extent = 17;
+    source[8] = |tags|::ACCESS_OWNED;
+    require_true(!|body|::read_fixed_array_length(@source[..], @mutable pos, @mutable op, @locals));
+    source[8] = |tags|::ACCESS_SHARED_BORROW;
+    source[0] = 2;
+    require_true(!|body|::read_fixed_array_length(@source[..], @mutable pos, @mutable op, @locals));
+    source[0] = 1;
+    op.result.scalar_type = |body|::signed_type(64);
+    require_true(!|body|::read_fixed_array_length(@source[..], @mutable pos, @mutable op, @locals));
+    op.result.scalar_type = |body|::unsigned_type(64);
+    require_true(!|body|::read_fixed_array_length(@source[..12], @mutable pos, @mutable op, @locals));
+    require_true(pos.offset == 0 && op.kind == |structural|::OP_FIXED_ARRAY_LENGTH);
+    require_true(|body|::read_fixed_array_length(@source[..], @mutable pos, @mutable op, @locals));
+    require_true(pos.offset == source.length && op.id == 9 && op.result.id == 6 && op.kind == |body|::INTEGER_CONSTANT && op.constant == 17);
 }
 
 public machine test_integer_constant_wire_bounds()

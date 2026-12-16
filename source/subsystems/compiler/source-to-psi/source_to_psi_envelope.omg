@@ -587,6 +587,20 @@ machine local_receiver(
     }
 }
 
+// Stage 03 admits only .length as a built-in array member. A
+// record field with that spelling carries a nonzero field symbol.
+machine direct_array_length(
+    roots: @|parser|::ParsedRootItems,
+    typed: @|tside|::TypedSyntaxSideTable,
+    member: |values|::TableMemberExpression,
+    index: u64
+) -> bool {
+    let receiver: u64 = member.receiver.arena_index as u64;
+    index < typed.member_fields.length && typed.member_fields[index] == 0 && index < typed.expr_types.length && typed.expr_types[index] == |tside|::TYPE_U64
+        && receiver > 0 && receiver <= roots.tables.expressions.count && receiver <= roots.tables.expressions.nodes.length && receiver <= typed.expr_types.length
+        && roots.tables.expressions.nodes[receiver - 1] in |values|::ExpressionNode::Name && |tside|::array_length(@typed.pool, typed.expr_types[receiver - 1]) in |tside|::FixedArrayLength::Literal
+}
+
 // Check each receiver, including saved arm subjects. Stage 07
 // resolves its ordinal in the immediately enclosing declaration.
 machine direct_field(
@@ -975,7 +989,13 @@ machine supported_expressions(
         _ -> {
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
-                |values|::ExpressionNode::Member { value } -> index < typed.expr_types.length && direct_field(roots, typed, value, typed.expr_types[index]),
+                |values|::ExpressionNode::Member { value } ->
+                    index < typed.expr_types.length && (direct_field(roots, typed, value, typed.expr_types[index]) || direct_array_length(
+                        roots,
+                        typed,
+                        value,
+                        index
+                    )),
                 // Stage 05 orders operands and Stage 07 binds the exact case or
                 // record fields. The declaration gate admits only plain storage.
                 |values|::ExpressionNode::StructLiteral { .. } ->
