@@ -177,8 +177,8 @@ public machine test_root_manifest_planner_wiring()
         27,
         @mutable selection
     );
-    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 25 && prepared.byte_count > 27);
-    require_true(prepared.units.count == 24 && selection.flag_len == 25 && |prelude|::prelude_selected(@prepared.units, @selection));
+    require_true(prepared.units.status == |prelude|::PRELUDE_OK && prepared.file_count == 28 && prepared.byte_count > 27);
+    require_true(prepared.units.count == 27 && selection.flag_len == 28 && |prelude|::prelude_selected(@prepared.units, @selection));
 
     // Negative twin: unknown target fails closed through root facade.
     |root_build|::plan_manifest(@manifest, "pkg/build.omg", "unknown_arch", request, @mutable validated_plan);
