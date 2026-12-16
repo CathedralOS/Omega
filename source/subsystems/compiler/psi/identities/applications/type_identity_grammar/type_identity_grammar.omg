@@ -1228,7 +1228,7 @@ machine run_type_parser(
                                     true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
                                     false -> {
                                         let body_pos: u64 = tok_end + 1u64;
-                                        match token_eq(text, pos, tok_end, "arithmetic-domain") || token_eq(text, pos, tok_end, "named-constraint") {
+                                        match token_eq(text, pos, tok_end, "arithmetic-domain") {
                                             true -> {
                                                 let name_raw: RawValueResult = expect_tagged_atom(text, body_pos, "name");
                                                 match name_raw.status != ERR_OK || name_raw.next_pos >= text.length {

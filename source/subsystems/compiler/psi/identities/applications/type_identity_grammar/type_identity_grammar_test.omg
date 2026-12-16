@@ -42,7 +42,7 @@ public machine test_validation_and_single_pass_carrier()
     require_true(c_plain.start == 0u64);
     require_true(c_plain.end == 22u64);
 
-    let desc: @[u8] = "constrained(constrained(ref(named(name(u64))),arithmetic-domain(name(Pos))),named-constraint(name(Aligned)))";
+    let desc: @[u8] = "constrained(constrained(ref(named(name(u64))),arithmetic-domain(name(Pos))),declared-domain(name(Aligned)))";
     let c_nested: |tig|::SpanResult = |tig|::source_type_carrier(desc);
     require_true(c_nested.status == |tig|::ERR_OK);
     // "constrained(constrained(" is 24 bytes; "ref(named(name(u64)))" is 21 bytes (24..45).
