@@ -1,0 +1,512 @@
+// Growable inline-256 bitset `FileSet` for dependency graphs and topological wave batching.
+// Uses a 4x64-bit (`[u64; 4]`) inline fast path for file IDs 0..255 and transparently
+// spills to a caller-owned `[u64]` slice for file IDs >= 256 (zero hard caps, zero
+// `HashMap`/`BTreeMap`).
+
+public const FILE_SET_INLINE_WORDS: u64 = 4u64;
+public const FILE_SET_INLINE_BITS: u64 = 256u64;
+const U64_ALL_ONES: u64 = 18446744073709551615u64;
+
+public data FileSet [copy] {
+    inline_words: [u64; 4];
+    spill_word_count: u64;
+}
+
+public data FileSetNextResult [copy] {
+    found: bool;
+    file_id: u64;
+}
+
+public machine file_set_empty(
+) -> FileSet {
+    FileSet {
+        inline_words: [0u64, 0u64, 0u64, 0u64],
+        spill_word_count: 0u64
+    }
+}
+
+// Minimum caller-owned spill slice length (in `u64` words) required to store `max_file_id`.
+// Returns 0 when `max_file_id < FILE_SET_INLINE_BITS`.
+public machine file_set_words_needed(
+    max_file_id: u64
+) -> u64 {
+    match max_file_id < FILE_SET_INLINE_BITS {
+        true -> 0u64,
+        _ -> ((max_file_id - FILE_SET_INLINE_BITS) / 64u64) + 1u64
+    }
+}
+
+machine zero_spill_range(
+    spill: @mutable [u64],
+    start_word: u64,
+    end_word: u64
+)
+    requires start_word <= end_word && end_word <= spill.length
+    terminates by end_word - start_word
+{
+    transition start_word < end_word {
+        true -> {
+            spill[start_word] = 0u64;
+            zero_spill_range(spill, start_word + 1u64, end_word)
+        },
+        _ -> {}
+    }
+}
+
+public machine file_set_insert(
+    set: @mutable FileSet,
+    spill: @mutable [u64],
+    file_id: u64
+) -> bool {
+    let word_index: u64 = file_id / 64u64;
+    let bit_offset: u8 = (file_id % 64u64) as u8;
+    let bit_mask: u64 = 1u64 << bit_offset;
+    transition word_index < FILE_SET_INLINE_WORDS {
+        true -> {
+            set.inline_words[word_index] = set.inline_words[word_index] | bit_mask;
+            true
+        },
+        _ -> {
+            let spill_index: u64 = word_index - FILE_SET_INLINE_WORDS;
+            transition spill_index < spill.length {
+                true -> {
+                    let prev_count: u64 = set.spill_word_count;
+                    let next_count: u64 = spill_index + 1u64;
+                    match prev_count < next_count {
+                        true -> {
+                            zero_spill_range(spill, prev_count, next_count);
+                            set.spill_word_count = next_count;
+                        },
+                        _ -> {}
+                    };
+                    spill[spill_index] = spill[spill_index] | bit_mask;
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+public machine file_set_remove(
+    set: @mutable FileSet,
+    spill: @mutable [u64],
+    file_id: u64
+) {
+    let word_index: u64 = file_id / 64u64;
+    let bit_offset: u8 = (file_id % 64u64) as u8;
+    let clear_mask: u64 = (1u64 << bit_offset) ^ U64_ALL_ONES;
+    transition word_index < FILE_SET_INLINE_WORDS {
+        true -> {
+            set.inline_words[word_index] = set.inline_words[word_index] & clear_mask;
+        },
+        _ -> {
+            let spill_index: u64 = word_index - FILE_SET_INLINE_WORDS;
+            transition spill_index < set.spill_word_count && spill_index < spill.length {
+                true -> {
+                    spill[spill_index] = spill[spill_index] & clear_mask;
+                },
+                _ -> {}
+            }
+        }
+    }
+}
+
+public machine file_set_contains(
+    set: @FileSet,
+    spill: @[u64],
+    file_id: u64
+) -> bool {
+    let word_index: u64 = file_id / 64u64;
+    let bit_offset: u8 = (file_id % 64u64) as u8;
+    let bit_mask: u64 = 1u64 << bit_offset;
+    transition word_index < FILE_SET_INLINE_WORDS {
+        true -> (set.inline_words[word_index] & bit_mask) != 0u64,
+        _ -> {
+            let spill_index: u64 = word_index - FILE_SET_INLINE_WORDS;
+            transition spill_index < set.spill_word_count && spill_index < spill.length {
+                true -> (spill[spill_index] & bit_mask) != 0u64,
+                _ -> false
+            }
+        }
+    }
+}
+
+// O(dirty) clear: zeroes the 4 inline words and only the active `[0..spill_word_count)` spill words.
+public machine file_set_clear(
+    set: @mutable FileSet,
+    spill: @mutable [u64]
+) {
+    set.inline_words[0] = 0u64;
+    set.inline_words[1] = 0u64;
+    set.inline_words[2] = 0u64;
+    set.inline_words[3] = 0u64;
+    let active_words: u64 = match set.spill_word_count <= spill.length {
+        true -> set.spill_word_count,
+        _ -> spill.length
+    };
+    zero_spill_range(spill, 0u64, active_words);
+    set.spill_word_count = 0u64;
+}
+
+machine popcount_u64(
+    word: u64
+) -> u64
+    ensures result <= 64u64
+{
+    count_bits(word, 0u64, 0u64)
+
+    machine count_bits(
+        value: u64,
+        bit_index: u64,
+        total: u64
+    ) -> u64
+        requires bit_index <= 64u64 && total <= bit_index
+        ensures result <= 64u64
+        terminates by 64u64 - bit_index
+    {
+        transition bit_index < 64u64 {
+            true -> {
+                let inc: u64 = match ((value >>(bit_index as u8)) & 1u64) != 0u64 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                count_bits(value, bit_index + 1u64, total + inc)
+            },
+            _ -> total
+        }
+    }
+}
+
+public machine file_set_is_empty(
+    set: @FileSet,
+    spill: @[u64]
+) -> bool {
+    let inline_or: u64 = set.inline_words[0] | set.inline_words[1] | set.inline_words[2] | set.inline_words[3];
+    transition inline_or != 0u64 {
+        true -> false,
+        _ -> {
+            let active_words: u64 = match set.spill_word_count <= spill.length {
+                true -> set.spill_word_count,
+                _ -> spill.length
+            };
+            check_spill_empty(spill, 0u64, active_words)
+        }
+    }
+
+    machine check_spill_empty(
+        spill: @[u64],
+        word_index: u64,
+        limit: u64
+    ) -> bool
+        requires limit <= spill.length && word_index <= limit
+        terminates by limit - word_index
+    {
+        transition word_index < limit {
+            true ->
+                match spill[word_index] != 0u64 {
+                    true -> false,
+                    _ -> check_spill_empty(spill, word_index + 1u64, limit)
+                },
+            _ -> true
+        }
+    }
+}
+
+public machine file_set_count(
+    set: @FileSet,
+    spill: @[u64]
+) -> u64 {
+    let inline_total: u64 = popcount_u64(set.inline_words[0]) + popcount_u64(set.inline_words[1]) + popcount_u64(set.inline_words[2]) + popcount_u64(set.inline_words[3]);
+    let active_words: u64 = match set.spill_word_count <= spill.length {
+        true -> set.spill_word_count,
+        _ -> spill.length
+    };
+    sum_spill(spill, 0u64, active_words, inline_total)
+
+    machine sum_spill(
+        spill: @[u64],
+        word_index: u64,
+        limit: u64,
+        acc: u64
+    ) -> u64
+        requires limit <= spill.length && word_index <= limit
+        terminates by limit - word_index
+    {
+        transition word_index < limit {
+            true -> {
+                let word_bits: u64 = popcount_u64(spill[word_index]);
+                let next_acc: u64 = match acc <= 18446744073709551615u64 - word_bits {
+                    true -> acc + word_bits,
+                    _ -> 18446744073709551615u64
+                };
+                sum_spill(spill, word_index + 1u64, limit, next_acc)
+            },
+            _ -> acc
+        }
+    }
+}
+
+public machine file_set_union_into(
+    dst: @mutable FileSet,
+    dst_spill: @mutable [u64],
+    src: @FileSet,
+    src_spill: @[u64]
+) -> bool {
+    let src_active: u64 = match src.spill_word_count <= src_spill.length {
+        true -> src.spill_word_count,
+        _ -> src_spill.length
+    };
+    transition src_active > dst_spill.length {
+        true -> false,
+        _ -> {
+            dst.inline_words[0] = dst.inline_words[0] | src.inline_words[0];
+            dst.inline_words[1] = dst.inline_words[1] | src.inline_words[1];
+            dst.inline_words[2] = dst.inline_words[2] | src.inline_words[2];
+            dst.inline_words[3] = dst.inline_words[3] | src.inline_words[3];
+            match dst.spill_word_count < src_active {
+                true -> {
+                    zero_spill_range(dst_spill, dst.spill_word_count, src_active);
+                    dst.spill_word_count = src_active;
+                },
+                _ -> {}
+            };
+            or_spill_loop(dst_spill, src_spill, 0u64, src_active);
+            true
+        }
+    }
+
+    machine or_spill_loop(
+        dst_spill: @mutable [u64],
+        src_spill: @[u64],
+        word_index: u64,
+        limit: u64
+    )
+        requires limit <= dst_spill.length && limit <= src_spill.length && word_index <= limit
+        terminates by limit - word_index
+    {
+        transition word_index < limit {
+            true -> {
+                dst_spill[word_index] = dst_spill[word_index] | src_spill[word_index];
+                or_spill_loop(dst_spill, src_spill, word_index + 1u64, limit)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine file_set_intersect_into(
+    dst: @mutable FileSet,
+    dst_spill: @mutable [u64],
+    src: @FileSet,
+    src_spill: @[u64]
+) {
+    dst.inline_words[0] = dst.inline_words[0] & src.inline_words[0];
+    dst.inline_words[1] = dst.inline_words[1] & src.inline_words[1];
+    dst.inline_words[2] = dst.inline_words[2] & src.inline_words[2];
+    dst.inline_words[3] = dst.inline_words[3] & src.inline_words[3];
+    let dst_active: u64 = match dst.spill_word_count <= dst_spill.length {
+        true -> dst.spill_word_count,
+        _ -> dst_spill.length
+    };
+    let src_active: u64 = match src.spill_word_count <= src_spill.length {
+        true -> src.spill_word_count,
+        _ -> src_spill.length
+    };
+    let common: u64 = match dst_active <= src_active {
+        true -> dst_active,
+        _ -> src_active
+    };
+    and_spill_loop(dst_spill, src_spill, 0u64, common);
+    match common < dst_active {
+        true -> {
+            zero_spill_range(dst_spill, common, dst_active);
+            dst.spill_word_count = common;
+        },
+        _ -> {}
+    };
+
+    machine and_spill_loop(
+        dst_spill: @mutable [u64],
+        src_spill: @[u64],
+        word_index: u64,
+        limit: u64
+    )
+        requires limit <= dst_spill.length && limit <= src_spill.length && word_index <= limit
+        terminates by limit - word_index
+    {
+        transition word_index < limit {
+            true -> {
+                dst_spill[word_index] = dst_spill[word_index] & src_spill[word_index];
+                and_spill_loop(dst_spill, src_spill, word_index + 1u64, limit)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine file_set_difference_into(
+    dst: @mutable FileSet,
+    dst_spill: @mutable [u64],
+    src: @FileSet,
+    src_spill: @[u64]
+) {
+    dst.inline_words[0] = dst.inline_words[0] & (src.inline_words[0] ^ U64_ALL_ONES);
+    dst.inline_words[1] = dst.inline_words[1] & (src.inline_words[1] ^ U64_ALL_ONES);
+    dst.inline_words[2] = dst.inline_words[2] & (src.inline_words[2] ^ U64_ALL_ONES);
+    dst.inline_words[3] = dst.inline_words[3] & (src.inline_words[3] ^ U64_ALL_ONES);
+    let dst_active: u64 = match dst.spill_word_count <= dst_spill.length {
+        true -> dst.spill_word_count,
+        _ -> dst_spill.length
+    };
+    let src_active: u64 = match src.spill_word_count <= src_spill.length {
+        true -> src.spill_word_count,
+        _ -> src_spill.length
+    };
+    let common: u64 = match dst_active <= src_active {
+        true -> dst_active,
+        _ -> src_active
+    };
+    and_not_spill_loop(dst_spill, src_spill, 0u64, common);
+
+    machine and_not_spill_loop(
+        dst_spill: @mutable [u64],
+        src_spill: @[u64],
+        word_index: u64,
+        limit: u64
+    )
+        requires limit <= dst_spill.length && limit <= src_spill.length && word_index <= limit
+        terminates by limit - word_index
+    {
+        transition word_index < limit {
+            true -> {
+                dst_spill[word_index] = dst_spill[word_index] & (src_spill[word_index] ^ U64_ALL_ONES);
+                and_not_spill_loop(dst_spill, src_spill, word_index + 1u64, limit)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine file_set_is_subset_of(
+    lhs: @FileSet,
+    lhs_spill: @[u64],
+    rhs: @FileSet,
+    rhs_spill: @[u64]
+) -> bool {
+    let inline_ok: bool = ((lhs.inline_words[0] & (rhs.inline_words[0] ^ U64_ALL_ONES)) | (lhs.inline_words[1] & (rhs.inline_words[1] ^ U64_ALL_ONES)) | (lhs.inline_words[2] & (rhs.inline_words[2] ^ U64_ALL_ONES)) | (lhs.inline_words[3] & (rhs.inline_words[3] ^ U64_ALL_ONES))) == 0u64;
+    transition !inline_ok {
+        true -> false,
+        _ -> {
+            let lhs_active: u64 = match lhs.spill_word_count <= lhs_spill.length {
+                true -> lhs.spill_word_count,
+                _ -> lhs_spill.length
+            };
+            let rhs_active: u64 = match rhs.spill_word_count <= rhs_spill.length {
+                true -> rhs.spill_word_count,
+                _ -> rhs_spill.length
+            };
+            check_spill_subset(lhs_spill, rhs_spill, 0u64, lhs_active, rhs_active)
+        }
+    }
+
+    machine check_spill_subset(
+        lhs_spill: @[u64],
+        rhs_spill: @[u64],
+        word_index: u64,
+        lhs_active: u64,
+        rhs_active: u64
+    ) -> bool
+        requires lhs_active <= lhs_spill.length && rhs_active <= rhs_spill.length && word_index <= lhs_active
+        terminates by lhs_active - word_index
+    {
+        transition word_index < lhs_active {
+            true -> {
+                let rhs_word: u64 = match word_index < rhs_active {
+                    true -> rhs_spill[word_index],
+                    _ -> 0u64
+                };
+                match (lhs_spill[word_index] & (rhs_word ^ U64_ALL_ONES)) != 0u64 {
+                    true -> false,
+                    _ -> check_spill_subset(lhs_spill, rhs_spill, word_index + 1u64, lhs_active, rhs_active)
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine lowest_set_bit(
+    word: u64,
+    start_bit: u64
+) -> u64
+    requires start_bit <= 64u64
+    terminates by 64u64 - start_bit
+{
+    transition start_bit < 64u64 {
+        true ->
+            match ((word >>(start_bit as u8)) & 1u64) != 0u64 {
+                true -> start_bit,
+                _ -> lowest_set_bit(word, start_bit + 1u64)
+            },
+        _ -> 64u64
+    }
+}
+
+// Finds the smallest set `file_id >= start_file_id`, skipping zero 64-bit words in O(1).
+public machine file_set_next_from(
+    set: @FileSet,
+    spill: @[u64],
+    start_file_id: u64
+) -> FileSetNextResult {
+    let active_spill: u64 = match set.spill_word_count <= spill.length {
+        true -> set.spill_word_count,
+        _ -> spill.length
+    };
+    let max_spill: u64 = 288230376151711740u64;
+    let clamped_spill: u64 = match active_spill <= max_spill {
+        true -> active_spill,
+        _ -> max_spill
+    };
+    let total_words: u64 = FILE_SET_INLINE_WORDS + clamped_spill;
+    let start_word: u64 = start_file_id / 64u64;
+    let start_bit: u64 = start_file_id % 64u64;
+    transition start_word >= total_words {
+        true -> FileSetNextResult { found: false, file_id: 0u64 },
+        _ -> scan_words(set, spill, clamped_spill, total_words, start_word, start_bit)
+    }
+
+    machine scan_words(
+        set: @FileSet,
+        spill: @[u64],
+        clamped_spill: u64,
+        total_words: u64,
+        word_index: u64,
+        first_bit: u64
+    ) -> FileSetNextResult
+        requires clamped_spill <= spill.length && clamped_spill <= 288230376151711740u64
+        requires total_words == FILE_SET_INLINE_WORDS + clamped_spill
+        requires word_index <= total_words && first_bit <= 64u64
+        terminates by total_words - word_index
+    {
+        transition word_index < total_words {
+            true -> {
+                let word: u64 = match word_index < FILE_SET_INLINE_WORDS {
+                    true -> set.inline_words[word_index],
+                    _ -> spill[word_index - FILE_SET_INLINE_WORDS]
+                };
+                match word == 0u64 {
+                    true -> scan_words(set, spill, clamped_spill, total_words, word_index + 1u64, 0u64),
+                    _ -> {
+                        let bit_pos: u64 = lowest_set_bit(word, first_bit);
+                        match bit_pos < 64u64 {
+                            true -> FileSetNextResult { found: true, file_id: word_index * 64u64 + bit_pos },
+                            _ -> scan_words(set, spill, clamped_spill, total_words, word_index + 1u64, 0u64)
+                        }
+                    }
+                }
+            },
+            _ -> FileSetNextResult { found: false, file_id: 0u64 }
+        }
+    }
+}

@@ -1,0 +1,341 @@
+// Bounded sliding source-window buffer (`ProjectPool`) partitioning a caller-owned
+// contiguous byte backing slice into three disjoint regions:
+//   [meta_base, meta_base + meta_cap)          — persistent file paths & package names
+//   [retained_base, retained_base + retained_cap) — persistent declaration headers/contracts
+//   [stream_base, stream_base + stream_cap)    — recycled sliding window for active source text
+//
+// Generalized from Mark 3 `project_loader_pool.omg` & `project_loader_stream.omg` with
+// zero hardcoded array caps (all regions live inside a caller-owned `@mutable [u8]` slice).
+
+public const DEFAULT_META_CAP: u64 = 32768u64;
+public const DEFAULT_RETAINED_CAP: u64 = 131072u64;
+public const DEFAULT_STREAM_WINDOW_CAP: u64 = 229376u64;
+public const DEFAULT_STREAM_READ_CHUNK: u64 = 65536u64;
+
+public const POOL_OK: u8 = 0u8;
+public const POOL_ERR_CAPACITY: u8 = 1u8;
+public const POOL_ERR_INVALID_SPAN: u8 = 2u8;
+public const POOL_ERR_OUTPUT_TOO_SMALL: u8 = 3u8;
+
+public data PoolByteSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data PoolPartitionLayout [copy] {
+    meta_base: u64;
+    meta_cap: u64;
+    retained_base: u64;
+    retained_cap: u64;
+    stream_base: u64;
+    stream_cap: u64;
+    total_bytes: u64;
+}
+
+public data ProjectPoolState [copy] {
+    layout: PoolPartitionLayout;
+    meta_end: u64;
+    retained_end: u64;
+    stream_end: u64;
+    stream_window_generation: u64;
+    total_source_bytes_streamed: u64;
+    retained_decl_count: u64;
+}
+
+public data PoolSpanResult [copy] {
+    status: u8;
+    span: PoolByteSpan;
+}
+
+public data RetainDeclsResult [copy] {
+    status: u8;
+    retained_count: u64;
+}
+
+public machine pool_span_empty(
+) -> PoolByteSpan {
+    PoolByteSpan { start: 0u64, len: 0u64 }
+}
+
+public machine pool_layout_new(
+    meta_cap: u64,
+    retained_cap: u64,
+    stream_cap: u64
+) -> PoolPartitionLayout
+    requires meta_cap <= 4611686018427387903u64
+    requires retained_cap <= 4611686018427387903u64
+    requires stream_cap <= 4611686018427387903u64
+{
+    let retained_base: u64 = meta_cap;
+    let stream_base: u64 = retained_base + retained_cap;
+    let total_bytes: u64 = stream_base + stream_cap;
+    PoolPartitionLayout {
+        meta_base: 0u64,
+        meta_cap: meta_cap,
+        retained_base: retained_base,
+        retained_cap: retained_cap,
+        stream_base: stream_base,
+        stream_cap: stream_cap,
+        total_bytes: total_bytes
+    }
+}
+
+public machine project_pool_init(
+    layout: PoolPartitionLayout
+) -> ProjectPoolState {
+    ProjectPoolState {
+        layout: layout,
+        meta_end: layout.meta_base,
+        retained_end: layout.retained_base,
+        stream_end: layout.stream_base,
+        stream_window_generation: 0u64,
+        total_source_bytes_streamed: 0u64,
+        retained_decl_count: 0u64
+    }
+}
+
+machine copy_slice_into(
+    backing: @mutable [u8],
+    destination: u64,
+    src: @[u8],
+    byte_index: u64
+)
+    requires destination <= backing.length && src.length <= backing.length - destination && byte_index <= src.length
+    terminates by src.length - byte_index
+{
+    transition byte_index < src.length {
+        true -> {
+            backing[destination + byte_index] = src[byte_index];
+            copy_slice_into(backing, destination, src, byte_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+machine copy_internal_bytes(
+    backing: @mutable [u8],
+    source_start: u64,
+    destination: u64,
+    byte_count: u64,
+    byte_index: u64
+)
+    requires source_start <= backing.length && byte_count <= backing.length - source_start
+    requires destination <= backing.length && byte_count <= backing.length - destination
+    requires byte_index <= byte_count
+    terminates by byte_count - byte_index
+{
+    transition byte_index < byte_count {
+        true -> {
+            let value: u8 = backing[source_start + byte_index];
+            backing[destination + byte_index] = value;
+            copy_internal_bytes(backing, source_start, destination, byte_count, byte_index + 1u64)
+        },
+        _ -> {}
+    }
+}
+
+// Appends persistent metadata bytes (e.g. normalized file path or package name) into `[meta_base..meta_base+meta_cap)`.
+public machine pool_append_meta(
+    state: @mutable ProjectPoolState,
+    backing: @mutable [u8],
+    src: @[u8]
+) -> PoolSpanResult {
+    let meta_limit: u64 = match
+    state.layout.meta_base <= backing.length && state.layout.meta_cap <= backing.length - state.layout.meta_base {
+        true -> state.layout.meta_base + state.layout.meta_cap, _ -> 0u64
+    }
+    ;
+    let dest: u64 = state.meta_end;
+    transition dest <= meta_limit && src.length <= meta_limit - dest && meta_limit <= backing.length && dest <= backing.length && src.length <= backing.length - dest {
+        true -> {
+            copy_slice_into(backing, dest, src, 0u64);
+            state.meta_end = dest + src.length;
+            PoolSpanResult {
+                status: POOL_OK,
+                span: PoolByteSpan { start: dest, len: src.length }
+            }
+        },
+        _ -> PoolSpanResult { status: POOL_ERR_CAPACITY, span: pool_span_empty() }
+    }
+}
+
+// Copies a byte span already inside `backing` into persistent metadata (no-op if already in metadata).
+public machine pool_copy_span_to_meta(
+    state: @mutable ProjectPoolState,
+    backing: @mutable [u8],
+    span: PoolByteSpan
+) -> PoolSpanResult {
+    let meta_limit: u64 = match
+    state.layout.meta_base <= backing.length && state.layout.meta_cap <= backing.length - state.layout.meta_base {
+        true -> state.layout.meta_base + state.layout.meta_cap, _ -> 0u64
+    }
+    ;
+    transition {
+        span.len == 0u64 -> PoolSpanResult { status: POOL_OK, span: pool_span_empty() },
+        span.start > backing.length || span.len > backing.length - span.start -> PoolSpanResult { status: POOL_ERR_INVALID_SPAN, span: pool_span_empty() },
+        span.start >= state.layout.meta_base && span.start <= meta_limit && span.len <= meta_limit - span.start ->
+            PoolSpanResult { status: POOL_OK, span: span },
+        _ -> {
+            let dest: u64 = state.meta_end;
+            transition dest <= meta_limit && span.len <= meta_limit - dest && meta_limit <= backing.length && dest <= backing.length && span.len <= backing.length - dest {
+                true -> {
+                    copy_internal_bytes(backing, span.start, dest, span.len, 0u64);
+                    state.meta_end = dest + span.len;
+                    PoolSpanResult {
+                        status: POOL_OK,
+                        span: PoolByteSpan { start: dest, len: span.len }
+                    }
+                },
+                _ -> PoolSpanResult { status: POOL_ERR_CAPACITY, span: pool_span_empty() }
+            }
+        }
+    }
+}
+
+// O(1) reset of the active stream window, preserving persistent metadata and retained declarations.
+public machine pool_reset_stream_window(
+    state: @mutable ProjectPoolState
+) {
+    state.stream_end = state.layout.stream_base;
+    state.stream_window_generation = match
+    state.stream_window_generation < 18446744073709551615u64 {
+        true -> state.stream_window_generation + 1u64, _ -> state.stream_window_generation
+    }
+    ;
+}
+
+// Recycles the active stream window and loads a new source file/chunk into `[stream_base..stream_base+stream_cap)`.
+public machine pool_load_stream_window(
+    state: @mutable ProjectPoolState,
+    backing: @mutable [u8],
+    chunk: @[u8]
+) -> PoolSpanResult {
+    let stream_base: u64 = state.layout.stream_base;
+    let stream_limit: u64 = match stream_base <= backing.length &&
+    state.layout.stream_cap <= backing.length - stream_base {
+        true -> stream_base + state.layout.stream_cap, _ -> 0u64
+    }
+    ;
+    transition stream_base <= stream_limit && chunk.length <= stream_limit - stream_base && stream_limit <= backing.length && stream_base <= backing.length
+            && chunk.length <= backing.length - stream_base {
+        true -> {
+            pool_reset_stream_window(state);
+            copy_slice_into(backing, stream_base, chunk, 0u64);
+            state.stream_end = stream_base + chunk.length;
+            state.total_source_bytes_streamed = match
+            state.total_source_bytes_streamed <= 18446744073709551615u64 - chunk.length {
+                true -> state.total_source_bytes_streamed + chunk.length, _ -> 18446744073709551615u64
+            }
+            ;
+            PoolSpanResult {
+                status: POOL_OK,
+                span: PoolByteSpan { start: stream_base, len: chunk.length }
+            }
+        },
+        _ -> PoolSpanResult { status: POOL_ERR_CAPACITY, span: pool_span_empty() }
+    }
+}
+
+// Appends an additional source chunk into the current active stream window without recycling it.
+public machine pool_append_to_stream_window(
+    state: @mutable ProjectPoolState,
+    backing: @mutable [u8],
+    chunk: @[u8]
+) -> PoolSpanResult {
+    let stream_base: u64 = state.layout.stream_base;
+    let stream_limit: u64 = match stream_base <= backing.length &&
+    state.layout.stream_cap <= backing.length - stream_base {
+        true -> stream_base + state.layout.stream_cap, _ -> 0u64
+    }
+    ;
+    let dest: u64 = state.stream_end;
+    transition dest >= stream_base && dest <= stream_limit && chunk.length <= stream_limit - dest && stream_limit <= backing.length && dest <= backing.length
+            && chunk.length <= backing.length - dest {
+        true -> {
+            copy_slice_into(backing, dest, chunk, 0u64);
+            state.stream_end = dest + chunk.length;
+            state.total_source_bytes_streamed = match
+            state.total_source_bytes_streamed <= 18446744073709551615u64 - chunk.length {
+                true -> state.total_source_bytes_streamed + chunk.length, _ -> 18446744073709551615u64
+            }
+            ;
+            PoolSpanResult {
+                status: POOL_OK,
+                span: PoolByteSpan { start: dest, len: chunk.length }
+            }
+        },
+        _ -> PoolSpanResult { status: POOL_ERR_CAPACITY, span: pool_span_empty() }
+    }
+}
+
+// Copies declaration spans (headers, contracts, initializers) from the active stream window
+// into the persistent `[retained_base..retained_base+retained_cap)` region before the stream
+// window is recycled. Writes relocated persistent spans into `out_retained`.
+public machine retain_stream_declarations(
+    state: @mutable ProjectPoolState,
+    backing: @mutable [u8],
+    decl_spans: @[PoolByteSpan],
+    out_retained: @mutable [PoolByteSpan]
+) -> RetainDeclsResult {
+    let retained_base: u64 = state.layout.retained_base;
+    let retained_limit: u64 = match retained_base <= backing.length &&
+    state.layout.retained_cap <= backing.length - retained_base {
+        true -> retained_base + state.layout.retained_cap, _ -> 0u64
+    }
+    ;
+    transition decl_spans.length > out_retained.length {
+        true -> RetainDeclsResult { status: POOL_ERR_OUTPUT_TOO_SMALL, retained_count: 0u64 },
+        _ -> retain_loop(state, backing, retained_base, retained_limit, decl_spans, out_retained, 0u64)
+    }
+
+    machine retain_loop(
+        state: @mutable ProjectPoolState,
+        backing: @mutable [u8],
+        retained_base: u64,
+        retained_limit: u64,
+        decl_spans: @[PoolByteSpan],
+        out_retained: @mutable [PoolByteSpan],
+        decl_index: u64
+    ) -> RetainDeclsResult
+        requires decl_spans.length <= out_retained.length && retained_limit <= backing.length
+        requires decl_index <= decl_spans.length
+        terminates by decl_spans.length - decl_index
+    {
+        transition decl_index < decl_spans.length {
+            true -> {
+                let src_span: PoolByteSpan = decl_spans[decl_index];
+                transition {
+                    src_span.len == 0u64 -> {
+                        out_retained[decl_index] = pool_span_empty();
+                        retain_loop(state, backing, retained_base, retained_limit, decl_spans, out_retained, decl_index + 1u64)
+                    },
+                    src_span.start > backing.length || src_span.len > backing.length - src_span.start ->
+                        RetainDeclsResult { status: POOL_ERR_INVALID_SPAN, retained_count: decl_index },
+                    src_span.start >= retained_base && src_span.start <= retained_limit && src_span.len <= retained_limit - src_span.start -> {
+                        out_retained[decl_index] = src_span;
+                        retain_loop(state, backing, retained_base, retained_limit, decl_spans, out_retained, decl_index + 1u64)
+                    },
+                    _ -> {
+                        let dest: u64 = state.retained_end;
+                        transition dest >= retained_base && dest <= retained_limit && src_span.len <= retained_limit - dest && dest <= backing.length
+                                && src_span.len <= backing.length - dest {
+                            true -> {
+                                copy_internal_bytes(backing, src_span.start, dest, src_span.len, 0u64);
+                                state.retained_end = dest + src_span.len;
+                                state.retained_decl_count = match
+                                state.retained_decl_count < 18446744073709551615u64 {
+                                    true -> state.retained_decl_count + 1u64, _ -> state.retained_decl_count
+                                }
+                                ;
+                                out_retained[decl_index] = PoolByteSpan { start: dest, len: src_span.len };
+                                retain_loop(state, backing, retained_base, retained_limit, decl_spans, out_retained, decl_index + 1u64)
+                            },
+                            _ -> RetainDeclsResult { status: POOL_ERR_CAPACITY, retained_count: decl_index }
+                        }
+                    }
+                }
+            },
+            _ -> RetainDeclsResult { status: POOL_OK, retained_count: decl_spans.length }
+        }
+    }
+}
