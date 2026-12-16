@@ -1122,6 +1122,52 @@ fn string_literal_coerces_to_byte_slice_and_refuses_anonymous_borrow_lifetime_le
 }
 
 #[test]
+fn refined_effects_check_only_the_written_axis_and_selected_method() {
+    for (clause, accepted) in [
+        ("* suspends false", false),
+        ("flush suspends false", false),
+        ("flush blocks false", true),
+        ("read suspends false", true),
+        ("read blocks false", false),
+        ("other blocks false", false),
+    ] {
+        let source = format!(
+            "
+            trait Logger {{
+                machine flush() reaches none suspends?;
+                machine read() reaches none blocks?;
+            }}
+            trait LocalLogger = Logger {{ machine {clause}; }}
+            Selected satisfies Logger {{
+                machine flush() reaches none suspends? {{}}
+                machine read() reaches none blocks? {{}}
+            }}
+            trait RequiresLocal<const Log: LocalLogger> {{}}
+            ApplicationLog satisfies RequiresLocal<Selected> {{}}
+            machine main() {{}}
+        "
+        );
+        let typed = parse_resolve_and_type(&source);
+        if accepted {
+            assert!(
+                typed.refusals().is_empty(),
+                "{clause}: {:?}",
+                typed.refusals()
+            );
+        } else {
+            assert!(
+                typed
+                    .refusals()
+                    .iter()
+                    .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
+                "{clause}: {:?}",
+                typed.refusals()
+            );
+        }
+    }
+}
+
+#[test]
 fn enforces_blocks_false_trait_refinement_and_types_atomics_and_const_trait_params() {
     let invalid_blocks = "
         trait Logger {
