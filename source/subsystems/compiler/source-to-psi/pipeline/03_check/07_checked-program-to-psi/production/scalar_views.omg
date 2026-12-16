@@ -136,17 +136,18 @@ public machine read(
                 shared(@typed.pool, program.insts[ref_id - 1].type_id) != inst.type_id -> false,
                 _ -> {
                     let id: u64 = values[ref_id - 1].scalar_source as u64;
+                    let origin: u64 = id -| 1;
                     transition {
-                        id == 0 || id <= block || id >= ref_id || id > program.insts.length || id > remap.length || id > carriers.length -> false,
+                        id <= block || id >= ref_id || origin >= program.insts.length || origin >= remap.length || origin >= carriers.length -> false,
                         _ -> {
-                            let source: u32 = program.insts[id - 1].type_id;
+                            let source: u32 = program.insts[origin].type_id;
                             let from: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, source);
                             let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
-                            integer(source) && from.width == to.width && |scalar|::same_type(from, carriers[id - 1]) && publish(
+                            integer(source) && from.width == to.width && |scalar|::same_type(from, carriers[origin]) && publish(
                                 input,
                                 op,
                                 value,
-                                remap[id - 1],
+                                remap[origin],
                                 from,
                                 to
                             )
