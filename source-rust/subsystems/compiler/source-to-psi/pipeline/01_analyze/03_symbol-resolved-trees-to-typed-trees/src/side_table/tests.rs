@@ -1114,3 +1114,66 @@ fn string_literal_coerces_to_byte_slice_and_refuses_anonymous_borrow_lifetime_le
         typed_invalid.refusals()
     );
 }
+
+#[test]
+fn enforces_blocks_false_trait_refinement_and_types_atomics_and_const_trait_params() {
+    let invalid_blocks = "
+        trait Logger {
+            machine flush() reaches none blocks?;
+        }
+        trait LocalLogger = Logger {
+            machine * blocks false;
+        }
+        Selected satisfies Logger {
+            machine flush() reaches none blocks? {}
+        }
+        trait RequiresLocal<const Log: LocalLogger> {}
+        ApplicationLog satisfies RequiresLocal<Selected> {}
+        machine main() {}
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid_blocks);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
+        "blocking Selected supplied for blocks-false LocalLogger must fail closed with ContractMismatch, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+
+    let valid = "
+        trait Logger {
+            machine flush() reaches none blocks?;
+        }
+        trait LocalLogger = Logger {
+            machine * blocks false;
+        }
+        Selected satisfies Logger {
+            machine flush() reaches none {}
+        }
+        trait RequiresLocal<const Log: LocalLogger> {}
+        ApplicationLog satisfies RequiresLocal<Selected> {}
+
+        trait Reading<const Minimum: u64> {
+            machine read() -> u64 ensures result >= Minimum;
+        }
+        machine selected<const Minimum: u64, const Implementation: Reading<Minimum>>() -> u64
+        ensures result >= Minimum
+        { Implementation::read() }
+
+        data Main { cell32: AtomicU32; }
+        machine exercise(main: @mutable Main) -> u32 {
+            main.cell32.store(7, GlobalOrder);
+            let bytes: u64 = size_of::<Main>();
+            main.cell32.fetch_or(5, ReceivePublish)
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "non-blocking Selected, const trait param call, atomics, and size_of must type cleanly, got stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+}
