@@ -1922,7 +1922,7 @@ machine append_x86_saturating_rr64(
 ) -> u64
     requires dst < 16u8 && lhs < 16u8 && rhs < 16u8
 {
-    // Stage lhs -> r14, rhs -> r15 while preserving r14, r15 (and r11 / rax+rdx) on the stack
+    // Stage lhs -> r14, rhs -> r15 while preserving r14, r15 and the result/scratch registers on the stack
     // so every (dst, lhs, rhs) register combination is aliasing-safe and non-clobbering.
     let save_r14_r15: [u8; 4] = [65u8, 86u8, 65u8, 87u8]; // push r14; push r15
     let after_save: u64 = append_text_slice(@save_r14_r15[..], 4u64, text_len, text_store);
@@ -1940,128 +1940,41 @@ machine append_x86_saturating_rr64(
             append_x86_copy_i64(text_store, 15u8, rhs, after_lhs, workspace)
         }
     };
-    let after_body: u64 = match {
-        aux == |selected_ir|::SEL_ARITH_SAT_U64 && op == |selected_ir|::SEL_OP_ADD_RR -> {
-            // add r14, r15; sbb r15, r15; or r14, r15
-            let seq: [u8; 9] = [77u8, 1u8, 254u8, 77u8, 25u8, 255u8, 77u8, 9u8, 254u8];
-            append_text_slice(@seq[..], 9u64, after_stage, text_store)
+    let operation: u8 = match op {
+        |selected_ir|::SEL_OP_ADD_RR -> |arithmetic|::SAT_OP_ADD,
+        |selected_ir|::SEL_OP_SUB_RR -> |arithmetic|::SAT_OP_SUBTRACT,
+        |selected_ir|::SEL_OP_MUL_RR -> |arithmetic|::SAT_OP_MULTIPLY,
+        _ -> 255
+    };
+    let carrier: u8 = match aux {
+        |selected_ir|::SEL_ARITH_SAT_U64 -> |arithmetic|::SAT_U64,
+        |selected_ir|::SEL_ARITH_SAT_I64 -> |arithmetic|::SAT_I64,
+        _ -> 255
+    };
+    let form: u8 = |x86_effects|::saturating_form_of(operation, carrier);
+    let count: u64 = |x86_effects|::saturating_form_operand_count(form);
+    let fixed: bool = |x86_effects|::saturating_form_is_fixed_rax_rdx(form);
+    // rax holds the result. Four-operand forms also own rdx.
+    let save: [u8; 2] = [80, 82];
+    let restore: [u8; 2] = [90, 88];
+    let saved: u64 = append_text_slice(@save[..], count - 2, after_stage, text_store);
+    let start: u64 = match fixed {
+        true -> append_x86_copy_i64(text_store, 0, 14, saved, workspace),
+        false -> saved
+    };
+    let left: u8 = match fixed {
+        true -> 0,
+        false -> 14
+    };
+    let regs: [u8; 4] = [left, 15, 0, 2];
+    let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_saturating_form(operation, carrier, @regs[..count], @mutable workspace.instruction_scratch[..]);
+    let after_body: u64 = match enc.ok && enc.next_len <= 64 {
+        true -> {
+            let body: u64 = append_text_slice(@workspace.instruction_scratch[..], enc.next_len, start, text_store);
+            let result_copy: u64 = append_x86_copy_i64(text_store, 14, 0, body, workspace);
+            append_text_slice(@restore[4 - count..], count - 2, result_copy, text_store)
         },
-        aux == |selected_ir|::SEL_ARITH_SAT_U64 && op == |selected_ir|::SEL_OP_SUB_RR -> {
-            // sub r14, r15; sbb r15, r15; not r15; and r14, r15
-            let seq: [u8; 12] = [
-                77u8,
-                41u8,
-                254u8,
-                77u8,
-                25u8,
-                255u8,
-                73u8,
-                247u8,
-                215u8,
-                77u8,
-                33u8,
-                254u8
-            ];
-            append_text_slice(@seq[..], 12u64, after_stage, text_store)
-        },
-        aux == |selected_ir|::SEL_ARITH_SAT_U64 && op == |selected_ir|::SEL_OP_MUL_RR -> {
-            // push rax; push rdx; mov rax, r14; mul r15; sbb rdx, rdx; or rax, rdx; mov r14, rax; pop rdx; pop rax
-            let seq: [u8; 19] = [
-                80u8,
-                82u8,
-                76u8,
-                137u8,
-                240u8,
-                73u8,
-                247u8,
-                231u8,
-                72u8,
-                25u8,
-                210u8,
-                72u8,
-                9u8,
-                208u8,
-                73u8,
-                137u8,
-                198u8,
-                90u8,
-                88u8
-            ];
-            append_text_slice(@seq[..], 19u64, after_stage, text_store)
-        },
-        aux == |selected_ir|::SEL_ARITH_SAT_I64 && (op == |selected_ir|::SEL_OP_ADD_RR || op == |selected_ir|::SEL_OP_SUB_RR) -> {
-            // push r11; mov r11, r14; sar r11, 63; not r11; btc r11, 63; add/sub r14, r15; cmovo r14, r11; pop r11
-            let op_byte: u8 = match op == |selected_ir|::SEL_OP_ADD_RR {
-                true -> 1u8,
-                false -> 41u8
-            };
-            let seq: [u8; 26] = [
-                65u8,
-                83u8,
-                77u8,
-                137u8,
-                243u8,
-                73u8,
-                193u8,
-                251u8,
-                63u8,
-                73u8,
-                247u8,
-                211u8,
-                73u8,
-                15u8,
-                186u8,
-                251u8,
-                63u8,
-                77u8,
-                op_byte,
-                254u8,
-                77u8,
-                15u8,
-                64u8,
-                243u8,
-                65u8,
-                91u8
-            ];
-            append_text_slice(@seq[..], 26u64, after_stage, text_store)
-        },
-        aux == |selected_ir|::SEL_ARITH_SAT_I64 && op == |selected_ir|::SEL_OP_MUL_RR -> {
-            // push r11; mov r11, r14; xor r11, r15; sar r11, 63; not r11; btc r11, 63; imul r14, r15; cmovo r14, r11; pop r11
-            let seq: [u8; 30] = [
-                65u8,
-                83u8,
-                77u8,
-                137u8,
-                243u8,
-                77u8,
-                49u8,
-                251u8,
-                73u8,
-                193u8,
-                251u8,
-                63u8,
-                73u8,
-                247u8,
-                211u8,
-                73u8,
-                15u8,
-                186u8,
-                251u8,
-                63u8,
-                77u8,
-                15u8,
-                175u8,
-                247u8,
-                77u8,
-                15u8,
-                64u8,
-                243u8,
-                65u8,
-                91u8
-            ];
-            append_text_slice(@seq[..], 30u64, after_stage, text_store)
-        },
-        _ -> INVALID_OFFSET
+        false -> INVALID_OFFSET
     };
     match {
         dst == 14u8 -> {

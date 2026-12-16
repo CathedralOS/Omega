@@ -1508,6 +1508,30 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     require_ok(x64_sat.admitted && x64_sat.status == |emitter|::EMIT_OK);
     require_ok(x64_sat.encoded_instruction_count == 7u64);
     require_ok(x64_sat.text_byte_length > 120u64);
+    // After saving r14/r15, swapping the inputs and saving rax, the first
+    // instruction must use the target's AddU64 form (mov, not, cmp, cmovb, sub, not).
+    let expected: [u8; 19] = [
+        76,
+        137,
+        240,
+        72,
+        247,
+        208,
+        76,
+        57,
+        248,
+        73,
+        15,
+        66,
+        199,
+        76,
+        41,
+        248,
+        72,
+        247,
+        208
+    ];
+    check_form(@bufs.workspace.text_bytes[8..27], @expected[..], 0);
 
     // 2. AArch64: all 6 saturating forms (including aliased dst==lhs/rhs staging) emit cleanly.
     seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
@@ -1562,6 +1586,24 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
         @mutable bufs.image_output[..]
     );
     require_ok(!bad_arm_div.admitted && bad_arm_div.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
+
+    machine check_form(
+        bytes: @[u8],
+        expected: @[u8],
+        index: u64
+    )
+        requires index <= expected.length
+        terminates by expected.length - index
+        crashes? Trap
+    {
+        transition index < expected.length && index < bytes.length {
+            true -> {
+                require_ok(bytes[index] == expected[index]);
+                check_form(bytes, expected, index + 1)
+            },
+            false -> require_ok(index == expected.length && index == bytes.length)
+        }
+    }
 }
 
 public machine test_emit_callee_saved_prologue_epilogue_x86_64_and_aarch64(

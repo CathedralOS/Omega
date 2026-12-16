@@ -522,6 +522,69 @@ machine test_byte_loops(
     assert_true(!|mbl|::encode_scan_byte_sequence(|mbl|::PRED_VALID_UTF8, 7u8, 6u8, 4u8, 2u8, 0u8, @mutable bufs.scan_buf[..]).ok);
 }
 
+machine check_saturating_forms(
+    index: u64,
+    out: @mutable [u8]
+)
+    crashes? Trap
+    requires index <= 40 && out.length >= 41
+    terminates by 40 - index
+{
+    transition index >= 40 {
+        true -> {},
+        false -> {
+            let operation: u8 = (index >> 3u64) as u8;
+            let carrier: u8 = (index & 7u64) as u8;
+            let form: u8 = |x86_effects|::saturating_form_of(operation, carrier);
+            let count: u64 = |x86_effects|::saturating_form_operand_count(form);
+            let size: u64 = |x86_effects|::saturating_form_byte_count(form) as u64;
+            let regs: [u8; 4] = match |x86_effects|::saturating_form_is_fixed_rax_rdx(form) {
+                true -> [0, 15, 0, 2],
+                false -> [9, 15, 10, 11]
+            };
+            assert_true(size > 0 && size <= 41);
+            transition size > 0 && size <= 41 {
+                true -> {
+                    out[0] = 204;
+                    let short: |sfe|::AppendResult = |sff|::encode_saturating_form(operation, carrier, @regs[..count], @mutable out[..size - 1]);
+                    assert_true(!short.ok && short.next_len == 0 && out[0] == 204);
+                    let full: |sfe|::AppendResult = |sff|::encode_saturating_form(operation, carrier, @regs[..count], @mutable out[..size]);
+                    assert_true(full.ok && full.next_len == size);
+                    check_saturating_forms(index + 1, out)
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine test_saturating_forms(
+    bufs: @mutable IsaX86Bufs
+)
+    satisfies IsaX86Tests::run
+    crashes? Trap
+{
+    check_saturating_forms(0, @mutable bufs.sel_buf[..]);
+    let mul: u8 = |x86_effects|::SAT_OP_MULTIPLY;
+    let u64_carrier: u8 = |sizes|::INT_CARRIER_U64;
+    let fixed: [u8; 4] = [0, 15, 0, 2];
+    let product: |sfe|::AppendResult = |sff|::encode_saturating_form(mul, u64_carrier, @fixed[..], @mutable bufs.sel_buf[..]);
+    assert_true(product.ok && product.next_len == 9);
+    assert_true(bufs.sel_buf[0] == 73 && bufs.sel_buf[1] == 247 && bufs.sel_buf[2] == 231);
+    assert_true(bufs.sel_buf[3] == 72 && bufs.sel_buf[4] == 25 && bufs.sel_buf[5] == 210);
+    assert_true(bufs.sel_buf[6] == 72 && bufs.sel_buf[7] == 9 && bufs.sel_buf[8] == 208);
+    let alias: [u8; 4] = [9, 15, 10, 10];
+    let invalid: [u8; 4] = [0, 16, 0, 2];
+    let clobber: [u8; 4] = [0, 2, 0, 2];
+    assert_true(!|sff|::encode_saturating_form(mul, |sizes|::INT_CARRIER_I64, @alias[..], @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_saturating_form(mul, u64_carrier, @invalid[..], @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_saturating_form(mul, u64_carrier, @clobber[..], @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_saturating_form(mul, u64_carrier, @fixed[..3], @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_saturating_form(mul, 8, @fixed[..], @mutable bufs.sel_buf[..]).ok);
+    assert_true(!|sff|::encode_saturating_form(5, u64_carrier, @fixed[..], @mutable bufs.sel_buf[..]).ok);
+    assert_true(bufs.sel_buf[0] == 73 && bufs.sel_buf[8] == 208);
+}
+
 machine test_trapping_convert_forms(
     bufs: @mutable IsaX86Bufs
 )
