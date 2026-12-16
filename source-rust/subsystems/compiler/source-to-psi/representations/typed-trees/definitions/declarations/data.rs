@@ -293,22 +293,6 @@ impl DataMemberIdentity {
         Self { ordinal, name }
     }
 
-    pub fn of_spelling(spelling: &str) -> Self {
-        if let Some(ordinal) = spelling
-            .strip_prefix('#')
-            .and_then(|digits| digits.parse::<u64>().ok())
-        {
-            return Self {
-                ordinal: Some(ordinal),
-                name: Identifier::default(),
-            };
-        }
-        Self {
-            ordinal: None,
-            name: Identifier::generated(spelling),
-        }
-    }
-
     pub fn is_valid(&self) -> bool {
         self.ordinal.is_some() || !self.name.as_str().is_empty()
     }

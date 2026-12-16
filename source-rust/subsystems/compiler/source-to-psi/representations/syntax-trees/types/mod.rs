@@ -67,24 +67,6 @@ impl TypeReferenceTable {
             .collect()
     }
 
-    pub fn const_parameter_array_nodes_from(
-        &self,
-        watermark: TypeReferenceFrontier,
-        context: &impl crate::SyntaxTextContext,
-    ) -> Vec<(TypeReferenceHandle, TypeReferenceHandle, String)> {
-        self.type_references
-            .iter()
-            .filter(|(handle, _)| watermark.contains(*handle))
-            .filter_map(|(handle, node)| match node {
-                TypeReferenceNode::FixedArray {
-                    element_type,
-                    length: FixedArrayLength::ConstParameter(name),
-                } => Some((handle, *element_type, name.as_str(context).to_string())),
-                _ => None,
-            })
-            .collect()
-    }
-
     pub fn insert_named(&mut self, name: Identifier) -> TypeReferenceHandle {
         self.insert(TypeReferenceNode::Named(name))
     }
@@ -212,21 +194,6 @@ impl TypeReferenceTable {
 
     pub fn constraints(&self, span: HandleSpan<TypeConstraintNode>) -> &[TypeConstraintNode] {
         self.constraints.span_or_empty(span)
-    }
-
-    /* Every constraint of the forest, in table order. */
-    pub fn iter_constraints(
-        &self,
-    ) -> impl Iterator<Item = (Handle<TypeConstraintNode>, &TypeConstraintNode)> {
-        self.constraints.iter()
-    }
-
-    pub fn replace_constraint(
-        &mut self,
-        handle: Handle<TypeConstraintNode>,
-        constraint: TypeConstraintNode,
-    ) {
-        *self.constraints.get_mut(handle) = constraint;
     }
 
     pub fn domain_constraints(&self) -> Vec<DomainConstraint> {

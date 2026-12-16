@@ -468,7 +468,6 @@ pub(crate) mod fixture {
                     accessor_targets: targets,
                     value_type: self.u64_type,
                     access: FieldAccess::Inaccessible,
-                    atomic_resident: None,
                 };
             let read = AccessorTarget {
                 operation: "read".to_owned(),

@@ -782,7 +782,6 @@ pub struct AccessFieldPlan {
     pub accessor_targets: Vec<AccessorTarget>,
     pub value_type: TypeReferenceHandle,
     pub access: access_vocabulary::FieldAccess,
-    pub atomic_resident: Option<AccessAtomicResidentContract>,
 }
 
 impl AccessFieldPlan {
@@ -845,23 +844,6 @@ impl AccessFieldPlan {
             }
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
-pub struct AccessAtomicResidentContract {
-    pub field_symbol: symbols::SymbolHandle,
-    pub resident_type: TypeReferenceHandle,
-    pub multiplicity: language_core::Multiplicity,
-    pub transfer_width_bits: u16,
-    pub compare_exchange: bool,
-    pub compare_exchange_once: bool,
-    pub observing_results: Vec<AccessAtomicObservingResultContract>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
-pub struct AccessAtomicObservingResultContract {
-    pub operation: language_core::atomic::AtomicObservingCompareExchangeOperation,
-    pub result_shape: language_core::atomic::AtomicObservingCompareExchangeResultShape,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]

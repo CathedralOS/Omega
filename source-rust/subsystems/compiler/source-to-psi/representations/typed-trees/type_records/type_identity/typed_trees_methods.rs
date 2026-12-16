@@ -218,16 +218,6 @@ impl TypedTrees {
         (declaration(instance.symbol)? == declaration(authored)?).then_some(instance)
     }
 
-    pub fn closed_data_constructor_field(
-        &self,
-        reference: TypeReferenceHandle,
-        authored: SymbolHandle,
-        retained: SymbolHandle,
-    ) -> Option<&data::DataField> {
-        self.closed_data_field_definition(reference)?;
-        self.data_constructor_field(reference, authored, retained)
-    }
-
     pub fn data_constructor_case(
         &self,
         reference: TypeReferenceHandle,
@@ -1547,18 +1537,6 @@ impl TypedTrees {
             self.state_parameters(entry),
             entry.return_type,
         ))
-    }
-
-    pub fn machine_entry_result_type_identity(
-        &self,
-        machine: &crate::source_state::machine::Machine,
-    ) -> Option<NormalizedTypeIdentity> {
-        let entry = self.machine_states(machine).first()?;
-        let binders = callable_type_binders(machine.symbol, self.machine_type_parameters(machine));
-        Some(self.type_identity(TypeIdentityRequest {
-            binders: &binders,
-            ..TypeIdentityRequest::ordinary(entry.return_type)
-        }))
     }
 
     pub fn trait_declaration_path(&self, trait_definition: &TraitDefinition) -> String {

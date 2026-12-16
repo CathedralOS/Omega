@@ -661,17 +661,6 @@ impl ComputationDependencyRows {
         Some(self.row_at(program, index))
     }
 
-    /// Runtime and compile-time computations do not execute a declaration just by describing it.
-    pub fn described_dependencies(
-        &self,
-        program: &TypedTrees,
-        owner: SymbolHandle,
-    ) -> &[SymbolHandle] {
-        self.dependencies_of(program, owner)
-            .map(|(_, descriptions_only)| descriptions_only)
-            .unwrap_or(&[])
-    }
-
     /// Computes the computation closure from `roots` using these precomputed
     /// dependency rows for unchanged base declarations and visiting only
     /// `extra_machines` (generated callers added onto `probe`).
