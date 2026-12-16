@@ -37,7 +37,9 @@ public machine describe(
     let key: u64 = (ty as u64) -| 1;
     let reference: bool = |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE;
     let borrow_kind: u32 = |types|::type_data_b(@typed.pool, ty);
-    let supported_ref_access: bool = borrow_kind == |types|::REF_ACCESS_MUTABLE || borrow_kind == |types|::REF_ACCESS_SHARED;
+    let supported_ref_access: bool = borrow_kind == |types|::REF_ACCESS_MUTABLE || borrow_kind == |types|::REF_ACCESS_SHARED || borrow_kind == |projection|::REF_ACCESS_WRITE_ONLY;
+    let supported_ref_target: bool = |applied|::is_record(resolved, typed, target) || |storage|::fixed_storage_scalar(target) != |types|::TYPE_NONE
+        || |types|::type_kind(@typed.pool, target) == |types|::TY_KIND_ARRAY;
     transition {
         reference && |views|::shared_bytes(@typed.pool, ty) -> {
             let id: u64 = |views|::declare(@typed.pool, ty, @mutable map.ids[..], input);
@@ -55,24 +57,26 @@ public machine describe(
                     }
             }
         },
-        reference && (key >= map.ids.length || !supported_ref_access || !|applied|::is_record(resolved, typed, target)) -> plain,
+        reference && (key >= map.ids.length || !supported_ref_access || !supported_ref_target) -> plain,
         reference && key < map.ids.length -> {
             let referent: u64 = match |storage|::declare(resolved, typed, program, target, true, map, input) {
                 |storage|::Declaration::Ready { id } -> id,
                 _ -> 0
             };
-            let wire_access: u8 = match borrow_kind == |types|::REF_ACCESS_MUTABLE {
-                true -> |tags|::ACCESS_MUTABLE_BORROW,
-                false -> |tags|::ACCESS_SHARED_BORROW
+            let wire_access: u8 = match {
+                borrow_kind == |types|::REF_ACCESS_MUTABLE -> |tags|::ACCESS_MUTABLE_BORROW,
+                borrow_kind == |projection|::REF_ACCESS_WRITE_ONLY -> |tags|::ACCESS_WRITE_ONLY_BORROW,
+                _ -> |tags|::ACCESS_SHARED_BORROW
             };
             transition referent == 0 {
                 true -> plain,
                 false -> {
                     match map.ids[key] == 0 {
                         true -> {
-                            map.ids[key] = match borrow_kind == |types|::REF_ACCESS_MUTABLE {
-                                true -> |codec|::mutable_reference_type(input, referent),
-                                false -> |codec|::shared_reference_type(input, referent)
+                            map.ids[key] = match {
+                                borrow_kind == |types|::REF_ACCESS_MUTABLE -> |codec|::mutable_reference_type(input, referent),
+                                borrow_kind == |projection|::REF_ACCESS_WRITE_ONLY -> |codec|::write_only_reference_type(input, referent),
+                                _ -> |codec|::shared_reference_type(input, referent)
                             };
                         },
                         false -> {}
