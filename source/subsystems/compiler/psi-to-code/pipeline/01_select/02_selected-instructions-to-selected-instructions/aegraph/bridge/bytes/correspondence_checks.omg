@@ -550,8 +550,8 @@ machine exact_fact_matches(
     observed: ExactFact,
     swap_args: bool
 ) -> bool {
-    let header_ok: bool = expected.op_kind <= FACT_OP_MUL && expected.obligation_id == observed.obligation_id && expected.digest0 == observed.digest0
-        && expected.digest1 == observed.digest1 && expected.digest2 == observed.digest2 && expected.digest3 == observed.digest3 && expected.op_kind == observed.op_kind;
+    let header_ok: bool = expected.obligation_id == observed.obligation_id && expected.digest0 == observed.digest0 && expected.digest1 == observed.digest1
+        && expected.digest2 == observed.digest2 && expected.digest3 == observed.digest3 && expected.op_kind == observed.op_kind;
     match !header_ok {
         true -> false,
         false ->
@@ -597,25 +597,25 @@ machine find_unconsumed_fact_loop(
     }
 }
 
-machine zero_consumed_loop(
+machine prepare_fact_roster(
+    incoming: @[ExactFact],
     consumed: @mutable [u8],
-    len: u64,
     cursor: u64
-)
-    requires cursor <= len
-    terminates by len - cursor
+) -> bool
+    requires incoming.length <= consumed.length
+    requires cursor <= incoming.length
+    terminates by incoming.length - cursor
 {
-    transition cursor < len {
+    transition cursor < incoming.length {
         true -> {
-            match cursor < consumed.length {
-                true -> {
-                    consumed[cursor] = 0u8;
-                },
-                false -> {}
-            };
-            zero_consumed_loop(consumed, len, cursor + 1u64)
+            let fact: ExactFact = incoming[cursor];
+            consumed[cursor] = 0u8;
+            match fact.op_kind <= FACT_OP_MUL && (fact.digest0 | fact.digest1 | fact.digest2 | fact.digest3) != 0u64 {
+                true -> prepare_fact_roster(incoming, consumed, cursor + 1u64),
+                false -> false
+            }
         },
-        false -> {}
+        false -> true
     }
 }
 
@@ -963,9 +963,13 @@ machine match_fact_roster(
                 discharged_count: 0u64
             },
         false -> {
-            zero_consumed_loop(consumed_buf, incoming.length, 0u64);
+            // Validate every original proof before matching or discharging any occurrence.
+            let valid: bool = prepare_fact_roster(incoming, consumed_buf, 0u64);
             mutable commuted: u64 = 0u64;
-            let status: u8 = compare_exact_facts_loop(alg_ws, incoming, retained, origins, consumed_buf, 0u64, @mutable commuted);
+            let status: u8 = match valid {
+                true -> compare_exact_facts_loop(alg_ws, incoming, retained, origins, consumed_buf, 0u64, @mutable commuted),
+                false -> CORR_STATUS_FACT_MISMATCH
+            };
             FactCompareResult {
                 status: status,
                 incoming_count: incoming.length,
