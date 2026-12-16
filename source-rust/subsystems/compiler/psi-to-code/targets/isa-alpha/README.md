@@ -51,21 +51,26 @@ CLZ/CTZ/BSWAP, wrapping/exact shifts, and Boolean/byte representation views),
 primitive locals, local scalar arrays (1/2/4/8-byte little-endian `LOADB`,
 `STOREB`, `LOAD`, and `STORE` with fixed and runtime indexing), local
 structural arrays (`EstablishStructuralArray`), local scalar element views
-(`ElementViewFixedArray`, `ElementViewSubslice`, `ElementViewLength`,
-`ElementViewRead`, `ElementViewWrite`), local references (`EstablishReference`,
-`ReleaseReference`), local records (establish, read, and store across
+(`ElementViewFixedArray`, `EstablishElementView`, `ElementViewSubslice`,
+`ElementViewLength`, `ElementViewRead`, `ElementViewWrite`), local references
+(`EstablishReference`, `ReleaseReference`, including `Referent` dereferencing),
+projected local paths (`Field`, `Case`, `FixedIndex`, `RuntimeIndex`, and
+`Referent` across scalar reads/stores, field reads/stores, leaf copies, and
+structural stores), local records (establish, read, and store across
 packed/authored 1/2/4/8-byte scalar fields and nested local structural fields),
 local sums/cases (`Tagged` and `ZeroSentinel` `EstablishCase`,
 `StructuralCaseMembership`, case-qualified field reads, and
 `Terminator::StructuralCase` dispatch with payload delivery), zeroed local
 structural storage, local structural leaf copies and field stores, local byte
-sequence literals, bounded owned byte buffers, and byte subslices (`length`,
-`read`, `write`, `store`, `subslice`, `concat`, `equal`, and
-`NonEmpty`/`NoNul`/`AsciiOnly`/`ValidUtf8` predicates), built-in hosted byte
-output via Alpha `WRITE` (`0x12`), control flow, direct calls, edge and return
-cleanup calls, no-normal calls, empty-type elimination, returns and traps.
-Structural parameters/results, foreign or indirect calls and runtime services
-remain unsupported. A full compiler build requires more than this subset.
+sequence literals (stored with canonical 16-byte `(ptr, len)` descriptors so
+leaf copies and structural field stores preserve views), bounded owned byte
+buffers, and byte subslices (`length`, `read`, `write`, `store`, `subslice`,
+`concat`, `equal`, and `NonEmpty`/`NoNul`/`AsciiOnly`/`ValidUtf8` predicates),
+built-in hosted byte output via Alpha `WRITE` (`0x12`), control flow, direct
+calls, edge and return cleanup calls, no-normal calls, empty-type elimination,
+returns and traps. Structural parameters/results, foreign or indirect calls and
+runtime services remain unsupported. A full compiler build requires more than
+this subset.
 
 The [execution tests](../../../../../application/tests/commands/checks/alpha_execution.rs)
 run the same programs through Psi, the native host, the reference machine and

@@ -120,6 +120,7 @@ fn alpha_matches_psi_and_native_for_scalar_programs() {
     for (case, program, trap) in [
         ("alpha-control-flow", CONTROL_FLOW, false),
         ("alpha-spill-across-calls", PRESSURE, false),
+        ("alpha-structural-locals", STRUCTURAL_LOCALS, false),
         ("alpha-intentional-trap", INTENTIONAL_TRAP, true),
     ] {
         let directory = project::stage(case, &[("main.omg", program)]);
@@ -289,5 +290,119 @@ machine main() crashes? Trap {
         true -> {},
         false -> { crash Trap; }
     }
+}
+"#;
+
+const STRUCTURAL_LOCALS: &str = r#"
+data Point [copy] {
+    x: u32;
+    y: u16;
+    tag: u8;
+}
+
+data Segment {
+    start: Point;
+    finish: Point;
+}
+
+data Shape {
+    case Circle(radius: u32);
+    case Rect(w: u16, h: u16);
+}
+
+machine expect(cond: bool) crashes? Trap {
+    transition cond {
+        true -> {},
+        false -> { crash Trap; }
+    }
+}
+
+machine shape_area(is_circle: bool, a: u16, b: u16) -> u32 {
+    transition is_circle {
+        true -> {
+            let s: Shape = Shape::Circle { radius: a as u32 };
+            let is_rect: bool = s in Shape::Rect;
+            let bonus: u32 = match is_rect {
+                true -> 1u32,
+                false -> 0u32,
+            };
+            let base: u32 = match s {
+                Shape::Circle { radius } -> radius *% radius,
+                Shape::Rect { w, h } -> (w as u32) *% (h as u32),
+            };
+            base +% bonus
+        },
+        false -> {
+            let s: Shape = Shape::Rect { w: a, h: b };
+            let is_rect: bool = s in Shape::Rect;
+            let bonus: u32 = match is_rect {
+                true -> 1u32,
+                false -> 0u32,
+            };
+            let base: u32 = match s {
+                Shape::Circle { radius } -> radius *% radius,
+                Shape::Rect { w, h } -> (w as u32) *% (h as u32),
+            };
+            base +% bonus
+        }
+    }
+}
+
+machine bit_mix(x: u32, y: u32) -> u32 {
+    let masked: u32 = (x & 0x0FF0u32) | (y ^ 0x000Fu32);
+    (masked <<% 4u32) ^ (masked >>% 4u32)
+}
+
+machine main() crashes? Trap {
+    // Local record establish, field read, field update, copy, and local reference.
+    mutable p: Point = Point { x: 100u32, y: 25u16, tag: 7u8 };
+    expect(p.x == 100u32);
+    expect(p.y == 25u16);
+    expect(p.tag == 7u8);
+    p.y = 42u16;
+    expect(p.y == 42u16);
+    let r: @Point = @p;
+    expect(r.x == 100u32 && r.y == 42u16);
+
+    // Nested records and structural arrays with projected field access.
+    mutable seg: Segment = Segment {
+        start: p,
+        finish: Point { x: 300u32, y: 55u16, tag: 9u8 },
+    };
+    seg.finish.y = 77u16;
+    expect(seg.start.y == 42u16);
+    expect(seg.finish.y == 77u16);
+    mutable pts: [Point; 2] = [seg.start, seg.finish];
+    let idx: u64 = 1;
+    expect(pts[0].x == 100u32);
+    expect(pts[idx].y == 77u16);
+
+    // Local sums: both arms via runtime dispatch plus case membership.
+    expect(shape_area(true, 5u16, 0u16) == 25u32);
+    expect(shape_area(false, 6u16, 7u16) == 43u32);
+
+    // Local scalar array update and shared element view subslice.
+    mutable arr: [u16; 4] = [10u16, 20u16, 30u16, 40u16];
+    arr[2] = 99u16;
+    let sview: @[u16] = @arr[1..4];
+    expect(sview.length == 3);
+    expect(sview[1] == 99u16);
+    expect(arr[2] == 99u16);
+
+    // Local byte literal, byte view subslice over byte array, and byte equality.
+    let hello: @[u8] = "hello";
+    expect(hello.length == 5);
+    expect(hello[1] == 101u8);
+    expect(hello == "hello");
+    expect(!(hello == "world"));
+    mutable buf: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8];
+    let sub: @[u8] = @buf[1..4];
+    expect(sub.length == 3);
+    expect(sub[0] == 101u8);
+    expect(sub == "ell");
+    expect(!(sub == "elo"));
+
+    // Bitwise and wrapping shifts: (0x0230 | 0x00AA) == 0x02BA.
+    expect(bit_mix(0x1234u32, 0x00A5u32) == (0x2BA0u32 ^ 0x002Bu32));
 }
 "#;

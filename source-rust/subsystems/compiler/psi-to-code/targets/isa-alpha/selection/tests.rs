@@ -4,10 +4,12 @@ use allocation::{ScalarFrame, ScalarHome};
 use register_environment::validated_alpha_physical_register_model;
 use semantic_vocabulary::IntegerSign;
 
-fn selector() -> Selector {
+fn selector() -> Selector<'static> {
     Selector {
         machine: MachineId::new(1).unwrap(),
+        resolver: None,
         locals: vec![],
+        place_types: vec![],
         array_locals: vec![],
         structural_arrays: vec![],
         element_views: vec![],
@@ -1538,19 +1540,14 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
         );
     }
 
-    // Local byte sequence literal (11 bytes = 1 word + 3 trailing bytes) + bounded owned buffer.
+    // Local byte sequence literal (16-byte descriptor + 11 bytes = 4 words) + bounded owned buffer.
     let payload = b"Hello,Alpha";
     let mut sel_bytes = selector();
-    sel_bytes.locals = vec![(p(1), 0), (p(2), 2), (p(3), 5)];
+    sel_bytes.locals = vec![(p(1), 0), (p(2), 4), (p(3), 7)];
     sel_bytes.byte_locals = vec![
-        (
-            p(1),
-            LocalByteSequence::Literal {
-                length: payload.len() as u64,
-            },
-        ),
+        (p(1), LocalByteSequence::ViewSlot { writable: false }),
         (p(2), LocalByteSequence::BoundedOwned { capacity: 16 }),
-        (p(3), LocalByteSequence::Literal { length: 0 }),
+        (p(3), LocalByteSequence::ViewSlot { writable: false }),
     ];
     sel_bytes.value_types = vec![
         (v(3), ClosedScalarType::try_from(u8_scalar).unwrap()),
@@ -1566,7 +1563,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
         .unwrap();
     sel_bytes.byte_sequence_length(p(1), 8, v(5)).unwrap();
     assert_eq!(
-        eval_selected_with_locals(&sel_bytes.code, &[], v(5), 6).unwrap(),
+        eval_selected_with_locals(&sel_bytes.code, &[], v(5), 9).unwrap(),
         11
     );
 
@@ -1586,7 +1583,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
         sel_lit_read.extend(s.code);
     }
     assert_eq!(
-        eval_selected_with_locals(&sel_lit_read, &[(v(1), 6)], v(5), 6).unwrap(),
+        eval_selected_with_locals(&sel_lit_read, &[(v(1), 6)], v(5), 9).unwrap(),
         u64::from(u32::from_le_bytes(*b"Alph"))
     );
 
@@ -1615,7 +1612,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
             &sel_owned.code,
             &[(v(1), 0), (v(2), 10), (v(3), b'!' as u64)],
             v(5),
-            6,
+            9,
         )
         .unwrap(),
         u64::from(b'!')
@@ -1632,7 +1629,7 @@ fn local_records_zeroing_and_byte_sequences_execute_on_alpha_vm() {
     sel_owned_len.byte_sequence_store(p(2), p(1), v(1)).unwrap();
     sel_owned_len.byte_sequence_length(p(2), 0, v(5)).unwrap();
     assert_eq!(
-        eval_selected_with_locals(&sel_owned_len.code, &[(v(1), 0)], v(5), 6).unwrap(),
+        eval_selected_with_locals(&sel_owned_len.code, &[(v(1), 0)], v(5), 9).unwrap(),
         11
     );
 
@@ -2256,20 +2253,20 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
     let mut sel = selector();
     sel.locals = vec![
         (p(1), 0),
-        (p(2), 1),
-        (p(3), 3),
-        (p(4), 5),
-        (p(5), 9),
-        (p(6), 11),
-        (p(7), 13),
+        (p(2), 3),
+        (p(3), 7),
+        (p(4), 9),
+        (p(5), 13),
+        (p(6), 17),
+        (p(7), 21),
     ];
     sel.byte_locals = vec![
-        (p(1), LocalByteSequence::Literal { length: 7 }),
-        (p(2), LocalByteSequence::Literal { length: 10 }),
+        (p(1), LocalByteSequence::ViewSlot { writable: false }),
+        (p(2), LocalByteSequence::ViewSlot { writable: false }),
         (p(3), LocalByteSequence::ViewSlot { writable: false }),
         (p(4), LocalByteSequence::BoundedOwned { capacity: 24 }),
-        (p(5), LocalByteSequence::Literal { length: 13 }),
-        (p(6), LocalByteSequence::Literal { length: 13 }),
+        (p(5), LocalByteSequence::ViewSlot { writable: false }),
+        (p(6), LocalByteSequence::ViewSlot { writable: false }),
         (p(7), LocalByteSequence::ViewSlot { writable: true }),
     ];
     sel.value_types = vec![(v(10), u8_closed)];
@@ -2314,20 +2311,21 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
     ];
     // Before mutation: p(4) == "Hello, Alpha!" (v(7) == 1), p(4) != "Hello, Alpha?" (v(8) == 0).
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &base_inputs, v(7), 16).unwrap(),
+        eval_selected_with_locals(&sel.code, &base_inputs, v(7), 23).unwrap(),
         1
     );
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &base_inputs, v(8), 16).unwrap(),
+        eval_selected_with_locals(&sel.code, &base_inputs, v(8), 23).unwrap(),
         0
     );
     // After mutation through writable subslice: p(4) == "Hello, Alpha?" (v(11) == 1)!
     assert_eq!(
-        eval_selected_with_locals(&sel.code, &base_inputs, v(11), 16).unwrap(),
+        eval_selected_with_locals(&sel.code, &base_inputs, v(11), 23).unwrap(),
         1
     );
-    // Fail-closed: cannot write through read-only ViewSlot p(3).
+    // Fail-closed: cannot write through read-only ViewSlot p(3) or escalate shared->mutable subslice.
     assert!(sel.byte_sequence_write(p(3), v(9), v(10)).is_err());
+    assert!(sel.byte_sequence_subslice(p(7), p(3), v(1), v(2)).is_err());
 
     // 3. All 4 ByteSequencePredicates: NonEmpty, NoNul, AsciiOnly, and exhaustive RFC 3629 ValidUtf8.
     let pred_samples: &[&[u8]] = &[
@@ -2369,12 +2367,7 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
         for predicate in ByteSequencePredicate::ALL {
             let mut sp = selector();
             sp.locals = vec![(p(1), 0)];
-            sp.byte_locals = vec![(
-                p(1),
-                LocalByteSequence::Literal {
-                    length: sample.len() as u64,
-                },
-            )];
+            sp.byte_locals = vec![(p(1), LocalByteSequence::ViewSlot { writable: false })];
             sp.establish_byte_sequence_literal(p(1), sample).unwrap();
             sp.byte_sequence_length(p(1), 8, v(1)).unwrap();
             sp.byte_sequence_predicate(&whole(p(1), v(1)), predicate, v(2))
@@ -2383,7 +2376,7 @@ fn write_subslice_concat_equal_and_predicates_execute_on_alpha_vm() {
                 &sp.code,
                 &[(v(1), 0)],
                 v(2),
-                sample.len().div_ceil(8).max(1),
+                (sample.len() + 16).div_ceil(8),
             )
             .unwrap();
             let expected = u64::from(predicate.holds_for(sample));
@@ -2624,7 +2617,7 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
         .establish_structural_array(p(3), &[owned_arg(p(1)), owned_arg(p(2))], 32)
         .unwrap();
     // EstablishReference p(4) -> &p(3), deref p(4) + 24 (element 1, field f(11) @ offset 8).
-    sel_arr.establish_reference(p(4), p(3)).unwrap();
+    sel_arr.establish_reference(p(4), p(3), &[], &[]).unwrap();
     sel_arr.local_address(p(4)).unwrap();
     sel_arr.code.extend([
         Instruction::Load(SCRATCH, SCRATCH),
@@ -2652,5 +2645,346 @@ fn element_views_structural_arrays_and_references_execute_on_alpha_vm() {
         sel_arr
             .establish_structural_array(p(3), &[owned_arg(p(1))], 32)
             .is_err()
+    );
+}
+
+#[test]
+fn projected_paths_and_establish_element_view_execute_on_alpha_vm() {
+    use semantic_vocabulary::{ScalarType, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        ArrayExtent, BindingRelevance, ByteSequenceCarrier, ElementViewRegion, StructuralAccess,
+        StructuralArgument, StructuralFieldDeclaration, StructuralFieldType,
+        StructuralMultiplicity, StructuralPathSegment, StructuralRecordStorage,
+        StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    let v = |n| ValueId::new(n).unwrap();
+    let p = |n| PlaceId::new(n).unwrap();
+    let f = |n: u64| StructuralFieldId::new(n).unwrap();
+    let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let u16_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).unwrap());
+    let i32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+    let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u8_closed = ClosedScalarType::try_from(u8_scalar).unwrap();
+    let u16_closed = ClosedScalarType::try_from(u16_scalar).unwrap();
+    let u64_closed = ClosedScalarType::try_from(u64_scalar).unwrap();
+
+    let u8_ty = StructuralTypeId::new(1).unwrap();
+    let u16_ty = StructuralTypeId::new(2).unwrap();
+    let arr_u16_ty = StructuralTypeId::new(3).unwrap();
+    let view_u16_shared = StructuralTypeId::new(4).unwrap();
+    let view_u16_mut = StructuralTypeId::new(5).unwrap();
+    let view_u8_shared = StructuralTypeId::new(6).unwrap();
+    let rec_ty = StructuralTypeId::new(7).unwrap();
+    let rec_arr_ty = StructuralTypeId::new(8).unwrap();
+    let ref_rec_arr_ty = StructuralTypeId::new(9).unwrap();
+
+    let field_decl = |id: u32, field_type: StructuralFieldType| StructuralFieldDeclaration {
+        declaration_identity: TerminalIdentityIndex(id),
+        inline_carrier: None,
+        id: f(u64::from(id)),
+        identity: TerminalIdentityIndex(id),
+        relevance: BindingRelevance::Relevant,
+        field_type,
+        storage: None,
+    };
+    let make_ty = |id: StructuralTypeId, shape: StructuralTypeShape| StructuralTypeDeclaration {
+        declaration_identity: TerminalIdentityIndex(id.get() as u32),
+        quotient_carrier: None,
+        id,
+        identity: TerminalIdentityIndex(id.get() as u32),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+        requires: vec![],
+    };
+    let rows = vec![
+        make_ty(u8_ty, StructuralTypeShape::PrimitiveScalar(u8_scalar)),
+        make_ty(u16_ty, StructuralTypeShape::PrimitiveScalar(u16_scalar)),
+        make_ty(
+            arr_u16_ty,
+            StructuralTypeShape::FixedArray {
+                element: u16_ty,
+                length: ArrayExtent::Literal(4),
+            },
+        ),
+        make_ty(
+            view_u16_shared,
+            StructuralTypeShape::ElementView {
+                element: u16_ty,
+                access: Some(StructuralAccess::SharedBorrow),
+            },
+        ),
+        make_ty(
+            view_u16_mut,
+            StructuralTypeShape::ElementView {
+                element: u16_ty,
+                access: Some(StructuralAccess::MutableBorrow),
+            },
+        ),
+        make_ty(
+            view_u8_shared,
+            StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::SharedBorrow),
+            }),
+        ),
+        make_ty(
+            rec_ty,
+            StructuralTypeShape::Record {
+                fields: vec![
+                    field_decl(10, StructuralFieldType::Scalar(u64_scalar)),
+                    field_decl(11, StructuralFieldType::Scalar(i32_scalar)),
+                ],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        make_ty(
+            rec_arr_ty,
+            StructuralTypeShape::FixedArray {
+                element: rec_ty,
+                length: ArrayExtent::Literal(2),
+            },
+        ),
+        make_ty(
+            ref_rec_arr_ty,
+            StructuralTypeShape::Reference {
+                referent: rec_arr_ty,
+                access: StructuralAccess::SharedBorrow,
+            },
+        ),
+    ];
+    let resolver = StructuralLayoutResolver::new(&rows).unwrap();
+    let layouts = StructuralLayouts::new(&rows).unwrap();
+    let arr_storage = layouts.scalar_array_storage(arr_u16_ty).unwrap();
+    let struct_arr_layout = resolve_structural_array_layout(&resolver, rec_arr_ty).unwrap();
+    let view_shared_layout = resolve_local_element_view(&resolver, view_u16_shared).unwrap();
+    let view_mut_layout = resolve_local_element_view(&resolver, view_u16_mut).unwrap();
+
+    // 1. EstablishElementView(WholeCollection) on FixedArray[u16; 4] + EstablishElementView(WholeRepresentation) to u8 view.
+    let mut sel = Selector {
+        machine: MachineId::new(1).unwrap(),
+        resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
+        locals: vec![(p(1), 0), (p(2), 1), (p(3), 3), (p(4), 5)],
+        place_types: vec![
+            (p(1), arr_u16_ty),
+            (p(2), view_u16_shared),
+            (p(3), view_u16_mut),
+            (p(4), view_u8_shared),
+        ],
+        array_locals: vec![(p(1), arr_storage)],
+        structural_arrays: vec![],
+        element_views: vec![(p(2), view_shared_layout), (p(3), view_mut_layout)],
+        record_fields: vec![],
+        sum_cases: vec![],
+        byte_locals: vec![(p(4), LocalByteSequence::ViewSlot { writable: false })],
+        value_types: vec![(v(5), u64_closed)],
+        code: vec![],
+        next_label: 0,
+    };
+    sel.establish_scalar_array(p(1), &[v(1), v(2), v(3), v(4)], arr_storage)
+        .unwrap();
+    let shared_arg = |place| StructuralArgument {
+        place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+    sel.establish_element_view(
+        p(2),
+        view_u16_shared,
+        p(2),
+        &shared_arg(p(1)),
+        u16_ty,
+        ElementViewRegion::WholeCollection,
+        &[],
+    )
+    .unwrap();
+    sel.element_view_read(p(2), v(5), u16_closed, v(6)).unwrap();
+    sel.establish_element_view(
+        p(4),
+        view_u8_shared,
+        p(4),
+        &shared_arg(p(1)),
+        u8_ty,
+        ElementViewRegion::WholeRepresentation {
+            source_length: v(7),
+            obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+        },
+        &[],
+    )
+    .unwrap();
+    sel.byte_sequence_length(p(4), 8, v(8)).unwrap();
+    sel.byte_sequence_read(p(4), v(9), u8_closed, v(10))
+        .unwrap();
+    let inputs = [
+        (v(1), 0x1122),
+        (v(2), 0x3344),
+        (v(3), 0x5566),
+        (v(4), 0x7788),
+        (v(5), 2),
+        (v(6), 0),
+        (v(7), 4),
+        (v(8), 0),
+        (v(9), 5),
+        (v(10), 0),
+    ];
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(6), 7).unwrap(),
+        0x5566
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(8), 7).unwrap(),
+        8
+    );
+    // Element 2 is 0x5566 little-endian -> byte 4 = 0x66, byte 5 = 0x55.
+    assert_eq!(
+        eval_selected_with_locals(&sel.code, &inputs, v(10), 7).unwrap(),
+        0x55
+    );
+    // Fail-closed: cannot derive mutable view p(3) from shared view p(2).
+    assert!(
+        sel.establish_element_view(
+            p(3),
+            view_u16_mut,
+            p(3),
+            &shared_arg(p(2)),
+            u16_ty,
+            ElementViewRegion::WholeCollection,
+            &[],
+        )
+        .is_err()
+    );
+
+    // 2. Projected path through Referent -> FixedIndex(1) -> Field(11) on [Rec; 2] + canonical literal leaf copy.
+    let mut rec_fields = Vec::new();
+    collect_record_fields(&resolver, p(1), rec_ty, &mut rec_fields).unwrap();
+    collect_record_fields(&resolver, p(2), rec_ty, &mut rec_fields).unwrap();
+    rec_fields.sort_unstable_by_key(|&(key, _)| key);
+    let mut sel_proj = Selector {
+        machine: MachineId::new(1).unwrap(),
+        resolver: Some(StructuralLayoutResolver::new(&rows).unwrap()),
+        locals: vec![
+            (p(1), 0),
+            (p(2), 2),
+            (p(3), 4),
+            (p(4), 8),
+            (p(5), 9),
+            (p(6), 13),
+        ],
+        place_types: vec![
+            (p(1), rec_ty),
+            (p(2), rec_ty),
+            (p(3), rec_arr_ty),
+            (p(4), ref_rec_arr_ty),
+            (p(5), view_u8_shared),
+            (p(6), view_u8_shared),
+        ],
+        array_locals: vec![],
+        structural_arrays: vec![(p(3), struct_arr_layout)],
+        element_views: vec![],
+        record_fields: rec_fields,
+        sum_cases: vec![],
+        byte_locals: vec![
+            (p(5), LocalByteSequence::ViewSlot { writable: false }),
+            (p(6), LocalByteSequence::ViewSlot { writable: false }),
+        ],
+        value_types: vec![],
+        code: vec![],
+        next_label: 0,
+    };
+    sel_proj
+        .establish_fields(
+            p(1),
+            None,
+            &[
+                RecordFieldInitializer {
+                    field: f(10),
+                    value: RecordFieldValue::Scalar {
+                        value: v(1),
+                        range_obligation: None,
+                    },
+                },
+                RecordFieldInitializer {
+                    field: f(11),
+                    value: RecordFieldValue::Scalar {
+                        value: v(2),
+                        range_obligation: None,
+                    },
+                },
+            ],
+        )
+        .unwrap();
+    sel_proj
+        .establish_fields(
+            p(2),
+            None,
+            &[
+                RecordFieldInitializer {
+                    field: f(10),
+                    value: RecordFieldValue::Scalar {
+                        value: v(3),
+                        range_obligation: None,
+                    },
+                },
+                RecordFieldInitializer {
+                    field: f(11),
+                    value: RecordFieldValue::Scalar {
+                        value: v(4),
+                        range_obligation: None,
+                    },
+                },
+            ],
+        )
+        .unwrap();
+    let owned_arg = |place| StructuralArgument {
+        place,
+        access: StructuralAccess::Owned,
+        path: vec![],
+    };
+    sel_proj
+        .establish_structural_array(p(3), &[owned_arg(p(1)), owned_arg(p(2))], 32)
+        .unwrap();
+    sel_proj.establish_reference(p(4), p(3), &[], &[]).unwrap();
+    sel_proj
+        .read_local_projected_scalar(
+            p(4),
+            &[
+                StructuralPathSegment::Referent,
+                StructuralPathSegment::FixedIndex(1),
+                StructuralPathSegment::Field(TerminalIdentityIndex(11)),
+            ],
+            &[],
+            i32_scalar,
+            v(5),
+        )
+        .unwrap();
+    // Canonical byte literal p(5) copied via 16-byte copy_local_bytes into p(6) preserves (ptr, len)!
+    sel_proj
+        .establish_byte_sequence_literal(p(5), b"Alpha")
+        .unwrap();
+    sel_proj.copy_local_bytes(p(6), 0, p(5), 0, 16).unwrap();
+    sel_proj
+        .byte_sequence_read(p(6), v(6), u8_closed, v(7))
+        .unwrap();
+    let proj_inputs = [
+        (v(1), 10),
+        (v(2), (-1i64) as u64),
+        (v(3), 20),
+        (v(4), (-42i64) as u64),
+        (v(5), 0),
+        (v(6), 4),
+        (v(7), 0),
+    ];
+    assert_eq!(
+        eval_selected_with_locals(&sel_proj.code, &proj_inputs, v(5), 16).unwrap(),
+        (-42i64) as u64
+    );
+    assert_eq!(
+        eval_selected_with_locals(&sel_proj.code, &proj_inputs, v(7), 16).unwrap(),
+        u64::from(b'a')
     );
 }
