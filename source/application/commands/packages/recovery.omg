@@ -73,7 +73,7 @@ machine still_held(
     let build: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build", false);
     let state: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager", false);
     let owner: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/transaction.lock", false);
-    same(lease.directory, directory) && same(lease.build_dir, build) && same(lease.state, state) && same(lease.owner, owner)
+    same(lease.directory, directory) && same(lease.build_dir, build) && same(lease.state, state) && same(lease.owner, owner) && owner.nlink == 1
 }
 
 data Observation [copy] {
@@ -94,8 +94,7 @@ machine observe(
 {
     let info: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, name, false);
     transition {
-        info.status == |custody|::HOST_ERR_OS_IO && (info.os_error in |fs|::ErrorKind::NotFound) ->
-            Observation { ok: true, present: false, length: 0, info: info },
+        missing(info) -> Observation { ok: true, present: false, length: 0, info: info },
         !regular(info) || info.size_bytes > target.length -> Observation { ok: false, info: info, .. },
         _ -> {
             let read: |custody|::HostIoOutcome = blocks? |custody|::read_regular_file_bytes(root, name, target);
@@ -454,6 +453,94 @@ machine advance(
     }
 }
 
+// A project with no package state stays read-only. If a transaction has
+// ever opened it, readers and writers use the same persistent OS lock.
+data Access [copy] {
+    case ReadOnly(lease: Lease);
+    case Locked(lease: Lease, file: |fs|::File);
+    case Busy;
+    case Unavailable;
+}
+
+machine missing(
+    info: |custody|::HostStatOutcome
+) -> bool {
+    info.status == |custody|::HOST_ERR_OS_IO && (info.os_error in |fs|::ErrorKind::NotFound)
+}
+
+machine directory_ok(
+    info: |custody|::HostStatOutcome
+) -> bool {
+    info.status == |custody|::HOST_OK && info.file_type == |cap|::FILE_TYPE_DIRECTORY && info.has_identity
+}
+
+machine acquire(
+    root: @|custody|::CapabilityRoot,
+    audit: bool
+) -> Access
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, ".", false);
+    let build_dir: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "build", false);
+    let state: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "build/package-manager", false);
+    transition {
+        !root.valid || !directory_ok(directory) || (!directory_ok(build_dir) && !missing(build_dir)) -> Access::Unavailable,
+        audit && missing(state) -> Access::ReadOnly {
+                lease: Lease {
+                    root: $root,
+                    directory: directory,
+                    build_dir: build_dir,
+                    state: state,
+                    ..
+                }
+            },
+        !directory_ok(build_dir) || !directory_ok(state) -> Access::Unavailable,
+        _ -> {
+            let owner: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "build/package-manager/transaction.lock", false);
+            let create: bool = audit && missing(owner);
+            transition !create && (!regular(owner) || owner.nlink != 1) {
+                true -> Access::Unavailable,
+                false -> {
+                    mutable options: |cap|::OpenOptionsSpec = |cap|::default_open_options();
+                    options.read = true;
+                    options.write = true;
+                    options.create_new = create;
+                    options.follow_symlinks = false;
+                    let opened: |custody|::HostOpenOutcome = blocks? |custody|::open_file_with(root, "build/package-manager/transaction.lock", @options);
+                    transition opened.status == |custody|::HOST_OK {
+                        false -> Access::Unavailable,
+                        true -> {
+                            let actual: |custody|::HostStatOutcome = blocks? |custody|::stat_open_file(opened.file);
+                            let lease: Lease = Lease {
+                                root: $root,
+                                directory: directory,
+                                build_dir: build_dir,
+                                state: state,
+                                owner: actual,
+                                ..
+                            };
+                            let locked: |fs|::TryLockResult = blocks? |fs|::Filesystem::try_lock(opened.file);
+                            let held: bool = blocks? still_held(@lease);
+                            transition held && regular(actual) && actual.nlink == 1 && (create || same(owner, actual)) && (locked in |fs|::TryLockResult::Acquired) {
+                                true -> Access::Locked { lease: lease, file: opened.file },
+                                false -> {
+                                    let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(opened.file);
+                                    match closed.status == |custody|::HOST_OK && (locked in |fs|::TryLockResult::WouldBlock) {
+                                        true -> Access::Busy,
+                                        false -> Access::Unavailable
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine under_lock(
     root: @|custody|::CapabilityRoot,
     update: bool,
@@ -463,62 +550,32 @@ machine under_lock(
     blocks?
     terminates?
 {
-    let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, ".", false);
-    let build_dir: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "build", false);
-    let state: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "build/package-manager", false);
-    let owner: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "build/package-manager/transaction.lock", false);
-    transition directory.file_type != |cap|::FILE_TYPE_DIRECTORY || build_dir.file_type != |cap|::FILE_TYPE_DIRECTORY || state.file_type != |cap|::FILE_TYPE_DIRECTORY
-            || !directory.has_identity || !build_dir.has_identity || !state.has_identity || !regular(owner) || owner.nlink != 1 {
-        true -> Outcome::Unavailable,
-        false -> {
-            mutable options: |cap|::OpenOptionsSpec = |cap|::default_open_options();
-            options.read = true;
-            options.write = true;
-            options.follow_symlinks = false;
-            let opened: |custody|::HostOpenOutcome = blocks? |custody|::open_file_with(root, "build/package-manager/transaction.lock", @options);
-            transition opened.status == |custody|::HOST_OK {
+    transition blocks? acquire(root, false) {
+        Access::Busy -> Outcome::Busy,
+        Access::Locked { lease as held, file } -> {
+            let frozen: Observation = blocks? observe(root, "build/package-manager/pending", @mutable workspace.intent[..]);
+            mutable lease: Lease = held;
+            lease.update = update;
+            lease.pending = frozen.info;
+            let valid: bool = blocks? still_held(@lease);
+            let result: Outcome = match valid && frozen.ok && frozen.present && frozen.info.nlink == 1 {
                 false -> Outcome::Unavailable,
                 true -> {
-                    let actual: |custody|::HostStatOutcome = blocks? |custody|::stat_open_file(opened.file);
-                    let result: Outcome = match blocks? |fs|::Filesystem::try_lock(opened.file) {
-                        |fs|::TryLockResult::Acquired -> {
-                            let frozen: Observation = blocks? observe(root, "build/package-manager/pending", @mutable workspace.intent[..]);
-                            let lease: Lease = Lease {
-                                root: $root,
-                                owner: owner,
-                                directory: directory,
-                                build_dir: build_dir,
-                                state: state,
-                                pending: frozen.info,
-                                update: update
-                            };
-                            let held: bool = blocks? still_held(@lease);
-                            transition held && same(owner, actual) && frozen.ok && frozen.present && frozen.info.nlink == 1 {
-                                false -> Outcome::Unavailable,
-                                true -> {
-                                    // Confirm both directories can be synchronized before the first change.
-                                    let project_sync: bool = blocks? sync_directory(root, ".", directory);
-                                    let state_sync: bool = blocks? sync_directory(root, "build/package-manager", state);
-                                    transition project_sync && state_sync {
-                                        true -> blocks? advance(@lease, workspace, 3),
-                                        false -> Outcome::Unavailable
-                                    }
-                                }
-                            }
-                        },
-                        |fs|::TryLockResult::WouldBlock -> Outcome::Busy,
-                        _ -> Outcome::Unavailable
-                    };
-                    // Closing the descriptor releases the OS lock. The persistent
-                    // lock file belongs to the project, including after recovery.
-                    let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(opened.file);
-                    match closed.status == |custody|::HOST_OK {
-                        true -> result,
+                    let project_sync: bool = blocks? sync_directory(root, ".", lease.directory);
+                    let state_sync: bool = blocks? sync_directory(root, "build/package-manager", lease.state);
+                    match project_sync && state_sync {
+                        true -> blocks? advance(@lease, workspace, 3),
                         false -> Outcome::Unavailable
                     }
                 }
+            };
+            let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
+            match closed.status == |custody|::HOST_OK {
+                true -> result,
+                false -> Outcome::Unavailable
             }
-        }
+        },
+        _ -> Outcome::Unavailable
     }
 }
 
@@ -568,5 +625,93 @@ public machine resume(
                 }
             }
         }
+    }
+}
+
+public data AuditSnapshot [copy] {
+    case Busy;
+    case Unavailable;
+    case Pending;
+    case Journal(length: u64);
+    case MissingBuild(has_lock: bool);
+    case MissingLock;
+    case OversizedLock;
+    case Ready(length: u64);
+}
+
+// No reader creates the state directory. Recheck its absence after reading
+// the files so a concurrent first transaction invalidates the observation.
+machine unchanged(
+    lease: @Lease
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+{
+    transition missing(lease.state) {
+        false -> blocks? still_held(lease),
+        true -> {
+            let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, ".", false);
+            let build: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build", false);
+            let state: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager", false);
+            same(lease.directory, directory) && missing(state) && (same(lease.build_dir, build) || (missing(lease.build_dir) && missing(build)))
+        }
+    }
+}
+
+machine audit_pair(
+    lease: @Lease,
+    buffer: @mutable [u8]
+) -> AuditSnapshot
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let pending: Observation = blocks? observe(@lease.root, "build/package-manager/pending", buffer);
+    transition {
+        !pending.ok -> AuditSnapshot::Pending,
+        pending.present -> AuditSnapshot::Journal { length: pending.length },
+        _ -> {
+            let build: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build.omg", false);
+            let lock: Observation = blocks? observe(@lease.root, "omega.lock", buffer);
+            let current: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build.omg", false);
+            let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/pending", false);
+            let valid: bool = blocks? unchanged(lease);
+            match {
+                !valid -> AuditSnapshot::Unavailable,
+                !missing(journal) -> AuditSnapshot::Pending,
+                regular(lock.info) && lock.info.size_bytes > buffer.length -> AuditSnapshot::OversizedLock,
+                !lock.ok -> AuditSnapshot::Unavailable,
+                missing(build) && missing(current) -> AuditSnapshot::MissingBuild { has_lock: lock.present },
+                !regular(build) || !same(build, current) || build.size_bytes != current.size_bytes -> AuditSnapshot::Unavailable,
+                !lock.present -> AuditSnapshot::MissingLock,
+                _ -> AuditSnapshot::Ready { length: lock.length }
+            }
+        }
+    }
+}
+
+// Retain the bytes in caller-owned storage before releasing the lock.
+// Never block a writer on terminal output or report formatting.
+public machine audit_snapshot(
+    path: @[u8],
+    buffer: @mutable [u8]
+) -> AuditSnapshot
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let root: |custody|::CapabilityRoot = blocks? |custody|::capability_root_open(path);
+    transition blocks? acquire(@root, true) {
+        Access::ReadOnly { lease } -> blocks? audit_pair(@lease, buffer),
+        Access::Locked { lease, file } -> {
+            let snapshot: AuditSnapshot = blocks? audit_pair(@lease, buffer);
+            let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
+            match closed.status == |custody|::HOST_OK {
+                true -> snapshot,
+                false -> AuditSnapshot::Unavailable
+            }
+        },
+        Access::Busy -> AuditSnapshot::Busy,
+        _ -> AuditSnapshot::Unavailable
     }
 }

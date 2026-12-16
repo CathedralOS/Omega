@@ -59,14 +59,6 @@ public data FrozenLibrary [copy] {
     case Captured(count: u64, used: u64, identity: [u8; 32]);
 }
 
-data FileReadStatus [copy] {
-    case Ok(length: u64);
-    case InvalidPath;
-    case OpenFailed;
-    case ReadFailed;
-    case ExceedsLimit;
-}
-
 data PathPresence [copy] {
     case Missing;
     case File;
@@ -215,126 +207,15 @@ machine probe_path_presence(
     }
 }
 
-machine read_all_bounded(
-    file: |fs|::File,
-    buffer: @mutable [u8],
-    limit: u64,
-    offset: u64
-) -> FileReadStatus
-    reaches |fsauth|::FilesystemContentRead
-    blocks?
-    terminates?
-    requires limit <= buffer.length, offset <= limit
+machine audit_error(
+    reason: @[u8]
+) -> i32
+    reaches |process|::StandardError
 {
-    transition offset == limit {
-        true -> {
-            mutable probe: [u8; 1];
-            match blocks? |fs|::Filesystem::read(file, @mutable probe[..], 1u64) {
-                |fs|::IoResult::Ok { count } ->
-                    match count == 0u64 {
-                        true -> FileReadStatus::Ok { length: offset },
-                        false -> FileReadStatus::ExceedsLimit
-                    },
-                |fs|::IoResult::Error { kind as _ } -> FileReadStatus::ReadFailed
-            }
-        },
-        false -> {
-            let remaining: u64 = limit - offset;
-            let step: u64 = min_chunk(remaining, 65536u64);
-            match blocks? |fs|::Filesystem::read(file, @mutable buffer[offset..offset + step], step) {
-                |fs|::IoResult::Ok { count } -> {
-                    transition count == 0u64 {
-                        true -> FileReadStatus::Ok { length: offset },
-                        false -> {
-                            transition count <= step && count <= remaining {
-                                true -> blocks? read_all_bounded(file, buffer, limit, offset + count),
-                                false -> FileReadStatus::ReadFailed
-                            }
-                        }
-                    }
-                },
-                |fs|::IoResult::Error { kind as _ } -> FileReadStatus::ReadFailed
-            }
-        }
-    }
+    |err|::ErrorConsole::write("cannot inspect packages: ");
+    |err|::ErrorConsole::write_line(reason);
+    |command_policies|::package_audit_exit_status(false, false)
 }
-
-machine open_and_read_file_valid(
-    path: @[u8],
-    buffer: @mutable [u8],
-    limit: u64
-) -> FileReadStatus
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    requires |bytes|::no_nul(path), limit <= buffer.length
-{
-    match blocks? |fs|::Filesystem::open(path as + |fshost|::Path) {
-        |fs|::OpenResult::Error { kind as _ } -> FileReadStatus::OpenFailed,
-        |fs|::OpenResult::Ok { file } -> {
-            let result: FileReadStatus = blocks? read_all_bounded(file, buffer, limit, 0u64);
-            _ = blocks? |fs|::Filesystem::close(file);
-            result
-        }
-    }
-}
-
-machine read_file_bounded(
-    path: @[u8],
-    buffer: @mutable [u8],
-    limit: u64
-) -> FileReadStatus
-    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-    requires limit <= buffer.length
-{
-    transition |bytes|::no_nul(path) {
-        false -> FileReadStatus::InvalidPath,
-        true -> blocks? open_and_read_file_valid(path, buffer, limit)
-    }
-}
-
-machine report_pending_journal_file(
-    journal_path: @[u8],
-    scratch: @mutable PackageAuditScratch
-)
-    reaches |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
-    blocks?
-    terminates?
-{
-    let journal_read: FileReadStatus = blocks? read_file_bounded(journal_path, @mutable scratch.lockfile_bytes[..], MAX_LOCKFILE_READ_BYTES);
-    match journal_read {
-        FileReadStatus::Ok { length } -> {
-            transition length <= MAX_LOCKFILE_READ_BYTES {
-                true -> {
-                    match |pm_driver|::is_pending_publication_journal_valid(
-                            @scratch.lockfile_bytes[0u64..length],
-                            MAX_LOCKFILE_READ_BYTES,
-                            MAX_LOCKFILE_READ_BYTES
-                        ) {
-                        true -> {
-                            |err|::ErrorConsole::write_line("cannot inspect packages: pending publication recovery required");
-                        },
-                        false -> {
-                            |err|::ErrorConsole::write_line("cannot inspect packages: invalid pending publication recovery journal");
-                        }
-                    };
-                },
-                false -> {
-                    |err|::ErrorConsole::write_line("cannot inspect packages: pending publication recovery required");
-                }
-            }
-        },
-        _ -> {
-            |err|::ErrorConsole::write_line("cannot inspect packages: pending publication recovery required");
-        }
-    };
-}
-
-// =========================================================================
-// Project audit (`omega packages audit [--project <dir>] [--details]`)
-// =========================================================================
 
 machine audit_project_in_scratch(
     project_path: @[u8],
@@ -345,145 +226,71 @@ machine audit_project_in_scratch(
     blocks?
     terminates?
 {
-    mutable build_path_buf: [u8; 4096];
-    mutable lock_path_buf: [u8; 4096];
-    mutable state_dir_buf: [u8; 4096];
-    mutable journal_path_buf: [u8; 4096];
-    let build_path_len: u64 = join_child_path(project_path, "build.omg", @mutable build_path_buf[..]);
-    let lock_path_len: u64 = join_child_path(project_path, "omega.lock", @mutable lock_path_buf[..]);
-    let state_dir_len: u64 = join_child_path(project_path, "build/package-manager", @mutable state_dir_buf[..]);
-    let journal_path_len: u64 = join_child_path(project_path, "build/package-manager/pending", @mutable journal_path_buf[..]);
-    transition build_path_len == 0u64 || lock_path_len == 0u64 || state_dir_len == 0u64 || journal_path_len == 0u64 {
-        true -> {
-            |err|::ErrorConsole::write_line("cannot inspect packages: project path exceeds hosted buffer");
-            |command_policies|::package_audit_exit_status(false, false)
+    let snapshot: |publication|::AuditSnapshot = blocks? |publication|::audit_snapshot(project_path, @mutable scratch.lockfile_bytes[..]);
+    transition snapshot {
+        |publication|::AuditSnapshot::Busy -> audit_error("another package operation holds the project lock"),
+        |publication|::AuditSnapshot::Unavailable -> audit_error("cannot verify project files or transaction lock"),
+        |publication|::AuditSnapshot::Pending -> audit_error("pending publication recovery required"),
+        |publication|::AuditSnapshot::Journal { length } -> {
+            transition length <= MAX_LOCKFILE_READ_BYTES {
+                false -> audit_error("pending publication recovery required"),
+                true ->
+                    match |pm_driver|::is_pending_publication_journal_valid(@scratch.lockfile_bytes[..length], MAX_LOCKFILE_READ_BYTES, MAX_LOCKFILE_READ_BYTES) {
+                        true -> audit_error("pending publication recovery required"),
+                        false -> audit_error("invalid pending publication recovery journal")
+                    }
+            }
         },
-        false -> {
-            let build_presence: PathPresence = blocks? probe_path_presence(@build_path_buf[0u64..build_path_len]);
-            let lock_presence: PathPresence = blocks? probe_path_presence(@lock_path_buf[0u64..lock_path_len]);
-            let state_dir_presence: PathPresence = blocks? probe_path_presence(@state_dir_buf[0u64..state_dir_len]);
-            let has_state_dir: bool = match state_dir_presence {
-                PathPresence::Directory -> true,
-                _ -> false
-            };
-            let locked_inspection: bool = |pm_driver|::is_locked_project_inspection_mode(has_state_dir);
-            let journal_presence: PathPresence = match locked_inspection {
-                true -> blocks? probe_path_presence(@journal_path_buf[0u64..journal_path_len]),
-                false -> PathPresence::Missing
-            };
-            let has_pending_journal: bool = match journal_presence {
-                PathPresence::Missing -> false,
-                _ -> true
-            };
-            let has_build: bool = match build_presence {
-                PathPresence::File -> true,
-                _ -> false
-            };
-            let has_lock: bool = match lock_presence {
-                PathPresence::File -> true,
-                _ -> false
-            };
-            match |pm_driver|::check_project_files_state(has_pending_journal, has_lock, has_build) {
-                |pm_driver|::ProjectFilesVerdict::MissingBuildForLock -> {
-                    |err|::ErrorConsole::write_line("cannot inspect packages: omega.lock is present without build.omg");
-                    |command_policies|::package_audit_exit_status(false, false)
-                },
-                |pm_driver|::ProjectFilesVerdict::RecoveryRequired -> {
-                    match journal_presence {
-                        PathPresence::File -> {
-                            blocks? report_pending_journal_file(@journal_path_buf[0u64..journal_path_len], scratch);
-                        },
-                        _ -> {
-                            |err|::ErrorConsole::write_line("cannot inspect packages: pending publication recovery required");
-                        }
-                    };
-                    |command_policies|::package_audit_exit_status(false, false)
-                },
-                |pm_driver|::ProjectFilesVerdict::Valid ->
-                    match !has_build {
+        |publication|::AuditSnapshot::MissingBuild { has_lock } ->
+            match has_lock {
+                true -> audit_error("omega.lock is present without build.omg"),
+                false -> audit_error("missing build.omg in project directory")
+            },
+        |publication|::AuditSnapshot::MissingLock -> {
+            |console|::Console::write("package audit\nproject: ");
+            |console|::Console::write(project_path);
+            |console|::Console::write_line("\nlockfile: none (fresh unaccepted inspection; policy requires review)");
+            |command_policies|::package_audit_exit_status(true, true)
+        },
+        |publication|::AuditSnapshot::OversizedLock -> audit_error("omega.lock exceeds hosted byte limit"),
+        |publication|::AuditSnapshot::Ready { length } -> {
+            transition length <= MAX_LOCKFILE_READ_BYTES {
+                false -> audit_error("omega.lock exceeds buffer capacity"),
+                true -> {
+                    let summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(
+                        @scratch.lockfile_bytes[0u64..length],
+                        |pm_driver|::default_lockfile_limits()
+                    );
+                    match !|pm_driver|::is_lockfile_valid(summary.status) {
                         true -> {
-                            |err|::ErrorConsole::write_line("cannot inspect packages: missing build.omg in project directory");
+                            |err|::ErrorConsole::write("cannot inspect packages: ");
+                            |err|::ErrorConsole::write_line(|pm_driver|::lockfile_status_message(summary.status));
                             |command_policies|::package_audit_exit_status(false, false)
                         },
-                        false ->
-                            match !has_lock {
-                                true -> {
-                                    |console|::Console::write("package audit\nproject: ");
-                                    |console|::Console::write(project_path);
-                                    |console|::Console::write_line("\nlockfile: none (fresh unaccepted inspection; policy requires review)");
-                                    |command_policies|::package_audit_exit_status(true, true)
-                                },
+                        false -> {
+                            let report_len: u64 = |pm_driver|::render_project_lock_audit_report(
+                                project_path,
+                                @summary,
+                                include_details,
+                                @mutable scratch.report_buffer[..]
+                            );
+                            transition report_len > 0u64 && report_len <= REPORT_BUFFER_BYTES {
                                 false -> {
-                                    let read_res: FileReadStatus = blocks? read_file_bounded(
-                                        @lock_path_buf[0u64..lock_path_len],
-                                        @mutable scratch.lockfile_bytes[..],
-                                        MAX_LOCKFILE_READ_BYTES
-                                    );
-                                    match read_res {
-                                        FileReadStatus::InvalidPath -> {
-                                            |err|::ErrorConsole::write_line("cannot inspect packages: omega.lock path contains a NUL byte");
-                                            |command_policies|::package_audit_exit_status(false, false)
-                                        },
-                                        FileReadStatus::OpenFailed -> {
-                                            |err|::ErrorConsole::write_line("cannot inspect packages: could not open omega.lock");
-                                            |command_policies|::package_audit_exit_status(false, false)
-                                        },
-                                        FileReadStatus::ReadFailed -> {
-                                            |err|::ErrorConsole::write_line("cannot inspect packages: could not read omega.lock");
-                                            |command_policies|::package_audit_exit_status(false, false)
-                                        },
-                                        FileReadStatus::ExceedsLimit -> {
-                                            |err|::ErrorConsole::write_line("cannot inspect packages: omega.lock exceeds hosted byte limit");
-                                            |command_policies|::package_audit_exit_status(false, false)
-                                        },
-                                        FileReadStatus::Ok { length } -> {
-                                            transition length <= MAX_LOCKFILE_READ_BYTES {
-                                                false -> {
-                                                    |err|::ErrorConsole::write_line("cannot inspect packages: omega.lock exceeds buffer capacity");
-                                                    |command_policies|::package_audit_exit_status(false, false)
-                                                },
-                                                true -> {
-                                                    let summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(
-                                                        @scratch.lockfile_bytes[0u64..length],
-                                                        |pm_driver|::default_lockfile_limits()
-                                                    );
-                                                    match !|pm_driver|::is_lockfile_valid(summary.status) {
-                                                        true -> {
-                                                            |err|::ErrorConsole::write("cannot inspect packages: ");
-                                                            |err|::ErrorConsole::write_line(|pm_driver|::lockfile_status_message(summary.status));
-                                                            |command_policies|::package_audit_exit_status(false, false)
-                                                        },
-                                                        false -> {
-                                                            let report_len: u64 = |pm_driver|::render_project_lock_audit_report(
-                                                                project_path,
-                                                                @summary,
-                                                                include_details,
-                                                                @mutable scratch.report_buffer[..]
-                                                            );
-                                                            transition report_len > 0u64 && report_len <= REPORT_BUFFER_BYTES {
-                                                                false -> {
-                                                                    |err|::ErrorConsole::write_line("cannot inspect packages: report formatting exceeded buffer");
-                                                                    |command_policies|::package_audit_exit_status(false, false)
-                                                                },
-                                                                true -> {
-                                                                    write_stdout_chunks(@scratch.report_buffer[0u64..report_len], 0u64);
-                                                                    |command_policies|::package_audit_exit_status(true, false)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    |err|::ErrorConsole::write_line("cannot inspect packages: report formatting exceeded buffer");
+                                    |command_policies|::package_audit_exit_status(false, false)
+                                },
+                                true -> {
+                                    write_stdout_chunks(@scratch.report_buffer[0u64..report_len], 0u64);
+                                    |command_policies|::package_audit_exit_status(true, false)
                                 }
                             }
+                        }
                     }
+                }
             }
         }
     }
 }
-
 // =========================================================================
 // Local source locator audit (`omega packages audit --kind local <dir>`)
 // =========================================================================
