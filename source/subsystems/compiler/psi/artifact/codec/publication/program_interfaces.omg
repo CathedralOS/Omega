@@ -195,11 +195,10 @@ public machine policy_member(
         count == 0 || count > interfaces.schemas.length -> false,
         _ -> {
             let program: PolicyProgram = interfaces.schemas[count - 1].policy;
-            (id > program.base && id <= program.end && program.selected > program.base && program.selected <= program.end) || policy_member(
-                interfaces,
-                id,
-                count - 1
-            )
+            transition {
+                id > program.base && id <= program.end -> true,
+                _ -> policy_member(interfaces, id, count - 1)
+            }
         }
     }
 }
