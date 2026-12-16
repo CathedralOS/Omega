@@ -9,6 +9,7 @@ public data OptionalU64 [copy] {
 
 public data RunFlagValidation [copy] {
     case Valid;
+    case TestsRequireSource;
     case ConflictingInputSources;
     case MissingOutputsForCases;
     case BuildDirsRequireSource;
@@ -184,31 +185,18 @@ public machine validate_run_flag_combinations(
     has_build_dirs: bool,
     has_build_inputs: bool,
     has_trusted_artifact: bool,
-    has_max_psi_input_bytes: bool
+    has_max_psi_input_bytes: bool,
+    tests: bool
 ) -> RunFlagValidation {
-    match has_inputs_dir && has_input_files {
-        true -> RunFlagValidation::ConflictingInputSources,
-        false ->
-            match (has_inputs_dir || has_input_files) && !has_outputs {
-                true -> RunFlagValidation::MissingOutputsForCases,
-                false ->
-                    match has_build_dirs && is_saved_psi {
-                        true -> RunFlagValidation::BuildDirsRequireSource,
-                        false ->
-                            match has_build_inputs && is_saved_psi {
-                                true -> RunFlagValidation::BuildInputsRequireSource,
-                                false ->
-                                    match has_trusted_artifact && !is_saved_psi {
-                                        true -> RunFlagValidation::TrustedRequiresSavedPsi,
-                                        false ->
-                                            match has_max_psi_input_bytes && !is_saved_psi {
-                                                true -> RunFlagValidation::MaxBytesRequiresSavedPsi,
-                                                false -> RunFlagValidation::Valid
-                                            }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        has_inputs_dir && has_input_files -> RunFlagValidation::ConflictingInputSources,
+        (has_inputs_dir || has_input_files) && !has_outputs -> RunFlagValidation::MissingOutputsForCases,
+        tests && (is_saved_psi || has_inputs_dir || has_input_files) -> RunFlagValidation::TestsRequireSource,
+        has_build_dirs && is_saved_psi -> RunFlagValidation::BuildDirsRequireSource,
+        has_build_inputs && is_saved_psi -> RunFlagValidation::BuildInputsRequireSource,
+        has_trusted_artifact && !is_saved_psi -> RunFlagValidation::TrustedRequiresSavedPsi,
+        has_max_psi_input_bytes && !is_saved_psi -> RunFlagValidation::MaxBytesRequiresSavedPsi,
+        _ -> RunFlagValidation::Valid
     }
 }
 

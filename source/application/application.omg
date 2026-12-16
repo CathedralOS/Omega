@@ -82,6 +82,8 @@ machine run_usage_message(
 ) -> @[u8] {
     match reason {
         |args|::RunUsageReason::DuplicateHelp -> "duplicate --help",
+        |args|::RunUsageReason::DuplicateTests -> "duplicate --tests",
+        |args|::RunUsageReason::TestsRequireSource -> "--tests requires Omega source and cannot be combined with runtime input cases",
         |args|::RunUsageReason::DuplicateMaxBytes -> "duplicate --max-psi-input-bytes",
         |args|::RunUsageReason::DuplicateWorkBudget -> "duplicate --psi-work-budget",
         |args|::RunUsageReason::DuplicateTrustedArtifact -> "duplicate --trusted-artifact",
@@ -330,10 +332,10 @@ public machine run()
             |usage|::run(true);
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
-        |args|::Invocation::RunSource { length, has_work_budget, work_budget, target_arg_index } -> {
+        |args|::Invocation::RunSource { length, has_work_budget, work_budget, target_arg_index, tests } -> {
             transition length <= argument.length {
                 false -> |process_exit|::ProcessExit::exit_process(1),
-                true -> blocks? |run_cmd|::run_source(@argument[..length], has_work_budget, work_budget, target_arg_index)
+                true -> blocks? |run_cmd|::run_source(@argument[..length], has_work_budget, work_budget, target_arg_index, tests)
             }
         },
         |args|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_work_budget, work_budget, has_trusted_artifact, trusted_arg_index, target_arg_index } -> {

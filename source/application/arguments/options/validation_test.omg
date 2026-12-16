@@ -123,25 +123,25 @@ public machine test_flag_combination_validators()
     satisfies CliArgumentPoliciesTests::run
     crashes? Trap
 {
-    match |cap|::validate_run_flag_combinations(true, true, true, false, false, false, false, false) {
+    match |cap|::validate_run_flag_combinations(true, true, true, false, false, false, false, false, false) {
         |cap|::RunFlagValidation::ConflictingInputSources -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(false, true, false, false, false, false, false, false) {
+    match |cap|::validate_run_flag_combinations(false, true, false, false, false, false, false, false, false) {
         |cap|::RunFlagValidation::MissingOutputsForCases -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, true, false) {
+    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, true, false, false) {
         |cap|::RunFlagValidation::TrustedRequiresSavedPsi -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(false, false, false, true, false, false, true, true) {
+    match |cap|::validate_run_flag_combinations(false, false, false, true, false, false, true, true, false) {
         |cap|::RunFlagValidation::Valid -> {},
         _ -> {
             crash Trap;
@@ -205,7 +205,7 @@ public machine test_run_policy_and_guest_argument_twins()
     crashes? Trap
 {
     // Positive twins: saved Psi accepts --trusted-artifact and --max-psi-input-bytes; UTF-8 guest args without NUL pass.
-    match |cap|::validate_run_flag_combinations(false, false, false, true, false, false, true, true) {
+    match |cap|::validate_run_flag_combinations(false, false, false, true, false, false, true, true, false) {
         |cap|::RunFlagValidation::Valid -> {},
         _ -> {
             crash Trap;
@@ -216,13 +216,13 @@ public machine test_run_policy_and_guest_argument_twins()
     assert_true(|cap|::CLI_USAGE_ERROR_EXIT == 64u8);
 
     // Negative twins: source run rejects --max-psi-input-bytes and --trusted-artifact (trusted checked first); embedded NUL guest arg rejected.
-    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, true, true) {
+    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, true, true, false) {
         |cap|::RunFlagValidation::TrustedRequiresSavedPsi -> {},
         _ -> {
             crash Trap;
         }
     };
-    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, false, true) {
+    match |cap|::validate_run_flag_combinations(false, false, false, false, false, false, false, true, false) {
         |cap|::RunFlagValidation::MaxBytesRequiresSavedPsi -> {},
         _ -> {
             crash Trap;
@@ -230,4 +230,16 @@ public machine test_run_policy_and_guest_argument_twins()
     };
     let nul_guest: [u8; 4] = [97u8, 98u8, 0u8, 99u8];
     assert_true(!|cap|::guest_argument_valid(@nul_guest[..]));
+}
+
+public machine test_registered_runs_require_source_without_runtime_cases()
+    satisfies CliArgumentPoliciesTests::run
+    crashes? Trap
+{
+    assert_true(|cap|::validate_run_flag_combinations(false, false, false, false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
+    assert_true(|cap|::validate_run_flag_combinations(false, false, false, true, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
+    assert_true(|cap|::validate_run_flag_combinations(false, true, true, false, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
+    assert_true(|cap|::validate_run_flag_combinations(true, false, true, false, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
+    assert_true(|cap|::validate_run_flag_combinations(false, false, false, false, true, true, false, false, true) in |cap|::RunFlagValidation::Valid);
+    assert_true(|cap|::validate_run_flag_combinations(false, false, true, false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
 }

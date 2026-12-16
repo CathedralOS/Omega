@@ -30,6 +30,8 @@ public data ProfileActionKind [copy] {
 
 public data RunUsageReason [copy] {
     case DuplicateHelp;
+    case DuplicateTests;
+    case TestsRequireSource;
     case DuplicateMaxBytes;
     case DuplicateWorkBudget;
     case DuplicateTrustedArtifact;
@@ -184,7 +186,7 @@ public data Invocation [copy] {
     case InspectArtifact(length: u64, has_max_bytes: bool, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64);
     case RunHelp;
     case RunUsage(reason: RunUsageReason);
-    case RunSource(length: u64, has_work_budget: bool, work_budget: u64, target_arg_index: u64);
+    case RunSource(length: u64, has_work_budget: bool, work_budget: u64, target_arg_index: u64, tests: bool);
     case RunArtifact(
         length: u64,
         has_max_bytes: bool,
