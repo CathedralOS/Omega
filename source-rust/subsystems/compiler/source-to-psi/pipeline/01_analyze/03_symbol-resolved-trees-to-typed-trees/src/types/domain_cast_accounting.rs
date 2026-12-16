@@ -638,7 +638,6 @@ fn refuse_qualified_carrier_operand(
                     |definition| domain_label(program, definition),
                 ))
             }
-            TypeConstraintNode::Named(name) => Some(name.as_str().to_owned()),
         })
         .collect::<Vec<_>>();
     let target = program.display_type_reference(carrier_cast.target_type);
@@ -880,7 +879,7 @@ fn carried(
                     ),
                 )
             }
-            TypeConstraintNode::Domain(_) | TypeConstraintNode::Named(_) => {
+            TypeConstraintNode::Domain(_) => {
                 return Err(Unaccounted::Deferred(
                     DeferredRequest::DomainCastUnnamedConstraint,
                 ));

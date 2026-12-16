@@ -37,18 +37,6 @@ fn logical_scalar_type_and_inputs_classify_handoff_errors_and_violations() {
     });
     let unit_ref = typed.type_reference_table.insert(TypeReferenceNode::Unit);
 
-    let mut named_constraint_span = HandleSpan::empty();
-    typed.type_reference_table.push_constraint(
-        &mut named_constraint_span,
-        TypeConstraintNode::Named(Identifier::generated("Unknown")),
-    );
-    let unknown_named_ref = typed
-        .type_reference_table
-        .insert(TypeReferenceNode::Constrained {
-            base_type: u32_ref,
-            constraints: named_constraint_span,
-        });
-
     let mut wrapping_span = HandleSpan::empty();
     typed.type_reference_table.push_constraint(
         &mut wrapping_span,
@@ -212,7 +200,6 @@ fn logical_scalar_type_and_inputs_classify_handoff_errors_and_violations() {
     assert_eq!(wrap_inputs.leaves[0].scalar, u32_scalar);
     for (reference, expected) in [
         (TypeReferenceHandle::invalid(), ForeignIdentity),
-        (unknown_named_ref, Violation),
         (missing_domain_ref, ForeignIdentity),
     ] {
         let mut inputs = Inputs::default();

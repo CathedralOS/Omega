@@ -1706,8 +1706,6 @@ impl TypeReferenceNode {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TypeConstraintNode {
-    Named(Identifier),
-
     ArithmeticDomain(numerics::arithmetic::ArithmeticDomain),
     Domain(DomainConstraint),
 }
@@ -1800,7 +1798,7 @@ impl fmt::Display for DomainConstraint {
 
 impl Default for TypeConstraintNode {
     fn default() -> Self {
-        Self::Named(Identifier::default())
+        Self::Domain(DomainConstraint::default())
     }
 }
 

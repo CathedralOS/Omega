@@ -2240,10 +2240,19 @@ mod callback_signature_tests {
                 access: language_core::ReferenceAccess::Mutable,
                 lifetime: None,
             });
-        let constraints = fixture
-            .program
-            .type_reference_table
-            .insert_constraints([TypeConstraintNode::Named(Identifier::from("Checked"))]);
+        let constraints =
+            fixture
+                .program
+                .type_reference_table
+                .insert_constraints([TypeConstraintNode::Domain(
+                    crate::source_state::types::DomainConstraint {
+                        name: Identifier::from("Finite"),
+                        subject: crate::source_state::types::DomainConstraintSubject::Value(
+                            crate::source_state::types::ValueDomain::Finite,
+                        ),
+                        ..Default::default()
+                    },
+                )]);
         let qualified =
             fixture
                 .program

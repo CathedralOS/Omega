@@ -351,7 +351,10 @@ fn arithmetic_rows_preserve_first_match_and_follow_mutation() {
     found!(replacement => Trapping => Some(duplicate));
     let extra = table.insert_constraints([
         TypeConstraintNode::ArithmeticDomain(Trapping),
-        TypeConstraintNode::Named(Identifier::from("Extra")),
+        TypeConstraintNode::Domain(crate::source_state::types::DomainConstraint {
+            name: Identifier::from("Extra"),
+            ..Default::default()
+        }),
     ]);
     table.set_constraint_span(duplicate, extra);
     found!(replacement => Trapping => None);
@@ -617,7 +620,10 @@ fn instantiation_applies_the_substitution_to_domain_arguments() {
     let carrier = named(carrier, "Carrier");
     let constrained = |table: &mut TypeReferenceTable, argument| {
         let constraints = table.insert_constraints([
-            TypeConstraintNode::Named(Identifier::from("Plain")),
+            TypeConstraintNode::Domain(crate::source_state::types::DomainConstraint {
+                name: Identifier::from("Plain"),
+                ..Default::default()
+            }),
             TypeConstraintNode::Domain(crate::source_state::types::DomainConstraint {
                 name: Identifier::from("Live"),
                 arguments: vec![argument, carrier],
@@ -647,7 +653,7 @@ fn instantiation_applies_the_substitution_to_domain_arguments() {
     assert_eq!(base_type, carrier);
     let domain_arguments = |table: &TypeReferenceTable, span| {
         let [
-            TypeConstraintNode::Named(_),
+            TypeConstraintNode::Domain(_),
             TypeConstraintNode::Domain(domain),
         ] = table.constraints(span)
         else {

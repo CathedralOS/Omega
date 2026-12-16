@@ -738,7 +738,6 @@ pub(crate) mod kinds {
     });
 
     node_kinds!(ConstraintKind, constraint_kind for TypeConstraintNode {
-        Named => TypeConstraintNode::Named(_),
         ArithmeticDomain => TypeConstraintNode::ArithmeticDomain(_),
         Domain => TypeConstraintNode::Domain(_),
     });
@@ -1007,13 +1006,6 @@ pub(crate) mod witnesses {
         add(
             &mut witnesses,
             fixture,
-            "named constraint",
-            vec![TypeConstraintNode::Named(Identifier::generated("Even"))],
-            &[],
-        );
-        add(
-            &mut witnesses,
-            fixture,
             "arithmetic domain",
             vec![TypeConstraintNode::ArithmeticDomain(
                 ArithmeticDomain::Wrapping,
@@ -1075,7 +1067,6 @@ pub(crate) mod witnesses {
             fixture,
             "every kind of constraint at once",
             vec![
-                TypeConstraintNode::Named(Identifier::generated("Even")),
                 TypeConstraintNode::ArithmeticDomain(ArithmeticDomain::Saturating),
                 TypeConstraintNode::Domain(domain(
                     DomainConstraintSubject::Declared,

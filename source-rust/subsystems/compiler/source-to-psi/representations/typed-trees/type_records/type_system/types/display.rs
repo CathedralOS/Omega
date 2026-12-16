@@ -178,7 +178,6 @@ impl TypeConstraintNode {
 
     pub fn write_display_name(&self, out: &mut String) {
         match self {
-            TypeConstraintNode::Named(name) => out.push_str(name.as_str()),
             TypeConstraintNode::Domain(name) => {
                 let _ = write!(out, "in {name}");
             }

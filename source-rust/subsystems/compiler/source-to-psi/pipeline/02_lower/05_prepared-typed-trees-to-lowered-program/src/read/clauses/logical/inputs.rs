@@ -194,13 +194,6 @@ impl Inputs {
                 for constraint in declared {
                     let domain = match constraint {
                         TypeConstraintNode::Domain(domain) => domain,
-                        TypeConstraintNode::Named(_) => {
-                            return Err(crate::reject(
-                                machine,
-                                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
-                                "this type constraint names no visible domain declaration",
-                            ));
-                        }
                         TypeConstraintNode::ArithmeticDomain(_) => continue,
                     };
                     expanding_domains.clear();
@@ -722,13 +715,6 @@ impl Inputs {
                     match constraint {
                         TypeConstraintNode::Domain(ancestor) => {
                             self.add_domain_constraint(ctx, ancestor, subject, expanding_domains)?;
-                        }
-                        TypeConstraintNode::Named(_) => {
-                            return Err(crate::reject(
-                                machine,
-                                SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
-                                "this type constraint names no visible domain declaration",
-                            ));
                         }
                         TypeConstraintNode::ArithmeticDomain(_) => {}
                     }

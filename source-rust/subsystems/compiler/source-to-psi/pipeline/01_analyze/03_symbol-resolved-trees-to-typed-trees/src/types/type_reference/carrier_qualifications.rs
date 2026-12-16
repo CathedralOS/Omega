@@ -214,7 +214,6 @@ impl CarrierQualifications {
                     TypeConstraintNode::ArithmeticDomain(policy) => {
                         available.include_policy(*policy)
                     }
-                    TypeConstraintNode::Named(_) => {}
                 }
             }
             for domain in &domains {

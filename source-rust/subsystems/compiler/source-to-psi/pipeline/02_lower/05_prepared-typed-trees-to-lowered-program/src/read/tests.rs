@@ -3803,11 +3803,6 @@ fn type_qualification_violations_reject_instead_of_refusing_unsupported() {
             TypeConstraintNode::Domain(tag_constraint),
         ],
     );
-    let unknown_named = constrained(
-        &mut typed,
-        u64_ref,
-        vec![TypeConstraintNode::Named("NoSuchDomain".into())],
-    );
 
     let mut program = Program::new(&typed, false);
     let id = program.reserve_row(caller).unwrap();
@@ -3847,10 +3842,6 @@ fn type_qualification_violations_reject_instead_of_refusing_unsupported() {
     expect_violation(
         program.value_type(id, duplicate_domain).unwrap_err(),
         "more than once",
-    );
-    expect_violation(
-        program.value_type(id, unknown_named).unwrap_err(),
-        "names no visible domain declaration",
     );
 }
 
