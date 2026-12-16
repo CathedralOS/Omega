@@ -164,19 +164,19 @@ public machine compute_live_in(
         false -> {},
         true -> {
             mutable pred_masks: [u64; 64];
-            build_pred_masks(num_blocks, succ_masks, 0u64, @mutable pred_masks);
+            build_pred_masks(num_blocks, succ_masks, 0u64, @mutable pred_masks[..]);
             mutable worklist: [u64; 64];
             mutable in_worklist: [bool; 64];
-            let initial_len: u64 = seed_worklist(num_blocks, succ_masks, 0u64, @mutable worklist, @mutable in_worklist, 0u64);
+            let initial_len: u64 = seed_worklist(num_blocks, succ_masks, 0u64, @mutable worklist[..], @mutable in_worklist[..], 0u64);
             let step_budget: u64 = num_blocks * 65u64;
             drain_worklist(
                 num_blocks,
                 block_uses,
                 block_defs,
                 succ_masks,
-                @pred_masks,
-                @mutable worklist,
-                @mutable in_worklist,
+                @pred_masks[..],
+                @mutable worklist[..],
+                @mutable in_worklist[..],
                 initial_len,
                 step_budget,
                 live_in
@@ -225,9 +225,9 @@ public machine compute_live_in(
         succ_mask: u64,
         pred_block: u64,
         target_block: u64,
-        pred_masks: @mutable [u64; 64]
+        pred_masks: @mutable [u64]
     )
-        requires num_blocks <= MAX_BLOCKS && pred_block < num_blocks && target_block <= num_blocks
+        requires num_blocks <= MAX_BLOCKS && num_blocks <= pred_masks.length && pred_block < num_blocks && target_block <= num_blocks
         terminates by num_blocks - target_block
     {
         transition target_block < num_blocks {
@@ -248,9 +248,9 @@ public machine compute_live_in(
         num_blocks: u64,
         succ_masks: @[u64],
         block_index: u64,
-        pred_masks: @mutable [u64; 64]
+        pred_masks: @mutable [u64]
     )
-        requires num_blocks <= MAX_BLOCKS && num_blocks <= succ_masks.length && block_index <= num_blocks
+        requires num_blocks <= MAX_BLOCKS && num_blocks <= succ_masks.length && num_blocks <= pred_masks.length && block_index <= num_blocks
         terminates by num_blocks - block_index
     {
         transition block_index < num_blocks {
@@ -266,18 +266,22 @@ public machine compute_live_in(
         num_blocks: u64,
         succ_masks: @[u64],
         block_index: u64,
-        worklist: @mutable [u64; 64],
-        in_worklist: @mutable [bool; 64],
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
         worklist_len: u64
     ) -> u64
-        requires num_blocks <= MAX_BLOCKS && num_blocks <= succ_masks.length && block_index <= num_blocks && worklist_len <= MAX_BLOCKS
-        ensures result <= MAX_BLOCKS
+        requires num_blocks <= MAX_BLOCKS
+            && num_blocks <= succ_masks.length
+            && num_blocks <= in_worklist.length
+            && block_index <= num_blocks
+            && worklist_len <= worklist.length
+        ensures result <= worklist.length
         terminates by num_blocks - block_index
     {
         transition block_index < num_blocks {
             false -> worklist_len,
             true -> {
-                let next_len: u64 = match succ_masks[block_index] != 0u64 && worklist_len < MAX_BLOCKS {
+                let next_len: u64 = match succ_masks[block_index] != 0u64 && worklist_len < worklist.length {
                     true -> {
                         worklist[worklist_len] = block_index;
                         in_worklist[block_index] = true;
@@ -294,18 +298,18 @@ public machine compute_live_in(
         num_blocks: u64,
         pred_mask: u64,
         pred_index: u64,
-        worklist: @mutable [u64; 64],
-        in_worklist: @mutable [bool; 64],
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
         worklist_len: u64
     ) -> u64
-        requires num_blocks <= MAX_BLOCKS && pred_index <= num_blocks && worklist_len <= MAX_BLOCKS
-        ensures result <= MAX_BLOCKS
+        requires num_blocks <= MAX_BLOCKS && num_blocks <= in_worklist.length && pred_index <= num_blocks && worklist_len <= worklist.length
+        ensures result <= worklist.length
         terminates by num_blocks - pred_index
     {
         transition pred_index < num_blocks {
             false -> worklist_len,
             true -> {
-                let next_len: u64 = match (pred_mask & bit_u64(pred_index)) != 0u64 && !in_worklist[pred_index] && worklist_len < MAX_BLOCKS {
+                let next_len: u64 = match (pred_mask & bit_u64(pred_index)) != 0u64 && !in_worklist[pred_index] && worklist_len < worklist.length {
                     true -> {
                         in_worklist[pred_index] = true;
                         worklist[worklist_len] = pred_index;
@@ -345,9 +349,9 @@ public machine compute_live_in(
         block_uses: @[u64],
         block_defs: @[u64],
         succ_masks: @[u64],
-        pred_masks: @[u64; 64],
-        worklist: @mutable [u64; 64],
-        in_worklist: @mutable [bool; 64],
+        pred_masks: @[u64],
+        worklist: @mutable [u64],
+        in_worklist: @mutable [bool],
         worklist_len: u64,
         remaining_steps: u64,
         live_in: @mutable [u64]
@@ -356,8 +360,10 @@ public machine compute_live_in(
             && num_blocks <= block_uses.length
             && num_blocks <= block_defs.length
             && num_blocks <= succ_masks.length
+            && num_blocks <= pred_masks.length
+            && num_blocks <= in_worklist.length
             && num_blocks <= live_in.length
-            && worklist_len <= MAX_BLOCKS
+            && worklist_len <= worklist.length
         terminates by remaining_steps
     {
         transition remaining_steps > 0u64 && worklist_len > 0u64 {

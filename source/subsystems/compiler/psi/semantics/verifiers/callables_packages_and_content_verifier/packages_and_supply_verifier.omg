@@ -344,7 +344,7 @@ machine verify_opening_restoration_and_owned(
                                                                         false -> {
                                                                             let origin: |package_owned|::OwnedOriginResult = |package_owned|::trace_owned_origin(
                                                                                 true,
-                                                                                @bundle.owned_reach_links,
+                                                                                @bundle.owned_reach_links[..],
                                                                                 bundle.owned_start_place,
                                                                                 bundle.owned_start_cut
                                                                             );

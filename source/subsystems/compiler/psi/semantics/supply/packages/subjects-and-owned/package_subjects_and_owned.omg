@@ -147,20 +147,20 @@ public machine same_observed_value(
 }
 
 machine chain_contains(
-    obs: @[Observation; 16],
-    chain: @[u64; 8],
+    obs: @[Observation],
+    chain: @[u64],
     len: u64,
     cand_idx: u64,
     pos: u64
 ) -> bool
-    requires pos <= 8u64
-    terminates by 8u64 - pos
+    requires pos <= chain.length
+    terminates by chain.length - pos
 {
-    transition (pos < len && pos < 8u64 && cand_idx < 16u64) {
+    transition (pos < len && pos < chain.length && cand_idx < obs.length) {
         false -> false,
         true -> {
             let prev_idx: u64 = chain[pos];
-            transition (prev_idx < 16u64) {
+            transition (prev_idx < obs.length) {
                 false -> false,
                 true -> {
                     let prev: Observation = obs[prev_idx];
@@ -176,15 +176,15 @@ machine chain_contains(
 }
 
 machine build_ancestry_loop(
-    obs: @[Observation; 16],
+    obs: @[Observation],
     cur_idx: u64,
-    chain: @mutable [u64; 8],
+    chain: @mutable [u64],
     len: u64
 ) -> u64
-    requires len <= 8u64
-    terminates by 8u64 - len
+    requires len <= chain.length
+    terminates by chain.length - len
 {
-    transition (cur_idx < 16u64 && len < 8u64) {
+    transition (cur_idx < obs.length && len < chain.length) {
         false -> len,
         true -> {
             let o: Observation = obs[cur_idx];
@@ -205,20 +205,20 @@ machine build_ancestry_loop(
 }
 
 machine any_pair_inner(
-    obs: @[Observation; 16],
+    obs: @[Observation],
     a: Observation,
-    right: @[u64; 8],
+    right: @[u64],
     right_len: u64,
     rj: u64
 ) -> bool
-    requires rj <= 8u64
-    terminates by 8u64 - rj
+    requires rj <= right.length
+    terminates by right.length - rj
 {
-    transition (rj < right_len && rj < 8u64) {
+    transition (rj < right_len && rj < right.length) {
         false -> false,
         true -> {
             let ridx: u64 = right[rj];
-            transition (ridx < 16u64) {
+            transition (ridx < obs.length) {
                 false -> false,
                 true -> {
                     transition (same_observed_value(a, obs[ridx])) {
@@ -232,21 +232,21 @@ machine any_pair_inner(
 }
 
 machine any_pair_outer(
-    obs: @[Observation; 16],
-    left: @[u64; 8],
+    obs: @[Observation],
+    left: @[u64],
     left_len: u64,
-    right: @[u64; 8],
+    right: @[u64],
     right_len: u64,
     li: u64
 ) -> bool
-    requires li <= 8u64
-    terminates by 8u64 - li
+    requires li <= left.length
+    terminates by left.length - li
 {
-    transition (li < left_len && li < 8u64) {
+    transition (li < left_len && li < left.length) {
         false -> false,
         true -> {
             let lidx: u64 = left[li];
-            transition (lidx < 16u64) {
+            transition (lidx < obs.length) {
                 false -> false,
                 true -> {
                     transition (any_pair_inner(obs, obs[lidx], right, right_len, 0u64)) {
@@ -260,7 +260,7 @@ machine any_pair_outer(
 }
 
 public machine ancestry_related(
-    obs: @[Observation; 16],
+    obs: @[Observation],
     is_unrestricted_record: bool,
     left_has_rt_index: bool,
     right_has_rt_index: bool,
@@ -272,26 +272,26 @@ public machine ancestry_related(
         true -> false,
         false -> {
             mutable left_chain: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-            let left_len: u64 = build_ancestry_loop(obs, left_start_idx, @mutable left_chain, 0u64);
+            let left_len: u64 = build_ancestry_loop(obs, left_start_idx, @mutable left_chain[..], 0u64);
             // Short-circuit before building right ancestry (matching Rust backport).
             transition (left_len == 0u64) {
                 true -> false,
                 false -> {
                     mutable right_chain: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-                    let right_len: u64 = build_ancestry_loop(obs, right_start_idx, @mutable right_chain, 0u64);
+                    let right_len: u64 = build_ancestry_loop(obs, right_start_idx, @mutable right_chain[..], 0u64);
                     transition (right_len == 0u64) {
                         true -> false,
                         false -> {
                             let l0_idx: u64 = left_chain[0u64];
                             let r0_idx: u64 = right_chain[0u64];
-                            transition (l0_idx < 16u64 && r0_idx < 16u64) {
+                            transition (l0_idx < obs.length && r0_idx < obs.length) {
                                 false -> false,
                                 true -> {
                                     let same_home_blocked: bool = requires_copy && obs[l0_idx].home_id == obs[r0_idx].home_id;
                                     transition (same_home_blocked) {
                                         true -> false,
                                         false -> {
-                                            any_pair_outer(obs, @left_chain, left_len, @right_chain, right_len, 0u64)
+                                            any_pair_outer(obs, @left_chain[..], left_len, @right_chain[..], right_len, 0u64)
                                         }
                                     }
                                 }
@@ -353,7 +353,7 @@ public machine classify_owned_write(
 }
 
 machine trace_origin_loop(
-    links: @[ReachLink; 16],
+    links: @[ReachLink],
     place: u64,
     cut: u64,
     seen_mask: u64,
@@ -374,9 +374,8 @@ machine trace_origin_loop(
         },
         true -> {
             let slot: u64 = place * 4u64 + cut;
-            let link: ReachLink = links[slot];
-            transition (link.source_count != 1u64) {
-                true -> {
+            transition (slot < links.length) {
+                false -> {
                     OwnedOriginResult {
                         found: false,
                         opening_index: 0u64,
@@ -384,43 +383,56 @@ machine trace_origin_loop(
                         steps: steps
                     }
                 },
-                false -> {
-                    transition (link.src_kind == WRITE_OPENING) {
+                true -> {
+                    let link: ReachLink = links[slot];
+                    transition (link.source_count != 1u64) {
                         true -> {
                             OwnedOriginResult {
-                                found: true,
-                                opening_index: link.a,
-                                producer_op: link.b,
-                                steps: steps + 1u64
+                                found: false,
+                                opening_index: 0u64,
+                                producer_op: 0u64,
+                                steps: steps
                             }
                         },
                         false -> {
-                            let na: u64 = link.a;
-                            let nb: u64 = link.b;
-                            transition (link.src_kind == WRITE_MOVE && na < 4u64 && nb < 4u64) {
-                                false -> {
+                            transition (link.src_kind == WRITE_OPENING) {
+                                true -> {
                                     OwnedOriginResult {
-                                        found: false,
-                                        opening_index: 0u64,
-                                        producer_op: 0u64,
-                                        steps: steps
+                                        found: true,
+                                        opening_index: link.a,
+                                        producer_op: link.b,
+                                        steps: steps + 1u64
                                     }
                                 },
-                                true -> {
-                                    let next_slot: u64 = na * 4u64 + nb;
-                                    let next_bit: u64 = 1u64 << next_slot;
-                                    let cur_bit: u64 = 1u64 << slot;
-                                    let is_cycle: bool = next_slot == slot || ((seen_mask & next_bit) != 0u64);
-                                    transition (is_cycle) {
-                                        true -> {
+                                false -> {
+                                    let na: u64 = link.a;
+                                    let nb: u64 = link.b;
+                                    transition (link.src_kind == WRITE_MOVE && na < 4u64 && nb < 4u64) {
+                                        false -> {
                                             OwnedOriginResult {
                                                 found: false,
                                                 opening_index: 0u64,
                                                 producer_op: 0u64,
-                                                steps: steps + 1u64
+                                                steps: steps
                                             }
                                         },
-                                        false -> trace_origin_loop(links, na, nb, seen_mask | cur_bit, steps + 1u64)
+                                        true -> {
+                                            let next_slot: u64 = na * 4u64 + nb;
+                                            let next_bit: u64 = 1u64 << next_slot;
+                                            let cur_bit: u64 = 1u64 << slot;
+                                            let is_cycle: bool = next_slot == slot || ((seen_mask & next_bit) != 0u64);
+                                            transition (is_cycle) {
+                                                true -> {
+                                                    OwnedOriginResult {
+                                                        found: false,
+                                                        opening_index: 0u64,
+                                                        producer_op: 0u64,
+                                                        steps: steps + 1u64
+                                                    }
+                                                },
+                                                false -> trace_origin_loop(links, na, nb, seen_mask | cur_bit, steps + 1u64)
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -434,7 +446,7 @@ machine trace_origin_loop(
 
 public machine trace_owned_origin(
     origins_non_empty: bool,
-    links: @[ReachLink; 16],
+    links: @[ReachLink],
     start_place: u64,
     start_cut: u64
 ) -> OwnedOriginResult {
