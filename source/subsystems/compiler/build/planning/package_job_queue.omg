@@ -1,0 +1,391 @@
+// Mark 3 `PackageJobQueue` parallel wave scheduler for build planning.
+//
+// - Inline `u64` `dep_mask` fast path for <= 64 packages (`InlinePackageJobQueue`):
+//   ready check is a single `(dep_mask & ~completed_mask) == 0` bitwise op.
+// - Growable caller-owned slice spill for > 64 packages (`SpillPackageJobQueue`):
+//   zero hard caps, flat `dep_words[pkg * words_per_pkg + w]` and
+//   `completed_words[w]` slices.
+// - Deterministic ascending package-ID wave extraction and fail-closed cycle
+//   detection (`WAVE_STATUS_CYCLE`) on both paths.
+
+public const INLINE_PACKAGE_LIMIT: u64 = 64u64;
+
+public const WAVE_STATUS_OK: u8 = 0u8;
+public const WAVE_STATUS_DONE: u8 = 1u8;
+public const WAVE_STATUS_CYCLE: u8 = 2u8;
+public const WAVE_STATUS_CAPACITY: u8 = 3u8;
+
+public data WaveResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Fast path: <= 64 packages using inline `u64` dependency bitmasks
+// ---------------------------------------------------------------------------
+
+public data InlinePackageJobQueue {
+    package_count: u64;
+    dep_masks: [u64; INLINE_PACKAGE_LIMIT];
+    completed_mask: u64;
+    completed_count: u64;
+}
+
+public machine inline_queue_init(
+    queue: @mutable InlinePackageJobQueue,
+    package_count: u64
+) -> bool {
+    match package_count <= INLINE_PACKAGE_LIMIT {
+        false -> false,
+        true -> {
+            clear_deps(queue, 0u64, package_count);
+            queue.package_count = package_count;
+            queue.completed_mask = 0u64;
+            queue.completed_count = 0u64;
+            true
+        }
+    }
+
+    machine clear_deps(
+        queue: @mutable InlinePackageJobQueue,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= INLINE_PACKAGE_LIMIT
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                queue.dep_masks[slot] = 0u64;
+                clear_deps(queue, slot + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine inline_queue_add_dep(
+    queue: @mutable InlinePackageJobQueue,
+    pkg_id: u64,
+    dep_id: u64
+) -> bool {
+    match pkg_id < queue.package_count && dep_id < queue.package_count && pkg_id < INLINE_PACKAGE_LIMIT && dep_id < INLINE_PACKAGE_LIMIT {
+        false -> false,
+        true -> {
+            queue.dep_masks[pkg_id] = queue.dep_masks[pkg_id] | (1u64 << dep_id);
+            true
+        }
+    }
+}
+
+// Extracts the next deterministic ready wave in ascending package-ID order.
+public machine inline_queue_next_wave(
+    queue: @InlinePackageJobQueue,
+    out_wave: @mutable [u64]
+) -> WaveResult {
+    let total: u64 = match queue.package_count <= INLINE_PACKAGE_LIMIT {
+        true -> queue.package_count,
+        false -> INLINE_PACKAGE_LIMIT
+    };
+    match queue.completed_count >= total {
+        true -> WaveResult { status: WAVE_STATUS_DONE, count: 0u64 },
+        false -> {
+            let uncompleted: u64 = queue.completed_mask ^ 18446744073709551615u64;
+            let res: WaveResult = scan_ready(queue, 0u64, total, uncompleted, out_wave, 0u64);
+            match {
+                res.status != WAVE_STATUS_OK -> res,
+                res.count == 0u64 -> WaveResult { status: WAVE_STATUS_CYCLE, count: 0u64 },
+                _ -> res
+            }
+        }
+    }
+
+    machine scan_ready(
+        queue: @InlinePackageJobQueue,
+        pkg_id: u64,
+        total: u64,
+        uncompleted: u64,
+        out_wave: @mutable [u64],
+        written: u64
+    ) -> WaveResult
+        requires pkg_id <= total && total <= INLINE_PACKAGE_LIMIT
+        terminates by total - pkg_id
+    {
+        transition pkg_id >= total {
+            true -> WaveResult { status: WAVE_STATUS_OK, count: written },
+            false -> {
+                let bit: u64 = 1u64 << pkg_id;
+                let not_done: bool = (queue.completed_mask & bit) == 0u64;
+                let deps_satisfied: bool = (queue.dep_masks[pkg_id] & uncompleted) == 0u64;
+                match not_done && deps_satisfied {
+                    true ->
+                        match written < out_wave.length {
+                            true -> {
+                                out_wave[written] = pkg_id;
+                                scan_ready(queue, pkg_id + 1u64, total, uncompleted, out_wave, written + 1u64)
+                            },
+                            false -> WaveResult { status: WAVE_STATUS_CAPACITY, count: written }
+                        },
+                    false -> scan_ready(queue, pkg_id + 1u64, total, uncompleted, out_wave, written)
+                }
+            }
+        }
+    }
+}
+
+public machine inline_queue_complete_wave(
+    queue: @mutable InlinePackageJobQueue,
+    wave: @[u64],
+    wave_count: u64
+)
+    requires wave_count <= wave.length
+{
+    mark_step(queue, wave, 0u64, wave_count);
+
+    machine mark_step(
+        queue: @mutable InlinePackageJobQueue,
+        wave: @[u64],
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= wave.length
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            true -> {
+                let pkg_id: u64 = wave[idx];
+                match pkg_id < queue.package_count && pkg_id < INLINE_PACKAGE_LIMIT {
+                    true -> {
+                        let bit: u64 = 1u64 << pkg_id;
+                        match (queue.completed_mask & bit) == 0u64 {
+                            true -> {
+                                queue.completed_mask = queue.completed_mask | bit;
+                                queue.completed_count = queue.completed_count +| 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                mark_step(queue, wave, idx + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Zero-cap spill path: arbitrary package_count using caller-owned `[u64]` slices
+// ---------------------------------------------------------------------------
+
+public data SpillPackageJobQueue [copy] {
+    package_count: u64;
+    words_per_pkg: u64;
+    completed_count: u64;
+}
+
+public machine spill_words_per_package(
+    package_count: u64
+) -> u64 {
+    match package_count == 0u64 {
+        true -> 0u64,
+        false -> ((package_count - 1u64) >> 6u64) + 1u64
+    }
+}
+
+public machine spill_queue_init(
+    package_count: u64,
+    dep_words: @mutable [u64],
+    completed_words: @mutable [u64]
+) -> SpillPackageJobQueue {
+    let words_per_pkg: u64 = spill_words_per_package(package_count);
+    let total_dep_words: u64 = package_count *| words_per_pkg;
+    match words_per_pkg <= completed_words.length && total_dep_words <= dep_words.length {
+        true -> {
+            zero_slice(dep_words, 0u64, total_dep_words);
+            zero_slice(completed_words, 0u64, words_per_pkg);
+            SpillPackageJobQueue {
+                package_count: package_count,
+                words_per_pkg: words_per_pkg,
+                completed_count: 0u64
+            }
+        },
+        false -> SpillPackageJobQueue {
+                package_count: 0u64,
+                words_per_pkg: 0u64,
+                completed_count: 0u64
+            }
+    }
+
+    machine zero_slice(
+        words: @mutable [u64],
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= words.length
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            true -> {
+                words[slot] = 0u64;
+                zero_slice(words, slot + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine spill_queue_add_dep(
+    queue: @SpillPackageJobQueue,
+    dep_words: @mutable [u64],
+    pkg_id: u64,
+    dep_id: u64
+) -> bool {
+    match pkg_id < queue.package_count && dep_id < queue.package_count {
+        false -> false,
+        true -> {
+            let word_offset: u64 = dep_id >> 6u64;
+            let bit_index: u64 = dep_id & 63u64;
+            let row_base: u64 = pkg_id *| queue.words_per_pkg;
+            let cell: u64 = row_base +| word_offset;
+            match word_offset < queue.words_per_pkg && cell < dep_words.length {
+                false -> false,
+                true -> {
+                    dep_words[cell] = dep_words[cell] | (1u64 << bit_index);
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine spill_queue_next_wave(
+    queue: @SpillPackageJobQueue,
+    dep_words: @[u64],
+    completed_words: @[u64],
+    out_wave: @mutable [u64]
+) -> WaveResult {
+    match queue.completed_count >= queue.package_count {
+        true -> WaveResult { status: WAVE_STATUS_DONE, count: 0u64 },
+        false -> {
+            let res: WaveResult = scan_spill_ready(queue, dep_words, completed_words, 0u64, out_wave, 0u64);
+            match {
+                res.status != WAVE_STATUS_OK -> res,
+                res.count == 0u64 -> WaveResult { status: WAVE_STATUS_CYCLE, count: 0u64 },
+                _ -> res
+            }
+        }
+    }
+
+    machine pkg_deps_satisfied(
+        dep_words: @[u64],
+        completed_words: @[u64],
+        row_base: u64,
+        word_index: u64,
+        word_count: u64
+    ) -> bool
+        requires word_index <= word_count && word_count <= completed_words.length
+        terminates by word_count - word_index
+    {
+        transition word_index >= word_count {
+            true -> true,
+            false -> {
+                let cell: u64 = row_base +| word_index;
+                match cell < dep_words.length {
+                    false -> false,
+                    true -> {
+                        let uncompleted: u64 = completed_words[word_index] ^ 18446744073709551615u64;
+                        match (dep_words[cell] & uncompleted) != 0u64 {
+                            true -> false,
+                            false -> pkg_deps_satisfied(dep_words, completed_words, row_base, word_index + 1u64, word_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_spill_ready(
+        queue: @SpillPackageJobQueue,
+        dep_words: @[u64],
+        completed_words: @[u64],
+        pkg_id: u64,
+        out_wave: @mutable [u64],
+        written: u64
+    ) -> WaveResult
+        requires pkg_id <= queue.package_count
+        terminates by queue.package_count - pkg_id
+    {
+        transition pkg_id >= queue.package_count {
+            true -> WaveResult { status: WAVE_STATUS_OK, count: written },
+            false -> {
+                let word_offset: u64 = pkg_id >> 6u64;
+                let bit_index: u64 = pkg_id & 63u64;
+                let not_done: bool = word_offset < completed_words.length && (completed_words[word_offset] & (1u64 << bit_index)) == 0u64;
+                let deps_ok: bool = not_done && queue.words_per_pkg <= completed_words.length && pkg_deps_satisfied(
+                    dep_words,
+                    completed_words,
+                    pkg_id *| queue.words_per_pkg,
+                    0u64,
+                    queue.words_per_pkg
+                );
+                match deps_ok {
+                    true ->
+                        match written < out_wave.length {
+                            true -> {
+                                out_wave[written] = pkg_id;
+                                scan_spill_ready(queue, dep_words, completed_words, pkg_id + 1u64, out_wave, written + 1u64)
+                            },
+                            false -> WaveResult { status: WAVE_STATUS_CAPACITY, count: written }
+                        },
+                    false -> scan_spill_ready(queue, dep_words, completed_words, pkg_id + 1u64, out_wave, written)
+                }
+            }
+        }
+    }
+}
+
+public machine spill_queue_complete_wave(
+    queue: @mutable SpillPackageJobQueue,
+    completed_words: @mutable [u64],
+    wave: @[u64],
+    wave_count: u64
+)
+    requires wave_count <= wave.length
+{
+    mark_spill_step(queue, completed_words, wave, 0u64, wave_count);
+
+    machine mark_spill_step(
+        queue: @mutable SpillPackageJobQueue,
+        completed_words: @mutable [u64],
+        wave: @[u64],
+        idx: u64,
+        limit: u64
+    )
+        requires idx <= limit && limit <= wave.length
+        terminates by limit - idx
+    {
+        transition idx < limit {
+            true -> {
+                let pkg_id: u64 = wave[idx];
+                let word_offset: u64 = pkg_id >> 6u64;
+                let bit_index: u64 = pkg_id & 63u64;
+                match pkg_id < queue.package_count && word_offset < completed_words.length {
+                    true -> {
+                        let bit: u64 = 1u64 << bit_index;
+                        match (completed_words[word_offset] & bit) == 0u64 {
+                            true -> {
+                                completed_words[word_offset] = completed_words[word_offset] | bit;
+                                queue.completed_count = queue.completed_count +| 1u64;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                mark_spill_step(queue, completed_words, wave, idx + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}

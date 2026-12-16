@@ -1,6 +1,7 @@
 use {backend_target}/target_profile.omg as tp;
 use observations.omg as obs;
 use registered_tests.omg as rt;
+use package_job_queue.omg as pjq;
 
 public trait BuildPlanningTests {
     machine run()
@@ -144,4 +145,92 @@ public machine test_registered_test_streams_and_comparison()
     let psi_unknown: |rt|::PsiTermination = |rt|::PsiTermination { kind: 99u8, crash_cause: 0u8, exit_code: 0i32 };
     require_true(|rt|::native_termination_matches(nat_can_exit, psi_unknown) == |obs|::MATCH_FALSE);
     require_true(|rt|::compare_streams_and_termination(psi_unknown, nat_can_exit, @out_full[..], @err_full[..], @out_full[..], @err_full[..]).code == |rt|::COMPARE_DIFF_TERMINATION);
+}
+
+public machine test_package_job_queue_inline_and_spill_waves()
+    satisfies BuildPlanningTests::run
+    crashes? Trap
+{
+    // 1. Inline fast path (<= 64 packages): diamond DAG
+    //    0 -> 2, 1 -> 2, 2 -> 3, 2 -> 4, 3 -> 5, 4 -> 5
+    mutable iq: |pjq|::InlinePackageJobQueue;
+    require_true(|pjq|::inline_queue_init(@mutable iq, 6u64));
+    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 2u64, 0u64));
+    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 2u64, 1u64));
+    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 3u64, 2u64));
+    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 4u64, 2u64));
+    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 5u64, 3u64));
+    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 5u64, 4u64));
+
+    mutable wave: [u64; 8];
+    // Wave 0: [0, 1]
+    let w0: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(w0.status == |pjq|::WAVE_STATUS_OK && w0.count == 2u64 && wave[0] == 0u64 && wave[1] == 1u64);
+    |pjq|::inline_queue_complete_wave(@mutable iq, @wave[..], 2u64);
+
+    // Wave 1: [2]
+    let w1: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(w1.status == |pjq|::WAVE_STATUS_OK && w1.count == 1u64 && wave[0] == 2u64);
+    |pjq|::inline_queue_complete_wave(@mutable iq, @wave[..], 1u64);
+
+    // Wave 2: [3, 4]
+    let w2: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(w2.status == |pjq|::WAVE_STATUS_OK && w2.count == 2u64 && wave[0] == 3u64 && wave[1] == 4u64);
+    |pjq|::inline_queue_complete_wave(@mutable iq, @wave[..], 2u64);
+
+    // Wave 3: [5]
+    let w3: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(w3.status == |pjq|::WAVE_STATUS_OK && w3.count == 1u64 && wave[0] == 5u64);
+    |pjq|::inline_queue_complete_wave(@mutable iq, @wave[..], 1u64);
+
+    // Done.
+    let w4: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(w4.status == |pjq|::WAVE_STATUS_DONE && w4.count == 0u64);
+
+    // Negative twin: inline cycle detection (0 <-> 1).
+    require_true(|pjq|::inline_queue_init(@mutable iq, 2u64));
+    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 0u64, 1u64));
+    require_true(|pjq|::inline_queue_add_dep(@mutable iq, 1u64, 0u64));
+    let w_cyc: |pjq|::WaveResult = |pjq|::inline_queue_next_wave(@iq, @mutable wave[..]);
+    require_true(w_cyc.status == |pjq|::WAVE_STATUS_CYCLE && w_cyc.count == 0u64);
+
+    // 2. Zero-cap spill path (> 64 packages: 70 packages, 2 u64 words per package).
+    //    Package 68 depends on package 2 and package 65; package 69 depends on package 68.
+    mutable dep_words: [u64; 140];
+    mutable completed_words: [u64; 2];
+    mutable sq: |pjq|::SpillPackageJobQueue = |pjq|::spill_queue_init(70u64, @mutable dep_words[..], @mutable completed_words[..]);
+    require_true(sq.package_count == 70u64 && sq.words_per_pkg == 2u64);
+    require_true(|pjq|::spill_queue_add_dep(@sq, @mutable dep_words[..], 68u64, 2u64));
+    require_true(|pjq|::spill_queue_add_dep(@sq, @mutable dep_words[..], 68u64, 65u64));
+    require_true(|pjq|::spill_queue_add_dep(@sq, @mutable dep_words[..], 69u64, 68u64));
+
+    mutable big_wave: [u64; 70];
+    // Wave 0: all 68 packages except 68 and 69.
+    let sw0: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
+    require_true(sw0.status == |pjq|::WAVE_STATUS_OK && sw0.count == 68u64 && big_wave[0] == 0u64 && big_wave[67] == 67u64);
+    |pjq|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 68u64);
+
+    // Wave 1: [68]
+    let sw1: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
+    require_true(sw1.status == |pjq|::WAVE_STATUS_OK && sw1.count == 1u64 && big_wave[0] == 68u64);
+    |pjq|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 1u64);
+
+    // Wave 2: [69]
+    let sw2: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
+    require_true(sw2.status == |pjq|::WAVE_STATUS_OK && sw2.count == 1u64 && big_wave[0] == 69u64);
+    |pjq|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 1u64);
+
+    // Done.
+    let sw3: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
+    require_true(sw3.status == |pjq|::WAVE_STATUS_DONE && sw3.count == 0u64);
+
+    // Negative twin: cross-word spill cycle (pkg 1 <-> pkg 68).
+    sq = |pjq|::spill_queue_init(70u64, @mutable dep_words[..], @mutable completed_words[..]);
+    require_true(|pjq|::spill_queue_add_dep(@sq, @mutable dep_words[..], 1u64, 68u64));
+    require_true(|pjq|::spill_queue_add_dep(@sq, @mutable dep_words[..], 68u64, 1u64));
+    let sc0: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
+    require_true(sc0.status == |pjq|::WAVE_STATUS_OK && sc0.count == 68u64);
+    |pjq|::spill_queue_complete_wave(@mutable sq, @mutable completed_words[..], @big_wave[..], 68u64);
+    let sc1: |pjq|::WaveResult = |pjq|::spill_queue_next_wave(@sq, @dep_words[..], @completed_words[..], @mutable big_wave[..]);
+    require_true(sc1.status == |pjq|::WAVE_STATUS_CYCLE && sc1.count == 0u64);
 }
