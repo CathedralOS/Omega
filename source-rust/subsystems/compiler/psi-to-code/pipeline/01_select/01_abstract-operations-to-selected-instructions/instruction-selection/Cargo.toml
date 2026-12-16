@@ -47,5 +47,4 @@ optimization-unit-semantics = { path = "../../../../representations/abstract-ope
 target-lowering = { package = "abstract-operations-to-target-operations", path = "../target-lowering", features = ["test-support"] }
 target-operations = { path = "../../../../representations/target-operations" }
 target-operations-to-selected-instructions = { path = ".", features = ["test-support"] }
-verified-optimization-input = { path = "../../../../representations/abstract-operations/verified-optimization-input" }
 structural-storage = { path = "../../../../representations/structural-storage" }

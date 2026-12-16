@@ -607,7 +607,6 @@ dependencies = [
  "optimization-selections",
  "post-allocation-machine",
  "register-environment",
- "register-homes",
  "register-model",
  "selected-instructions",
  "semantic-vocabulary",
@@ -695,7 +694,6 @@ name = "function-identity"
 version = "0.1.0"
 dependencies = [
  "terminal-psi",
- "wire",
 ]
 
 [[package]]
@@ -1252,9 +1250,7 @@ dependencies = [
  "native-body-plan",
  "native-compiler",
  "native-object",
- "numerics",
  "optimization-core",
- "optimization-unit",
  "physical-program",
  "platform-custody",
  "post-allocation-machine",
@@ -1287,7 +1283,6 @@ dependencies = [
  "terminal-codec",
  "terminal-psi",
  "terminal-semantics",
- "verified-optimization-input",
  "wire",
  "worker-budget",
 ]
@@ -1899,7 +1894,6 @@ dependencies = [
  "diagnostics",
  "installation-conditions",
  "language-core",
- "layout-plans",
  "native-binding-admission",
  "native-intrinsics",
  "numeric-intrinsic-admission",
@@ -2248,8 +2242,6 @@ dependencies = [
 name = "register-homes"
 version = "0.1.0"
 dependencies = [
- "access-admission",
- "access-vocabulary",
  "operation-evidence",
  "optimization-core",
  "register-environment",
@@ -2432,7 +2424,6 @@ dependencies = [
  "target-vocabulary",
  "target-x86_64",
  "terminal-psi",
- "wire",
  "worker-budget",
 ]
 
@@ -3107,7 +3098,6 @@ dependencies = [
  "target-vocabulary",
  "terminal-psi",
  "terminal-semantics",
- "verified-optimization-input",
  "worker-budget",
 ]
 
