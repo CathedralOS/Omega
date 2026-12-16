@@ -122,6 +122,115 @@ fn fixture_trees(
     (typing::lower_symbol_resolved_trees(&resolved).unwrap(), ids)
 }
 
+/// Source-free `CompilationForPublication` wrapper over a single side-table
+/// `Elaboration` for Stage 07 unit tests.
+#[cfg(test)]
+struct SideTableTestCompilation {
+    program: terminal_check_tables::TerminalCompilation,
+}
+
+#[cfg(test)]
+impl SideTableTestCompilation {
+    fn from_elaboration(elaboration: terminal_check_tables::program::Elaboration) -> Self {
+        let prepared = terminal_check_tables::compilation::PreparedCompilation {
+            root_purpose: terminal_check_tables::RootPurpose::Execution,
+            synchronization_providers: Vec::new(),
+            closure: Ok(elaboration),
+            further: Vec::new(),
+            arrivals: Vec::new(),
+            forms: Vec::new(),
+            witnesses: Vec::new(),
+            specializations: arena::IdTable::default(),
+            selection_witnesses: Vec::new(),
+            mathematics: Default::default(),
+        };
+        Self {
+            program: terminal_check_tables::TerminalCompilation::Prepared(prepared),
+        }
+    }
+}
+
+#[cfg(test)]
+impl terminal_check_tables::compilation::CompilationForPublication for SideTableTestCompilation {
+    type Source = ();
+
+    fn into_program_and_source(self) -> (terminal_check_tables::TerminalCompilation, Self::Source) {
+        (self.program, ())
+    }
+}
+
+/// Admit, lex, parse, and lower `files` directly through the additive
+/// side-table pipeline (`Stages 02 -> 03 -> 04 -> 05`) without constructing
+/// legacy `SymbolResolvedTrees` or `TypedTrees`.
+#[cfg(test)]
+fn lower_fixture_via_side_tables(
+    files: &[FixtureFile<'_>],
+    bindings: impl FnOnce(&[source_text::SourceId]) -> Vec<source_symbols::SourceScopedTopLevelBinding>,
+) -> SideTableTestCompilation {
+    let mut sources = source_inputs::SourceMap::default();
+    let mut syntax = None;
+    let mut ids = Vec::with_capacity(files.len());
+    for file in files {
+        let id = sources
+            .add_checked_instance(
+                file.path.into(),
+                file.text,
+                file.root.into(),
+                file.package,
+                file.origin,
+                source_admission::SourceResolutionStratum::Base,
+                file.scope,
+            )
+            .source_id;
+        ids.push(id);
+        let tokens = frontend_fixture::Lexer::new(file.text).tokenize().unwrap();
+        match &mut syntax {
+            None => {
+                syntax = Some(frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap())
+            }
+            Some(syntax) => {
+                frontend_fixture::parse(syntax, id, &tokens).unwrap();
+            }
+        }
+    }
+    let mut request = resolution::ResolutionRequest::new(syntax.unwrap());
+    request.sources = Some(std::sync::Arc::new(sources));
+    request.top_level_bindings = bindings(&ids);
+    let resolved_program = resolution::resolve_to_side_table(request);
+    assert!(
+        resolved_program.is_ok(),
+        "side-table resolution refused: {:?}",
+        resolved_program.side_table.refusals()
+    );
+    let typed_program = typing::type_resolved_syntax_program(resolved_program);
+    assert!(
+        typed_program.is_ok(),
+        "side-table typing refused: {:?}",
+        typed_program.refusals()
+    );
+    let prepared = preparation::prepare_syntax_side_table(
+        &typed_program.ast,
+        &typed_program.dense_index,
+        &typed_program.resolved,
+        &typed_program.typed,
+    );
+    assert!(
+        prepared.is_ok(),
+        "side-table preparation refused: {:?}",
+        prepared.refusals()
+    );
+    let elaboration = lowering::lower_from_side_tables(lowering::SideTableLoweringInput {
+        syntax: &typed_program.ast,
+        dense_index: &typed_program.dense_index,
+        resolved: &typed_program.resolved,
+        typed: &typed_program.typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("side-table lowering refused");
+    SideTableTestCompilation::from_elaboration(elaboration)
+}
+
 #[cfg(test)]
 fn judge_fixture(
     source: prepared_source::PreparedTypedTrees,

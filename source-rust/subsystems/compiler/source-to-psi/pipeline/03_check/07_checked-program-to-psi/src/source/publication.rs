@@ -437,7 +437,7 @@ mod tests {
             }
         ";
         let lower_fixture = || {
-            let (typed, _) = crate::fixture_trees(
+            crate::lower_fixture_via_side_tables(
                 &[crate::FixtureFile {
                     path: "f6_pub/source.omg",
                     text: source,
@@ -449,58 +449,38 @@ mod tests {
                     scope: source_provenance::DependencyScope::Product,
                 }],
                 |_| Vec::new(),
-            );
-            let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
-            let entry = prepared
-                .trees()
-                .realized_machine_named("entry")
-                .unwrap()
-                .symbol;
-            crate::lowering::lower(crate::lowering::CompilationLowering {
-                owner: prepared,
-                compilation: crate::lowering::Compilation {
-                    declaration_metadata: &[],
-                    entries: &[entry],
-                    subjects: &[None],
-                    purpose: source_provenance::DependencyScope::Product,
-                    selected: &[],
-                    bindings: &[],
-                    calling: None,
-                    providers: None,
-                    supplies: &[],
-                },
-                publication: terminal_codec::TerminalPublication::Portable,
-            })
-            .unwrap()
+            )
         };
 
-        // Default path: judge_publication -> AcceptedTerminalSource::produce -> into_portable_publication.
+        // Default path: judge_publication -> publish_checked_program -> into_portable_publication.
         let (default_judgment, _) = crate::checking::judge_publication(
             lower_fixture(),
             PsiOptimizationSelections::default(),
             Default::default(),
         )
         .unwrap();
-        let default_accepted =
-            crate::AcceptedTerminalSource::from_judgment(default_judgment).unwrap();
-        let default_produced = default_accepted
-            .produce(Default::default(), &mut Default::default())
-            .unwrap();
+        let default_produced = crate::publish_checked_program(
+            default_judgment.program(),
+            terminal_codec::TerminalPublication::Portable,
+            &mut Default::default(),
+        )
+        .unwrap();
         let default_artifact = default_produced.into_portable_publication().unwrap();
         let default_bytes = default_artifact.to_bytes();
 
-        // Audited path: judge_publication_with_fact_accounting -> produce -> into_portable_publication + account_publication_boundary.
+        // Audited path: judge_publication_with_fact_accounting -> publish_checked_program -> into_portable_publication + account_publication_boundary.
         let (audited_judgment, _) = crate::checking::judge_publication_with_fact_accounting(
             lower_fixture(),
             PsiOptimizationSelections::default(),
             Default::default(),
         )
         .unwrap();
-        let audited_accepted =
-            crate::AcceptedTerminalSource::from_judgment(audited_judgment).unwrap();
-        let audited_produced = audited_accepted
-            .produce(Default::default(), &mut Default::default())
-            .unwrap();
+        let audited_produced = crate::publish_checked_program(
+            audited_judgment.program(),
+            terminal_codec::TerminalPublication::Portable,
+            &mut Default::default(),
+        )
+        .unwrap();
         let audited_artifact = audited_produced.into_portable_publication().unwrap();
         let audited_bytes = audited_artifact.to_bytes();
 
@@ -518,8 +498,8 @@ mod tests {
         assert!(decoded.requires_host_trust());
 
         // Stage 06 -> 07 opt-in boundary accounting passes with zero UnexplainedLoss!
-        let accounting = audited_accepted
-            .closure()
+        let accounting = audited_judgment
+            .program()
             .account_publication_boundary(&decoded)
             .expect("Stage 06 -> 07 boundary accounting must pass on intact published .psi");
         assert!(!accounting.is_empty());
@@ -568,8 +548,8 @@ mod tests {
             trust_error,
             ArtifactTrustError::ArtifactMismatch { .. }
         ));
-        let boundary_errors = audited_accepted
-            .closure()
+        let boundary_errors = audited_judgment
+            .program()
             .account_publication_boundary(&stripped_artifact)
             .expect_err("boundary accounting must fail closed when PSIOEVD seals are stripped");
         assert!(boundary_errors.iter().any(|error| matches!(
@@ -593,7 +573,7 @@ mod tests {
                 helper(input)
             }
         ";
-        let (typed, _) = crate::fixture_trees(
+        let lowered = crate::lower_fixture_via_side_tables(
             &[crate::FixtureFile {
                 path: "sec6_pub/source.omg",
                 text: source,
@@ -606,45 +586,25 @@ mod tests {
             }],
             |_| Vec::new(),
         );
-        let prepared = crate::preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
-        let entry = prepared
-            .trees()
-            .realized_machine_named("entry")
-            .unwrap()
-            .symbol;
-        let lowered = crate::lowering::lower(crate::lowering::CompilationLowering {
-            owner: prepared,
-            compilation: crate::lowering::Compilation {
-                declaration_metadata: &[],
-                entries: &[entry],
-                subjects: &[None],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                calling: None,
-                providers: None,
-                supplies: &[],
-            },
-            publication: terminal_codec::TerminalPublication::Portable,
-        })
-        .unwrap();
         let (judgment, _) = crate::checking::judge_publication(
             lowered,
             PsiOptimizationSelections::default(),
             Default::default(),
         )
         .unwrap();
-        let accepted = crate::AcceptedTerminalSource::from_judgment(judgment).unwrap();
 
         // Source-free emission directly from CheckedProgram:
         let (checked_modular_bytes, checked_summary) =
-            crate::emit_modular_psi_from_checked_program(accepted.closure())
+            crate::emit_modular_psi_from_checked_program(judgment.program())
                 .expect("emit modular PSIMOD from CheckedProgram");
 
         // Source-free emission from ProducedTerminalProgram:
-        let produced = accepted
-            .produce(Default::default(), &mut Default::default())
-            .unwrap();
+        let produced = crate::publish_checked_program(
+            judgment.program(),
+            terminal_codec::TerminalPublication::Portable,
+            &mut Default::default(),
+        )
+        .unwrap();
         let (produced_modular_bytes, produced_summary) = produced
             .emit_modular_psi_with_summary()
             .expect("emit modular PSIMOD from ProducedTerminalProgram");
