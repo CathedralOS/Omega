@@ -281,6 +281,10 @@ impl StatementTable {
         self.statements.len()
     }
 
+    pub fn dense_statement_index(&self) -> crate::DenseHandleIndex<StatementNode> {
+        crate::DenseHandleIndex::from_arena(&self.statements)
+    }
+
     pub fn transition_target_count(&self) -> usize {
         self.transition_targets.len()
     }

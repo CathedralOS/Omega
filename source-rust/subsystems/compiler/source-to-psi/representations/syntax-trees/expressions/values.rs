@@ -522,6 +522,10 @@ impl ExpressionTable {
         self.expressions.len()
     }
 
+    pub fn dense_expression_index(&self) -> crate::DenseHandleIndex<ExpressionNode> {
+        crate::DenseHandleIndex::from_arena(&self.expressions)
+    }
+
     pub fn frontier(&self) -> ExpressionFrontier {
         self.expressions.frontier()
     }

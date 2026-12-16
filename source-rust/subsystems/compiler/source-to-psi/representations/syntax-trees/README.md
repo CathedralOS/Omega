@@ -16,6 +16,7 @@ checkpoints, page adoption and root publication stay beside those structures.
 | Copying between forests | [copying/items.rs](copying/items.rs) and [bodies.rs](copying/bodies.rs): declaration/body copying, preserving shared handles and text ownership |
 | Copying between tables in one forest | [copying/statement_paths.rs](copying/statement_paths.rs): expression arguments and identifier paths retained by statements |
 | Logical equality and page identity | [storage/equality.rs](storage/equality.rs), [relocation.rs](storage/relocation.rs), [paged_tables.rs](storage/paged_tables.rs) |
+| Dense side-table indexing | [storage/side_table.rs](storage/side_table.rs): `SyntaxTableCounts`, `DenseHandleIndex`, `DenseSyntaxIndex`, `DenseSideTable`, and `DenseSentinelTable` for additive downstream passes |
 | Constant declarations | [constants.rs](declarations/constants.rs) keeps the parsed initializer. [constant_preparation.rs](declarations/constant_preparation.rs) records the materialized value and obligations for that occurrence when resolution needs them. |
 
 The [parser](../../pipeline/00_ingest/01_tokens-to-syntax-trees/src/parser.rs) produces this

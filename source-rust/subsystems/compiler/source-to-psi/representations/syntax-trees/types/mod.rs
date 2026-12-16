@@ -243,6 +243,10 @@ impl TypeReferenceTable {
         self.type_references.len()
     }
 
+    pub fn dense_type_reference_index(&self) -> crate::DenseHandleIndex<TypeReferenceNode> {
+        crate::DenseHandleIndex::from_arena(&self.type_references)
+    }
+
     pub fn constraint_count(&self) -> usize {
         self.constraints.len()
     }

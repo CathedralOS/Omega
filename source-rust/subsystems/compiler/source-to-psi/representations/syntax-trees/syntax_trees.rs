@@ -22,13 +22,16 @@ pub use statements::{assembly, control_flow as statement, root_bindings};
 pub use text::{identifiers as identifier, owner as text_owner};
 
 pub(crate) use copying::items as item_copies;
-pub(crate) use storage::{equality, paged_tables as paged_roster, relocation};
+pub(crate) use storage::{equality, paged_tables as paged_roster, relocation, side_table};
 
 pub use equality::SyntaxEquivalent;
 pub use float_spelling::FloatSpelling;
 pub use item_copies::SuppliedSyntaxArgument;
 pub use language_core::operator_spelling;
 pub use relocation::{PageRelocation, SyntaxRelocate};
+pub use side_table::{
+    DenseHandleIndex, DenseSentinelTable, DenseSideTable, DenseSyntaxIndex, SyntaxTableCounts,
+};
 pub use source_files::{ParsedRootItems, ParsedSource, ParsedSources, ParsedUnit};
 pub use text_owner::{RetainedSource, SyntaxTextContext, SyntaxTextOwner};
 
@@ -188,12 +191,20 @@ impl SyntaxTrees {
         self.roots.items.len()
     }
 
+    /// Row counts for the four primary syntax arenas, for O(1) side-table sizing.
+    #[inline]
+    pub fn table_counts(&self) -> SyntaxTableCounts {
+        self.tables.table_counts()
+    }
+
+    /// Builds O(1) bijective dense handle indices for all four primary syntax arenas.
+    pub fn dense_index(&self) -> DenseSyntaxIndex {
+        self.tables.dense_index()
+    }
+
     /// Total allocated syntax nodes across the existing arenas without walking the tree.
     pub fn syntax_node_count(&self) -> usize {
-        self.tables.items.item_count()
-            + self.tables.expressions.expression_count()
-            + self.tables.statements.statement_count()
-            + self.tables.type_references.type_reference_count()
+        self.table_counts().total_count()
     }
 
     pub fn extend_from(&mut self, other: &SyntaxTrees) {
@@ -305,6 +316,22 @@ impl SyntaxTreeTables {
         self.expressions.begin_page(generation);
         self.statements.begin_page(generation);
         self.type_references.begin_page(generation);
+    }
+
+    /// Row counts for the four primary syntax arenas, for O(1) side-table sizing.
+    #[inline]
+    pub fn table_counts(&self) -> SyntaxTableCounts {
+        SyntaxTableCounts {
+            item_count: self.items.item_count(),
+            expression_count: self.expressions.expression_count(),
+            statement_count: self.statements.statement_count(),
+            type_reference_count: self.type_references.type_reference_count(),
+        }
+    }
+
+    /// Builds O(1) bijective dense handle indices for all four primary syntax arenas.
+    pub fn dense_index(&self) -> DenseSyntaxIndex {
+        DenseSyntaxIndex::from_tables(self)
     }
 
     fn page_count(&self) -> usize {
