@@ -1618,3 +1618,109 @@ public machine test_inline_data_field_and_qualified_variant_resolution()
     _ = |resolver|::index_data_definition(source, @tables, reading_def, 0u32, @mutable bad_resolved);
     require_ok(bad_resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
 }
+
+public machine test_callable_signature_const_and_value_generic_param_types_twins()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "FamilyRow Width u32 Count u64 MissingType";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+
+    // Type references:
+    // 0: u32, 1: u64, 2: Callable(sig 0), 3: MissingType
+    tables.type_references.names[0] = make_ident(16u64, 19u64);
+    tables.type_references.names[1] = make_ident(26u64, 29u64);
+    tables.type_references.names[2] = make_ident(30u64, 41u64);
+    tables.type_references.used = 3u64;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(1u64, 1u64)
+        }
+    };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Callable { signature: make_handle(0u64) };
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(2u64, 1u64)
+        }
+    };
+    tables.type_references.count = 4u64;
+
+    // Generic parameters for callable signature 0: `<const Width: u32, Count: u64>`
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: make_ident(10u64, 15u64),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+        ..
+    };
+    tables.generics.types[1] = |decl|::TypeParameter {
+        name: make_ident(20u64, 25u64),
+        kind: |decl|::TypeParameterKind::Value { type_reference: make_handle(1u64) },
+        ..
+    };
+    tables.generics.type_count = 2u32;
+
+    mutable signatures: |machines|::MachinePage;
+    signatures.items[0] = |machines|::Machine {
+        generics: |decl|::GenericParameters { type_parameters: make_span(0u64, 2u64), .. },
+        return_type: make_handle(0u64),
+        ..
+    };
+    signatures.used = 1u32;
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0u32;
+
+    // Positive: both `Const` (`u32`) and `Value` (`u64`) generic parameter type_references on the
+    // callable signature resolve cleanly.
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let u32_sym: u32 = |rside|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "u32"), |rside|::NS_TYPE);
+    let u64_sym: u32 = |rside|::lookup_lexical(@resolved, |resolver|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "u64"), |rside|::NS_TYPE);
+    let callable_scope: u32 = |resolver|::resolve_type_reference(
+        source,
+        @tables,
+        @signatures,
+        @parameters,
+        make_handle(2u64),
+        |resolver|::ROOT_SYMBOL,
+        @mutable resolved
+    );
+    require_ok(|resolver|::is_ok(@resolved) && callable_scope != |rside|::SYMBOL_NONE);
+    require_ok(resolved.type_syms[0] == u32_sym && resolved.type_syms[1] == u64_sym);
+
+    // Negative twin 1: undeclared type on `Const` generic parameter in callable signature fails closed.
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: make_ident(10u64, 15u64),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(3u64) },
+        ..
+    };
+    |resolver|::init_side_table(@mutable resolved);
+    _ = |resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(2u64), |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+
+    // Negative twin 2: undeclared type on `Value` generic parameter in callable signature fails closed.
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: make_ident(10u64, 15u64),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+        ..
+    };
+    tables.generics.types[1] = |decl|::TypeParameter {
+        name: make_ident(20u64, 25u64),
+        kind: |decl|::TypeParameterKind::Value { type_reference: make_handle(3u64) },
+        ..
+    };
+    |resolver|::init_side_table(@mutable resolved);
+    _ = |resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(2u64), |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+}

@@ -5568,6 +5568,11 @@ machine enqueue_const_annotations(
                                 true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
                                 false -> push_work(stack, WORK_TYPE, type_reference, scope, resolved)
                             },
+                        |decl|::TypeParameterKind::Value { type_reference } ->
+                            match type_reference.arena_index == 0 {
+                                true -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, SYMBOL_NONE, SYMBOL_NONE),
+                                false -> push_work(stack, WORK_TYPE, type_reference, scope, resolved)
+                            },
                         _ -> {}
                     };
                     enqueue_const_annotations(page, first, remaining - 1, scope, stack, resolved)
@@ -5705,8 +5710,6 @@ public machine resolve_machine_header(
         }
     };
     enqueue_signature(source, tables, parameters, declaration, machine_sym, @mutable stack, resolved);
-    let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
-    enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, machine_sym, @mutable stack, resolved);
     drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved)
 }
 
@@ -5918,6 +5921,8 @@ machine enqueue_signature(
         stack,
         resolved
     );
+    let binders: |rel|::PageHandleSpan = declaration.generics.type_parameters;
+    enqueue_const_annotations(@tables.generics, binders.start.arena_index, binders.count, machine_sym, stack, resolved);
     push_work(stack, WORK_TYPE, declaration.return_type, machine_sym, resolved);
     enqueue_parameters(source, tables, parameters, declaration.parameters, machine_sym, stack, resolved);
     bind_invocations(source, tables, declaration.invokes, 0, declaration.span.span, machine_sym, stack, resolved)
