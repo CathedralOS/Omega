@@ -1206,18 +1206,18 @@ public machine validate_package_construction(
     {
         mutable reachable: [bool; 32];
         reachable[root_index] = true;
-        propagate_reachability(root_package, packages, dependencies, @mutable reachable, 0u64);
-        find_unreachable(packages.length, @reachable, 0u64)
+        propagate_reachability(root_package, packages, dependencies, @mutable reachable[..], 0u64);
+        find_unreachable(packages.length, @reachable[..], 0u64)
 
         machine propagate_round(
             root_package: @|graph|::PackageKeyDigest,
             packages: @[PackageSourceRow],
             dependencies: @[|graph|::PackageDependencyEdge],
-            reachable: @mutable [bool; 32],
+            reachable: @mutable [bool],
             edge_index: u64,
             marked_any: bool
         ) -> bool
-            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && edge_index <= dependencies.length
+            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && packages.length <= reachable.length && edge_index <= dependencies.length
             reaches none
             terminates by dependencies.length - edge_index
         {
@@ -1253,10 +1253,10 @@ public machine validate_package_construction(
             root_package: @|graph|::PackageKeyDigest,
             packages: @[PackageSourceRow],
             dependencies: @[|graph|::PackageDependencyEdge],
-            reachable: @mutable [bool; 32],
+            reachable: @mutable [bool],
             round_index: u64
         )
-            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && round_index <= MAX_CONSTRUCTION_PACKAGES
+            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && packages.length <= reachable.length && round_index <= MAX_CONSTRUCTION_PACKAGES
             reaches none
             terminates by MAX_CONSTRUCTION_PACKAGES - round_index
         {
@@ -1274,10 +1274,10 @@ public machine validate_package_construction(
 
         machine find_unreachable(
             package_count: u64,
-            reachable: @[bool; 32],
+            reachable: @[bool],
             package_index: u64
         ) -> ConstructionValidationResult
-            requires package_count <= MAX_CONSTRUCTION_PACKAGES && package_index <= package_count
+            requires package_count <= MAX_CONSTRUCTION_PACKAGES && package_count <= reachable.length && package_index <= package_count
             reaches none
             terminates by package_count - package_index
         {
@@ -1304,17 +1304,20 @@ public machine validate_package_construction(
         reaches none
     {
         mutable peeled: [bool; 32];
-        peel_rounds(packages, dependencies, @mutable peeled, 0u64);
-        find_cycle_member(packages.length, @peeled, 0u64)
+        peel_rounds(packages, dependencies, @mutable peeled[..], 0u64);
+        find_cycle_member(packages.length, @peeled[..], 0u64)
 
         machine all_outgoing_peeled(
             packages: @[PackageSourceRow],
             dependencies: @[|graph|::PackageDependencyEdge],
-            peeled: @[bool; 32],
+            peeled: @[bool],
             node_index: u64,
             edge_index: u64
         ) -> bool
-            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && node_index < packages.length && edge_index <= dependencies.length
+            requires packages.length <= MAX_CONSTRUCTION_PACKAGES
+                && packages.length <= peeled.length
+                && node_index < packages.length
+                && edge_index <= dependencies.length
             reaches none
             terminates by dependencies.length - edge_index
         {
@@ -1345,11 +1348,11 @@ public machine validate_package_construction(
         machine peel_one_round(
             packages: @[PackageSourceRow],
             dependencies: @[|graph|::PackageDependencyEdge],
-            peeled: @mutable [bool; 32],
+            peeled: @mutable [bool],
             package_index: u64,
             peeled_any: bool
         ) -> bool
-            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && package_index <= packages.length
+            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && packages.length <= peeled.length && package_index <= packages.length
             reaches none
             terminates by packages.length - package_index
         {
@@ -1358,7 +1361,7 @@ public machine validate_package_construction(
                     transition peeled[package_index] {
                         true -> peel_one_round(packages, dependencies, peeled, package_index + 1u64, peeled_any),
                         _ -> {
-                            transition all_outgoing_peeled(packages, dependencies, peeled, package_index, 0u64) {
+                            transition all_outgoing_peeled(packages, dependencies, @peeled[..], package_index, 0u64) {
                                 true -> {
                                     peeled[package_index] = true;
                                     peel_one_round(packages, dependencies, peeled, package_index + 1u64, true)
@@ -1375,10 +1378,10 @@ public machine validate_package_construction(
         machine peel_rounds(
             packages: @[PackageSourceRow],
             dependencies: @[|graph|::PackageDependencyEdge],
-            peeled: @mutable [bool; 32],
+            peeled: @mutable [bool],
             round_index: u64
         )
-            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && round_index <= MAX_CONSTRUCTION_PACKAGES
+            requires packages.length <= MAX_CONSTRUCTION_PACKAGES && packages.length <= peeled.length && round_index <= MAX_CONSTRUCTION_PACKAGES
             reaches none
             terminates by MAX_CONSTRUCTION_PACKAGES - round_index
         {
@@ -1396,10 +1399,10 @@ public machine validate_package_construction(
 
         machine find_cycle_member(
             package_count: u64,
-            peeled: @[bool; 32],
+            peeled: @[bool],
             package_index: u64
         ) -> ConstructionValidationResult
-            requires package_count <= MAX_CONSTRUCTION_PACKAGES && package_index <= package_count
+            requires package_count <= MAX_CONSTRUCTION_PACKAGES && package_count <= peeled.length && package_index <= package_count
             reaches none
             terminates by package_count - package_index
         {

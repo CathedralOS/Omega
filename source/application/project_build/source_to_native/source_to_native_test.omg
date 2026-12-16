@@ -215,7 +215,7 @@ machine prepare_saved_targets(
     let windows: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_WINDOWS_X64);
     require_ok(|selection|::select_entry_slot(@mutable selected, primary, false) == |selection|::SEED_OK);
     require_ok(|selection|::select_entry_slot(@mutable selected, windows, false) == |selection|::SEED_OK);
-    require_ok(|seed|::seed_entry_contracts(@selected, @suppliers, 91, 37, @mutable source_bytes[..], 1, @mutable sources) == |selection|::SEED_OK);
+    require_ok(|seed|::seed_entry_contracts(@selected, @suppliers[..], 91, 37, @mutable source_bytes[..], 1, @mutable sources) == |selection|::SEED_OK);
     require_ok(|installed|::append_installed_target(
         primary,
         @sources,
@@ -294,7 +294,7 @@ public machine test_hosted_policy_identities(
         |target_profile_mod|::PROFILE_WINDOWS_ARM64
     ];
     select_remaining(profiles, @mutable selected, 0);
-    require_ok(|seed|::seed_entry_contracts(@selected, @suppliers, 91, 37, @mutable source_bytes[..], 1, @mutable sources) == |selection|::SEED_OK);
+    require_ok(|seed|::seed_entry_contracts(@selected, @suppliers[..], 91, 37, @mutable source_bytes[..], 1, @mutable sources) == |selection|::SEED_OK);
     append_remaining(profiles, @sources, @source_bytes[..], @mutable candidates, @mutable buffers.application_workspace.publication.publication.input, 0);
     require_ok(buffers.application_workspace.publication.publication.input.interfaces.schema_count == 6);
     check_policy_identity(

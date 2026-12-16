@@ -313,19 +313,19 @@ public machine test_dense_call_paths_reuse_slots_across_many_roots(
     mutable edges: [|ar|::CallableEdge; 280];
     let target: |ar|::CallableNode = |ar|::CallableNode { is_boundary: true, id: 1 };
     nodes[70] = target;
-    fill(@mutable nodes, @mutable roots, @mutable targets, @mutable edges, 0);
+    fill(@mutable nodes[..], @mutable roots[..], @mutable targets[..], @mutable edges[..], 0);
     let traces: |ar|::FlatBoundaryCallTraces = collect(bufs, nodes[..], roots[..], targets[..], edges[..], 2555, 70);
     require_true(traces.ok && traces.path_count == 70 && traces.step_count == 2555);
     verify(bufs, target, 0, 0);
 
     machine fill(
-        nodes: @mutable [|ar|::CallableNode; 71],
-        roots: @mutable [u64; 70],
-        targets: @mutable [u64; 70],
-        edges: @mutable [|ar|::CallableEdge; 280],
+        nodes: @mutable [|ar|::CallableNode],
+        roots: @mutable [u64],
+        targets: @mutable [u64],
+        edges: @mutable [|ar|::CallableEdge],
         index: u64
     )
-        requires index <= 70
+        requires index <= 70 && 71 <= nodes.length && 70 <= roots.length && 70 <= targets.length && 280 <= edges.length
         terminates by 70 - index
     {
         transition index < 70 {

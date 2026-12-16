@@ -42,7 +42,7 @@ machine required(
 // unchanged on failure. first_source_id follows the caller's existing files.
 public machine seed_entry_contracts(
     selected: @|selection|::EntryContractSelection,
-    supplier_status_by_contract: @[u8; |installed|::ENTRY_PKG_COUNT],
+    supplier_status_by_contract: @[u8],
     installed_root_id: u64,
     first_source_id: u64,
     bytes: @mutable [u8],
