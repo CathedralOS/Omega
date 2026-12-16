@@ -239,6 +239,12 @@ fn collect_node_rewrites(
 ) {
     match node {
         ENode::External(_) | ENode::Const(_) => {}
+        // Wrapping shifts mask the count. An invalid immediate cannot justify a rewrite.
+        ENode::ShlImm(_, 64..)
+        | ENode::ShrUImm(_, 64..)
+        | ENode::ShrSImm(_, 64..)
+        | ENode::AddShiftedLeft { shift: 64.., .. }
+        | ENode::ShiftedAlu { shift: 64.., .. } => {}
 
         ENode::Add(a, b) => {
             let ca = eg.const_val(a);
@@ -1551,6 +1557,93 @@ mod tests {
         VirtualRegisterId, verify_selected_function_invariants,
     };
     use target::NativeTarget;
+
+    #[test]
+    fn shifted_alu_constants_preserve_operand_order_and_shift_width() {
+        let target = NativeTarget::linux_arm64();
+        let environment = baseline_target_register_environment(target).unwrap();
+        let rows = EmitRows::resolve(
+            &environment,
+            &environment.selected_keys(),
+            target.architecture,
+        )
+        .unwrap();
+        let caps = rows.rewrite_caps(&[], None);
+        let left = 0xac5a_96f0_9e32_71d3_u64;
+        for right in [0x9234_5678_9abc_def1_u64, 0x7234_5678_9abc_def1] {
+            let mut graph = AeGraph::with_capacity(1024);
+            let lhs = graph.add(ENode::Const(left));
+            let rhs = graph.add(ENode::Const(right));
+            let mut check = |node: ENode, expected: Option<u64>| {
+                let class = graph.add(node);
+                let mut equivalents = Vec::new();
+                let mut unions = Vec::new();
+                collect_node_rewrites(
+                    &mut graph,
+                    class,
+                    node,
+                    caps,
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                    &mut equivalents,
+                    &mut unions,
+                );
+                assert!(unions.is_empty(), "{node:?}");
+                if let Some(value) = expected {
+                    assert_eq!(equivalents, [(class, ENode::Const(value))], "{node:?}");
+                } else {
+                    assert!(equivalents.is_empty(), "{node:?} produced {equivalents:?}");
+                }
+            };
+            for shift in 64..=u8::MAX {
+                check(ENode::ShlImm(rhs, shift), None);
+                check(ENode::ShrUImm(rhs, shift), None);
+                check(ENode::ShrSImm(rhs, shift), None);
+                check(
+                    ENode::AddShiftedLeft {
+                        base: lhs,
+                        index: rhs,
+                        shift,
+                    },
+                    None,
+                );
+            }
+            for shift in 0..=u8::MAX {
+                let reference_count = shift.min(63);
+                // Widen before shifting to keep the reference independent of wrapping counts.
+                let unsigned = u128::from(right);
+                let signed = i128::from(right as i64);
+                for (direction, shifted) in [
+                    (ShiftDirection::Left, (unsigned << reference_count) as u64),
+                    (
+                        ShiftDirection::RightUnsigned,
+                        (unsigned >> reference_count) as u64,
+                    ),
+                    (
+                        ShiftDirection::RightSigned,
+                        (signed >> reference_count) as u64,
+                    ),
+                ] {
+                    for (operation, expected) in [
+                        (ShiftedAluOp::Add, left.wrapping_add(shifted)),
+                        (ShiftedAluOp::Subtract, left.wrapping_sub(shifted)),
+                        (ShiftedAluOp::BitwiseAnd, left & shifted),
+                        (ShiftedAluOp::BitwiseOr, left | shifted),
+                        (ShiftedAluOp::BitwiseXor, left ^ shifted),
+                    ] {
+                        let node = ENode::ShiftedAlu {
+                            op: operation,
+                            dir: direction,
+                            lhs,
+                            rhs,
+                            shift,
+                        };
+                        check(node, (shift < 64).then_some(expected));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn x86_low_masks_emit_zero_extensions_only_at_supported_widths() {
