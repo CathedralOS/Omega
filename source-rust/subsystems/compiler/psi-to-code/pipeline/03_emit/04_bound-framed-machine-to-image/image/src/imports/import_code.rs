@@ -77,6 +77,8 @@ impl FinalImage {
             let symbols = &self.symbol_table.symbols;
             let mut seen_inline = [0u64; 4];
             let mut seen_overflow: Vec<u64> = Vec::new();
+            let mut matched_body_inline = [0u64; 4];
+            let mut matched_body_overflow: Vec<u64> = Vec::new();
             for (_, row) in self.symbol_table.imports.iter() {
                 if !symbols.is_valid(row.symbol_handle) {
                     return Err(Diagnostic::error(
@@ -118,7 +120,21 @@ impl FinalImage {
                     }
                     FinalImageImportPlan::Normalized(locator) => locator,
                 };
-                if self.import_program.body(locator).is_none() {
+                let mut matches = self
+                    .import_program
+                    .imports
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| &entry.identity == locator);
+                let Some((body_index, _)) = matches.next() else {
+                    return Err(Diagnostic::error(
+                        "image import lacks one exact previously encoded body",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    ));
+                };
+                if matches.next().is_some() {
                     return Err(Diagnostic::error(
                         "image import lacks one exact previously encoded body",
                     )
@@ -126,6 +142,26 @@ impl FinalImage {
                         diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                     ));
                 }
+                let body_word_index = body_index >> 6;
+                let body_bit = 1u64 << (body_index & 63);
+                let body_word = if body_word_index < matched_body_inline.len() {
+                    &mut matched_body_inline[body_word_index]
+                } else {
+                    let overflow_index = body_word_index - matched_body_inline.len();
+                    if overflow_index >= matched_body_overflow.len() {
+                        matched_body_overflow.resize(overflow_index + 1, 0);
+                    }
+                    &mut matched_body_overflow[overflow_index]
+                };
+                if *body_word & body_bit != 0 {
+                    return Err(Diagnostic::error(
+                        "encoded import has duplicate image import rows",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    ));
+                }
+                *body_word |= body_bit;
             }
         }
         let resolver_required = self.target.object_format == target::ObjectFormat::Elf
@@ -137,5 +173,89 @@ impl FinalImage {
             .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{FinalImageInput, build_final_image};
+    use native_object::{
+        NormalizedImportPlan, ObjectPlan, RelocationPlan, SymbolKind, SymbolPlan, SymbolSection,
+    };
+    use target::{ForeignLocatorCandidate, NativeTarget, TargetProfile, normalize_foreign_locator};
+
+    #[test]
+    fn validate_import_program_rejects_duplicate_locators_across_distinct_symbols() {
+        let target = NativeTarget::windows_x64();
+        let loc_a = normalize_foreign_locator(
+            ForeignLocatorCandidate::PeByOrdinal {
+                library: b"a.dll".to_vec(),
+                ordinal: 1,
+            },
+            TargetProfile::WindowsX64,
+        )
+        .expect("valid locator a");
+        let loc_b = normalize_foreign_locator(
+            ForeignLocatorCandidate::PeByOrdinal {
+                library: b"a.dll".to_vec(),
+                ordinal: 2,
+            },
+            TargetProfile::WindowsX64,
+        )
+        .expect("valid locator b");
+
+        let mut object = ObjectPlan::with_capacity(target, 0, 2);
+        let sym_a = object.layout.symbols.insert(SymbolPlan {
+            name: "imp_a".into(),
+            section: SymbolSection::None,
+            offset: 0,
+            size: 0,
+            kind: SymbolKind::Import,
+        });
+        let sym_b = object.layout.symbols.insert(SymbolPlan {
+            name: "imp_b".into(),
+            section: SymbolSection::None,
+            offset: 0,
+            size: 0,
+            kind: SymbolKind::Import,
+        });
+        object.layout.normalized_imports.push(NormalizedImportPlan {
+            symbol: sym_a,
+            locator: loc_a.clone().into(),
+        });
+        object.layout.normalized_imports.push(NormalizedImportPlan {
+            symbol: sym_b,
+            locator: loc_b.clone().into(),
+        });
+        let relocations = RelocationPlan::with_target(target);
+        let program =
+            crate::test_support::import_program(target, vec![loc_a.clone().into(), loc_b.into()]);
+
+        let image = build_final_image(FinalImageInput {
+            target,
+            import_program: &program,
+            object: &object,
+            relocations: &relocations,
+            text_bytes: &[],
+            data_bytes: &[],
+        });
+        image
+            .validate_import_program()
+            .expect("distinct symbols with distinct locators form a valid 1:1 bijection");
+
+        // Negative twin: reassign the second symbol to the first locator, leaving loc_b orphaned.
+        object.layout.normalized_imports[1].locator = loc_a.into();
+        let dup_image = build_final_image(FinalImageInput {
+            target,
+            import_program: &program,
+            object: &object,
+            relocations: &relocations,
+            text_bytes: &[],
+            data_bytes: &[],
+        });
+        assert!(
+            dup_image.validate_import_program().is_err(),
+            "duplicate locator across distinct symbols must fail closed"
+        );
     }
 }
