@@ -959,7 +959,8 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
         }
     }
     machine field_bound_check(outer: i32, field: i32, param_or_max: i32, mode: i32, strict: i32, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.outer_field == outer) && (b.field == field) && (b.is_slice_len == mode) {
+        transition (b.outer_field == outer) && (b.field == field) &&
+            ((b.is_slice_len == mode) || (((mode == 0) || (mode == 1)) && ((b.is_slice_len == 0) || (b.is_slice_len == 1)))) {
             true -> field_bound_mode(outer, field, param_or_max, mode, strict, offset, b)
             _ -> field_bound_scan(outer, field, param_or_max, mode, strict, offset + 1)
         }
@@ -969,8 +970,13 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
             4 -> field_bound_pair_ok(outer, field, param_or_max, strict, offset, b)
             3 -> field_bound_lower_ok(outer, field, param_or_max, strict, offset, b)
             2 -> field_bound_const_ok(outer, field, param_or_max, offset, b)
-            1 -> field_bound_slice_ok(outer, field, param_or_max, strict, offset, b)
-            _ -> field_bound_param_ok(outer, field, param_or_max, strict, offset, b)
+            _ -> field_bound_upper_kind(outer, field, param_or_max, mode, strict, offset, b)
+        }
+    }
+    machine field_bound_upper_kind(outer: i32, field: i32, slot: i32, mode: i32, strict: i32, offset: i32, b: OmegaResultFieldBound) {
+        transition b.is_slice_len {
+            1 -> field_bound_slice_ok(outer, field, slot, mode, strict, offset, b)
+            _ -> field_bound_param_ok(outer, field, slot, mode, strict, offset, b)
         }
     }
     machine field_bound_pair_ok(outer: i32, field: i32, other: i32, strict: i32, offset: i32, b: OmegaResultFieldBound) {
@@ -995,21 +1001,24 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
             _ -> field_bound_scan(outer, field, maximum, 2, 0, offset + 1)
         }
     }
-    machine field_bound_slice_ok(outer: i32, field: i32, slot: i32, strict: i32, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.strict >= strict) && (b.param_offset >= 0) && (b.param_offset < arg_count) &&
-            (self.arg_forwards_slice(self.parser.call_arguments[first_arg + b.param_offset], slot) == 1) {
+    machine field_bound_slice_ok(outer: i32, field: i32, slot: i32, mode: i32, strict: i32, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.param_offset >= 0) && (b.param_offset < arg_count) &&
+            (self.prove_slice_arg_upper(source, state_index, before,
+                self.parser.call_arguments[first_arg + b.param_offset],
+                slot, mode, (strict == 1) && (b.strict == 0),
+                self.value_guard.condition, self.value_guard.truth, 8) == 1) {
             true -> return 1
-            _ -> field_bound_scan(outer, field, slot, 1, strict, offset + 1)
+            _ -> field_bound_scan(outer, field, slot, mode, strict, offset + 1)
         }
     }
-    machine field_bound_param_ok(outer: i32, field: i32, slot: i32, strict: i32, offset: i32, b: OmegaResultFieldBound) {
+    machine field_bound_param_ok(outer: i32, field: i32, slot: i32, mode: i32, strict: i32, offset: i32, b: OmegaResultFieldBound) {
         let need_strict: i32 = (strict == 1) && (b.strict == 0);
         transition (b.param_offset >= 0) && (b.param_offset < arg_count) &&
             (self.prove_result_param_upper(source, state_index, before,
                 self.parser.call_arguments[first_arg + b.param_offset],
-                slot, 0, need_strict, self.value_guard.condition, self.value_guard.truth, 8) == 1) {
+                slot, mode, need_strict, self.value_guard.condition, self.value_guard.truth, 8) == 1) {
             true -> return 1
-            _ -> field_bound_scan(outer, field, slot, 0, strict, offset + 1)
+            _ -> field_bound_scan(outer, field, slot, mode, strict, offset + 1)
         }
     }
     machine dispatch_kind(kind: i32, row: OmegaBinaryExpressionSyntax) {
@@ -1084,17 +1093,26 @@ machine OmegaScalarCompiler::transfer_exit_predicate_holds(
     }
     machine scalar_param_upper(kind: i32, right_expr: i32, strict: i32) {
         let slot: i32 = self.resolve_exit_upper_param(source, state_index, right_expr, kind);
-        transition (slot >= 0) && (self.result_param_upper[target] >= 0) &&
+        transition slot >= 0 {
+            true -> scalar_param_upper_try(slot, strict)
+            _ -> scalar_slice_upper(kind, right_expr, strict)
+        }
+    }
+    machine scalar_param_upper_try(slot: i32, strict: i32) {
+        transition (self.result_param_upper[target] >= 0) &&
             (self.result_param_upper[target] < arg_count) {
             true -> scalar_param_upper_check(slot, strict,
                 self.parser.call_arguments[first_arg + self.result_param_upper[target]],
                 (strict == 1) && (self.result_param_strict[target] == 0))
-            _ -> scalar_slice_upper(kind, right_expr, strict)
+            _ -> field_bound_scan(-1, -1, slot, 0, strict, 0)
         }
     }
     machine scalar_param_upper_check(slot: i32, strict: i32, arg: i32, need_strict: i32) {
-        return self.prove_result_param_upper(source, state_index, before, arg,
-            slot, 0, need_strict, self.value_guard.condition, self.value_guard.truth, 8);
+        transition self.prove_result_param_upper(source, state_index, before, arg,
+            slot, 0, need_strict, self.value_guard.condition, self.value_guard.truth, 8) {
+            1 -> return 1
+            _ -> field_bound_scan(-1, -1, slot, 0, strict, 0)
+        }
     }
     machine scalar_slice_upper(kind: i32, right_expr: i32, strict: i32) {
         let slot: i32 = self.resolve_exit_upper_slice(source, state_index, right_expr);
@@ -1978,9 +1996,9 @@ machine OmegaScalarCompiler::prove_result_param_upper(
     machine call_scalar(callee: i32, row: OmegaCallExpressionSyntax) {
         transition (self.result_param_upper[callee] >= 0) &&
             (self.result_param_upper[callee] < row.argument_count) {
-            true -> call_arg(row, self.result_param_upper[callee],
+            true -> call_arg(callee, row, self.result_param_upper[callee],
                 (strict == 1) && (self.result_param_strict[callee] == 0))
-            _ -> return 0
+            _ -> call_slice_scan(callee, row, 0)
         }
     }
     machine call_slice_scan(callee: i32, row: OmegaCallExpressionSyntax, offset: i32) {
@@ -1991,17 +2009,22 @@ machine OmegaScalarCompiler::prove_result_param_upper(
         }
     }
     machine call_slice_bound(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
-        transition (b.outer_field < 0) && (b.field < 0) && (b.is_slice_len == 1) && (b.strict >= strict) &&
-            (b.param_offset < row.argument_count) &&
-            (self.arg_forwards_slice(self.parser.call_arguments[row.first_argument + b.param_offset], param) == 1) {
+        transition (b.outer_field < 0) && (b.field < 0) && (b.is_slice_len == 1) &&
+            (b.param_offset >= 0) && (b.param_offset < row.argument_count) &&
+            (self.prove_slice_arg_upper(source, state_index, before,
+                self.parser.call_arguments[row.first_argument + b.param_offset],
+                param, is_slice_len, (strict == 1) && (b.strict == 0), guard, truth, depth - 1) == 1) {
             true -> return 1
             _ -> call_slice_scan(callee, row, offset + 1)
         }
     }
-    machine call_arg(row: OmegaCallExpressionSyntax, arg_index: i32, need_strict: i32) {
-        return self.prove_result_param_upper(source, state_index, before,
+    machine call_arg(callee: i32, row: OmegaCallExpressionSyntax, arg_index: i32, need_strict: i32) {
+        transition self.prove_result_param_upper(source, state_index, before,
             self.parser.call_arguments[row.first_argument + arg_index],
-            param, 0, need_strict, guard, truth, depth - 1);
+            param, 0, need_strict, guard, truth, depth - 1) {
+            1 -> return 1
+            _ -> call_slice_scan(callee, row, 0)
+        }
     }
     machine match_expr(row: OmegaExpressionSyntax) {
         transition true { true -> match_next(row, row.payload0, -1, 0) }
@@ -2359,6 +2382,59 @@ machine OmegaScalarCompiler::arg_forwards_slice(@mutable self, arg: i32, slot: i
     }
 }
 
+// Prove `arg.length <= param` (or `<` when `need_strict == 1`, or against
+// `param.length` when `is_slice_len == 1`) for a slice argument passed to a
+// callee whose exit contract bounds a result scalar or field by that slice's length.
+machine OmegaScalarCompiler::prove_slice_arg_upper(
+    @mutable self, source: @[u8], state_index: i32, before: i32, arg: i32,
+    param: i32, is_slice_len: i32, need_strict: i32, guard: i32, truth: i32, depth: i32
+) -> i32 {
+    transition (arg >= 0) && (depth > 0) {
+        true -> kind()
+        _ -> return 0
+    }
+    machine kind() {
+        transition self.value_kinds[arg] {
+            OmegaCheckedValueKind::ForwardedReference -> descriptor(self.value_payloads[arg])
+            OmegaCheckedValueKind::Place -> place()
+            OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[arg])
+            _ -> return 0
+        }
+    }
+    machine place() {
+        transition (self.place_offsets[arg] == 0) && (self.place_fields[arg] < 0) {
+            true -> descriptor(self.place_roots[arg])
+            _ -> return 0
+        }
+    }
+    machine descriptor(slot: i32) {
+        transition is_slice_len {
+            1 -> return ((slot == param) && (need_strict == 0)) ||
+                (self.parameter_order(source, state_index, before, slot, 8, param, 8, guard, truth, need_strict) == 1)
+            _ -> return self.parameter_order(source, state_index, before, slot, 8, param, 0, guard, truth, need_strict)
+        }
+    }
+    machine subrange(sub: OmegaSliceSubrange) {
+        transition sub.end >= 0 {
+            true -> subrange_end(sub)
+            _ -> subrange_backing(sub.backing)
+        }
+    }
+    machine subrange_end(sub: OmegaSliceSubrange) {
+        transition self.prove_result_param_upper(source, state_index, before, sub.end,
+            param, is_slice_len, need_strict, guard, truth, depth - 1) {
+            1 -> return 1
+            _ -> subrange_backing(sub.backing)
+        }
+    }
+    machine subrange_backing(backing: OmegaSliceBacking) {
+        transition backing {
+            OmegaSliceBacking::Descriptor{slot} -> descriptor(slot)
+            _ -> return 0
+        }
+    }
+}
+
 // Prove `value.<field> <= param` (or `value.<field> <= param.length` when `is_slice_len == 1`)
 // for a record-typed result expression against an immutable parameter `param`.
 machine OmegaScalarCompiler::prove_result_field_param_upper(
@@ -2433,7 +2509,7 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
     }
     machine call_param_bound(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.outer_field < 0) && (b.field == field) &&
-            ((b.is_slice_len == is_slice_len) || (b.is_slice_len == 0)) &&
+            ((b.is_slice_len == 0) || (b.is_slice_len == 1)) &&
             (b.param_offset >= 0) && (b.param_offset < row.argument_count) {
             true -> call_arg(callee, row, offset, b, self.parser.call_arguments[row.first_argument + b.param_offset])
             _ -> call_scan(callee, row, offset + 1)
@@ -2446,8 +2522,9 @@ machine OmegaScalarCompiler::prove_result_field_param_upper(
         }
     }
     machine call_arg_slice(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
-        transition (b.strict >= strict) && (self.arg_forwards_slice(arg, param) == 1) {
-            true -> return 1
+        transition self.prove_slice_arg_upper(source, state_index, before, arg,
+            param, is_slice_len, (strict == 1) && (b.strict == 0), guard, truth, depth - 1) {
+            1 -> return 1
             _ -> call_scan(callee, row, offset + 1)
         }
     }
@@ -2614,27 +2691,29 @@ machine OmegaScalarCompiler::prove_result_nested_field_param_upper(
     }
     machine call_bound(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.outer_field == outer_fld) && (b.field == inner_fld) &&
-            (b.is_slice_len == is_slice_len) && (b.param_offset < row.argument_count) {
+            ((b.is_slice_len == 0) || (b.is_slice_len == 1)) &&
+            (b.param_offset >= 0) && (b.param_offset < row.argument_count) {
             true -> call_arg(callee, row, offset, b, self.parser.call_arguments[row.first_argument + b.param_offset])
             _ -> call_scan(callee, row, offset + 1)
         }
     }
     machine call_arg(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
-        transition is_slice_len {
+        transition b.is_slice_len {
             1 -> call_arg_slice(callee, row, offset, b, arg)
             _ -> call_arg_scalar(callee, row, offset, b, arg)
         }
     }
     machine call_arg_slice(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
-        transition (b.strict >= strict) && (self.arg_forwards_slice(arg, param) == 1) {
-            true -> return 1
+        transition self.prove_slice_arg_upper(source, state_index, before, arg,
+            param, is_slice_len, (strict == 1) && (b.strict == 0), guard, truth, depth - 1) {
+            1 -> return 1
             _ -> call_scan(callee, row, offset + 1)
         }
     }
     machine call_arg_scalar(callee: i32, row: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
         let need_strict: i32 = (strict == 1) && (b.strict == 0);
         transition self.prove_result_param_upper(source, state_index, before, arg,
-            param, 0, need_strict, guard, truth, depth - 1) {
+            param, is_slice_len, need_strict, guard, truth, depth - 1) {
             1 -> return 1
             _ -> call_scan(callee, row, offset + 1)
         }
