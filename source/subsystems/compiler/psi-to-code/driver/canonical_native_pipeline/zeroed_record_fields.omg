@@ -54,10 +54,12 @@ machine byte_width(
     scalar: |body|::ScalarType
 ) -> u64 {
     transition {
-        |body|::same_type(scalar, |body|::boolean_type()) || |body|::same_type(scalar, |body|::signed_type(8)) -> 1,
-        |body|::same_type(scalar, |body|::signed_type(16)) -> 2,
-        |body|::same_type(scalar, |body|::signed_type(32)) -> 4,
-        |body|::same_type(scalar, |body|::signed_type(64)) || |body|::same_type(scalar, |body|::unsigned_type(64)) -> 8,
+        |body|::is_boolean(scalar) -> 1,
+        scalar.tag != |body|::unsigned_type(64).tag -> 0,
+        scalar.width == 8 -> 1,
+        scalar.width == 16 -> 2,
+        scalar.width == 32 -> 4,
+        scalar.width == 64 -> 8,
         _ -> 0
     }
 }
@@ -159,10 +161,10 @@ machine store_field(
 {
     let field: LocalField = locals.fields[index];
     let count: u64 = locals.tracked_count;
-    // A signed narrow store needs exact-load provenance to forward without
-    // changing its upper carrier bits. Only Boolean is known zero-extended.
+    // A narrow integer store proves only its low bytes. Keep the
+    // Boolean extension fact separate from integer normalization.
     let boolean: bool = |body|::is_boolean(|body|::local_field_type(@locals.layout, field.place, field.position));
-    transition source_id == 0u64 || source_id >= locals.known_zero_ext.length || count > 64u64 || (!boolean && field.byte_size != 8) {
+    transition source_id == 0u64 || source_id >= locals.known_zero_ext.length || count > 64u64 {
         true -> false,
         false -> {
             let kept: u64 = |forwarding|::invalidate_tracked_range(@mutable locals.tracked[..], count, field.slot, field.byte_offset, field.byte_size);
@@ -193,20 +195,23 @@ machine reaching_value(
     locals: @LocalFields,
     field: LocalField
 ) -> |forwarding|::ForwardLookupResult {
-    // Keep the original SSA result. Boolean stores carry the one-byte
-    // zero-extension fact used by the shared forwarding analysis.
+    let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, field.place, field.position);
     let flags: [bool; 1] = [false];
-    |forwarding|::lookup_forwardable_local_value(
-        @locals.tracked[..],
-        locals.tracked_count,
-        @locals.known_zero_ext[..],
-        @flags[..0],
-        @flags[..0],
-        field.slot,
-        field.byte_offset,
-        field.byte_size,
-        false
-    )
+    match field.byte_size < 8 && !|body|::is_boolean(scalar) {
+        true -> |forwarding|::lookup_for_extension(@locals.tracked[..], locals.tracked_count, field.slot, field.byte_offset, field.byte_size),
+        false ->
+            |forwarding|::lookup_forwardable_local_value(
+                @locals.tracked[..],
+                locals.tracked_count,
+                @locals.known_zero_ext[..],
+                @flags[..0],
+                @flags[..0],
+                field.slot,
+                field.byte_offset,
+                field.byte_size,
+                false
+            )
+    }
 }
 
 // Copy the reaching scalar values now. A later store to either place
@@ -255,7 +260,16 @@ machine load_field(
     let hit: |forwarding|::ForwardLookupResult = reaching_value(locals, field);
     transition field.written != hit.found || (hit.found && (hit.value_register == 0u32 || (hit.value_register as u64) == result_id)) {
         true -> FieldStep { ok: false, next_dest: dest },
-        false -> emit_read(result_id, result_type, dest, hit.found, hit.value_register as u64, out_input)
+        false ->
+            emit_read(
+                result_id,
+                result_type,
+                dest,
+                hit.found,
+                hit.value_register as u64,
+                |body|::local_field_type(@locals.layout, field.place, field.position),
+                out_input
+            )
     }
 }
 
@@ -265,6 +279,7 @@ machine emit_read(
     dest: u64,
     forwarded: bool,
     source: u64,
+    scalar: |body|::ScalarType,
     out_input: @mutable |ir|::AdmittedNativeInputProgram
 ) -> FieldStep {
     // The destination belongs to the whole program. The result ID and
@@ -272,17 +287,23 @@ machine emit_read(
     transition dest < out_input.operations.length {
         false -> FieldStep { ok: false, next_dest: dest },
         true -> {
+            let extend: bool = forwarded && scalar.width > 0 && scalar.width < 64;
             out_input.operations[dest] = |ir|::AdmittedOpInput {
-                operation_kind: match forwarded {
-                    true -> |ir|::ADMIT_OP_COPY_VALUE,
-                    false -> |ir|::ADMIT_OP_CONST_INT
+                operation_kind: match {
+                    !forwarded -> |ir|::ADMIT_OP_CONST_INT,
+                    !extend -> |ir|::ADMIT_OP_COPY_VALUE,
+                    scalar.signed -> |ir|::ADMIT_OP_SEXT,
+                    _ -> |ir|::ADMIT_OP_ZEXT
                 },
                 result_value_id: result_id,
                 left_value_id: source,
                 result_scalar_type: result_type,
                 register_class: |ir|::REG_CLASS_GPR64,
                 has_immediate: !forwarded,
-                immediate_magnitude: 0u64,
+                immediate_magnitude: match extend {
+                    true -> scalar.width as u64,
+                    false -> 0
+                },
                 scalar_application_kind: 1u8,
                 carrier_matches_result: true,
                 ..
@@ -312,7 +333,7 @@ machine load_element(
             mutable stores: [|zeroed|::ZeroedStoreOp; 1];
             let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
             transition plan.valid && plan.store_count == 1 && stores[0].byte_offset == offset && stores[0].width_bytes == width {
-                true -> emit_read(op.result.id, result_type, dest, false, 0, out_input),
+                true -> emit_read(op.result.id, result_type, dest, false, 0, op.result.scalar_type, out_input),
                 false -> rejected
             }
         }

@@ -178,6 +178,65 @@ public machine invalidate_tracked_range(
     }
 }
 
+// Both raw forwarding and explicit extension need exactly one reaching
+// store covering exactly the requested bytes. The slice length is a miss.
+machine exact_store(
+    tracked: @[TrackedLocalValue],
+    tracked_count: u64,
+    slot_id: u32,
+    byte_offset: u32,
+    load_size: u32
+) -> u64 {
+    transition {
+        tracked_count > tracked.length || load_size == 0 -> tracked.length,
+        _ -> scan(tracked, tracked_count, slot_id, byte_offset, load_size, 0, tracked.length)
+    }
+
+    machine scan(
+        items: @[TrackedLocalValue],
+        count: u64,
+        slot: u32,
+        offset: u32,
+        size: u32,
+        index: u64,
+        found: u64
+    ) -> u64
+        requires index <= count && count <= items.length
+        terminates by count - index
+    {
+        transition index == count {
+            true -> found,
+            false -> {
+                let entry: TrackedLocalValue = items[index];
+                let start: u64 = offset as u64;
+                let at: u64 = entry.byte_offset as u64;
+                let overlaps: bool = entry.slot_id == slot && at < start + (size as u64) && start < at + (entry.byte_size as u64);
+                transition {
+                    !overlaps -> scan(items, count, slot, offset, size, index + 1, found),
+                    found != items.length || entry.byte_offset != offset || entry.byte_size != size -> items.length,
+                    _ -> scan(items, count, slot, offset, size, index + 1, index)
+                }
+            }
+        }
+    }
+}
+
+// Only the low bytes are known. The consumer must sign- or zero-extend
+// them before using the register as a scalar.
+public machine lookup_for_extension(
+    tracked: @[TrackedLocalValue],
+    tracked_count: u64,
+    slot_id: u32,
+    byte_offset: u32,
+    load_size: u32
+) -> ForwardLookupResult {
+    let index: u64 = exact_store(tracked, tracked_count, slot_id, byte_offset, load_size);
+    transition index < tracked.length && (load_size == 1 || load_size == 2 || load_size == 4) {
+        true -> ForwardLookupResult { found: true, value_register: tracked[index].value_register },
+        false -> ForwardLookupResult { .. }
+    }
+}
+
 // Mirrors the store/load forwarding match predicate in `forward_local_slot_loads::scan_block`.
 public machine lookup_forwardable_local_value(
     tracked: @[TrackedLocalValue],
@@ -190,105 +249,22 @@ public machine lookup_forwardable_local_value(
     load_size: u32,
     needs_return_fixed: bool
 ) -> ForwardLookupResult {
-    transition tracked_count <= tracked.length && load_size > 0u32 {
-        false -> ForwardLookupResult { found: false, value_register: 0u32 },
+    let index: u64 = exact_store(tracked, tracked_count, slot_id, byte_offset, load_size);
+    transition index < tracked.length {
+        false -> ForwardLookupResult { .. },
         true -> {
-            let load_start: u64 = byte_offset as u64;
-            let load_end: u64 = load_start + (load_size as u64);
-            scan(
-                tracked,
-                tracked_count,
-                known_zero_ext_bytes,
-                can_take_return_fixed,
-                fixed_use_assigned,
-                slot_id,
-                byte_offset,
-                load_size,
-                load_start,
-                load_end,
-                needs_return_fixed,
-                0u64,
-                0u64,
-                false,
-                0u32
-            )
-        }
-    }
-
-    machine scan(
-        items: @[TrackedLocalValue],
-        count: u64,
-        known_zero_ext: @[u8],
-        can_ret_fixed: @[bool],
-        fixed_assigned: @[bool],
-        slot_id: u32,
-        byte_offset: u32,
-        load_size: u32,
-        load_start: u64,
-        load_end: u64,
-        needs_ret_fixed: bool,
-        item_index: u64,
-        overlap_count: u64,
-        has_match: bool,
-        matched_vreg: u32
-    ) -> ForwardLookupResult
-        requires count <= items.length && item_index <= count && overlap_count <= count
-        terminates by count - item_index
-    {
-        transition item_index < count {
-            false ->
-                match overlap_count == 1u64 && has_match {
-                    true -> ForwardLookupResult { found: true, value_register: matched_vreg },
-                    false -> ForwardLookupResult { found: false, value_register: 0u32 }
-                },
-            true -> {
-                let entry: TrackedLocalValue = items[item_index];
-                let entry_start: u64 = entry.byte_offset as u64;
-                let entry_end: u64 = entry_start + (entry.byte_size as u64);
-                let overlaps: bool = entry.slot_id == slot_id && entry_start < load_end && load_start < entry_end;
-                let next_overlaps: u64 = match overlaps && overlap_count < count {
-                    true -> overlap_count + 1u64,
-                    false -> overlap_count
-                };
-                match next_overlaps > 1u64 {
-                    true -> ForwardLookupResult { found: false, value_register: 0u32 },
-                    false -> {
-                        let reg_idx: u64 = entry.value_register as u64;
-                        let known_w: u32 = match reg_idx < known_zero_ext.length {
-                            true -> known_zero_ext[reg_idx] as u32,
-                            false -> 8u32
-                        };
-                        let width_ok: bool = entry.from_exact_load || load_size == 8u32 || (known_w > 0u32 && known_w <= load_size);
-                        let ret_ok: bool = match needs_ret_fixed {
-                            false -> true,
-                            true -> reg_idx < can_ret_fixed.length && reg_idx < fixed_assigned.length && can_ret_fixed[reg_idx] && !fixed_assigned[reg_idx]
-                        };
-                        let matched: bool = entry.slot_id == slot_id && entry.byte_offset == byte_offset && entry.byte_size == load_size && width_ok
-                            && ret_ok;
-                        let next_has: bool = has_match || matched;
-                        let next_vreg: u32 = match matched {
-                            true -> entry.value_register,
-                            false -> matched_vreg
-                        };
-                        scan(
-                            items,
-                            count,
-                            known_zero_ext,
-                            can_ret_fixed,
-                            fixed_assigned,
-                            slot_id,
-                            byte_offset,
-                            load_size,
-                            load_start,
-                            load_end,
-                            needs_ret_fixed,
-                            item_index + 1u64,
-                            next_overlaps,
-                            next_has,
-                            next_vreg
-                        )
-                    }
-                }
+            let entry: TrackedLocalValue = tracked[index];
+            let reg: u64 = entry.value_register as u64;
+            let known: u32 = match reg < known_zero_ext_bytes.length {
+                true -> known_zero_ext_bytes[reg] as u32,
+                false -> 8
+            };
+            let width_ok: bool = entry.from_exact_load || load_size == 8 || (known > 0 && known <= load_size);
+            let return_ok: bool = !needs_return_fixed || (reg < can_take_return_fixed.length && reg < fixed_use_assigned.length && can_take_return_fixed[reg]
+                && !fixed_use_assigned[reg]);
+            transition width_ok && return_ok {
+                true -> ForwardLookupResult { found: true, value_register: entry.value_register },
+                false -> ForwardLookupResult { .. }
             }
         }
     }
