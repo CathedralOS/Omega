@@ -9440,6 +9440,9 @@ machine validate_machine_effects_and_ranks(
                                     ca,
                                     @mutable canon_path[..]
                                 ),
+                            sop.op_tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN ->
+                                sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0 && sop.id_b != 0 && sop.id_c != 0 && sop.id_c != sop.id_a
+                                    && sop.id_d == 0 && materialize_operand_path(input, fa, ca, false, @mutable op_path),
                             sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64 && (sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE
                                     || sop.id_d != 0u64) && materialize_operand_path(input, fa, ca, false, @mutable op_path),
@@ -13122,6 +13125,11 @@ machine encode_semantic_module(
             sop.op_tag == |sop_enc|::OP_STRUCTURAL_CASE_LEAF_COPY ->
                 match ca <= 16u64 && materialize_canonical_path(input, fa, ca, @mutable canon_path[..]) {
                     true -> |sop_enc|::encode_structural_case_leaf_copy(w, out, sop.id_a, @canon_path[0u64..ca]),
+                    false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
+                },
+            sop.op_tag == |bwire|::OP_BYTE_VIEW_FIELD_STORE_PLAIN ->
+                match materialize_operand_path(input, fa, ca, false, @mutable op_path) {
+                    true -> |sop_enc|::encode_byte_view_field_store(w, out, sop.id_a, @op_path, sop.id_b, sop.id_c),
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED ->

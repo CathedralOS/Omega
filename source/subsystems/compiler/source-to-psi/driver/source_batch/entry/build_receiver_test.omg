@@ -85,6 +85,14 @@ public machine test_borrowed_receiver_does_not_authorize_selection()
     );
 }
 
+public machine test_selected_build_stores_a_shared_identifier()
+    satisfies BuildReceiverTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.identifier = \"com.omega.window-demo\"; } machine main() {}";
+    exercise(source, true, |admission|::RECEIVER_OK, Scenario::Identifier);
+}
+
 public machine test_selected_build_keeps_both_calls_to_one_dependency_method()
     satisfies BuildReceiverTests::run
     crashes? Trap
@@ -138,6 +146,7 @@ machine verify(
 data Scenario [copy] {
     case Signature;
     case Plan;
+    case Identifier;
     case Requests;
     case Binding;
 }
@@ -261,6 +270,40 @@ machine exercise(
                         |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
                             check(machine_id == id && machine_symbol == selected && build_plan_symbol == plan);
                             check(written > 0 && written <= buffer.length);
+                            match scenario in Scenario::Identifier {
+                                true -> {
+                                    // The literal establishes its own place. The store writes the third
+                                    // field directly on the receiver with no intervening path.
+                                    check(publication.publication.input.struct_op_count == 2);
+                                    check(publication.publication.input.struct_ops[1].op_tag == 100u8);
+                                    check(publication.publication.input.struct_ops[1].count_a == 0);
+                                    check(publication.publication.input.structural_param_count == 1);
+                                    let receiver: u64 = publication.publication.input.structural_params[0].structural_type;
+                                    let owner: u64 = receiver -| 1;
+                                    match receiver != 0 && owner < publication.publication.input.structural_types.length {
+                                        false -> {
+                                            crash Trap;
+                                        },
+                                        true -> {
+                                            let first_field: u64 = publication.publication.input.structural_types[owner].first_field;
+                                            let field: u64 = first_field +| 2;
+                                            match field < publication.publication.input.structural_fields.length {
+                                                false -> {
+                                                    crash Trap;
+                                                },
+                                                true ->
+                                                    check(publication.publication.input.struct_ops[1].id_b == publication.publication.input.structural_fields[field].id)
+                                            };
+                                        }
+                                    };
+                                    let target: u64 = publication.publication.input.struct_ops[1].id_a;
+                                    let literal: u64 = publication.publication.input.struct_ops[0].id_a;
+                                    check(target != 0 && literal != 0 && target != literal);
+                                    check(target == publication.publication.input.structural_params[0].place_id);
+                                    check(publication.publication.input.struct_ops[1].id_c == literal);
+                                },
+                                false -> {}
+                            };
                             match scenario {
                                 Scenario::Binding -> check(publication.publication.input.boundary_machine_count == 2),
                                 _ -> {
