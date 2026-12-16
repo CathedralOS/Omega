@@ -43,7 +43,7 @@ public machine install(
         retain_names(host, semantic, names, 0) && pair(host, @publication.calls[..publication.count], @publication.service_names, 0, 0, 0) -> true,
         _ -> {
             // Discard appended names and pairs together. Keep earlier bindings intact.
-            host.count = first;
+            |tickets|::discard_unissued_pairs(host, first);
             host.service_bytes = prior_bytes;
             host.catalog.count = 0;
             host.catalog.parent_count = 0;

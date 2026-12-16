@@ -173,7 +173,7 @@ public machine install(
         count > publication.groups.rows.length || prior > host.pairs.length || count > host.pairs.length - prior -> false,
         install_rows(host, @publication.groups.rows[..count], publication.groups.names.count, semantic, names, rows, declarations, 0) -> true,
         _ -> {
-            host.count = prior;
+            |tickets|::discard_unissued_pairs(host, prior);
             host.group_sites = 0;
             host.group_layout = layout;
             false

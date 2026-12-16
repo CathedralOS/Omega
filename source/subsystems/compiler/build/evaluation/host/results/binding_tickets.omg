@@ -281,6 +281,45 @@ machine register(
     }
 }
 
+// Batch adapters own their catalog and selection counters. The pair
+// table owns both operation slots for every appended row. Later inserts
+// never displace an earlier slot, so removing a suffix restores the
+// original probe chains, including collisions with retained pairs.
+public machine discard_unissued_pairs(
+    host: @mutable Activation,
+    retained: u64
+) {
+    transition host.active && host.issued == 0 && retained < host.count {
+        true -> {
+            clear_suffix(@mutable host.sites[..], retained, 0);
+            host.count = retained;
+        },
+        false -> {}
+    }
+
+    machine clear_suffix(
+        slots: @mutable [u16],
+        retained: u64,
+        at: u64
+    )
+        requires at <= slots.length
+        terminates by slots.length - at
+    {
+        transition at < slots.length {
+            true -> {
+                match (slots[at] as u64) > retained {
+                    true -> {
+                        slots[at] = 0;
+                    },
+                    false -> {}
+                };
+                clear_suffix(slots, retained, at + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
 public machine install(
     host: @mutable Activation,
     binding: Binding
