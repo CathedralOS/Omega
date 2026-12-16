@@ -291,6 +291,125 @@ impl PreparedServiceCatalog {
         catalog
     }
 
+    /// Prepare a service catalog reusing already-prepared boundary signatures.
+    pub fn prepare_with_signatures(
+        context: ProviderPlanningContext<'_>,
+        exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+        signatures: Arc<super::signatures::PreparedBoundarySignatures>,
+        parallel: bool,
+    ) -> Self {
+        let boundary_reaching = context.typed.boundary_reaching_traits();
+        let applied_roots = context
+            .typed
+            .applied_boundary_trait_roots(&boundary_reaching);
+        Self::assemble(
+            context,
+            signatures,
+            &applied_roots,
+            &boundary_reaching,
+            exact_toolchain_sources,
+            parallel,
+        )
+    }
+
+    /// Prepare a service catalog containing only the boundary service scopes
+    /// demanded by a module's service namespace, without walking the whole
+    /// program for unrelated boundary traits or application occurrences.
+    pub fn prepare_for_service_scopes(
+        context: ProviderPlanningContext<'_>,
+        exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+        scopes: &[AppliedTraitScope<'_>],
+        signatures: Arc<super::signatures::PreparedBoundarySignatures>,
+    ) -> Self {
+        let program = context.typed;
+        let mut catalog = Self {
+            owner_identity: program.identity.get(),
+            owner_address: std::ptr::from_ref(program) as usize,
+            scope: context.scope,
+            exact_toolchain_sources: exact_toolchain_sources.into(),
+            records: Arena::new(),
+            origin_index: OriginIndex::default(),
+            requirements: Arena::new(),
+            arguments: Arena::new(),
+            signatures,
+        };
+        for scope in scopes {
+            if !scope.declaration.is_boundary || !context.contains(scope.declaration.symbol) {
+                continue;
+            }
+            let schema = ProviderSchemaDeclaration::BoundaryTrait(scope.declaration.symbol);
+            if scope.is_abstract_projection_equivalent(program) {
+                let origin = ServiceOrigin::Declaration(schema);
+                if !catalog.has_origin(origin) {
+                    catalog.retain(
+                        context,
+                        exact_toolchain_sources,
+                        origin,
+                        schema,
+                        projection::from_typed(context, scope.declaration),
+                        &[],
+                    );
+                }
+                continue;
+            }
+            if let Some(canonical_id) = scope.canonical_service_application_identity(program)
+                && scope.portable_application_identity(program) != Some(canonical_id)
+            {
+                let service_origin = ServiceOrigin::ServiceApplication {
+                    declaration: scope.declaration.symbol,
+                    application: canonical_id,
+                };
+                if !catalog.has_origin(service_origin) {
+                    catalog.retain(
+                        context,
+                        exact_toolchain_sources,
+                        service_origin,
+                        schema,
+                        projection::from_typed_service_application(context, scope.clone()),
+                        &[],
+                    );
+                }
+            } else {
+                let origin = ServiceOrigin::Application {
+                    declaration: scope.declaration.symbol,
+                    argument_owner: scope.argument_owner,
+                    application: scope.application_identity(program).unwrap_or_default(),
+                };
+                if !catalog.has_origin(origin) {
+                    catalog.retain(
+                        context,
+                        exact_toolchain_sources,
+                        origin,
+                        schema,
+                        projection::from_typed_application(context, scope.clone()),
+                        &[],
+                    );
+                }
+            }
+        }
+        catalog
+    }
+
+    /// Compute the exact requirement symbols for a single declared boundary
+    /// trait without assembling records for unrelated traits.
+    pub fn boundary_trait_exact_requirements(
+        context: ProviderPlanningContext<'_>,
+        symbol: SymbolHandle,
+    ) -> Option<Result<Vec<SymbolHandle>, Diagnostic>> {
+        let declaration = context.typed.trait_definition_by_symbol(symbol)?;
+        if !declaration.is_boundary || !context.contains(declaration.symbol) {
+            return None;
+        }
+        let projected = projection::from_typed(context, declaration).ok()?;
+        Some(projected.validate_correspondence().map(|()| {
+            projected
+                .requirements
+                .into_iter()
+                .map(|requirement| requirement.symbol)
+                .collect()
+        }))
+    }
+
     fn assemble(
         context: ProviderPlanningContext<'_>,
         signatures: Arc<super::signatures::PreparedBoundarySignatures>,
@@ -1195,6 +1314,62 @@ mod tests {
         assert_eq!(
             sequential.signatures.declarations().count(),
             parallel.signatures.declarations().count()
+        );
+    }
+
+    #[test]
+    fn prepare_for_service_scopes_projects_only_selected_scopes_and_matches_full_catalog() {
+        let mut symbols = SymbolTableBuilder::default();
+        let wanted = symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("Wanted"));
+        let unused = symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("Unused"));
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        for symbol in [wanted, unused] {
+            program.push_trait_definition(TraitDefinition {
+                symbol,
+                is_boundary: true,
+                ..Default::default()
+            });
+        }
+        let context =
+            ProviderPlanningContext::new(&program, source_provenance::DependencyScope::Product);
+        let full = Arc::new(PreparedServiceCatalog::prepare_sequential(context, &[]));
+        let wanted_scope =
+            AppliedTraitScope::abstract_scope(program.trait_definition_by_symbol(wanted).unwrap());
+        let scoped = Arc::new(PreparedServiceCatalog::prepare_for_service_scopes(
+            context,
+            &[],
+            &[wanted_scope],
+            Arc::new(super::super::signatures::PreparedBoundarySignatures::empty()),
+        ));
+
+        let scoped_traits: Vec<_> = scoped
+            .declared_traits()
+            .map(|decl| decl.schema.symbol())
+            .collect();
+        assert_eq!(scoped_traits, vec![wanted]);
+
+        let full_bound = full.bind(context).unwrap();
+        let scoped_bound = scoped.bind(context).unwrap();
+        let full_surface = full_bound
+            .declaration(ProviderSchemaDeclaration::BoundaryTrait(wanted))
+            .unwrap();
+        let scoped_surface = scoped_bound
+            .declaration(ProviderSchemaDeclaration::BoundaryTrait(wanted))
+            .unwrap();
+        assert_eq!(full_surface.declaration, scoped_surface.declaration);
+        assert_eq!(
+            full_surface.exact_requirements().unwrap(),
+            PreparedServiceCatalog::boundary_trait_exact_requirements(context, wanted)
+                .unwrap()
+                .unwrap()
+        );
+        assert!(
+            scoped_bound
+                .declaration(ProviderSchemaDeclaration::BoundaryTrait(unused))
+                .is_none()
         );
     }
 }

@@ -58,6 +58,18 @@ impl AppliedCallableSignature {
             _ => None,
         }
     }
+
+    pub(crate) fn trait_scope_for_declaration(
+        &self,
+        declarations: &crate::storage::HandleSet<symbols::Symbol>,
+    ) -> Option<&crate::source_state::trait_definition::RetainedTraitScope> {
+        match &self.owner {
+            AppliedCallableOwner::Trait {
+                declaration, scope, ..
+            } if declarations.contains(declaration) => Some(scope),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]

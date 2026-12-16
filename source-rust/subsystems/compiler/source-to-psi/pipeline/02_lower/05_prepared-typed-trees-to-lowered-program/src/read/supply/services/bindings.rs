@@ -60,12 +60,15 @@ impl Program<'_> {
             }
             crate::publication::reach::ServiceMap::default()
         } else {
+            let scopes: Vec<_> = self
+                .services
+                .iter()
+                .map(|(_, (scope, _))| scope.clone())
+                .collect();
             let catalog = self
                 .shared
-                .calling_catalog(self.typed, self.purpose)
-                .as_ref()
-                .map(std::sync::Arc::clone)
-                .map_err(|reason| foreign(context, reason.clone()))?;
+                .service_catalog_for_scopes(self.typed, self.purpose, &scopes)
+                .map_err(|reason| foreign(context, reason))?;
             let catalog = catalog
                 .bind(
                     crate::source_state::provider_declarations::ProviderPlanningContext::new(

@@ -75,6 +75,16 @@ pub(crate) mod abi_signatures {
         typed: &TypedTrees,
         applied_roots: &[crate::source_state::trait_definition::AppliedTraitScope<'_>],
     ) {
+        prepare_scoped(catalog, typed, applied_roots, true, None);
+    }
+
+    pub(crate) fn prepare_scoped(
+        catalog: &mut PreparedBoundarySignatures,
+        typed: &TypedTrees,
+        applied_roots: &[crate::source_state::trait_definition::AppliedTraitScope<'_>],
+        include_captured: bool,
+        inherited_machines: Option<&[SymbolHandle]>,
+    ) {
         let mut rows = Vec::with_capacity(catalog.declarations.len());
         let mut row_index: Vec<(CallingSignatureId, usize)> =
             Vec::with_capacity(catalog.declarations.len());
@@ -190,68 +200,73 @@ pub(crate) mod abi_signatures {
             boundaries.push((closed.signature.symbol, prepared));
         }
 
-        let mut visit_root =
-            |root: &crate::source_state::trait_definition::AppliedTraitScope<'_>| {
-                root.visit(typed, &mut |scope| {
-                    if !scope.declaration.is_boundary {
-                        return;
-                    }
-                    for declared in typed.trait_machine_signatures(scope.declaration) {
-                        let Some(declaration) = find_declaration(declared.symbol) else {
-                            continue;
-                        };
-                        if typed
-                            .state_signature_type_parameters(declared)
-                            .iter()
-                            .any(|parameter| callback_binder(declaration, parameter).is_none())
-                        {
-                            continue;
+        if !applied_roots.is_empty() || include_captured {
+            let mut visit_root =
+                |root: &crate::source_state::trait_definition::AppliedTraitScope<'_>| {
+                    root.visit(typed, &mut |scope| {
+                        if !scope.declaration.is_boundary {
+                            return;
                         }
-                        let Some(outer) = scope
-                            .portable_application_identity(typed)
-                            .and_then(|identity| typed.type_identity_text(identity))
-                            .filter(|identity| !identity.is_empty())
-                        else {
-                            continue;
-                        };
-                        let signature = typed
-                            .applied_callable_signature(scope, declaration.symbol)
-                            .or_else(|| {
-                                (scope.substitutions.is_empty()
-                                    && scope.declaration.lifetime_parameters.is_empty())
-                                .then_some(declared)
-                            });
-                        let projection = signature
-                            .map(|signature| PreparedAbiStorage {
-                                parameters: typed
-                                    .state_signature_parameters(signature)
-                                    .iter()
-                                    .map(|parameter| parameter.type_reference)
-                                    .collect(),
-                                result: signature.return_type,
-                                substitutions: Vec::new(),
-                            })
-                            .ok_or_else(|| {
-                                "declaration ABI lost its applied logical signature".to_owned()
-                            });
-                        insert(
-                            typed,
-                            &mut rows,
-                            &mut row_index,
-                            declaration,
-                            outer.to_owned(),
-                            Vec::new(),
-                            projection,
-                        );
+                        for declared in typed.trait_machine_signatures(scope.declaration) {
+                            let Some(declaration) = find_declaration(declared.symbol) else {
+                                continue;
+                            };
+                            if typed
+                                .state_signature_type_parameters(declared)
+                                .iter()
+                                .any(|parameter| callback_binder(declaration, parameter).is_none())
+                            {
+                                continue;
+                            }
+                            let Some(outer) = scope
+                                .portable_application_identity(typed)
+                                .and_then(|identity| typed.type_identity_text(identity))
+                                .filter(|identity| !identity.is_empty())
+                            else {
+                                continue;
+                            };
+                            let signature = typed
+                                .applied_callable_signature(scope, declaration.symbol)
+                                .or_else(|| {
+                                    (scope.substitutions.is_empty()
+                                        && scope.declaration.lifetime_parameters.is_empty())
+                                    .then_some(declared)
+                                });
+                            let projection = signature
+                                .map(|signature| PreparedAbiStorage {
+                                    parameters: typed
+                                        .state_signature_parameters(signature)
+                                        .iter()
+                                        .map(|parameter| parameter.type_reference)
+                                        .collect(),
+                                    result: signature.return_type,
+                                    substitutions: Vec::new(),
+                                })
+                                .ok_or_else(|| {
+                                    "declaration ABI lost its applied logical signature".to_owned()
+                                });
+                            insert(
+                                typed,
+                                &mut rows,
+                                &mut row_index,
+                                declaration,
+                                outer.to_owned(),
+                                Vec::new(),
+                                projection,
+                            );
+                        }
+                    });
+                };
+            for root in applied_roots {
+                visit_root(root);
+            }
+            if include_captured {
+                for (_, application) in typed.captured_machine_applications.iter() {
+                    if let Some(root) = application.conformance_application.trait_scope.scope(typed)
+                    {
+                        visit_root(&root);
                     }
-                });
-            };
-        for root in applied_roots {
-            visit_root(root);
-        }
-        for (_, application) in typed.captured_machine_applications.iter() {
-            if let Some(root) = application.conformance_application.trait_scope.scope(typed) {
-                visit_root(&root);
+                }
             }
         }
 
@@ -284,9 +299,9 @@ pub(crate) mod abi_signatures {
             }
         };
         let mut inherited = Vec::new();
-        for machine in typed.machines() {
+        let mut record_inherited = |machine: &crate::source_state::machine::Machine| {
             if machine.body_is_present || find_boundary(machine.symbol).is_some() {
-                continue;
+                return;
             }
             let application = if matches!(
                 machine.supply_mode,
@@ -299,6 +314,17 @@ pub(crate) mod abi_signatures {
             };
             if let Some(application) = application {
                 inherited.push((machine.symbol, application));
+            }
+        };
+        if let Some(symbols) = inherited_machines {
+            for &symbol in symbols {
+                if let Some(machine) = typed.machine_by_symbol(symbol) {
+                    record_inherited(machine);
+                }
+            }
+        } else {
+            for machine in typed.machines() {
+                record_inherited(machine);
             }
         }
         if !inherited.is_empty() {
@@ -1186,7 +1212,7 @@ pub struct PreparedBoundarySignatures {
 }
 
 impl PreparedBoundarySignatures {
-    pub(crate) fn empty() -> Self {
+    pub fn empty() -> Self {
         Self {
             declarations: Arena::new(),
             calling: calling_applications::PreparedCallingApplications::default(),
@@ -1195,10 +1221,135 @@ impl PreparedBoundarySignatures {
         }
     }
 
+    pub fn prepare_parallel(typed: &TypedTrees) -> Self {
+        let boundary_reaching = typed.boundary_reaching_traits();
+        let applied_roots = typed.applied_boundary_trait_roots(&boundary_reaching);
+        Self::prepare_with_roots_mode(typed, &applied_roots, worker_budget::current_workers() > 1)
+    }
+
+    pub fn prepare_sequential(typed: &TypedTrees) -> Self {
+        Self::prepare(typed)
+    }
+
     pub(crate) fn prepare(typed: &TypedTrees) -> Self {
         let boundary_reaching = typed.boundary_reaching_traits();
         let applied_roots = typed.applied_boundary_trait_roots(&boundary_reaching);
         Self::prepare_with_roots_mode(typed, &applied_roots, false)
+    }
+
+    /// Prepare declaration ABI signatures scoped to the boundary sources named
+    /// by a module with no `declaration_metadata` entries, without scanning
+    /// unrelated boundary traits or whole-program application occurrences.
+    pub fn prepare_for_boundaries<'a>(
+        typed: &'a TypedTrees,
+        boundary_sources: &[SymbolHandle],
+    ) -> Self {
+        if boundary_sources.is_empty() {
+            return Self::empty();
+        }
+        let mut wanted_trait_names: Vec<&'a str> = Vec::new();
+        let mut want_top_level_requirements = false;
+        let mut inherited_machines: Vec<SymbolHandle> = Vec::new();
+        let mut push_trait_name = |name: &'a str| {
+            if !wanted_trait_names.contains(&name) {
+                wanted_trait_names.push(name);
+            }
+        };
+        let mut record_declaration_source = |symbol: SymbolHandle| {
+            if let Some((owner, _)) = typed.trait_machine_signature(symbol) {
+                if owner.is_boundary {
+                    push_trait_name(owner.name.as_str());
+                }
+            } else if let Some(closed) = typed.closed_requirement_application(symbol) {
+                if let Some((owner, _)) = typed.trait_machine_signature(closed.template)
+                    && owner.is_boundary
+                {
+                    push_trait_name(owner.name.as_str());
+                }
+            } else if let Some(machine) = typed.machine_by_symbol(symbol)
+                && machine.supply_mode
+                    == source_declarations::MachineSupplyMode::TopLevelRequirement
+            {
+                want_top_level_requirements = true;
+            }
+        };
+        for &symbol in boundary_sources {
+            record_declaration_source(symbol);
+            if let Some(machine) = typed.machine_by_symbol(symbol)
+                && !machine.body_is_present
+                && matches!(
+                    machine.supply_mode,
+                    source_declarations::MachineSupplyMode::ExternalRealization { .. }
+                        | source_declarations::MachineSupplyMode::Boundary
+                )
+            {
+                if !inherited_machines.contains(&symbol) {
+                    inherited_machines.push(symbol);
+                }
+                for conformance in typed.machine_trait_conformances(machine) {
+                    if let Some(declaration) =
+                        crate::source_state::machine::resolve_satisfied_declaration(
+                            typed,
+                            machine,
+                            conformance,
+                        )
+                    {
+                        record_declaration_source(declaration.symbol());
+                    }
+                }
+            }
+        }
+        let boundary_traits: Vec<_> = typed
+            .traits()
+            .iter()
+            .filter(|definition| {
+                definition.is_boundary && wanted_trait_names.contains(&definition.name.as_str())
+            })
+            .collect();
+        let mut matched_trait_symbols = crate::storage::HandleSet::new();
+        for definition in &boundary_traits {
+            matched_trait_symbols.insert(definition.symbol);
+        }
+        // Any applied callable signature retained for a matched boundary trait
+        // already carries its exact trait scope, so we visit those scopes
+        // directly without scanning the whole program for application roots.
+        let applied_scopes: Vec<_> = if matched_trait_symbols.is_empty() {
+            Vec::new()
+        } else {
+            typed
+                .applied_callable_signatures
+                .iter()
+                .filter_map(|(_, row)| {
+                    row.trait_scope_for_declaration(&matched_trait_symbols)
+                        .and_then(|scope| scope.scope(typed))
+                })
+                .collect()
+        };
+        let product =
+            ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product);
+        let mut declarations = Arena::new();
+        for definition in boundary_traits {
+            for declaration in build_boundary_trait_declarations(typed, product, definition) {
+                declarations.insert(declaration);
+            }
+        }
+        if want_top_level_requirements {
+            insert_top_level_requirement_declarations(typed, product, &mut declarations);
+        }
+        let mut prepared = Self {
+            declarations,
+            calling: calling_applications::PreparedCallingApplications::default(),
+            abi_signatures: Vec::new(),
+            boundary_abis: Vec::new(),
+        };
+        abi_signatures::prepare_scoped(
+            &mut prepared,
+            typed,
+            &applied_scopes,
+            false,
+            Some(&inherited_machines),
+        );
+        prepared
     }
 
     pub(crate) fn prepare_with_roots_mode(
@@ -1214,36 +1365,11 @@ impl PreparedBoundarySignatures {
             .iter()
             .filter(|definition| definition.is_boundary)
             .collect();
-        let build_trait_declarations =
-            |definition: &crate::source_state::trait_definition::TraitDefinition| {
-                let default_eligible = product.contains(definition.symbol);
-                let package = typed.symbols.symbol_package_identity(definition.symbol);
-                let path = typed.trait_declaration_path(definition);
-                typed
-                    .trait_machine_signatures(definition)
-                    .iter()
-                    .map(|signature| {
-                        let requirement_identity =
-                            typed.trait_requirement_callable_identity_text(definition, signature);
-                        let projection =
-                            prepare_trait_signature(typed, signature, &requirement_identity);
-                        BoundarySignatureDeclaration {
-                            default_eligible,
-                            symbol: signature.symbol,
-                            package,
-                            path: path.clone(),
-                            method: signature.name.as_str().to_owned(),
-                            requirement_identity,
-                            projection,
-                        }
-                    })
-                    .collect::<Vec<_>>()
-            };
         if parallel && boundary_traits.len() >= 4 {
             use worker_budget::prelude::*;
             let batches: Vec<_> = boundary_traits
                 .par_iter()
-                .map(|definition| build_trait_declarations(definition))
+                .map(|definition| build_boundary_trait_declarations(typed, product, definition))
                 .collect();
             for batch in batches {
                 for declaration in batch {
@@ -1252,32 +1378,12 @@ impl PreparedBoundarySignatures {
             }
         } else {
             for definition in boundary_traits {
-                for declaration in build_trait_declarations(definition) {
+                for declaration in build_boundary_trait_declarations(typed, product, definition) {
                     declarations.insert(declaration);
                 }
             }
         }
-        for machine in typed.machines().iter().filter(|machine| {
-            machine.supply_mode == source_declarations::MachineSupplyMode::TopLevelRequirement
-        }) {
-            let Some([entry]) = typed.machine_states(machine).as_array() else {
-                continue;
-            };
-            let requirement_identity = typed
-                .machine_callable_identity_text(machine)
-                .unwrap_or_default();
-            let projection =
-                prepare_top_level_signature(typed, machine, entry, &requirement_identity);
-            declarations.insert(BoundarySignatureDeclaration {
-                default_eligible: product.contains(machine.symbol),
-                symbol: machine.symbol,
-                package: typed.symbols.symbol_package_identity(machine.symbol),
-                path: typed.symbols.display_path(machine.symbol, "::"),
-                method: entry.name.as_str().to_owned(),
-                requirement_identity,
-                projection,
-            });
-        }
+        insert_top_level_requirement_declarations(typed, product, &mut declarations);
         let calling = calling_applications::PreparedCallingApplications::prepare(
             typed,
             &declarations,
@@ -1327,6 +1433,61 @@ impl PreparedBoundarySignatures {
         declaration
             .is_valid()
             .then(|| self.declarations.get(declaration))
+    }
+}
+
+fn build_boundary_trait_declarations(
+    typed: &TypedTrees,
+    product: ProviderPlanningContext<'_>,
+    definition: &crate::source_state::trait_definition::TraitDefinition,
+) -> Vec<BoundarySignatureDeclaration> {
+    let default_eligible = product.contains(definition.symbol);
+    let package = typed.symbols.symbol_package_identity(definition.symbol);
+    let path = typed.trait_declaration_path(definition);
+    typed
+        .trait_machine_signatures(definition)
+        .iter()
+        .map(|signature| {
+            let requirement_identity =
+                typed.trait_requirement_callable_identity_text(definition, signature);
+            let projection = prepare_trait_signature(typed, signature, &requirement_identity);
+            BoundarySignatureDeclaration {
+                default_eligible,
+                symbol: signature.symbol,
+                package,
+                path: path.clone(),
+                method: signature.name.as_str().to_owned(),
+                requirement_identity,
+                projection,
+            }
+        })
+        .collect()
+}
+
+fn insert_top_level_requirement_declarations(
+    typed: &TypedTrees,
+    product: ProviderPlanningContext<'_>,
+    declarations: &mut Arena<BoundarySignatureDeclaration>,
+) {
+    for machine in typed.machines().iter().filter(|machine| {
+        machine.supply_mode == source_declarations::MachineSupplyMode::TopLevelRequirement
+    }) {
+        let Some([entry]) = typed.machine_states(machine).as_array() else {
+            continue;
+        };
+        let requirement_identity = typed
+            .machine_callable_identity_text(machine)
+            .unwrap_or_default();
+        let projection = prepare_top_level_signature(typed, machine, entry, &requirement_identity);
+        declarations.insert(BoundarySignatureDeclaration {
+            default_eligible: product.contains(machine.symbol),
+            symbol: machine.symbol,
+            package: typed.symbols.symbol_package_identity(machine.symbol),
+            path: typed.symbols.display_path(machine.symbol, "::"),
+            method: entry.name.as_str().to_owned(),
+            requirement_identity,
+            projection,
+        });
     }
 }
 
@@ -1639,5 +1800,125 @@ mod open_key_set_tests {
         }
         assert_eq!(sig_seen.count, 28);
         assert!(sig_seen.slots.len() >= 64);
+    }
+
+    #[test]
+    fn scoped_boundary_signatures_match_full_preparation_and_fall_back_on_generic_traits() {
+        use super::PreparedBoundarySignatures;
+        use crate::TypedTrees;
+        use crate::source_state::data::{TypeParameter, TypeParameterKind};
+        use crate::source_state::name::Identifier;
+        use crate::source_state::signature::StateSignature;
+        use crate::source_state::trait_definition::TraitDefinition;
+        use crate::source_symbols::SymbolTableBuilder;
+        use symbols::{SymbolKind, SymbolNameRef};
+
+        let mut symbols = SymbolTableBuilder::default();
+        let wanted_trait =
+            symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("HostBoundary"));
+        let wanted_method = symbols
+            .insert_children(
+                wanted_trait,
+                [(SymbolKind::Machine, SymbolNameRef::Static("ping"))],
+            )
+            .start();
+        let unused_trait =
+            symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("UnusedBoundary"));
+        let unused_method = symbols
+            .insert_children(
+                unused_trait,
+                [(SymbolKind::Machine, SymbolNameRef::Static("noop"))],
+            )
+            .start();
+        let generic_trait =
+            symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("GenericBoundary"));
+        let generic_children = symbols.insert_children(
+            generic_trait,
+            [
+                (SymbolKind::TypeParameter, SymbolNameRef::Static("T")),
+                (SymbolKind::Machine, SymbolNameRef::Static("run")),
+            ],
+        );
+        let generic_param = generic_children.handle_at(0);
+        let generic_method = generic_children.handle_at(1);
+
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let wanted_sigs = program
+            .tables
+            .trait_machine_signatures
+            .insert_many([StateSignature {
+                symbol: wanted_method,
+                name: Identifier::generated("ping"),
+                ..Default::default()
+            }]);
+        let unused_sigs = program
+            .tables
+            .trait_machine_signatures
+            .insert_many([StateSignature {
+                symbol: unused_method,
+                name: Identifier::generated("noop"),
+                ..Default::default()
+            }]);
+        let generic_sigs = program
+            .tables
+            .trait_machine_signatures
+            .insert_many([StateSignature {
+                symbol: generic_method,
+                name: Identifier::generated("run"),
+                ..Default::default()
+            }]);
+        let generic_params = program
+            .tables
+            .data_type_parameters
+            .insert_many([TypeParameter {
+                symbol: generic_param,
+                name: Identifier::generated("T"),
+                kind: TypeParameterKind::Type,
+                ..Default::default()
+            }]);
+
+        program.push_trait_definition(TraitDefinition {
+            symbol: wanted_trait,
+            name: Identifier::generated("HostBoundary"),
+            is_boundary: true,
+            machines: wanted_sigs,
+            ..Default::default()
+        });
+        program.push_trait_definition(TraitDefinition {
+            symbol: unused_trait,
+            name: Identifier::generated("UnusedBoundary"),
+            is_boundary: true,
+            machines: unused_sigs,
+            ..Default::default()
+        });
+        program.push_trait_definition(TraitDefinition {
+            symbol: generic_trait,
+            name: Identifier::generated("GenericBoundary"),
+            is_boundary: true,
+            type_parameters: generic_params,
+            machines: generic_sigs,
+            ..Default::default()
+        });
+
+        let full = PreparedBoundarySignatures::prepare(&program);
+        let scoped = PreparedBoundarySignatures::prepare_for_boundaries(&program, &[wanted_method]);
+
+        assert_eq!(scoped.declarations().count(), 1);
+        assert_eq!(
+            scoped.abi_for_boundary(wanted_method),
+            full.abi_for_boundary(wanted_method)
+        );
+        assert!(scoped.abi_for_boundary(unused_method).is_none());
+
+        let scoped_generic =
+            PreparedBoundarySignatures::prepare_for_boundaries(&program, &[generic_method]);
+        assert_eq!(scoped_generic.declarations().count(), 1);
+        assert_eq!(
+            scoped_generic.abi_for_boundary(generic_method),
+            full.abi_for_boundary(generic_method)
+        );
     }
 }
