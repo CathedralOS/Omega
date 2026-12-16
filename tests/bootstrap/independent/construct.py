@@ -976,7 +976,7 @@ CLI_DEPENDENCIES = {
     ),
     'compiler_foundation': ('wire',),
     'compiler_checked_output': (),
-    'backend_isa_alpha': ('backend_target', 'bound_framed_machine', 'native_selected_instructions'),
+    'backend_isa_alpha': ('backend_target', 'bound_framed_machine', 'native_selected_instructions', 'target_vocabulary'),
     'application_source_to_native': (
         'omega_source',
         'syntax_trees_text', 'build_inputs_build_execution_inputs', 'build_inputs_import_resolution',

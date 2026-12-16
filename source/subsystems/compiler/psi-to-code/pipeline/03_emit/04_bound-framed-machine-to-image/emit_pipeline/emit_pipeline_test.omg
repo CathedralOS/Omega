@@ -1419,69 +1419,93 @@ machine seed_saturating_arith_program(
         false -> 1u8
     };
     out_prog.instructions[0] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
         destination_preg: r_a,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: r_b,
         source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_right_preg: r_a,
         source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        writes_flags: true,
+        saturating: |arithmetic|::SaturatingForm {
+            operation: |arithmetic|::SAT_OP_ADD,
+            carrier: |arithmetic|::SAT_U64
+        },
         ..
     };
     out_prog.instructions[1] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RR,
+        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
         destination_preg: r_b,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: r_a,
         source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_right_preg: r_b,
         source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        writes_flags: true,
+        saturating: |arithmetic|::SaturatingForm {
+            operation: |arithmetic|::SAT_OP_SUBTRACT,
+            carrier: |arithmetic|::SAT_U64
+        },
         ..
     };
     out_prog.instructions[2] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 0u8,
         source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_right_preg: 1u8,
         source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        writes_flags: true,
+        saturating: |arithmetic|::SaturatingForm {
+            operation: |arithmetic|::SAT_OP_MULTIPLY,
+            carrier: |arithmetic|::SAT_U64
+        },
         ..
     };
     out_prog.instructions[3] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 0u8,
         source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_right_preg: 1u8,
         source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_I64,
+        writes_flags: true,
+        saturating: |arithmetic|::SaturatingForm {
+            operation: |arithmetic|::SAT_OP_ADD,
+            carrier: |arithmetic|::SAT_I64
+        },
         ..
     };
     out_prog.instructions[4] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_SUB_RR,
+        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
         destination_preg: 2u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 0u8,
         source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_right_preg: 1u8,
         source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_I64,
+        writes_flags: true,
+        saturating: |arithmetic|::SaturatingForm {
+            operation: |arithmetic|::SAT_OP_SUBTRACT,
+            carrier: |arithmetic|::SAT_I64
+        },
         ..
     };
     out_prog.instructions[5] = |bound_ir|::BoundInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_MUL_RR,
+        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
         destination_preg: 0u8,
         destination_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_left_preg: 2u8,
         source_left_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
         source_right_preg: 0u8,
         source_right_spill_slot: |bound_ir|::SPILL_SLOT_NONE,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_I64,
+        writes_flags: true,
+        saturating: |arithmetic|::SaturatingForm {
+            operation: |arithmetic|::SAT_OP_MULTIPLY,
+            carrier: |arithmetic|::SAT_I64
+        },
         ..
     };
     out_prog.terminators[0] = |bound_ir|::BoundTerminatorEntry {
@@ -1508,30 +1532,30 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     require_ok(x64_sat.admitted && x64_sat.status == |emitter|::EMIT_OK);
     require_ok(x64_sat.encoded_instruction_count == 7u64);
     require_ok(x64_sat.text_byte_length > 120u64);
-    // After saving r14/r15, swapping the inputs and saving rax, the first
-    // instruction must use the target's AddU64 form (mov, not, cmp, cmovb, sub, not).
+    // Two register moves stage the operands in r10 and rcx. The AddU64
+    // form writes r14 directly and uses no stack storage.
     let expected: [u8; 19] = [
-        76,
-        137,
-        240,
-        72,
-        247,
-        208,
-        76,
-        57,
-        248,
-        73,
-        15,
-        66,
-        199,
-        76,
-        41,
-        248,
-        72,
-        247,
-        208
+        0x4d,
+        0x89,
+        0xd6,
+        0x49,
+        0xf7,
+        0xd6,
+        0x49,
+        0x39,
+        0xce,
+        0x4c,
+        0x0f,
+        0x42,
+        0xf1,
+        0x49,
+        0x29,
+        0xce,
+        0x49,
+        0xf7,
+        0xd6
     ];
-    check_form(@bufs.workspace.text_bytes[8..27], @expected[..], 0);
+    check_form(@bufs.workspace.text_bytes[6..25], @expected[..], 0);
 
     // 2. AArch64: all 6 saturating forms (including aliased dst==lhs/rhs staging) emit cleanly.
     seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
@@ -1543,12 +1567,12 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     );
     require_ok(arm_sat.admitted && arm_sat.status == |emitter|::EMIT_OK);
     require_ok(arm_sat.encoded_instruction_count == 7u64);
-    // 2 + 2 + (4+1) + (4+1) + 4 + (6+1) = 25 instructions (100 bytes) + Linux exit epilogue.
+    // Each form also stages its two inputs before writing the aliased destination.
     require_ok(arm_sat.text_byte_length >= 100u64);
 
-    // 3. Negative twins: unknown auxiliary_kind on ADD_RR and DIV_RR fail closed on both architectures.
+    // 3. Negative twins: unknown saturating operations, carriers and division tags fail closed.
     seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
-    bufs.bound.instructions[0].auxiliary_kind = 9u8;
+    bufs.bound.instructions[0].saturating.operation = 255;
     let bad_x64_sat: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -1558,7 +1582,7 @@ public machine test_emit_saturating_arithmetic_x86_64_and_aarch64(
     require_ok(!bad_x64_sat.admitted && bad_x64_sat.status == |emitter|::EMIT_REFUSAL_UNSUPPORTED_OP);
 
     seed_saturating_arith_program(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
-    bufs.bound.instructions[0].auxiliary_kind = 9u8;
+    bufs.bound.instructions[0].saturating.carrier = 255;
     let bad_arm_sat: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
         @bufs.bound,
         |target_profile_mod|::PROFILE_LINUX_ARM64,

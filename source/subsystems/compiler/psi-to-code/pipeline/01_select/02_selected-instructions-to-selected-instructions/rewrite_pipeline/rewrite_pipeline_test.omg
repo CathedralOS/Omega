@@ -675,12 +675,16 @@ public machine test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero(
     };
     // inst[6]: v7 = v6 +| v1 (10, SATURATING) -> must NOT fold to ADD_RI (keeps v1 live!)
     bufs.selected_program.instructions[6u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 7u64,
         source_left_vreg: 6u64,
         source_right_vreg: 1u64,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        writes_flags: true,
+        saturating: |arithmetic|::SaturatingForm {
+            operation: |arithmetic|::SAT_OP_ADD,
+            carrier: |arithmetic|::SAT_U64
+        },
         ..
     };
     // inst[7]: CMP_RR(v7, v1 (10)) -> CMP_RI(v7, 10)
@@ -719,14 +723,15 @@ public machine test_folds_rr_alu_and_cmp_with_constants_to_ri_and_cmp_zero(
 
     let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
-    // Two independent comparisons in one block each publish the flag unit.
-    require_ok(bufs.selected_program.published_flag_units == 2);
-    // Dead constants v2=255, v3=0, v4=1 are eliminated by DCE while v1=10 stays live for saturating ADD_RR!
+    // The saturating sum and both comparisons write the condition codes.
+    require_ok(bufs.selected_program.published_flag_units == 3);
+    require_ok(bufs.selected_program.instructions[3].writes_flags && bufs.selected_program.instructions[4].writes_flags && bufs.selected_program.instructions[5].writes_flags);
+    // Only the saturating sum still needs the original constant v1.
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 7u64);
     require_ok(bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0u64].destination_vreg == 1u64);
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_ADD_RI && bufs.selected_program.instructions[1u64].immediate_value == 1u64);
     require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ZEXT_U8);
-    require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.selected_program.instructions[3u64].auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_U64);
+    require_ok(bufs.selected_program.instructions[3u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER && bufs.selected_program.instructions[3u64].saturating.carrier == |arithmetic|::SAT_U64);
     require_ok(bufs.selected_program.instructions[4u64].opcode == |selected_ir|::SEL_OP_CMP_RI && bufs.selected_program.instructions[4u64].immediate_value == 10u64);
     require_ok(bufs.selected_program.instructions[5u64].opcode == |selected_ir|::SEL_OP_CMP_ZERO);
     require_ok(bufs.selected_program.instructions[6u64].opcode == |selected_ir|::SEL_OP_SUB_RI && bufs.selected_program.instructions[6u64].immediate_value == 1u64);
@@ -823,24 +828,34 @@ public machine test_preserves_saturating_mul_without_strength_reduction(
     satisfies RewritePipelineTests::run
     crashes? Trap
 {
-    // 1. Saturating MUL_RR by constant 8 (or 3) must keep SEL_OP_MUL_RR and its auxiliary_kind
+    // 1. Saturating multiplication by 8 or 3 must keep its operation and carrier
     // instead of being strength-reduced into wrapping SHL_RI or MUL_ADD_SHIFTED.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
-    bufs.selected_program.instructions[1u64].auxiliary_kind = |selected_ir|::SEL_ARITH_SAT_U64;
+    bufs.selected_program.instructions[1u64].opcode = |selected_ir|::SEL_OP_SATURATING_INTEGER;
+    bufs.selected_program.instructions[1u64].writes_flags = true;
+    bufs.selected_program.instructions[1u64].saturating = |arithmetic|::SaturatingForm {
+        operation: |arithmetic|::SAT_OP_MULTIPLY,
+        carrier: |arithmetic|::SAT_U64
+    };
     let u64_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(u64_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.strength_reductions == 0u64);
-    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_MUL_RR);
-    require_ok(bufs.selected_program.instructions[1u64].auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_U64);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
+    require_ok(bufs.selected_program.instructions[1u64].saturating.carrier == |arithmetic|::SAT_U64);
 
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected_program.instructions[0u64].immediate_value = 3u64;
-    bufs.selected_program.instructions[1u64].auxiliary_kind = |selected_ir|::SEL_ARITH_SAT_I64;
+    bufs.selected_program.instructions[1u64].opcode = |selected_ir|::SEL_OP_SATURATING_INTEGER;
+    bufs.selected_program.instructions[1u64].writes_flags = true;
+    bufs.selected_program.instructions[1u64].saturating = |arithmetic|::SaturatingForm {
+        operation: |arithmetic|::SAT_OP_MULTIPLY,
+        carrier: |arithmetic|::SAT_I64
+    };
     let i64_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(i64_status == |selected_ir|::REWRITE_OK);
     require_ok(bufs.selected_program.strength_reductions == 0u64);
-    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_MUL_RR);
-    require_ok(bufs.selected_program.instructions[1u64].auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_I64);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
+    require_ok(bufs.selected_program.instructions[1u64].saturating.carrier == |arithmetic|::SAT_I64);
 
     // 2. Constant-to-constant saturating ADD_RR (u64::MAX + 1) must NOT wrap-fold to 0.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
@@ -854,20 +869,24 @@ public machine test_preserves_saturating_mul_without_strength_reduction(
         ..
     };
     bufs.selected_program.instructions[2u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 3u64,
         source_left_vreg: 1u64,
         source_right_vreg: 2u64,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        writes_flags: true,
+        saturating: |arithmetic|::SaturatingForm {
+            operation: |arithmetic|::SAT_OP_ADD,
+            carrier: |arithmetic|::SAT_U64
+        },
         ..
     };
     bufs.selected_program.instruction_count = 3u64;
     bufs.selected_program.blocks[0u64].instructions_len = 3u64;
     let sat_const_status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(sat_const_status == |selected_ir|::REWRITE_OK);
-    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
-    require_ok(bufs.selected_program.instructions[2u64].auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_U64);
+    require_ok(bufs.selected_program.instructions[2u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
+    require_ok(bufs.selected_program.instructions[2u64].saturating.carrier == |arithmetic|::SAT_U64);
 }
 
 public machine test_local_value_numbering_cse_commutative_and_invalidation(
@@ -2996,12 +3015,16 @@ public machine test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero(
     bufs.selected_program.instruction_count = 1u64;
     bufs.selected_program.blocks[0u64].instructions_len = 1u64;
     bufs.selected_program.instructions[0u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 1u64,
         source_left_vreg: 0u64,
         source_right_vreg: 0u64,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        writes_flags: true,
+        saturating: |arithmetic|::SaturatingForm {
+            operation: |arithmetic|::SAT_OP_ADD,
+            carrier: |arithmetic|::SAT_U64
+        },
         ..
     };
     bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
@@ -3011,7 +3034,7 @@ public machine test_rewrite_add_self_mul_ri_strength_reduction_and_cmp_ri_zero(
     };
     let status_sat: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status_sat == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
-    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_ADD_RR);
+    require_ok(bufs.selected_program.blocks[0u64].instructions_len == 1u64 && bufs.selected_program.instructions[0u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
 }
 
 public machine test_fuses_and_reassociates_ror_ri_and_folds_constant_rotates(
@@ -6229,7 +6252,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
         && bufs.selected_program.instructions[1u64].shift_amount == |selected_ir|::SEL_CSEL_INC);
     require_ok(bufs.selected_program.terminators[0u64].terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE);
 
-    // 3. Negative: saturating ADD_RI must NOT be if-converted into wrapping CSINC.
+    // 3. An unsupported immediate tag cannot become a wrapping CSINC.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
     bufs.selected_program.block_count = 3u64;
     bufs.selected_program.instruction_count = 2u64;
@@ -6265,7 +6288,7 @@ public machine test_if_converts_aarch64_unary_return_diamonds_to_csneg_csinv_csi
         destination_vreg: 2u64,
         source_left_vreg: 0u64,
         immediate_value: 1u64,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        auxiliary_kind: 255,
         ..
     };
     bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
@@ -6738,12 +6761,16 @@ public machine test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu(
         ..
     };
     bufs.selected_program.instructions[1u64] = |selected_ir|::SelectedInstructionEntry {
-        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        opcode: |selected_ir|::SEL_OP_SATURATING_INTEGER,
         register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
         destination_vreg: 3u64,
         source_left_vreg: 0u64,
         source_right_vreg: 2u64,
-        auxiliary_kind: |selected_ir|::SEL_ARITH_SAT_U64,
+        writes_flags: true,
+        saturating: |arithmetic|::SaturatingForm {
+            operation: |arithmetic|::SAT_OP_ADD,
+            carrier: |arithmetic|::SAT_U64
+        },
         ..
     };
     bufs.selected_program.terminators[0u64] = |selected_ir|::SelectedTerminatorEntry {
@@ -6754,7 +6781,7 @@ public machine test_guards_x86_64_pow2_rem_and_aarch64_non_wrapping_shifted_alu(
     let status_sat_sh: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
     require_ok(status_sat_sh == |selected_ir|::REWRITE_OK && bufs.selected_program.admitted);
     require_ok(bufs.selected_program.blocks[0u64].instructions_len == 2u64);
-    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_ADD_RR && bufs.selected_program.instructions[1u64].auxiliary_kind == |selected_ir|::SEL_ARITH_SAT_U64);
+    require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER && bufs.selected_program.instructions[1u64].saturating.carrier == |arithmetic|::SAT_U64);
 
     // 4. AArch64 negative: flag-writing wrapping ADD_RR with shifted operand must NOT fuse.
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);

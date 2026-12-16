@@ -70,6 +70,7 @@ public data TrappingInteger [copy] {
 public data BoundInstructionEntry [copy] {
     opcode: u8;
     trapping: TrappingInteger;
+    saturating: |arithmetic|::SaturatingForm;
     register_class: u8;
     destination_preg: u8;
     source_left_preg: u8;

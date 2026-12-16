@@ -50,6 +50,11 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     }
 
     match (consumer, input) {
+        // Alpha encodes bound arithmetic directly from its typed form.
+        (
+            "psi-to-code/targets/isa-alpha",
+            "psi-to-code/representations/target-operations/target-vocabulary",
+        ) => reads(&["arithmetic.omg"]),
         // Build retains the admitted source and its two side tables. It does
         // not resolve names or run type checking.
         (
@@ -287,6 +292,23 @@ mod tests {
         assert!(permits(&owner, &provider, &file, rules));
         assert!(!permits(&owner, &provider, "other.omg", rules));
         assert!(!permits(&owner, &provider, &file, Some("bounded_test.omg")));
+    }
+
+    #[test]
+    fn alpha_reads_only_arithmetic_from_the_target_vocabulary() {
+        let owner = format!("{COMPILER}psi-to-code/targets/isa-alpha");
+        let provider =
+            format!("{COMPILER}psi-to-code/representations/target-operations/target-vocabulary");
+        let file = format!("{owner}/operations.omg");
+        assert!(permits(&owner, &provider, "build.omg", None));
+        assert!(permits(&owner, &provider, &file, Some("arithmetic.omg")));
+        assert!(!permits(&owner, &provider, &file, Some("memory.omg")));
+        assert!(!permits(
+            &format!("{owner}/nested"),
+            &provider,
+            &file,
+            Some("arithmetic.omg")
+        ));
     }
 
     #[test]

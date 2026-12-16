@@ -3473,16 +3473,13 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
     require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 19u64);
 }
 
-public machine test_psiart_v4_narrow_saturating_u8_i8_via_csel_five_stage_native(
+public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
     crashes? Trap
 {
-    // Publish a 2-machine PSIART v4 artifact exercising narrow saturating arithmetic:
-    //   - u8 saturating ADD -> ZEXT + ADD + CONST 255 + ADMIT_OP_MIN(U64) -> CMP + CSEL/CMOVB
-    //   - u8 saturating SUB -> ZEXT + SUB + CONST 0   + ADMIT_OP_MAX(I64) -> CMP + CSEL/CMOVG
-    //   - i8 saturating MUL -> SEXT + MUL + CONST 127/-128 + ADMIT_OP_MIN(I64) + ADMIT_OP_MAX(I64)
+    // The three narrow operations each occupy one row through selection.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
@@ -3744,7 +3741,7 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_via_csel_five_stage_native
     );
     require_ok(pub_ok.ok && pub_ok.written > 0u64 && pub_ok.written <= 16384u64);
 
-    // 1. Linux x86-64 ELF64: verify ADMIT_OP_MIN/MAX clamps and full 5-stage CMOVcc emission.
+    // Both targets receive the same eight operations in the callee.
     let x64_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         @bufs.psiart_bytes[0u64..pub_ok.written],
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -3752,13 +3749,14 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_via_csel_five_stage_native
         @mutable bufs.image_output[..]
     );
     require_ok(x64_res.admitted && x64_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 22u64);
-    require_ok(bufs.bridge_workspace.input_program.operations[9].operation_kind == 23u8); // ADMIT_OP_MIN (u8 sat add)
-    require_ok(bufs.bridge_workspace.input_program.operations[14].operation_kind == 24u8); // ADMIT_OP_MAX (u8 sat sub)
-    require_ok(bufs.bridge_workspace.input_program.operations[20].operation_kind == 23u8); // ADMIT_OP_MIN (i8 sat mul hi)
-    require_ok(bufs.bridge_workspace.input_program.operations[21].operation_kind == 24u8); // ADMIT_OP_MAX (i8 sat mul lo)
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 8);
+    require_ok(bufs.bridge_workspace.input_program.operations[5].operation_kind == |abstract_ir|::ADMIT_OP_ADD);
+    require_ok(bufs.bridge_workspace.input_program.operations[5].result_scalar_type == |abstract_ir|::SCALAR_TYPE_U8 && bufs.bridge_workspace.input_program.operations[5].overflow_policy == 2);
+    require_ok(bufs.bridge_workspace.input_program.operations[6].operation_kind == |abstract_ir|::ADMIT_OP_SUB);
+    require_ok(bufs.bridge_workspace.input_program.operations[6].result_scalar_type == |abstract_ir|::SCALAR_TYPE_U8 && bufs.bridge_workspace.input_program.operations[6].overflow_policy == 2);
+    require_ok(bufs.bridge_workspace.input_program.operations[7].operation_kind == |abstract_ir|::ADMIT_OP_MUL);
+    require_ok(bufs.bridge_workspace.input_program.operations[7].result_scalar_type == |abstract_ir|::SCALAR_TYPE_I8 && bufs.bridge_workspace.input_program.operations[7].overflow_policy == 2);
 
-    // 2. Linux ARM64 ELF64: identical 5-stage CSEL emission.
     let arm_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         @bufs.psiart_bytes[0u64..pub_ok.written],
         |target_profile_mod|::PROFILE_LINUX_ARM64,
@@ -3766,7 +3764,7 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_via_csel_five_stage_native
         @mutable bufs.image_output[..]
     );
     require_ok(arm_res.admitted && arm_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 22u64);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 8);
 }
 
 public machine test_dense_value_capacity_and_invalid_references(

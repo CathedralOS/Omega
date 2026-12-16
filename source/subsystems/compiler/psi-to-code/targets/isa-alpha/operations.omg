@@ -1,5 +1,6 @@
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {target_vocabulary}/arithmetic.omg;
 use frame.omg;
 use tape.omg;
 
@@ -10,7 +11,7 @@ machine reduce(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     dst: u8,
-    width: u8,
+    width: u16,
     signed: bool
 ) -> bool {
     transition {
@@ -57,8 +58,7 @@ machine bias(
     |tape|::pair(t, out, |tape|::ADD, 6, 3);
 }
 
-// The narrow arithmetic expansion clamps the widened result with MIN
-// and MAX. Preserve the original values in R7 and R4 before biasing.
+// Preserve the original values in R7 and R4 before biasing.
 machine min_max(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -178,6 +178,62 @@ machine saturate(
     };
 }
 
+// Word operations detect overflow from both inputs. Narrow operations
+// fit in a word and clamp the widened result before writing its home.
+machine saturating_integer(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    form: |arithmetic|::SaturatingForm
+) -> bool {
+    let width: u16 = |arithmetic|::saturating_carrier_bits(form.carrier);
+    let signed: bool = |arithmetic|::saturating_carrier_is_signed(form.carrier);
+    let opcode: u8 = match form.operation {
+        |arithmetic|::SAT_OP_ADD -> |tape|::ADD,
+        |arithmetic|::SAT_OP_SUBTRACT -> |tape|::SUB,
+        |arithmetic|::SAT_OP_MULTIPLY -> |tape|::MUL,
+        _ -> 0
+    };
+    let subtract: bool = opcode == |tape|::SUB;
+    transition {
+        form.carrier >= |arithmetic|::SAT_CARRIER_COUNT || opcode == 0 || (width == 64 && opcode == |tape|::MUL) -> false,
+        width == 64 -> {
+            |tape|::pair(t, out, opcode, 7, 6);
+            saturate(t, out, subtract, signed);
+            true
+        },
+        !reduce(t, out, 7, width, signed) || !reduce(t, out, 6, width, signed) -> false,
+        _ -> {
+            |tape|::pair(t, out, opcode, 7, 6);
+            // A u32 product can set bit 63. An unsigned difference can
+            // only underflow, so compare that result with zero as signed.
+            let capped: bool = match signed || !subtract {
+                true -> {
+                    |tape|::pair(t, out, |tape|::MOV, 5, 7);
+                    |tape|::immediate(t, out, 6, |arithmetic|::saturating_carrier_maximum_bits(form.carrier));
+                    min_max(
+                        t,
+                        out,
+                        match signed {
+                            true -> 5,
+                            false -> 4
+                        }
+                    )
+                },
+                false -> true
+            };
+            transition {
+                !capped -> false,
+                !signed && !subtract -> true,
+                _ -> {
+                    |tape|::pair(t, out, |tape|::MOV, 5, 7);
+                    |tape|::immediate(t, out, 6, |arithmetic|::saturating_carrier_minimum_bits(form.carrier));
+                    min_max(t, out, 11)
+                }
+            }
+        }
+    }
+}
+
 machine calculate(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -220,16 +276,7 @@ machine calculate(
                         !ready -> false,
                         code == |selected|::SEL_OP_ALPHA_MIN_MAX -> min_max(t, out, op.auxiliary_kind),
                         code == |selected|::SEL_OP_ALPHA_COMPARE_RR || code == |selected|::SEL_OP_ALPHA_COMPARE_RI -> compare(t, out, op.auxiliary_kind),
-                        (op.auxiliary_kind == |selected|::SEL_ARITH_SAT_I64 || op.auxiliary_kind == |selected|::SEL_ARITH_SAT_U64) && (code == |selected|::SEL_OP_ADD_RR || code == |selected|::SEL_OP_SUB_RR) -> {
-                            let subtract: bool = code == |selected|::SEL_OP_SUB_RR;
-                            let arithmetic: u8 = match subtract {
-                                true -> |tape|::SUB,
-                                false -> |tape|::ADD
-                            };
-                            |tape|::pair(t, out, arithmetic, 7, 6);
-                            saturate(t, out, subtract, op.auxiliary_kind == |selected|::SEL_ARITH_SAT_I64);
-                            true
-                        },
+                        code == |selected|::SEL_OP_SATURATING_INTEGER -> saturating_integer(t, out, op.saturating),
                         op.auxiliary_kind != |selected|::SEL_ARITH_WRAPPING -> false,
                         _ -> {
                             let opcode: u8 = match {
