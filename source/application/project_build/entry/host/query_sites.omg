@@ -1,9 +1,10 @@
 // The interpreter orders all sites by machine and operation. Stage 07
-// publishes root and provider pairs separately from the ordinary calls.
+// publishes root, provider and group pairs separately from ordinary calls.
 // Mark both endpoints of each pair, then check the remaining sequence.
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {checked_program_to_psi}/production/provider_bindings.omg as providers;
+use {checked_program_to_psi}/production/group_bindings.omg as groups;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 
@@ -16,12 +17,14 @@ public machine ordinary(
     let count: u64 = publication.count;
     let bindings: u64 = publication.roots.count;
     let providers: u64 = publication.providers.count;
+    let registrations: u64 = publication.groups.count;
     mutable paired: [bool; |publish|::CANONICAL_MAX_OPS];
     transition {
         count == 0 || count > publication.calls.length || sites.length > paired.length -> 0,
         bindings > publication.roots.rows.length || providers > publication.providers.rows.length -> 0,
-        sites.length != count + (bindings + providers) * 2 -> 0,
-        !mark_pairs(publication, sites, @mutable paired[..sites.length], 0, bindings + providers) -> 0,
+        registrations > publication.groups.rows.length -> 0,
+        sites.length != count + (bindings + providers + registrations) * 2 -> 0,
+        !mark_pairs(publication, sites, @mutable paired[..sites.length], 0, bindings + providers + registrations) -> 0,
         _ -> scan(@publication.calls[..count], sites, @paired[..sites.length], requested, 0, 0, 0)
     }
 }
@@ -38,6 +41,7 @@ machine mark_pairs(
 {
     let roots_count: u64 = publication.roots.count;
     let provider: u64 = index -| roots_count;
+    let registration: u64 = provider -| publication.providers.count;
     transition {
         index == count -> true,
         index < roots_count && index < publication.roots.rows.length -> {
@@ -50,6 +54,13 @@ machine mark_pairs(
         index >= roots_count && provider < publication.providers.count && provider < publication.providers.rows.length -> {
             let row: |providers|::Binding = publication.providers.rows[provider];
             transition mark(sites, paired, row.prepare, row.select) {
+                false -> false,
+                true -> mark_pairs(publication, sites, paired, index + 1, count)
+            }
+        },
+        index >= roots_count && provider >= publication.providers.count && registration < publication.groups.count && registration < publication.groups.rows.length -> {
+            let row: |groups|::Binding = publication.groups.rows[registration];
+            transition mark(sites, paired, row.prepare, row.registration) {
                 false -> false,
                 true -> mark_pairs(publication, sites, paired, index + 1, count)
             }

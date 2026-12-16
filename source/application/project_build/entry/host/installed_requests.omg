@@ -10,10 +10,13 @@ use host/dependency_requests.omg as dependencies;
 use {omega_interpreter}/memory/storage.omg;
 use host/binding_sites.omg as bindings;
 use host/selected_requests.omg as selected;
+use host/group_sites.omg as groups;
+use activation/returned_groups.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 
 public data Session {
     last_activation: u64;
+    groups: |returned_groups|::Executed;
     query_serial: u64;
     query_variant: u8;
     query_length: u64;
@@ -40,6 +43,7 @@ public machine clear(
     session: @mutable Session
 ) {
     session.call_count = 0;
+    |returned_groups|::clear(@mutable session.groups);
     session.query_serial = 0;
     session.query_variant = 0;
     session.query_length = 0;
@@ -76,31 +80,32 @@ public machine install(
     let count: u64 = companion.count;
     let roots: u64 = companion.roots.count;
     let providers: u64 = companion.providers.count;
+    let group_count: u64 = companion.groups.count;
     let last: u64 = session.last_activation;
     mutable rows: RowCounts;
     transition {
         companion.refused -> false,
         entry == 0 || companion.entry_id != entry -> false,
         !same_fingerprint(@companion.fingerprint, fingerprint, 0) -> false,
-        // A registration pair needs a settings loan, including when the
-        // ordinary dependency call table is empty.
-        companion.groups.count != 0 -> false,
         count > companion.calls.length || count > session.calls.length -> false,
         roots > session.host.roots.pairs.length || roots > session.host.roots.roots.length -> false,
         providers > session.host.roots.pairs.length - roots || providers > companion.providers.rows.length -> false,
-        roots + providers >(session.calls.length - count) / 2 -> false,
-        count == 0 && roots == 0 && providers == 0 -> true,
+        group_count > session.host.roots.pairs.length - roots - providers || group_count > session.host.roots.groups.length || group_count > companion.groups.rows.length ->
+            false,
+        roots + providers + group_count >(session.calls.length - count) / 2 -> false,
+        count == 0 && roots == 0 && providers == 0 && group_count == 0 -> true,
         last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> false,
         !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..], @mutable rows, 0) -> false,
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> false,
         rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0 && rows.product_services == 0) -> false,
         !|bindings|::collect(@companion.roots, @mutable session.calls[..], count, 0) -> false,
         !|selected|::collect_providers(@companion.providers, @mutable session.calls[..], count + roots * 2, 0) -> false,
+        !|groups|::collect(@companion.groups, @mutable session.calls[..], count + (roots + providers) * 2, 0) -> false,
         _ -> {
             session.last_activation = last + 1;
             session.host.registrations.owner.activation_id = last + 1;
             session.host.site_count = rows.registrations;
-            session.call_count = count + (roots + providers) * 2;
+            session.call_count = count + (roots + providers + group_count) * 2;
             true
         }
     }

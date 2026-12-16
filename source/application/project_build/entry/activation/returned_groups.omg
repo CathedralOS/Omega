@@ -1,0 +1,104 @@
+// BuildConfig.test_groups keeps the executed registration order. Product
+// resolution still needs the original source ranges and any fixture name
+// after the compiler reuses the Build publication and its intern table.
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/group_bindings.omg as groups;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public data Registration [copy] {
+    request: |types|::ProductOperands;
+    disabled: bool;
+    private_filesystem: bool;
+}
+
+public data Executed {
+    owner: |tickets|::Owner;
+    names: |symbols|::NamePool;
+    rows: [Registration; 512];
+    count: u64;
+}
+
+public machine clear(
+    output: @mutable Executed
+) {
+    output.owner = |tickets|::Owner { .. };
+    output.count = 0;
+    output.names.count = 0;
+    output.names.byte_len = 0;
+}
+
+public machine retain(
+    companion: @|source|::Companions,
+    host: @|tickets|::Activation,
+    invocation: u64,
+    root: u64,
+    receiver: u64,
+    output: @mutable Executed
+) -> bool {
+    clear(output);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
+    let count: u64 = host.group_count;
+    transition {
+        count == 0 -> true,
+        companion.refused || !|tickets|::returned_to(host, owner) -> false,
+        host.original.root != root || host.original.record_type != receiver -> false,
+        host.group_sites != companion.groups.count || host.group_sites > companion.groups.rows.length -> false,
+        count > host.groups.length || count > output.rows.length -> false,
+        !collect(@companion.groups, @host.groups[..count], output, 0) -> {
+            clear(output);
+            false
+        },
+        _ -> {
+            output.owner = owner;
+            output.count = count;
+            true
+        }
+    }
+}
+
+machine collect(
+    publication: @|groups|::Bindings,
+    executed: @[|tickets|::Group],
+    output: @mutable Executed,
+    cursor: u64
+) -> bool
+    requires cursor <= executed.length
+    terminates by executed.length - cursor
+{
+    transition {
+        cursor == executed.length -> true,
+        cursor >= output.rows.length -> false,
+        _ -> {
+            let group: |tickets|::Group = executed[cursor];
+            let index: u64 = group.index;
+            transition {
+                index >= publication.count || index >= publication.rows.length -> false,
+                _ -> {
+                    mutable saved: |types|::ProductOperands = publication.rows[index].request;
+                    let fixture: u32 = saved.provider.name;
+                    saved.subject.name = |roots|::keep(@publication.names, saved.subject.name, @mutable output.names);
+                    match fixture != 0 {
+                        true -> {
+                            saved.provider.name = |roots|::keep(@publication.names, fixture, @mutable output.names);
+                        },
+                        false -> {}
+                    };
+                    transition {
+                        saved.subject.name == 0 || (fixture != 0 && saved.provider.name == 0) -> false,
+                        _ -> {
+                            output.rows[cursor] = Registration {
+                                request: saved,
+                                disabled: group.disabled,
+                                private_filesystem: group.private_filesystem
+                            };
+                            collect(publication, executed, output, cursor + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
