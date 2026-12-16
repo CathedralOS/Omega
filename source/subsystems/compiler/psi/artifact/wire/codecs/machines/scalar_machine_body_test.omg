@@ -1040,6 +1040,117 @@ public machine test_guarded_crash_requires_visible_boolean_values()
     require_true(!joined(@encoded[..], @mutable table, 2, true, false));
     require_true(!joined(@encoded[..], @mutable table, 2, false, true));
 
+    // A trap in a nested false arm has two independent path facts.
+    // The dispatch comparisons retain both facts with inverted polarity.
+    check_enclosing(@encoded[..], @mutable table);
+
+    machine check_enclosing(
+        template: @[u8],
+        table: @mutable |body|::ScalarBlocks
+    )
+        requires template.length == 939
+        crashes? Trap
+    {
+        mutable out: [u8; 1200];
+        require_true(|bytes|::write_bytes(@mutable out[..], 0, @template[..106]).ok);
+        let flag: |body|::ScalarType = |body|::boolean_type();
+        mutable ops: [|body|::ScalarOperation; 5];
+        ops[0] = |body|::ScalarOperation {
+            id: 1,
+            result: |body|::ScalarValue { id: 1, scalar_type: flag },
+            kind: |body|::BOOLEAN_CONSTANT,
+            constant: 1,
+            ..
+        };
+        ops[1] = |body|::ScalarOperation {
+            id: 2,
+            result: |body|::ScalarValue { id: 2, scalar_type: flag },
+            kind: |body|::BOOLEAN_CONSTANT,
+            ..
+        };
+        ops[2] = |body|::ScalarOperation {
+            id: 3,
+            result: |body|::ScalarValue { id: 3, scalar_type: flag },
+            kind: |body|::BOOLEAN_CONSTANT,
+            ..
+        };
+        ops[3] = |body|::ScalarOperation {
+            id: 4,
+            result: |body|::ScalarValue { id: 4, scalar_type: flag },
+            kind: |body|::BOOLEAN_EQUAL,
+            left: 1,
+            right: 3,
+            ..
+        };
+        ops[4] = |body|::ScalarOperation {
+            id: 5,
+            result: |body|::ScalarValue { id: 5, scalar_type: flag },
+            kind: |body|::BOOLEAN_EQUAL,
+            left: 2,
+            right: 3,
+            ..
+        };
+        mutable formal: [|body|::ScalarValue; 0];
+        mutable args: [u64; 0];
+        let no_guard: |body|::BooleanGuard = |body|::BooleanGuard { .. };
+        let first: |body|::ScalarBlock = |body|::ScalarBlock {
+            id: 1,
+            op_count: 1,
+            exit: |body|::ScalarExit::Conditional {
+                condition: 1,
+                when_true: |body|::ScalarSuccessor { edge: 1, target: 2, .. },
+                when_false: |body|::ScalarSuccessor { edge: 2, target: 4, .. }
+            },
+            ..
+        };
+        let second: |body|::ScalarBlock = |body|::ScalarBlock {
+            id: 2,
+            first_op: 1,
+            op_count: 4,
+            exit: |body|::ScalarExit::Conditional {
+                condition: 2,
+                when_true: |body|::ScalarSuccessor { edge: 3, target: 4, .. },
+                when_false: |body|::ScalarSuccessor { edge: 4, target: 3, .. }
+            },
+            ..
+        };
+        let trap: |body|::ScalarBlock = |body|::ScalarBlock {
+            id: 3,
+            exit: |body|::ScalarExit::Crash { edge: 5, cause: 1 },
+            ..
+        };
+        let finish: |body|::ScalarBlock = |body|::ScalarBlock { id: 4, exit: |body|::ScalarExit::ReturnUnit { edge: 6 }, .. };
+        let guard: |body|::BooleanGuard = |body|::BooleanGuard { value: 1, expected: true };
+        let a: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], 106, first, no_guard);
+        let b: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], a.next_pos, second, no_guard);
+        let c: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], b.next_pos, trap, guard);
+        require_true(a.ok && b.ok && c.ok && c.next_pos >= 34 && c.next_pos <= out.length - 75);
+        // Append three Equal predicates before the empty frontier and cleanup.
+        let start: u64 = c.next_pos - 5;
+        out[start - 29] = 4;
+        require_true(|bytes|::write_bytes(@mutable out[..], start, @template[714..739]).ok);
+        require_true(|bytes|::write_bytes(@mutable out[..], start + 25, @template[714..739]).ok);
+        require_true(|bytes|::write_bytes(@mutable out[..], start + 50, @template[739..764]).ok);
+        out[start + 10] = 4;
+        out[start + 35] = 2;
+        out[start + 60] = 5;
+        let d: |bytes|::WriteResult = |body|::write_block(@formal[..], @ops[..], @args[..], @mutable out[..], start + 80, finish, no_guard);
+        let suffix: |bytes|::WriteResult = |bytes|::write_bytes(@mutable out[..], d.next_pos, @template[769..]);
+        let end: u64 = suffix.next_pos;
+        require_true(d.ok && suffix.ok && end <= out.length);
+        require_true(read(@out[..end], table, true).ok && table.guards[2].count == 4);
+        out[start - 1] = 0;
+        require_true(!read(@out[..end], table, true).ok);
+        out[start - 1] = 1;
+        out[start + 49] = 1;
+        require_true(!read(@out[..end], table, true).ok);
+        out[start + 49] = 0;
+        out[start + 60] = 99;
+        require_true(!read(@out[..end], table, true).ok);
+        out[start + 60] = 5;
+        require_true(read(@out[..end], table, true).ok);
+    }
+
     machine joined(
         template: @[u8],
         table: @mutable |body|::ScalarBlocks,
