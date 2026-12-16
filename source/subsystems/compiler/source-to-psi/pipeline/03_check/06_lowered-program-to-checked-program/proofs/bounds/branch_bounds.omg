@@ -304,14 +304,16 @@ public machine has_block(
 
 // Lowering omits the final test of an exhaustive case split. A read
 // needs either its own positive edge or exclusion of every other case.
-// Both kinds of fact belong to the exact same immutable SSA subject.
+// Both kinds of fact belong to the exact same SSA subject. An owned
+// mutable local needs an unchanged history from its load to this read.
 public machine payload_case(
     program: @|ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,
     branches: @[Branch],
     positive: @BlockSet,
     negative: @BlockSet,
-    read: |ir|::LoweredInst
+    read: |ir|::LoweredInst,
+    unmodified: bool
 ) -> u32 {
     let subject: u64 = read.arg_a as u64;
     transition {
@@ -322,7 +324,9 @@ public machine payload_case(
             let ty: u32 = |types|::reference_carrier(@typed.pool, base.type_id);
             transition {
                 base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> 0,
-                local == 0 || local > program.locals.length || program.locals[local - 1].is_mutable -> 0,
+                local == 0 || local > program.locals.length -> 0,
+                program.locals[local - 1].is_mutable && (!unmodified || program.locals[local - 1].is_param || base.op != |ir|::OP_LOAD_LOCAL || |types|::type_kind(@typed.pool, base.type_id) != |types|::TY_KIND_DATA) ->
+                    0,
                 |types|::type_kind(@typed.pool, base.type_id) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, base.type_id) != |types|::REF_ACCESS_SHARED ->
                     0,
                 tested(branches, negative, read.arg_a, read.imm_u64, negative.limit) -> 0,

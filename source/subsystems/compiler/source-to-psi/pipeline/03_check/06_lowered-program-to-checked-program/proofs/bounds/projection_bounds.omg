@@ -40,12 +40,22 @@ public machine record(
     match {
         op == |ir|::OP_LOAD_LOCAL || op == |ir|::OP_PARAM || op == |ir|::OP_BLOCK_PARAM -> {},
         op == |ir|::OP_CONST_UINT || op == |ir|::OP_CONST_INT || op == |ir|::OP_CONST_BOOL || op == |ir|::OP_CONST_BYTES -> {},
-        op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_FIELD_READ || op == |ir|::OP_INDEX_READ -> {},
+        op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_FIELD_READ || op == |ir|::OP_INDEX_READ || op == |ir|::OP_CASE_TEST -> {},
         op == |ir|::OP_EQ || op == |ir|::OP_NE || op == |ir|::OP_LT || op == |ir|::OP_LE || op == |ir|::OP_GT || op == |ir|::OP_GE || op == |ir|::OP_LOG_NOT -> {},
         _ -> {
             history.latest = (slot + 1) as u32;
         }
     }
+}
+
+// The caller checks the SSA use before asking about its last effect.
+// A case test observes a tag without changing its subject.
+public machine unmodified(
+    history: @History,
+    subject: u32
+) -> bool {
+    let id: u64 = subject as u64;
+    id > 0 && id <= history.previous.length && history.previous[id - 1] == history.latest
 }
 
 machine unchanged(

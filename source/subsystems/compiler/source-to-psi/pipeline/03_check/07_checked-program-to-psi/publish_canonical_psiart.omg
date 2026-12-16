@@ -887,6 +887,60 @@ machine capture_field(
     }
 }
 
+// A root replacement uses the same operation as a field replacement,
+// with an empty path. Keep the original destination across control flow.
+machine emit_replacement(
+    program: @|lowered_ir|::LoweredProgram,
+    slot: u64,
+    destination: u64,
+    path: @|projection|::Projection,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires slot < |lowered_ir|::MAX_LOWERED_INSTS
+{
+    let replacement: u64 = replacement_place(program, workspace, slot, program.insts[slot]);
+    let first: u64 = workspace.input.path_seg_count;
+    let argument: u64 = workspace.input.struct_arg_count;
+    let index: u64 = workspace.input.struct_op_count;
+    let target: u64 = workspace.input.op_count;
+    transition {
+        destination == 0 || replacement == 0 || replacement == destination -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+        argument >= workspace.input.struct_args.length || index >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+            block_state_error(CANONICAL_PUB_CAPACITY),
+        path.count > 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
+            block_state_error(CANONICAL_PUB_CAPACITY),
+        _ -> {
+            workspace.input.struct_args[argument] = |canonical_publish|::PublishedStructArg {
+                place_id: replacement,
+                access: |declaration|::ACCESS_OWNED,
+                ..
+            };
+            workspace.input.struct_arg_count = argument + 1;
+            workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
+                op_tag: |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+                result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+                id_a: destination,
+                first_a: first as u32,
+                count_a: path.count as u32,
+                first_b: argument as u32,
+                count_b: 1,
+                ..
+            };
+            workspace.input.struct_op_count = index + 1;
+            workspace.input.ops[target] = |scalar_body|::ScalarOperation {
+                id: state.next_op_id,
+                result: |scalar_body|::ScalarValue { id: 0, scalar_type: |scalar_body|::unit_result_type() },
+                kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+                constant: index,
+                ..
+            };
+            workspace.input.op_count = target + 1;
+            block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
+        }
+    }
+}
+
 machine emit_projection(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
@@ -920,11 +974,6 @@ machine emit_projection(
             let index: u64 = workspace.input.struct_op_count;
             let first: u64 = workspace.input.path_seg_count;
             let aggregate: bool = |projection|::nominal(@typed.pool, inst.type_id);
-            let argument: u64 = workspace.input.struct_arg_count;
-            let replacement: u64 = match write && aggregate {
-                true -> replacement_place(program, workspace, slot, inst),
-                false -> 0
-            };
             let member: u64 = match {
                 membership -> |constructors|::case_identity(typed, program, @workspace.storage_types, @workspace.input, inst),
                 aggregate -> 0,
@@ -944,9 +993,8 @@ machine emit_projection(
                 !aggregate && |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) && !writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
-                aggregate && (replacement == 0 || replacement == place) -> invalid,
-                aggregate && argument >= workspace.input.struct_args.length -> block_state_error(CANONICAL_PUB_CAPACITY),
-                write && !aggregate && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types, inst.arg_b))) ->
+                aggregate -> emit_replacement(program, slot, place, @path, state, workspace),
+                write && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types, inst.arg_b))) ->
                     invalid,
                 count > 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first ->
                     block_state_error(CANONICAL_PUB_CAPACITY),
@@ -955,7 +1003,6 @@ machine emit_projection(
                 _ -> {
                     let tag: u8 = match {
                         membership -> |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP,
-                        aggregate -> |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
                         write -> |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
                         inst.type_id == |typed_table|::TYPE_BOOL -> |structural|::OP_BOOLEAN_STRUCTURAL_FIELD,
                         _ -> |structural|::OP_SCALAR_STRUCTURAL_FIELD
@@ -968,32 +1015,13 @@ machine emit_projection(
                         },
                         id_a: place,
                         id_b: member,
-                        first_b: match aggregate {
-                            true -> argument as u32,
-                            false -> 0
-                        },
-                        count_b: match aggregate {
-                            true -> 1,
-                            false -> 0
-                        },
-                        id_c: match write && !aggregate {
+                        id_c: match write {
                             true -> stored,
                             false -> 0
                         },
                         first_a: first as u32,
                         count_a: count as u32,
                         ..
-                    };
-                    match aggregate && argument < workspace.input.struct_args.length {
-                        true -> {
-                            workspace.input.struct_args[argument] = |canonical_publish|::PublishedStructArg {
-                                place_id: replacement,
-                                access: |declaration|::ACCESS_OWNED,
-                                ..
-                            };
-                            workspace.input.struct_arg_count = argument + 1;
-                        },
-                        false -> {}
                     };
                     workspace.input.struct_op_count = index + 1;
                     let result: |scalar_body|::ScalarValue = match write {
@@ -1281,11 +1309,19 @@ machine emit_place(
                                 local.defaulted -> b == slot && producer == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL,
                                 _ -> producer != |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
                             };
-                            transition fresh && program.insts[source].type_id == local.type_id && place.id != 0 && workspace.local_places[a - 1].id == 0 {
-                                false -> invalid,
-                                true -> {
+                            let home: |projection|::Place = workspace.local_places[a - 1];
+                            transition {
+                                !fresh || program.insts[source].type_id != local.type_id || place.id == 0 -> invalid,
+                                home.id == 0 -> {
                                     workspace.local_places[a - 1] = place;
                                     state
+                                },
+                                !record || !local.is_mutable || home.access != |declaration|::ACCESS_OWNED || place.access != |declaration|::ACCESS_OWNED ->
+                                    invalid,
+                                home.storage == 0 || home.storage != place.storage -> invalid,
+                                _ -> {
+                                    let root: |projection|::Projection = |projection|::Projection { .. };
+                                    emit_replacement(program, slot, |projection|::whole(home), @root, state, workspace)
                                 }
                             }
                         }
