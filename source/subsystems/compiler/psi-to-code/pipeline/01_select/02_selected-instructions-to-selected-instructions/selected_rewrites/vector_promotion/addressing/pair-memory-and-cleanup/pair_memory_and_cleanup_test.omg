@@ -152,7 +152,8 @@ public machine test_pair_memory_load_store_and_remaps()
         @mutable insts[..],
         @mutable removed[..],
         @mutable origin_remaps[..],
-        @mutable mem_remaps[..]
+        @mutable mem_remaps[..],
+        false
     );
     require_true(outcome.changed);
     require_true(outcome.paired_count == 2u64);
@@ -235,9 +236,30 @@ public machine test_pair_memory_load_store_and_remaps()
         @mutable small_pair[..],
         @mutable small_removed[..],
         @mutable tiny_origins[..],
-        @mutable tiny_mems[..]
+        @mutable tiny_mems[..],
+        false
     );
     require_true(!blocked.changed && blocked.paired_count == 0u64 && small_pair[0u64].kind == 1u8 && !small_removed[1u64]);
+
+    // Negative twin (#19184): settled block refuses pairing even with full-sized remap tables.
+    mutable settled_origins: [|pm|::OriginRemap; 8] = [
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin
+    ];
+    let settled_out: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(
+        @mutable small_pair[..],
+        @mutable small_removed[..],
+        @mutable settled_origins[..],
+        @mutable tiny_mems[..],
+        true
+    );
+    require_true(!settled_out.changed && settled_out.paired_count == 0u64 && small_pair[0u64].kind == 1u8 && !small_removed[1u64]);
 }
 
 public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
@@ -296,6 +318,8 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
         @protected_origin[..],
         false,
         true,
+        false,
+        true,
         @mutable removed[..]
     );
     require_true(dead_count == 2u64);
@@ -304,19 +328,97 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
     require_true(!removed[2u64]);
     require_true(!removed[3u64]);
 
+    // Negative twin (#19184): settled block clears dirty `removed` and deletes nothing.
+    mutable settled_removed: [bool; 4] = [true, true, true, true];
+    let settled_dead: u64 = |cl|::mark_dead_booleans_and_compares(
+        @insts[..],
+        @use_counts[..],
+        @multi_def[..],
+        @protected_origin[..],
+        false,
+        true,
+        true,
+        true,
+        @mutable settled_removed[..]
+    );
+    require_true(settled_dead == 0u64 && !settled_removed[0u64] && !settled_removed[1u64] && !settled_removed[2u64] && !settled_removed[3u64]);
+
+    // Positive/negative twin (#19192): trailing dead compare is removed when flags are dead into successors,
+    // but preserved when flags are live into a successor block even though the trailing MaterializeEqual is dead.
+    let tail_cmp_insts: [|cl|::CleanupInst; 2] = [insts[0u64], insts[1u64]];
+    let tail_uses: [u32; 2] = [0u32, 0u32];
+    let tail_md: [bool; 2] = [false, false];
+    mutable tail_rem: [bool; 2] = [false, false];
+    let tail_dead_ok: u64 = |cl|::mark_dead_booleans_and_compares(
+        @tail_cmp_insts[..],
+        @tail_uses[..],
+        @tail_md[..],
+        @protected_origin[..],
+        false,
+        true,
+        false,
+        true,
+        @mutable tail_rem[..]
+    );
+    require_true(tail_dead_ok == 2u64 && tail_rem[0u64] && tail_rem[1u64]);
+    let tail_live_succ: u64 = |cl|::mark_dead_booleans_and_compares(
+        @tail_cmp_insts[..],
+        @tail_uses[..],
+        @tail_md[..],
+        @protected_origin[..],
+        false,
+        false,
+        false,
+        true,
+        @mutable tail_rem[..]
+    );
+    require_true(tail_live_succ == 1u64 && !tail_rem[0u64] && tail_rem[1u64]);
+
     // Negative twins: undersized use_counts, multi_def, protected_origin, and removed fail closed.
     let short_uses: [u32; 1] = [0u32];
-    require_true(|cl|::mark_dead_booleans_and_compares(@insts[..], @short_uses[..], @multi_def[..], @protected_origin[..], false, true, @mutable removed[..]) == 0u64);
+    require_true(|cl|::mark_dead_booleans_and_compares(
+        @insts[..],
+        @short_uses[..],
+        @multi_def[..],
+        @protected_origin[..],
+        false,
+        true,
+        false,
+        true,
+        @mutable removed[..]
+    ) == 0u64);
     let short_md: [bool; 1] = [false];
-    require_true(|cl|::mark_dead_booleans_and_compares(@insts[..], @use_counts[..], @short_md[..], @protected_origin[..], false, true, @mutable removed[..]) == 0u64);
+    require_true(|cl|::mark_dead_booleans_and_compares(
+        @insts[..],
+        @use_counts[..],
+        @short_md[..],
+        @protected_origin[..],
+        false,
+        true,
+        false,
+        true,
+        @mutable removed[..]
+    ) == 0u64);
     let short_prot: [bool; 1] = [false];
-    require_true(|cl|::mark_dead_booleans_and_compares(@insts[..], @use_counts[..], @multi_def[..], @short_prot[..], false, true, @mutable removed[..]) == 0u64);
+    require_true(|cl|::mark_dead_booleans_and_compares(
+        @insts[..],
+        @use_counts[..],
+        @multi_def[..],
+        @short_prot[..],
+        false,
+        true,
+        false,
+        true,
+        @mutable removed[..]
+    ) == 0u64);
     mutable short_removed: [bool; 2] = [false, false];
     require_true(|cl|::mark_dead_booleans_and_compares(
         @insts[..],
         @use_counts[..],
         @multi_def[..],
         @protected_origin[..],
+        false,
+        true,
         false,
         true,
         @mutable short_removed[..]
@@ -424,7 +526,8 @@ public machine test_pair_memory_and_cleanup_fail_closed()
         @mutable unknown_barrier[..],
         @mutable rem3[..],
         @mutable orig4[..],
-        @mutable mem4[..]
+        @mutable mem4[..],
+        false
     );
     require_true(!unknown_out.changed && unknown_out.paired_count == 0u64);
 
@@ -434,7 +537,8 @@ public machine test_pair_memory_and_cleanup_fail_closed()
         @mutable unknown_barrier[..],
         @mutable rem3[..],
         @mutable orig4[..],
-        @mutable mem4[..]
+        @mutable mem4[..],
+        false
     );
     require_true(!none_out.changed && none_out.paired_count == 0u64);
 
@@ -470,7 +574,13 @@ public machine test_pair_memory_and_cleanup_fail_closed()
         }
     ];
     mutable rem2: [bool; 2] = [false, false];
-    let dup_out: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(@mutable dup_ids[..], @mutable rem2[..], @mutable orig4[..], @mutable mem4[..]);
+    let dup_out: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(
+        @mutable dup_ids[..],
+        @mutable rem2[..],
+        @mutable orig4[..],
+        @mutable mem4[..],
+        false
+    );
     require_true(!dup_out.changed && dup_out.paired_count == 0u64 && !orig4[1u64].active);
 
     dup_ids[1u64].id = 2u32;
@@ -480,7 +590,13 @@ public machine test_pair_memory_and_cleanup_fail_closed()
         moved_vreg: 77u32,
         new_operand: 1u32
     };
-    let collide_out: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(@mutable dup_ids[..], @mutable rem2[..], @mutable orig4[..], @mutable mem4[..]);
+    let collide_out: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(
+        @mutable dup_ids[..],
+        @mutable rem2[..],
+        @mutable orig4[..],
+        @mutable mem4[..],
+        false
+    );
     require_true(!collide_out.changed && collide_out.paired_count == 0u64 && orig4[2u64].to_inst == 99u32);
 
     // 4. Signed I64Le immediate fold refuses bumping i64::MAX (9223372036854775807) even when max_scalar_imm is u64::MAX,
@@ -519,6 +635,16 @@ public machine test_pair_memory_and_cleanup_fail_closed()
     let md2: [bool; 2] = [false, false];
     let prot3: [bool; 3] = [false, false, false];
     mutable dirty_short_removed: [bool; 1] = [true];
-    let aborted: u64 = |cl|::mark_dead_booleans_and_compares(@two_insts[..], @uses2[..], @md2[..], @prot3[..], false, true, @mutable dirty_short_removed[..]);
+    let aborted: u64 = |cl|::mark_dead_booleans_and_compares(
+        @two_insts[..],
+        @uses2[..],
+        @md2[..],
+        @prot3[..],
+        false,
+        true,
+        false,
+        true,
+        @mutable dirty_short_removed[..]
+    );
     require_true(aborted == 0u64 && !dirty_short_removed[0u64]);
 }

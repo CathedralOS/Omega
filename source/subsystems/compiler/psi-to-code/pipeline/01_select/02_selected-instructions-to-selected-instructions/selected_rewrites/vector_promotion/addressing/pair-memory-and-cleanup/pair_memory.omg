@@ -330,9 +330,13 @@ public machine pair_adjacent_block_instructions(
     insts: @mutable [PairInst],
     removed: @mutable [bool],
     origin_remaps: @mutable [OriginRemap],
-    mem_remaps: @mutable [MemRemap]
+    mem_remaps: @mutable [MemRemap],
+    is_block_settled: bool
 ) -> PairOutcome {
-    walk(insts, removed, origin_remaps, mem_remaps, 0u64, 0u64)
+    match is_block_settled {
+        true -> PairOutcome { paired_count: 0u64, changed: false },
+        false -> walk(insts, removed, origin_remaps, mem_remaps, 0u64, 0u64)
+    }
 
     machine walk(
         insts: @mutable [PairInst],
