@@ -39,22 +39,25 @@ public machine establish(
 {
     let inst: |ir|::LoweredInst = program.insts[slot];
     let base: u64 = inst.arg_a as u64;
+    let at: u64 = base -| 1;
     let slice: u32 = |types|::type_data_a(pool, inst.type_id);
     transition {
-        slot >= places.length || base == 0 || base > slot || base > program.insts.length || base > places.length -> false,
+        base == 0 || base > slot -> false,
+        at >= program.insts.length || at >= places.length -> false,
         inst.arg_b != 0 || inst.imm_u64 != 0 -> false,
         |types|::type_kind(pool, inst.type_id) != |types|::TY_KIND_REFERENCE -> false,
         |types|::type_data_b(pool, inst.type_id) != |types|::REF_ACCESS_SHARED || |types|::type_data_c(pool, inst.type_id) != 0 -> false,
         |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE -> false,
         _ -> {
-            let array: u32 = program.insts[base - 1].type_id;
-            let source: |projection|::Place = places[base - 1];
+            let array: u32 = program.insts[at].type_id;
+            let source: |projection|::Place = places[at];
             let element: u32 = |types|::type_data_a(pool, slice);
             let index: u64 = (element as u64) -| 1;
             transition {
                 |projection|::whole(source) == 0 || source.access != |tags|::ACCESS_OWNED -> false,
                 |types|::type_kind(pool, array) != |types|::TY_KIND_ARRAY || |types|::type_data_a(pool, array) != element -> false,
-                element == 0 || index >= map.ids.length || map.ids[index] == 0 -> false,
+                element == 0 || index >= map.ids.length -> false,
+                map.ids[index] == 0 -> false,
                 _ -> {
                     let id: u64 = map.ids[index];
                     let formal: u64 = sequence(@mutable map.ids[..], slice, input, id, |codec|::NominalSequence::Slice);
