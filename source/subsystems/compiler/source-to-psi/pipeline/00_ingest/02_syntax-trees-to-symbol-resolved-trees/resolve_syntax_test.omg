@@ -1268,3 +1268,164 @@ public machine test_single_file_conformance_head_and_builtin_unbounded_ints()
     _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), |resolver|::ROOT_SYMBOL, @mutable resolved);
     require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
 }
+
+public machine test_single_file_data_embed_applied_conformance_and_inherited_domain()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    // "u64 Nested Inherited Other Header window missing embed unknown quiet Vector"
+    //  0..3 4..10 11..20    21..26 27..33 34..40 41..48 49..54 55..62 63..68 69..75
+    let source: @[u8] = "u64 Nested Inherited Other Header window missing embed unknown quiet Vector";
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+
+    // 1. Inherited domain `u64::Nested::Inherited` resolves in `u64 in Nested::Inherited`
+    //    while `u64 in Other::Inherited` refuses fail-closed (`REFUSAL_UNDECLARED_TYPE`).
+    let u64_name: u32 = |resolver|::lookup_name_id(@resolved.names, "u64");
+    let full_dom_name: u32 = |rside|::intern_name(@mutable resolved.names, "u64::Nested::Inherited");
+    let leaf_dom_name: u32 = |rside|::intern_name(@mutable resolved.names, "Inherited");
+    let dom_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DOMAIN, |resolver|::ROOT_SYMBOL, full_dom_name, true, 0u32, 11u64, 20u64);
+    resolved.domains[0] = |rside|::MembershipDomain {
+        symbol: dom_sym,
+        owner_name: u64_name,
+        owner_scope: |resolver|::ROOT_SYMBOL,
+        leaf_name: leaf_dom_name,
+        generic: false,
+        byte_slice: false
+    };
+    resolved.domain_count = 1u64;
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    tables.type_references.names[0] = make_ident(0, 3);
+    tables.type_references.names[1] = make_ident(4, 10);
+    tables.type_references.names[2] = make_ident(11, 20);
+    tables.type_references.names[3] = make_ident(21, 26);
+    tables.type_references.names[4] = make_ident(11, 20);
+    tables.type_references.used = 5;
+    tables.type_references.constraints[0] = |types|::DomainConstraint { name: |types|::StaticName { path: make_span(1, 2),.. }, .. };
+    tables.type_references.constraints[1] = |types|::DomainConstraint { name: |types|::StaticName { path: make_span(3, 2),.. }, .. };
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0, 1),.. } };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(0), constraints: make_span(0, 1) };
+    tables.type_references.nodes[2] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(0), constraints: make_span(1, 1) };
+    tables.type_references.count = 3;
+
+    mutable signatures: |machines|::MachinePage;
+    mutable parameters: |machines|::ParameterPage;
+    let ok_dom: u32 = |resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(1), |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && ok_dom == dom_sym);
+
+    // 2. `Header::<'bytes>::window` (ExpressionNode::Name with application.member)
+    //    and `Header::window::<quiet>()` (resolve_requirement_call with machine_arguments).
+    let header_name: u32 = |rside|::intern_name(@mutable resolved.names, "Header");
+    let window_name: u32 = |rside|::intern_name(@mutable resolved.names, "window");
+    let quiet_name: u32 = |rside|::intern_name(@mutable resolved.names, "quiet");
+    let vec_name: u32 = |rside|::intern_name(@mutable resolved.names, "Vector");
+    let header_sym: u32 = |rside|::insert_symbol_raw(
+        @mutable resolved,
+        |rside|::KIND_CONFORMANCE,
+        |resolver|::ROOT_SYMBOL,
+        header_name,
+        true,
+        0u32,
+        27u64,
+        33u64
+    );
+    let window_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, header_sym, window_name, true, 0u32, 34u64, 40u64);
+    _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |resolver|::ROOT_SYMBOL, quiet_name, true, 0u32, 63u64, 68u64);
+    let data_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |resolver|::ROOT_SYMBOL, vec_name, true, 0u32, 69u64, 75u64);
+
+    tables.expressions.path_members[0] = make_ident(34, 40);
+    tables.expressions.path_members[1] = make_ident(41, 48);
+    tables.expressions.path_members[2] = make_ident(63, 68);
+    tables.expressions.path_members[3] = make_ident(27, 33);
+    tables.expressions.path_count = 4;
+    tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name { path: make_span(0, 1), .. };
+    tables.expressions.static_arguments[1] = |exprs|::StaticMachineArgument::Name { path: make_span(1, 1), .. };
+    tables.expressions.static_arguments[2] = |exprs|::StaticMachineArgument::Name { path: make_span(2, 1), .. };
+    tables.expressions.static_count = 3;
+
+    // Expr 0: Header::<'bytes>::window
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: make_ident(27, 33),
+        application: |exprs|::StaticSymbolApplication { member: make_handle(0), .. },
+        ..
+    };
+    // Expr 1: Header receiver for static call
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(27, 33), members: make_span(3, 1), .. };
+    // Expr 2: callee placeholder
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { name: make_ident(34, 40), .. };
+    // Expr 3: Header::window::<quiet>()
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            receiver: make_handle(1),
+            callee: make_handle(2),
+            target: make_ident(34, 40),
+            target_is_static: true,
+            machine_arguments: make_span(2, 1),
+            ..
+        }
+    };
+    // Expr 4: embed() inside KIND_DATA requires
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name { name: make_ident(49, 54), .. };
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression { callee: make_handle(4), .. }
+    };
+    // Expr 6: negative twin Header::<'bytes>::missing
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Name {
+        name: make_ident(27, 33),
+        application: |exprs|::StaticSymbolApplication { member: make_handle(1), .. },
+        ..
+    };
+    tables.expressions.count = 7;
+
+    let app_member_sym: u32 = |resolver|::resolve_expression(
+        source,
+        @tables,
+        @signatures,
+        @parameters,
+        make_handle(0),
+        |resolver|::ROOT_SYMBOL,
+        @mutable resolved
+    );
+    require_ok(|resolver|::is_ok(@resolved) && app_member_sym == window_sym);
+
+    let req_call_sym: u32 = |resolver|::resolve_expression(
+        source,
+        @tables,
+        @signatures,
+        @parameters,
+        make_handle(3),
+        |resolver|::ROOT_SYMBOL,
+        @mutable resolved
+    );
+    require_ok(|resolver|::is_ok(@resolved) && req_call_sym == window_sym);
+
+    let embed_id: u32 = |resolver|::lookup_name_id(@resolved.names, "embed");
+    let embed_sym: u32 = |rside|::find_direct_child_in_namespace(@resolved, |resolver|::ROOT_SYMBOL, embed_id, |rside|::NS_BUILTIN_FUNCTION);
+    let data_embed_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(5), data_sym, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && embed_sym != |resolver|::SYMBOL_NONE && data_embed_sym == embed_sym);
+
+    // Negative twin A: unknown applied conformance member refuses fail-closed.
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(6), |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+
+    // Negative twin B: wrong inherited domain prefix (`u64 in Other::Inherited`) refuses fail-closed.
+    mutable neg_resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable neg_resolved);
+    let neg_full: u32 = |rside|::intern_name(@mutable neg_resolved.names, "u64::Nested::Inherited");
+    let neg_leaf: u32 = |rside|::intern_name(@mutable neg_resolved.names, "Inherited");
+    let neg_dom: u32 = |rside|::insert_symbol_raw(@mutable neg_resolved, |rside|::KIND_DOMAIN, |resolver|::ROOT_SYMBOL, neg_full, true, 0u32, 11u64, 20u64);
+    neg_resolved.domains[0] = |rside|::MembershipDomain {
+        symbol: neg_dom,
+        owner_name: |resolver|::lookup_name_id(@neg_resolved.names, "u64"),
+        owner_scope: |resolver|::ROOT_SYMBOL,
+        leaf_name: neg_leaf,
+        generic: false,
+        byte_slice: false
+    };
+    neg_resolved.domain_count = 1u64;
+    _ = |resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(2), |resolver|::ROOT_SYMBOL, @mutable neg_resolved);
+    require_ok(neg_resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+}

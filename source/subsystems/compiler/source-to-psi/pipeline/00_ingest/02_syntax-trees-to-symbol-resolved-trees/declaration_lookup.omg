@@ -890,6 +890,187 @@ public machine attached_domain(
     }
 }
 
+public machine attached_scoped_domain(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    name: |types|::StaticName,
+    owner: u32,
+    resolved: @|rside|::ResolvedSyntaxSideTable
+) -> u32 {
+    let start_slot: u64 = match name.path.start.arena_index > 0u32 {
+        true -> (name.path.start.arena_index - 1u32) as u64,
+        false -> tables.type_references.names.length
+    };
+    transition {
+        name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 2u32 || owner == 0u32 || (owner as u64) > |rside|::MAX_SYMBOLS ->
+            |rside|::SYMBOL_NONE,
+        start_slot >= tables.type_references.names.length -> |rside|::SYMBOL_NONE,
+        _ -> {
+            let next_slot: u64 = start_slot + 1u64;
+            transition next_slot < tables.type_references.names.length {
+                false -> |rside|::SYMBOL_NONE,
+                true -> {
+                    let seg0: |ids|::Identifier = tables.type_references.names[start_slot];
+                    let seg1: |ids|::Identifier = tables.type_references.names[next_slot];
+                    let s0_start: u64 = seg0.source_span.span.start;
+                    let s0_end: u64 = seg0.source_span.span.end;
+                    let s1_start: u64 = seg1.source_span.span.start;
+                    let s1_end: u64 = seg1.source_span.span.end;
+                    transition seg0.kind == |ids|::IDENT_KIND_SOURCE_BACKED && seg1.kind == |ids|::IDENT_KIND_SOURCE_BACKED && s0_start < s0_end
+                            && s0_start <= s0_end && s0_end <= source.length && s1_start < s1_end && s1_start <= s1_end && s1_end <= source.length {
+                        false -> |rside|::SYMBOL_NONE,
+                        true -> {
+                            let s0_bytes: @[u8] = @source[s0_start..s0_end];
+                            let s1_bytes: @[u8] = @source[s1_start..s1_end];
+                            let leaf: u32 = |rside|::lookup_name_id(@resolved.names, s1_bytes);
+                            match leaf != 0u32 {
+                                true -> scan_scoped(resolved, owner, leaf, s0_bytes, s1_bytes, resolved.domain_count),
+                                false -> |rside|::SYMBOL_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_scoped(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        leaf: u32,
+        seg0: @[u8],
+        seg1: @[u8],
+        remaining: u64
+    ) -> u32
+        requires owner > 0u32 && (owner as u64) <= |rside|::MAX_SYMBOLS
+        terminates by remaining
+    {
+        transition remaining > 0 && remaining <= |rside|::MAX_SYMBOLS {
+            false -> |rside|::SYMBOL_NONE,
+            true -> {
+                let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
+                let domain: u64 = item.symbol as u64;
+                let owner_slot: u64 = (owner - 1u32) as u64;
+                let owner_name: u32 = resolved.symbol_name[owner_slot];
+                let matches_owner: bool = item.leaf_name == leaf && item.owner_name == owner_name && item.owner_scope == resolved.symbol_parent[owner_slot]
+                    && domain > 0 && domain <= resolved.symbol_parent.length && resolved.symbol_parent[domain - 1] == resolved.active_module;
+                transition matches_owner && matches_full_name(resolved, resolved.symbol_name[domain - 1], owner_name, seg0, seg1) {
+                    true -> item.symbol,
+                    false -> scan_scoped(resolved, owner, leaf, seg0, seg1, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine matches_full_name(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        candidate_id: u32,
+        owner_id: u32,
+        seg0: @[u8],
+        seg1: @[u8]
+    ) -> bool {
+        transition candidate_id == 0u32 || candidate_id > resolved.names.count || (candidate_id as u64) > |rside|::MAX_NAMES || owner_id == 0u32
+                || owner_id > resolved.names.count || (owner_id as u64) > |rside|::MAX_NAMES {
+            true -> false,
+            false -> {
+                let c_slot: u64 = (candidate_id - 1u32) as u64;
+                let o_slot: u64 = (owner_id - 1u32) as u64;
+                let c_start: u64 = resolved.names.starts[c_slot] as u64;
+                let c_len: u64 = resolved.names.lengths[c_slot] as u64;
+                let o_start: u64 = resolved.names.starts[o_slot] as u64;
+                let o_len: u64 = resolved.names.lengths[o_slot] as u64;
+                transition c_start <= resolved.names.bytes.length && c_len <= resolved.names.bytes.length - c_start && o_start <= resolved.names.bytes.length
+                        && o_len <= resolved.names.bytes.length - o_start {
+                    false -> false,
+                    true -> {
+                        let c_end: u64 = c_start + c_len;
+                        let o_end: u64 = o_start + o_len;
+                        transition c_start <= c_end && c_end <= resolved.names.bytes.length && o_start <= o_end && o_end <= resolved.names.bytes.length {
+                            false -> false,
+                            true -> {
+                                let cand: @[u8] = @resolved.names.bytes[c_start..c_end];
+                                let own: @[u8] = @resolved.names.bytes[o_start..o_end];
+                                match_scoped_bytes(cand, own, seg0, seg1, 0u64, 0u8, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_scoped_bytes(
+        cand: @[u8],
+        own: @[u8],
+        seg0: @[u8],
+        seg1: @[u8],
+        pos: u64,
+        phase: u8,
+        index: u64
+    ) -> bool
+        requires pos <= cand.length
+        terminates by cand.length - pos
+    {
+        transition phase {
+            0u8 -> {
+                transition index < own.length {
+                    true -> {
+                        transition pos < cand.length && cand[pos] == own[index] {
+                            true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 0u8, index + 1u64),
+                            false -> false
+                        }
+                    },
+                    false -> {
+                        transition pos < cand.length && cand[pos] == 58u8 {
+                            true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 1u8, 0u64),
+                            false -> false
+                        }
+                    }
+                }
+            },
+            1u8 -> {
+                transition pos < cand.length && cand[pos] == 58u8 {
+                    true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 2u8, 0u64),
+                    false -> false
+                }
+            },
+            2u8 -> {
+                transition index < seg0.length {
+                    true -> {
+                        transition pos < cand.length && cand[pos] == seg0[index] {
+                            true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 2u8, index + 1u64),
+                            false -> false
+                        }
+                    },
+                    false -> {
+                        transition pos < cand.length && cand[pos] == 58u8 {
+                            true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 3u8, 0u64),
+                            false -> false
+                        }
+                    }
+                }
+            },
+            3u8 -> {
+                transition pos < cand.length && cand[pos] == 58u8 {
+                    true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 4u8, 0u64),
+                    false -> false
+                }
+            },
+            _ -> {
+                transition index < seg1.length {
+                    true -> {
+                        transition pos < cand.length && cand[pos] == seg1[index] {
+                            true -> match_scoped_bytes(cand, own, seg0, seg1, pos + 1u64, 4u8, index + 1u64),
+                            false -> false
+                        }
+                    },
+                    false -> pos == cand.length
+                }
+            }
+        }
+    }
+}
+
 machine imported_type(
     scope: u32,
     source: @[u8],
@@ -1003,8 +1184,8 @@ public machine imported_domain(
 ) -> u32 {
     let at: u64 = name.path.start.arena_index as u64;
     transition {
-        !resolved.has_file_selection || name.qualifier.kind == |ids|::IDENT_KIND_MISSING || name.path.count != 1 ||
-        at == 0 || at > tables.type_references.names.length -> |rside|::SYMBOL_NONE,
+        !resolved.has_file_selection || name.qualifier.kind == |ids|::IDENT_KIND_MISSING || name.path.count != 1 || at == 0 || at > tables.type_references.names.length ->
+            |rside|::SYMBOL_NONE,
         _ -> {
             let alias: u32 = identifier_name(source, @tables.type_references.generated_names, name.qualifier, false, resolved);
             let file: |rside|::FileAlias = imported_scope(resolved, name.qualifier.source_span.source_id, alias, 0);
