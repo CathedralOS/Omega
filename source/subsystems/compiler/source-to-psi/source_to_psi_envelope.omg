@@ -536,9 +536,7 @@ machine direct_application(
             let supported: bool = match root {
                 |parser|::Root::Data { item } ->
                     |lower_batch|::direct_storage(roots, index as u32, item, @workspace.resolved, @workspace.typed, @workspace.lowered),
-                |parser|::Root::Domain { declaration } ->
-                    // An executable test does not establish a qualification on a stored value.
-                    roots.tables.type_references.constraint_count == 0 && supported_domain(workspace, index as u32, declaration),
+                |parser|::Root::Domain { declaration } -> supported_domain(workspace, index as u32, declaration),
                 |parser|::Root::Constant { .. } -> supported_constant(workspace, index as u32),
                 |parser|::Root::Use { index as ordinal } -> selected_import(roots, @workspace.resolved, ordinal),
                 |parser|::Root::Machine { declaration } -> supported_machine(roots, declaration),
@@ -1131,8 +1129,8 @@ machine supported_expressions(
                         || supported_integer_operation(typed, typed.expr_types[index], expression)),
                 // Stage 07 checks the cast proof for conversions that can lose values.
                 |values|::ExpressionNode::Cast { expression } ->
-                    expression.form.tag == |semantics|::CAST_FORM_VALUE && expression.domain == |numeric|::ARITH_EXACT && index < typed.expr_types.length
-                        && integer_scalar(typed.expr_types[index]),
+                    index < typed.expr_types.length && integer_scalar(typed.expr_types[index]) && (expression.form.tag == |semantics|::CAST_FORM_VALUE
+                        || expression.form.tag == |semantics|::CAST_FORM_RECAST || expression.form.tag == |semantics|::CAST_FORM_ENTRY),
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
                         || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
