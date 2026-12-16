@@ -5,6 +5,10 @@ or [storage places](storage/places) for a particular operation.
 [Verdict publication](publication/verdict_publication) collects the result.
 Links marked Mark 3 describe the original checks.
 
+## Test registrations
+
+[Selection checking](check_lowered.omg) checks that a test registration uses the activation from its own preparation. The shared [Product operand reader](../../01_analyze/03_symbol-resolved-trees-to-typed-trees/build_root_operands.omg) retains the requirement and optional fixture adapter in the typed selection. The checker verifies the retained names, their source order and the selection page generation. The product join still owns declaration resolution.
+
 ## Recursive calls
 
 [Call progress](call_progress.omg) checks cycles across all lowered machines,

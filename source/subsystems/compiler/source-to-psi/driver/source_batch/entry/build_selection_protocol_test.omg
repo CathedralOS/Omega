@@ -21,6 +21,11 @@ public trait BuildSelectionProtocolTests {
         crashes? Trap;
 }
 
+public trait RegisteredGroupOperandsTests {
+    machine run()
+        crashes? Trap;
+}
+
 machine check(
     ok: bool
 )
@@ -174,11 +179,32 @@ public machine test_product_arguments_obey_the_installed_signatures()
 }
 
 public machine test_group_registration_borrows_the_installed_tests_facet()
-    satisfies BuildSelectionProtocolTests::run
+    satisfies RegisteredGroupOperandsTests::run
     crashes? Trap
 {
     let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan { tests: Tests; } public data Other { tests: u64; } public data Tests { disabled: bool; } public data Settings { timeout: u64; } public boundary trait BuildBindingOperations { machine prepare_tests(tests: @Tests) -> u64 reaches none; machine register_test_group(activation: u64) -> @mutable Settings reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b }";
     verify_pages("machine f(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::run>(); }", true, "register_test_group", 0, bytes, 50, true, 0);
+    verify_pages("machine f(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests<u64>::run>(); }", true, "register_test_group", 0, bytes, 50, true, 0);
+    verify_pages(
+        "machine f(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests<u64>>(); }",
+        true,
+        "",
+        |types|::TYPE_REFUSAL_NOT_CALLABLE,
+        bytes,
+        50,
+        true,
+        0
+    );
+    verify_pages(
+        "machine f(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::run, |suite|::setup<u64>>(); }",
+        true,
+        "",
+        |types|::TYPE_REFUSAL_NOT_CALLABLE,
+        bytes,
+        50,
+        true,
+        0
+    );
     verify_pages(
         "machine f(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::run>(); b.tests.disabled = true; _ = b.tests.group::<|suite|::Tests::run, |suite|::setup>(); }",
         true,
@@ -480,7 +506,11 @@ machine verify_pages(
                                                     ))
                                             }
                                         },
-                                        false -> check(row.operands.subject.name == 0 && row.operands.provider.name == 0)
+                                        false ->
+                                            match row.receiver in |types|::SelectionReceiver::Tests {
+                                                true -> check(|types|::valid_test_group(@typed, row)),
+                                                false -> check(row.operands.subject.name == 0 && row.operands.provider.name == 0)
+                                            }
                                     }
                             };
                             match row.route.kind {
@@ -519,6 +549,10 @@ machine verify_pages(
                             check(|checking|::is_admitted(@checked));
                             let at: u64 = find_commit(@program, request, 0);
                             check(at > 0 && at < program.insts.length);
+                            match row.receiver in |types|::SelectionReceiver::Tests {
+                                true -> verify_group_operands(@program, @mutable typed, @mutable checked, id, entry),
+                                false -> {}
+                            };
                             program.insts[at - 1].selection = 0;
                             |checking|::check_lowered_program(@program, @typed, @mutable checked);
                             check(!|checking|::is_admitted(@checked));
@@ -535,6 +569,47 @@ machine verify_pages(
         },
         _ -> {
             crash Trap;
+        }
+    }
+}
+
+machine verify_group_operands(
+    program: @|ir|::LoweredProgram,
+    typed: @mutable |types|::TypedSyntaxSideTable,
+    checked: @mutable |verdict|::CheckedProgramVerdict,
+    index: u64,
+    entry: @[u8]
+)
+    crashes? Trap
+{
+    transition index < typed.selections.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let row: |types|::BuildSelection = typed.selections[index];
+            let requirement: |types|::ProductOperand = row.operands.subject;
+            let adapter: |types|::ProductOperand = row.operands.provider;
+            check(row.operands.source_span.source_id == 0);
+            check(|side|::name_equals(@typed.selection_names, requirement.name, "|suite|::Tests::run"));
+            let start: u64 = requirement.written.start;
+            let end: u64 = requirement.written.end;
+            check(start < end && end <= entry.length);
+            match requirement.applied {
+                true -> check(end - start == "|suite|::Tests<u64>::run".length),
+                false -> check(|side|::name_equals(@typed.selection_names, requirement.name, @entry[start..end]))
+            };
+            match row.names.count == 2 {
+                true -> {
+                    check(|side|::name_equals(@typed.selection_names, adapter.name, "|suite|::setup"));
+                    check(!adapter.applied && end < adapter.written.start && adapter.written.start < adapter.written.end && adapter.written.end <= entry.length);
+                },
+                false -> check(adapter.name == 0)
+            };
+            typed.selections[index].names.start.generation = 2;
+            |checking|::check_lowered_program(program, typed, checked);
+            check(!|checking|::is_admitted(checked));
+            typed.selections[index] = row;
         }
     }
 }

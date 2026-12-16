@@ -245,8 +245,9 @@ public data ProductOperand [copy] {
     applied: bool;
 }
 
-// Service descriptions retain one subject. Provider selections also
-// designate an implementation. Both are resolved in Product scope.
+// Product scope resolves the subject and optional second operand. A
+// provider selection names an implementation. A test requirement may
+// name the checked machine that supplies its fixture.
 public data ProductOperands [copy] {
     source_span: |rel|::SyntaxSourceSpan;
     subject: ProductOperand;
@@ -273,6 +274,28 @@ public data BuildSelection [copy] {
     builder: |rel|::PageHandle;
     names: |rel|::PageHandleSpan;
     values: |rel|::PageHandleSpan;
+}
+
+// The checked program receives a selection ID, never an active parser page.
+// Keep validation of the retained names and their page handles here.
+public machine valid_test_group(
+    typed: @TypedSyntaxSideTable,
+    row: BuildSelection
+) -> bool {
+    let requirement: ProductOperand = row.operands.subject;
+    let adapter: ProductOperand = row.operands.provider;
+    let target: |rel|::SyntaxSpan = row.operands.source_span.span;
+    let used: u32 = typed.selection_names.count;
+    transition {
+        !(row.receiver in SelectionReceiver::Tests) || row.builder.generation == 0 || row.names.start.generation != row.builder.generation -> false,
+        row.names.start.arena_index == 0 || row.values.count != 0 || row.target != 0 -> false,
+        target.start >= target.end || target.end >= requirement.written.start || requirement.written.start >= requirement.written.end -> false,
+        requirement.name == 0 || requirement.name > used || adapter.applied -> false,
+        row.names.count == 1 -> adapter.name == 0 && adapter.written.start == 0 && adapter.written.end == 0,
+        row.names.count == 2 ->
+            adapter.name != 0 && adapter.name <= used && requirement.written.end < adapter.written.start && adapter.written.start < adapter.written.end,
+        _ -> false
+    }
 }
 
 public data DataParameters [copy] {
