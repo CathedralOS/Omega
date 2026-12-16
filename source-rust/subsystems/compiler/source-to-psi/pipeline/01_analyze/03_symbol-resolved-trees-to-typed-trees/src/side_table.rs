@@ -4119,17 +4119,35 @@ impl<'input> SideTableTyper<'input> {
         )
     }
 
-    // Match Stage 03 supplied_domain. A membership test produces a bool,
-    // while a domain removal or carrier cast strips the operand's domain.
-    fn supplied_domain(&self, value: ExpressionHandle) -> Option<SymbolId> {
+    // Match Stage 03 supplied_domain for expressions whose domain qualification is
+    // directly known in Stage 03 (literals, entry/exit/carrier casts, membership
+    // tests, and local/parameter bindings). Compound expressions (calls, binary/unary
+    // ops, field/index reads, matches, blocks) return `None` here so Stage 05/06
+    // verifies their domain qualification on the lowered form.
+    fn known_supplied_domain(&self, value: ExpressionHandle) -> Option<Option<SymbolId>> {
         use language_core::cast_form::{CastEntryKind, CastForm};
 
         match self.ast.expressions.expression(value) {
-            ExpressionNode::Cast(cast) if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Add) => {
-                self.resolved.expression_symbol(self.dense_index, value)
+            ExpressionNode::Cast(cast) => {
+                if matches!(cast.form, CastForm::Entry(entry) if entry.kind == CastEntryKind::Add) {
+                    self.resolved
+                        .expression_symbol(self.dense_index, value)
+                        .map(Some)
+                } else {
+                    Some(None)
+                }
             }
-            _ => self.named_binding(value)?.domain,
+            ExpressionNode::Integer(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Membership(_) => Some(None),
+            ExpressionNode::Name { .. } => self.named_binding(value).map(|binding| binding.domain),
+            _ => None,
         }
+    }
+
+    fn supplied_domain(&self, value: ExpressionHandle) -> Option<SymbolId> {
+        self.known_supplied_domain(value).flatten()
     }
 
     fn check_binding_domain(
@@ -4141,7 +4159,8 @@ impl<'input> SideTableTyper<'input> {
         if matches!(
             self.typed.type_pool.kind(carrier),
             Some(TypeKind::Int | TypeKind::Bool | TypeKind::Float)
-        ) && self.supplied_domain(value) != expected
+        ) && let Some(supplied) = self.known_supplied_domain(value)
+            && supplied != expected
         {
             self.record_refusal(
                 TypeRefusalKind::DomainConstraint,

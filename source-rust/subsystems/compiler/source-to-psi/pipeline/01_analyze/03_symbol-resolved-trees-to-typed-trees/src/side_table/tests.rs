@@ -786,6 +786,8 @@ fn scalar_bindings_require_the_selected_domain_at_each_write() {
             true,
         ),
         ("let ok: bool = 4u64 in Small;", true),
+        ("let y: u64 in Small = n + n;", true),
+        ("mutable y: u64 in Small = n; y = y + n;", true),
     ] {
         let source = format!(
             "domain u64::Small; domain u64::Other; machine read(n: u64 in Small) {{ {body} }}"
