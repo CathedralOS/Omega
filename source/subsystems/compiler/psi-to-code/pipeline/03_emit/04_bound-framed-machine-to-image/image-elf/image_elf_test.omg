@@ -1,3 +1,4 @@
+use {native_image}/relocations.omg as image_reloc;
 use linked_executable.omg as linker;
 use version_requirements.omg as requirements;
 use {wire}/codec_bytes.omg as cb;
@@ -908,6 +909,7 @@ public machine test_canonical_referenced_imports_and_custody(
     // Relocations: 2 sites to import 0, 1 stale site (old generation 1 on slot 1 -> ignored), 1 local site, 1 site to import 1.
     let rels: [|imp|::RelocationRow; 5] = [
         |imp|::RelocationRow {
+            byte_width: 4,
             symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 },
             section: |imp|::SECTION_TEXT,
             offset: 3u64,
@@ -915,6 +917,7 @@ public machine test_canonical_referenced_imports_and_custody(
             addend: 0i64
         },
         |imp|::RelocationRow {
+            byte_width: 4,
             symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 1u32 },
             section: |imp|::SECTION_TEXT,
             offset: 7u64,
@@ -922,6 +925,7 @@ public machine test_canonical_referenced_imports_and_custody(
             addend: 0i64
         },
         |imp|::RelocationRow {
+            byte_width: 4,
             symbol_handle: |imp|::SymbolHandle { slot: 0u32, generation: 1u32 },
             section: |imp|::SECTION_TEXT,
             offset: 11u64,
@@ -929,6 +933,7 @@ public machine test_canonical_referenced_imports_and_custody(
             addend: 0i64
         },
         |imp|::RelocationRow {
+            byte_width: 4,
             symbol_handle: |imp|::SymbolHandle { slot: 1u32, generation: 2u32 },
             section: |imp|::SECTION_TEXT,
             offset: 15u64,
@@ -936,6 +941,7 @@ public machine test_canonical_referenced_imports_and_custody(
             addend: 0i64
         },
         |imp|::RelocationRow {
+            byte_width: 4,
             symbol_handle: |imp|::SymbolHandle { slot: 2u32, generation: 1u32 },
             section: |imp|::SECTION_TEXT,
             offset: 20u64,
@@ -1811,17 +1817,30 @@ public machine test_linked_elf_exit(
     let text: [u8; 12] = [191, 37, 0, 0, 0, 232, 0, 0, 0, 0, 15, 11];
     let strings: @[u8] = "\0GLIBC_2.2.5\0exit\0libc.so.6\0";
     let interpreter: @[u8] = "/lib64/ld-linux-x86-64.so.2\0";
-    mutable requests: [|imp|::ElfImportRequest; 1] = [|imp|::ElfImportRequest { plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED, target_arch: |tp|::ARCH_X86_64, object: |dt|::NameSpan { start: 18, len: 9 }, symbol: |dt|::NameSpan { start: 13, len: 4 }, version: |dt|::NameSpan { start: 1, len: 11 }, reloc_count: 1,.. }];
-    mutable sites: [|linker|::Call; 1] = [|linker|::Call { relocation_offset: 6, request: 0 }];
-    let image: |de|::DynamicEmitResult = |linker|::emit_versioned_calls(
+    let handle: |imp|::SymbolHandle = |imp|::SymbolHandle { slot: 0, generation: 1 };
+    let symbols: [|imp|::SymbolRecord; 1] = [|imp|::SymbolRecord { alive: true, generation: 1, kind: |imp|::SYM_KIND_IMPORT, section: |imp|::SECTION_NONE,.. }];
+    mutable imports: [|imp|::ImportRow; 1] = [|imp|::ImportRow { symbol_handle: handle, plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED, target_arch: |tp|::ARCH_X86_64, target_os: |tp|::FAMILY_LINUX, compatibility_identity: 1, object: |dt|::NameSpan { start: 18, len: 9 }, symbol: |dt|::NameSpan { start: 13, len: 4 }, version: |dt|::NameSpan { start: 1, len: 11 } }];
+    mutable rows: [|imp|::RelocationRow; 1] = [|imp|::RelocationRow { symbol_handle: handle, section: |imp|::SECTION_TEXT, offset: 6, byte_width: 4, kind: |image_reloc|::REL_KIND_X86_64_RELATIVE32, addend: 0 }];
+    mutable slots: [u32; 1];
+    mutable counts: [u64; 1];
+    mutable ids: [u64; 1];
+    mutable requests: [|imp|::ElfImportRequest; 1];
+    mutable sites: [|linker|::Call; 1];
+    let image: |de|::DynamicEmitResult = |linker|::emit_versioned_image(
         |tp|::ARCH_X86_64,
         0,
         @text[..],
         "",
         interpreter,
         strings,
-        @requests[..],
-        @sites[..],
+        @symbols[..],
+        @imports[..],
+        @rows[..],
+        @mutable slots[..],
+        @mutable counts[..],
+        @mutable ids[..],
+        @mutable requests[..],
+        @mutable sites[..],
         @mutable bufs.table_buf[..],
         @mutable bufs.linker,
         @mutable bufs.file_buf[..]
@@ -1838,21 +1857,28 @@ public machine test_linked_elf_exit(
     require_ok(bufs.file_buf[4102] == 22 && bufs.file_buf[4103] == 0 && bufs.file_buf[4104] == 0 && bufs.file_buf[4105] == 0);
     // Validate the second architecture with its own interpreter and GLIBC baseline.
     let arm: [u8; 12] = [160, 4, 128, 82, 0, 0, 0, 148, 0, 0, 32, 212];
-    requests[0].target_arch = |tp|::ARCH_AARCH64;
-    requests[0].version.len = 10;
-    requests[0].symbol.start = 12;
-    requests[0].object.start = 17;
-    sites[0].relocation_offset = 4;
+    imports[0].target_arch = |tp|::ARCH_AARCH64;
+    imports[0].version.len = 10;
+    imports[0].symbol.start = 12;
+    imports[0].object.start = 17;
+    rows[0].offset = 4;
+    rows[0].kind = |image_reloc|::REL_KIND_AARCH64_BRANCH26;
     mutable arm_output: [u8; 147456];
-    let arm_image: |de|::DynamicEmitResult = |linker|::emit_versioned_calls(
+    let arm_image: |de|::DynamicEmitResult = |linker|::emit_versioned_image(
         |tp|::ARCH_AARCH64,
         0,
         @arm[..],
         "",
         "/lib/ld-linux-aarch64.so.1\0",
         "\0GLIBC_2.17\0exit\0libc.so.6\0",
-        @requests[..],
-        @sites[..],
+        @symbols[..],
+        @imports[..],
+        @rows[..],
+        @mutable slots[..],
+        @mutable counts[..],
+        @mutable ids[..],
+        @mutable requests[..],
+        @mutable sites[..],
         @mutable bufs.table_buf[..],
         @mutable bufs.linker,
         @mutable arm_output[..]
@@ -1915,58 +1941,116 @@ public machine test_linked_elf_shared_provider(
     satisfies LinkedElfTests::run
     crashes? Trap
 {
-    let text: [u8; 15] = [232, 0, 0, 0, 0, 232, 0, 0, 0, 0, 232, 0, 0, 0, 0];
-    let strings: @[u8] = "\0GLIBC_2.2.5\0exit\0getpid\0libc.so.6\0";
-    let interpreter: @[u8] = "/lib64/ld-linux-x86-64.so.2\0";
-    let first: |imp|::ElfImportRequest = |imp|::ElfImportRequest {
-        plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED,
-        target_arch: |tp|::ARCH_X86_64,
-        object: |dt|::NameSpan { start: 25, len: 9 },
-        symbol: |dt|::NameSpan { start: 18, len: 6 },
-        version: |dt|::NameSpan { start: 1, len: 11 },
-        reloc_count: 2,
-        ..
+    let getpid: |imp|::RelocationRow = |imp|::RelocationRow {
+        symbol_handle: |imp|::SymbolHandle { slot: 2, generation: 1 },
+        section: |imp|::SECTION_TEXT,
+        offset: 1,
+        kind: |image_reloc|::REL_KIND_X86_64_RELATIVE32,
+        byte_width: 4,
+        addend: 0
     };
-    mutable requests: [|imp|::ElfImportRequest; 2] = [first, first];
-    requests[1].symbol = |dt|::NameSpan { start: 13, len: 4 };
-    requests[1].reloc_count = 1;
-    requests[1].symbol_handle.slot = 1;
-    requests[1].import_row = 1;
-    mutable calls: [|linker|::Call; 3] = [
-        |linker|::Call { relocation_offset: 1, request: 0 },
-        |linker|::Call { relocation_offset: 6, request: 0 },
-        |linker|::Call { relocation_offset: 11, request: 1 }
-    ];
-    let image: |de|::DynamicEmitResult = |linker|::emit_versioned_calls(
-        |tp|::ARCH_X86_64,
-        0,
-        @text[..],
-        "",
-        interpreter,
-        strings,
-        @requests[..],
-        @calls[..],
-        @mutable bufs.table_buf[..],
-        @mutable bufs.linker,
-        @mutable bufs.file_buf[..]
-    );
+    // Deliberately place the exit call first in the relocation list.
+    mutable rows: [|imp|::RelocationRow; 3] = [getpid, getpid, getpid];
+    rows[0].symbol_handle.slot = 0;
+    rows[0].offset = 11;
+    rows[2].offset = 6;
+    let image: |de|::DynamicEmitResult = link_shared_provider(bufs, @rows[..]);
     require_ok(image.status == |de|::DYN_EMIT_OK);
     require_ok(bufs.linker.plan.sections[6].info == 1 && bufs.linker.plan.sections[6].byte_size == 32);
     require_ok(bufs.linker.plan.sections[10].byte_size == 48 && bufs.linker.plan.sections[12].byte_size == 304);
     require_ok(bufs.linker.versions[1] == 2 && bufs.linker.versions[2] == 2);
     require_ok(bufs.file_buf[4097] == 27 && bufs.file_buf[4102] == 22 && bufs.file_buf[4107] == 33);
-    calls[1].relocation_offset = 1;
-    require_ok(|linker|::emit_versioned_calls(
+
+    // Both orders force the heap to promote a child. The same text and
+    // dynamic ordinals must result when either child holds the last call.
+    let last: |imp|::RelocationRow = rows[0];
+    rows[0] = getpid;
+    rows[1] = last;
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_OK);
+    require_ok(bufs.file_buf[4097] == 27 && bufs.file_buf[4102] == 22 && bufs.file_buf[4107] == 33);
+    rows[1] = getpid;
+    rows[2] = last;
+    rows[0].offset = 6;
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_OK);
+    require_ok(bufs.file_buf[4097] == 27 && bufs.file_buf[4102] == 22 && bufs.file_buf[4107] == 33);
+
+    // None of the invalid placements may overwrite the destination.
+    bufs.file_buf[0] = 19;
+    rows[1].offset = 6;
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    rows[1] = getpid;
+    rows[1].symbol_handle.generation = 2;
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    rows[1] = getpid;
+    rows[1].section = |imp|::SECTION_DATA;
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    rows[1] = getpid;
+    rows[1].byte_width = 8;
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    rows[1] = getpid;
+    rows[1].kind = |image_reloc|::REL_KIND_AARCH64_BRANCH26;
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    rows[1] = getpid;
+    rows[1].addend = 1;
+    require_ok(link_shared_provider(bufs, @rows[..]).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    require_ok(bufs.file_buf[0] == 19);
+}
+
+machine link_shared_provider(
+    bufs: @mutable ElfTestBufs,
+    rows: @[|imp|::RelocationRow]
+) -> |de|::DynamicEmitResult {
+    let text: [u8; 15] = [232, 0, 0, 0, 0, 232, 0, 0, 0, 0, 232, 0, 0, 0, 0];
+    let strings: @[u8] = "\0GLIBC_2.2.5\0exit\0getpid\0libc.so.6\0";
+    let interpreter: @[u8] = "/lib64/ld-linux-x86-64.so.2\0";
+    let live: |imp|::SymbolRecord = |imp|::SymbolRecord {
+        alive: true,
+        generation: 1,
+        kind: |imp|::SYM_KIND_IMPORT,
+        section: |imp|::SECTION_NONE,
+        ..
+    };
+    let symbols: [|imp|::SymbolRecord; 3] = [live, live, live];
+    let first: |imp|::ImportRow = |imp|::ImportRow {
+        symbol_handle: |imp|::SymbolHandle { slot: 2, generation: 1 },
+        plan_kind: |imp|::IMPORT_PLAN_ELF_VERSIONED,
+        target_arch: |tp|::ARCH_X86_64,
+        target_os: |tp|::FAMILY_LINUX,
+        compatibility_identity: 1,
+        object: |dt|::NameSpan { start: 25, len: 9 },
+        symbol: |dt|::NameSpan { start: 18, len: 6 },
+        version: |dt|::NameSpan { start: 1, len: 11 }
+    };
+    // An unused import precedes both referenced imports. Neither the symbol
+    // slot nor the original import ordinal is a dynamic symbol index.
+    mutable imports: [|imp|::ImportRow; 3] = [first, first, first];
+    imports[0].symbol_handle.slot = 1;
+    imports[0].compatibility_identity = 2;
+    imports[2].symbol = |dt|::NameSpan { start: 13, len: 4 };
+    imports[2].symbol_handle.slot = 0;
+    imports[2].compatibility_identity = 3;
+    mutable slots: [u32; 3];
+    mutable counts: [u64; 3];
+    mutable ids: [u64; 3];
+    mutable requests: [|imp|::ElfImportRequest; 3];
+    mutable calls: [|linker|::Call; 3];
+    |linker|::emit_versioned_image(
         |tp|::ARCH_X86_64,
         0,
         @text[..],
         "",
         interpreter,
         strings,
-        @requests[..],
-        @calls[..],
+        @symbols[..],
+        @imports[..],
+        rows,
+        @mutable slots[..],
+        @mutable counts[..],
+        @mutable ids[..],
+        @mutable requests[..],
+        @mutable calls[..],
         @mutable bufs.table_buf[..],
         @mutable bufs.linker,
         @mutable bufs.file_buf[..]
-    ).status == |de|::DYN_EMIT_ERR_INVALID_PLAN);
+    )
 }

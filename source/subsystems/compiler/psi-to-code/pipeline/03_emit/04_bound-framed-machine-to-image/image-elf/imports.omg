@@ -57,6 +57,7 @@ public data ImportRow [copy] {
 }
 
 public data RelocationRow [copy] {
+    byte_width: u64;
     symbol_handle: SymbolHandle;
     section: u8;
     offset: u64;
