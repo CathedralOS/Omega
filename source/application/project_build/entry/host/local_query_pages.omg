@@ -1,0 +1,110 @@
+// A local Build and its selected Product have independent file IDs and byte
+// pools. The query reader borrows one pool. Append just the issuing Build
+// file after the prepared Product bytes, preserving both source ID spaces.
+use {pm_dependency_declarations_edit}/identity.omg;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+use {wire}/codec_bytes.omg as codec;
+use {source_acquisition_selection}/selection.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+
+public data Pages [copy] {
+    case Refused;
+    case Joined(build: |custody|::SourceFile, member: |custody|::SourceFile, used: u64);
+}
+
+// Only the caller's local captures have paths relative to their common
+// root. A different identity, a generated page or a library must never
+// inherit the local project's identity.
+machine local(
+    file: |custody|::SourceFile,
+    pool: @[u8],
+    scope: u8,
+    owner: |provenance|::PackageKeyIdentity
+) -> bool {
+    let path: |custody|::TextSpan = file.path;
+    let source: |custody|::TextSpan = file.source;
+    transition {
+        file.origin != |custody|::SOURCE_ORIGIN_USER || file.resolution_stratum != |custody|::STRATUM_BASE -> false,
+        file.dependency_scope != scope || file.package_root.len != 0 -> false,
+        file.has_package_identity && !|provenance|::package_key_eq(file.package_identity, owner) -> false,
+        !file.has_package_identity && |provenance|::package_key_is_valid(file.package_identity) -> false,
+        path.start > pool.length || path.len > pool.length - path.start -> false,
+        source.len == 0 || source.start > pool.length || source.len > pool.length - source.start -> false,
+        path.start < source.start + source.len && source.start < path.start + path.len -> false,
+        _ -> |declarations|::build_entry_is_valid(@pool[path.start..path.start + path.len])
+    }
+}
+
+// The root comes from local acquisition, never from a guest path. The
+// caller must supply both captures from that same inventory. Recheck the
+// selected import before writing any of the Product pool's unused suffix.
+public machine join(
+    canonical_root: @[u8],
+    name: @[u8],
+    selected: @|authored|::EntryImports,
+    author: |custody|::SourceFile,
+    build_pool: @[u8],
+    page: |custody|::SourceFile,
+    product_pool: @mutable [u8],
+    used: u64
+) -> Pages {
+    transition {
+        canonical_root.length == 0 || canonical_root[0] != 47 || !|bytes|::valid_utf8(canonical_root) -> Pages::Refused,
+        !|selection|::canonical_filesystem_metadata_path_is_canonical(@canonical_root[1..], true) || !|declarations|::project_name_is_valid(name) ->
+            Pages::Refused,
+        selected.local_count != 1 || selected.used > selected.paths.length || used > product_pool.length -> Pages::Refused,
+        !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], page.path, @product_pool[..used]) -> Pages::Refused,
+        _ -> {
+            let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity {
+                digest: |identity|::package_key_identity_local_project(name, canonical_root)
+            };
+            transition {
+                !|provenance|::package_key_is_valid(owner) -> Pages::Refused,
+                !local(author, build_pool, |provenance|::DEP_SCOPE_BUILD, owner) -> Pages::Refused,
+                !local(page, @product_pool[..used], |provenance|::DEP_SCOPE_PRODUCT, owner) -> Pages::Refused,
+                |custody|::text_span_eq(author.path, build_pool, page.path, @product_pool[..used]) -> Pages::Refused,
+                _ -> append(author, build_pool, page, owner, product_pool, used)
+            }
+        }
+    }
+}
+
+machine append(
+    author: |custody|::SourceFile,
+    inputs: @[u8],
+    page: |custody|::SourceFile,
+    owner: |provenance|::PackageKeyIdentity,
+    pool: @mutable [u8],
+    used: u64
+) -> Pages {
+    let path: |custody|::TextSpan = author.path;
+    let source: |custody|::TextSpan = author.source;
+    transition {
+        path.start > inputs.length || path.len > inputs.length - path.start -> Pages::Refused,
+        source.start > inputs.length || source.len > inputs.length - source.start -> Pages::Refused,
+        used > pool.length || path.len > pool.length - used || source.len > pool.length - used - path.len -> Pages::Refused,
+        _ -> {
+            let start: u64 = used + path.len;
+            transition {
+                !|codec|::write_bytes(pool, used, @inputs[path.start..path.start + path.len]).ok -> Pages::Refused,
+                !|codec|::write_bytes(pool, start, @inputs[source.start..source.start + source.len]).ok -> Pages::Refused,
+                _ -> {
+                    mutable build: |custody|::SourceFile = author;
+                    mutable member: |custody|::SourceFile = page;
+                    build.path.start = used;
+                    build.source.start = start;
+                    build.package_root = |custody|::TextSpan { .. };
+                    member.package_root = build.package_root;
+                    build.has_package_identity = true;
+                    build.package_identity = owner;
+                    member.has_package_identity = true;
+                    member.package_identity = owner;
+                    Pages::Joined { build: build, member: member, used: start + source.len }
+                }
+            }
+        }
+    }
+}
