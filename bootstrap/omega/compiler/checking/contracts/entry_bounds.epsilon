@@ -699,11 +699,15 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     }
     machine slice_field_pair(left: i32, slice: i32, kind: OmegaEntryBoundKind, root: i32) {
         let first: i32 = self.state_first_parameter(state_index);
-        transition (self.place_fields[left] >= 0) && (self.place_indirect[left] == 0) &&
-            (self.place_types[left] == 64) &&
+        transition (self.place_fields[left] >= 0) && (self.place_types[left] == 64) &&
             (root >= first) && (root < first + self.state_parameter_count(state_index)) &&
-            (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
-            (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
+            (((self.place_indirect[left] == 0) &&
+              (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)) ||
+             ((self.place_indirect[left] == 1) &&
+              (self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096) &&
+              (omega_slice_element(self.parameter_types[root]) == 0) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0))) {
             true -> retain_order_field(root, self.place_offsets[left], self.place_fields[left], slice, 8, -1, kind)
             _ -> unsupported()
         }
@@ -1011,6 +1015,30 @@ machine OmegaScalarCompiler::immutable_record_place(@mutable self, state: i32, e
             true -> storage(self.place_roots[expression], self.state_first_parameter(state), self.state_parameter_count(state))
             _ -> return 0
         }
+    }
+    machine storage(root: i32, first: i32, count: i32) {
+        transition (root >= first) && (root < first + count) {
+            true -> return (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)
+            _ -> local(root)
+        }
+    }
+    machine local(root: i32) {
+        transition (root >= 65536) && (root < 81920) {
+            true -> return (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000) &&
+                (self.parser.local_data_statements[root - 65536].is_mutable == 0)
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::immutable_borrowed_record_place(@mutable self, state: i32, place: i32) -> i32 {
+    let kind: i32 = self.place_types[place];
+    transition (place >= 0) && (kind >= 100000) && (kind < 400000) &&
+        (self.place_indirect[place] == 0) && (self.place_fields[place] < 0) &&
+        (self.place_offsets[place] == 0) && (self.index_plans[place].schema == 0) {
+        true -> storage(self.place_roots[place], self.state_first_parameter(state), self.state_parameter_count(state))
+        _ -> return 0
     }
     machine storage(root: i32, first: i32, count: i32) {
         transition (root >= first) && (root < first + count) {
@@ -1617,7 +1645,30 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
 ) -> i32 {
     transition self.immutable_record_place(state_index, argument) {
         1 -> try_place(argument, 1)
-        _ -> nested_call_place(argument)
+        _ -> ref_or_borrow()
+    }
+    machine ref_or_borrow() {
+        transition self.value_kinds[argument] {
+            OmegaCheckedValueKind::ForwardedReference -> try_shared_ref(self.value_payloads[argument])
+            OmegaCheckedValueKind::Borrow -> try_borrow(self.value_payloads[argument])
+            _ -> nested_call_place(argument)
+        }
+    }
+    machine try_shared_ref(arg_root: i32) {
+        let first_p: i32 = self.state_first_parameter(state_index);
+        transition (arg_root >= first_p) && (arg_root < first_p + self.state_parameter_count(state_index)) &&
+            (self.parameter_types[arg_root] >= 400000) && (self.parameter_types[arg_root] < 404096) &&
+            (omega_slice_element(self.parameter_types[arg_root]) == 0) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(arg_root)].is_mutable == 0) {
+            true -> try_root(argument, 0, arg_root, bound.offset)
+            _ -> return 0
+        }
+    }
+    machine try_borrow(place: i32) {
+        transition self.immutable_borrowed_record_place(state_index, place) {
+            1 -> try_place(place, 1)
+            _ -> return 0
+        }
     }
     machine nested_call_place(place: i32) {
         transition self.value_kinds[place] {
@@ -1626,8 +1677,11 @@ machine OmegaScalarCompiler::prove_record_field_slice_order(
         }
     }
     machine try_place(place: i32, allow_origin: i32) {
-        let arg_root: i32 = self.place_roots[place];
-        let arg_offset: i32 = self.place_offsets[place] + bound.offset;
+        transition true {
+            true -> try_root(place, allow_origin, self.place_roots[place], self.place_offsets[place] + bound.offset)
+        }
+    }
+    machine try_root(place: i32, allow_origin: i32, arg_root: i32, arg_offset: i32) {
         transition self.value_kinds[other] {
             OmegaCheckedValueKind::ForwardedReference -> forward(place, allow_origin, arg_root, arg_offset)
             _ -> known(place, allow_origin, arg_root, arg_offset, self.known_slice_length(source, other))
