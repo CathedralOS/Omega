@@ -96,27 +96,21 @@ machine seed_arithmetic_and_bitwise_program(
     seed_base_header(input, target_arch);
     input.function_count = 1u64;
     input.block_count = 1u64;
+    input.arguments.count = 0;
     input.operation_count = 7u64;
     input.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
         parameter_count: 2u64,
-        parameter_types: [
-            |abstract_ir|::SCALAR_TYPE_U64,
-            |abstract_ir|::SCALAR_TYPE_U64,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
-        ],
         result_kind: 1u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 0u64,
-        blocks_len: 1u64
+        blocks_len: 1u64,
+        ..
     };
+    input.functions[0u64].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.functions[0u64].parameter_types[1] = |abstract_ir|::SCALAR_TYPE_U64;
     input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 2u64,
@@ -209,27 +203,21 @@ machine seed_shifted_alu_and_logical_imm_program(
     seed_base_header(input, target_arch);
     input.function_count = 1u64;
     input.block_count = 1u64;
+    input.arguments.count = 0;
     input.operation_count = 3u64;
     input.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
         parameter_count: 2u64,
-        parameter_types: [
-            |abstract_ir|::SCALAR_TYPE_U64,
-            |abstract_ir|::SCALAR_TYPE_U64,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
-        ],
         result_kind: 1u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 0u64,
-        blocks_len: 1u64
+        blocks_len: 1u64,
+        ..
     };
+    input.functions[0u64].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.functions[0u64].parameter_types[1] = |abstract_ir|::SCALAR_TYPE_U64;
     input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 2u64,
@@ -285,26 +273,25 @@ machine seed_control_call_and_storage_program(
     input.function_count = 1u64;
     input.block_count = 3u64;
     input.operation_count = 5u64;
+    input.arguments.count = 4;
+    input.arguments.values[0] = 0;
+    input.arguments.values[1] = 1;
+    input.arguments.values[2] = 4;
+    input.arguments.values[3] = 2;
     input.functions[0u64] = |abstract_ir|::AdmittedFunctionInput {
         machine_id: 1u64,
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
         parameter_count: 3u64,
-        parameter_types: [
-            |abstract_ir|::SCALAR_TYPE_U64,
-            |abstract_ir|::SCALAR_TYPE_U64,
-            |abstract_ir|::SCALAR_TYPE_U64,
-            0,
-            0,
-            0,
-            0,
-            0
-        ],
         result_kind: 1u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 0u64,
-        blocks_len: 3u64
+        blocks_len: 3u64,
+        ..
     };
+    input.functions[0u64].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.functions[0u64].parameter_types[1] = |abstract_ir|::SCALAR_TYPE_U64;
+    input.functions[0u64].parameter_types[2] = |abstract_ir|::SCALAR_TYPE_U64;
     input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 3u64,
@@ -361,8 +348,7 @@ machine seed_control_call_and_storage_program(
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 10u64,
-        call_arg_count: 2u64,
-        call_arguments: [0, 1, 0, 0, 0, 0, 0, 0],
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0, count: 2 },
         ..
     };
     input.operations[2u64] = |abstract_ir|::AdmittedOpInput {
@@ -371,8 +357,7 @@ machine seed_control_call_and_storage_program(
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         call_target_id: 20u64,
-        call_arg_count: 2u64,
-        call_arguments: [4, 2, 0, 0, 0, 0, 0, 0],
+        arguments: |abstract_ir|::CallArgumentSpan { start: 2, count: 2 },
         ..
     };
     input.operations[3u64] = |abstract_ir|::AdmittedOpInput {
@@ -701,4 +686,23 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
     require_ok(!bufs.selected_program.admitted);
     require_ok(bad_offset.failed_stage == |driver|::FRONT_HALF_STAGE_REWRITE);
     require_ok(bad_offset.status_code == |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET);
+}
+
+public machine test_register_call_limit_is_a_selection_constraint(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    crashes? Trap
+{
+    seed_control_call_and_storage_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.arguments.count = 11;
+    bufs.input_program.operations[2].arguments.count = 9;
+    let outcome: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(bufs.abstract_program.admitted && bufs.abstract_program.arguments.count == 11);
+    require_ok(!outcome.admitted && outcome.failed_stage == |driver|::FRONT_HALF_STAGE_SELECT);
+    require_ok(outcome.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL);
 }

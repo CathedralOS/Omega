@@ -22,7 +22,7 @@ use {selected_slp_vectorize}/slp_vectorize.omg as slp_vec;
 use {shifted_alu_fusion}/shifted_alu_fusion.omg as shifted_alu;
 use {target_lowering_control_flow_and_calls}/terminator.omg as tl_term;
 
-const MAX_TRACKED_VREGS: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS;
+const MAX_TRACKED_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
 const X86_IMM32_MAX: u64 = 2147483647u64;
 
 data BlockSelectionState {
@@ -746,6 +746,7 @@ machine select_single_operation(
         false -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP
     };
     match {
+        operation.result_value_id >= MAX_TRACKED_VREGS -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index),
         !register_class_valid(operation.register_class) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
         projection != |selected_ir|::SELECT_OK -> record_select_refusal(out_selected, projection, operation_index),
         operation.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER ->
@@ -1046,8 +1047,12 @@ machine select_single_operation(
                                                                 false ->
                                                                     match op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL {
                                                                         true -> {
-                                                                            let arg_count: u64 = operation.call_arg_count;
-                                                                            transition arg_count <= operation.call_arguments.length {
+                                                                            let span: |abstract_ir|::CallArgumentSpan = operation.arguments;
+                                                                            let arg_count: u64 = span.count;
+                                                                            let start: u64 = span.start;
+                                                                            mutable values: [u64; 8];
+                                                                            transition |abstract_ir|::contains_arguments(@abstract_program.arguments, span)
+                                                                                    && arg_count <= values.length {
                                                                                 false ->
                                                                                     record_select_refusal(
                                                                                         out_selected,
@@ -1057,7 +1062,8 @@ machine select_single_operation(
                                                                                 true -> {
                                                                                     transition check_call_args_defined(
                                                                                             state,
-                                                                                            @operation.call_arguments[..arg_count],
+                                                                                            @abstract_program.arguments.values[start..start + arg_count],
+                                                                                            @mutable values[..arg_count],
                                                                                             block_id,
                                                                                             emit_pos,
                                                                                             0
@@ -1081,7 +1087,7 @@ machine select_single_operation(
                                                                                                     destination_vreg: operation.result_value_id,
                                                                                                     call_target_id: operation.call_target_id,
                                                                                                     call_arg_count: arg_count,
-                                                                                                    call_argument_vregs: operation.call_arguments,
+                                                                                                    call_argument_vregs: values,
                                                                                                     writes_flags: true,
                                                                                                     ..
                                                                                                 }
@@ -1196,18 +1202,22 @@ machine select_single_operation(
     machine check_call_args_defined(
         target_state: @mutable BlockSelectionState,
         arguments: @[u64],
+        values: @mutable [u64],
         owner_block_id: u64,
         inst_pos: u64,
         arg_index: u64
     ) -> bool
-        requires arg_index <= arguments.length
+        requires arg_index <= arguments.length && values.length == arguments.length
         terminates by arguments.length - arg_index
     {
         transition arg_index < arguments.length {
             true ->
                 match note_vreg_use(target_state, arguments[arg_index], owner_block_id, inst_pos) {
                     false -> false,
-                    true -> check_call_args_defined(target_state, arguments, owner_block_id, inst_pos, arg_index + 1u64)
+                    true -> {
+                        values[arg_index] = arguments[arg_index];
+                        check_call_args_defined(target_state, arguments, values, owner_block_id, inst_pos, arg_index + 1u64)
+                    }
                 },
             false -> true
         }
@@ -1800,7 +1810,12 @@ machine collect_use_owners(
                 };
                 match {
                     op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL -> {
-                        reserve_arguments(state, owner, @op.call_arguments[..], op.call_arg_count, 0);
+                        let start: u64 = op.arguments.start;
+                        let count: u64 = op.arguments.count;
+                        match |abstract_ir|::contains_arguments(@program.arguments, op.arguments) {
+                            true -> reserve_arguments(state, owner, @program.arguments.values[start..start + count], 0),
+                            false -> {}
+                        };
                     },
                     |abstract_ir|::scalar_constant(op.operation_kind) -> {},
                     _ -> {
@@ -1818,16 +1833,15 @@ machine collect_use_owners(
         state: @mutable BlockSelectionState,
         owner: u64,
         values: @[u64],
-        count: u64,
         i: u64
     )
-        requires i <= count
-        terminates by count - i
+        requires i <= values.length
+        terminates by values.length - i
     {
-        transition i < count && i < values.length {
+        transition i < values.length {
             true -> {
                 reserve(state, owner, values[i]);
-                reserve_arguments(state, owner, values, count, i + 1)
+                reserve_arguments(state, owner, values, i + 1)
             },
             false -> {}
         }

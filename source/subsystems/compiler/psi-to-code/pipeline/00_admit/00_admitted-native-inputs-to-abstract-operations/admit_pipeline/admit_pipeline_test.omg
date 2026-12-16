@@ -91,6 +91,7 @@ machine seed_valid_input(
         }
     };
     input.bindings.count = 0;
+    input.arguments.count = 0;
     input.function_count = 1u64;
     input.block_count = 1u64;
     input.operation_count = 2u64;
@@ -99,12 +100,13 @@ machine seed_valid_input(
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
         parameter_count: 1u64,
-        parameter_types: [|abstract_ir|::SCALAR_TYPE_U64, 0, 0, 0, 0, 0, 0, 0],
         result_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 0u64,
-        blocks_len: 1u64
+        blocks_len: 1u64,
+        ..
     };
+    input.functions[0u64].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
     input.blocks[0u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 1u64,
         scalar_param_count: 1u64,
@@ -522,12 +524,13 @@ public machine test_refuses_storage_access_and_unsupported_op(
         entry_block_id: 20u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
         parameter_count: 1u64,
-        parameter_types: [|abstract_ir|::SCALAR_TYPE_U64, 0, 0, 0, 0, 0, 0, 0],
         result_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 1u64,
-        blocks_len: 1u64
+        blocks_len: 1u64,
+        ..
     };
+    bufs.input_program.functions[1].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
     bufs.input_program.blocks[1u64] = |abstract_ir|::AdmittedBlockInput {
         block_id: 20u64,
         scalar_param_count: 1u64,
@@ -830,4 +833,41 @@ public machine test_comparison_operands_are_independent_of_the_boolean_result(
     require_ok(bufs.abstract_program.operations[1].comparison.left_type == |abstract_ir|::SCALAR_TYPE_I8 && bufs.abstract_program.operations[1].comparison.right_type == |abstract_ir|::SCALAR_TYPE_U64);
     bufs.input_program.operations[1].comparison.right_type = |abstract_ir|::SCALAR_TYPE_BOOL;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+}
+
+public machine test_call_operands_partition_the_published_table(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    crashes? Trap
+{
+    seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.operations[1] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CALL_MACHINE,
+        result_value_id: 2,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        call_target_id: 2,
+        arguments: |abstract_ir|::CallArgumentSpan { start: 0, count: 9 },
+        ..
+    };
+    bufs.input_program.arguments.count = 9;
+    bufs.input_program.arguments.values[8] = 1;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.abstract_program.operations[1].arguments.count == 9 && bufs.abstract_program.arguments.count == 9 && bufs.abstract_program.arguments.values[8] == 1);
+
+    bufs.input_program.arguments.count = 8;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    bufs.input_program.arguments.count = 10;
+    bufs.input_program.operations[1].arguments.start = 1;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    bufs.input_program.operations[1].arguments.start = 0;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN);
+    require_ok(!bufs.abstract_program.admitted && bufs.abstract_program.arguments.count == 0);
+
+    bufs.input_program.arguments.count = 9;
+    bufs.input_program.operations[0].arguments.count = 1;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
+    bufs.input_program.operations[0].arguments.count = 0;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
 }

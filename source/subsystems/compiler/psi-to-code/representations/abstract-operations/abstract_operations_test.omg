@@ -533,16 +533,18 @@ public machine test_calls_and_control_flow(
     require_ok(!|calls|::boundary_result_scalar(unit_res).some);
     require_ok(|calls|::boundary_result_scalar(scalar_res).some && |calls|::boundary_result_scalar(scalar_res).result.value_id == 9u64);
 
-    let sig: |calls|::AbstractCallSignature = |calls|::AbstractCallSignature {
+    mutable sig: |calls|::AbstractCallSignature = |calls|::AbstractCallSignature {
         kind: |calls|::SIG_MACHINE,
-        scalar_params: [1, 2, 0, 0, 0, 0, 0, 0],
         scalar_params_len: 2u64,
         structural_params_start: 0u64,
         structural_params_len: 1u64,
         result_kind: |calls|::RESULT_SCALAR,
         result_scalar_type: 3u8,
-        result_structural_type: 0u64
+        result_structural_type: 0u64,
+        ..
     };
+    sig.scalar_params[0] = 1;
+    sig.scalar_params[1] = 2;
     require_ok(|calls|::sig_scalar_parameter(sig, 1u64).some && |calls|::sig_scalar_parameter(sig, 1u64).scalar_type_tag == 2u8);
     require_ok(!|calls|::sig_scalar_parameter(sig, 2u64).some);
     require_ok(!|calls|::sig_is_unit_result(sig));
