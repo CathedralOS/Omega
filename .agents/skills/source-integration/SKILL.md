@@ -34,6 +34,18 @@ bytes, zero publication error and a matching entry before counting even
 a standalone policy. The application still has to bind the policy to its
 own published machine and the schema's required signatures.
 
+For a repeated publication refusal, trace the failing instruction in a
+disposable copy. Distinguish the lowered slot from the number of emitted
+operations. For an invalid cast operand, check whether its source is a
+scalar or a structural place. A byte qualification needs the field's domain
+from typing and proof over the decoded literal. Keep its original place.
+Recheck with the unchanged publisher after removing diagnostics.
+Centralize prerequisite checks. When several builds fail in one imported
+package, check that package alone on the unmodified base with the same
+compiler and library. If the base fails too, compare with a compiler built
+from that base before changing unrelated proof guards. Resume the larger
+batch once the shared package passes.
+
 For a missing call target, compare the forwarded specialization with the
 lowered helper body. For a rejected case constructor, check that the
 calling declarations supplied the case and payload rows before lowering

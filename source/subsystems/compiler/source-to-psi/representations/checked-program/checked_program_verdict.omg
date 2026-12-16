@@ -84,6 +84,8 @@ public data CheckedProgramVerdict {
     moved_into_local: [u32; MAX_CHECKED_VALUES];
     // The proven case symbol for this payload read. Zero means unproved.
     payload_case: [u32; MAX_CHECKED_VALUES];
+    // The exact domain proved at this literal qualification, zero otherwise.
+    literal_domain: [u32; MAX_CHECKED_VALUES];
     refusal: CheckRefusal;
 }
 
@@ -137,6 +139,7 @@ machine clear_bounds(
             verdict.moved_into_argument[index] = 0;
             verdict.moved_into_local[index] = 0;
             verdict.payload_case[index] = 0;
+            verdict.literal_domain[index] = 0;
             clear_bounds(verdict, index + 1u64)
         },
         false -> {}
