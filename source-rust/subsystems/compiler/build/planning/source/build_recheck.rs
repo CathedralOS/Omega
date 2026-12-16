@@ -145,26 +145,32 @@ impl BuildRecheck {
                 && !self.constants.folded_under_providers
                 && self.interpreter_providers.is_empty()
                 && self.libraries.is_empty()
-                && self.anonymous_owner.is_none()
-                && self.subject_validation == BuildSubjectValidation::EntryOnly
             {
                 let mut scratch_timings = if timings.is_enabled() {
                     CompileTimings::enabled()
                 } else {
                     CompileTimings::default()
                 };
-                if let Ok(judgment) = rejoin_build_stage_via_side_tables(
-                    stage.clone(),
-                    subject,
-                    declaration,
-                    &mut scratch_timings,
-                ) && let Ok(accounting) =
-                    crate::build_execution::settle_rejoined_build_slice_from_side_tables(
-                        &self.constants,
-                        &BuildConstants::default(),
-                        &judgment.invocation,
-                        self.subject_validation,
+                let whole_subject_ok = self.subject_validation == BuildSubjectValidation::EntryOnly
+                    || super::check_provisional_subject_via_side_tables(
+                        stage.clone(),
+                        &mut scratch_timings,
                     )
+                    .is_some();
+                if whole_subject_ok
+                    && let Ok(judgment) = rejoin_build_stage_via_side_tables(
+                        stage.clone(),
+                        subject,
+                        declaration,
+                        &mut scratch_timings,
+                    )
+                    && let Ok(accounting) =
+                        crate::build_execution::settle_rejoined_build_slice_from_side_tables(
+                            &self.constants,
+                            &BuildConstants::default(),
+                            &judgment.invocation,
+                            self.subject_validation,
+                        )
                 {
                     timings.extend(&scratch_timings);
                     return Ok(accounting);
