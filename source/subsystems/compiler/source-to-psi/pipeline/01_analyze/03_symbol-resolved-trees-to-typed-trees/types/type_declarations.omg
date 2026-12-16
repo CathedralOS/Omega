@@ -200,7 +200,7 @@ public machine extend_typed_side_table(
                         let builtin_ty: u32 = builtin_type_id_for_name(@resolved.names, resolved.symbol_name[slot], typed);
                         typed.sym_types[slot] = builtin_ty;
                     },
-                    kind == |rside|::KIND_DATA -> {
+                    kind == |rside|::KIND_DATA || kind == |rside|::KIND_TRAIT -> {
                         let data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, sym_id, 0u32, 0u32);
                         match data_ty == |tside|::TYPE_NONE {
                             true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32),

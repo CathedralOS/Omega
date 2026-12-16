@@ -1787,6 +1787,10 @@ public machine test_predicate_reads_only_a_guarded_unique_payload()
     check(@tables, @resolved, @clauses, owner, a, b, subject, field, false);
     tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: guard };
     _ = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_FIELD, a, name, true, 1, 0, 0);
+    // When multiple variants share a payload field name, a guarded conjunction still selects the guarded variant's field,
+    // while an unguarded disjunction remains refused.
+    check(@tables, @resolved, @clauses, owner, a, b, subject, field, true);
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Binary { expression: disjunction };
     check(@tables, @resolved, @clauses, owner, a, b, subject, field, false);
 
     machine check(
