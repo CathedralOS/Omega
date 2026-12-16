@@ -123,6 +123,7 @@ machine index_roots(
                             || declaration.boundary) && machine_sym > 0 && (machine_sym as u64) <= |rside|::MAX_SYMBOLS {
                         true -> {
                             resolved.machine_bodies[(machine_sym - 1) as u64] = |rside|::MachineBody::Deferred;
+                            resolved.call_demanded[(machine_sym - 1) as u64] = !declaration.boundary;
                         },
                         false -> {}
                     };

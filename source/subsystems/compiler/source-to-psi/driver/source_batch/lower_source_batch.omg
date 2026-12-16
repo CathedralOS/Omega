@@ -113,6 +113,7 @@ machine emit(
                     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
                     match {
                         |rside|::body_deferred(resolved, symbol) -> {},
+                        !|pside|::body_prepared(resolved, prepared, symbol) -> {},
                         symbol == |rside|::SYMBOL_NONE -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol),
                         _ ->
                             |stage05|::lower_machine(

@@ -1,5 +1,9 @@
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use driver/source_batch/type_source_batch.omg as type_batch;
+use driver/source_batch/prepare_source_batch.omg as preparation;
+use driver/source_batch/lower_source_batch.omg as lowering;
+use {prepared_source}/prepared_syntax_side_table.omg as prepared;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
@@ -315,6 +319,21 @@ public machine test_build_demand_follows_resolved_machine_bodies()
     check(inspect("use other.omg as src; machine f() -> u32 { |src|::g() }machine unused() -> u32 { false } public machine g() -> u32 { 2u32 }", 55, true, true) in Result::Typed);
 }
 
+public machine test_prepare_selected_imports_and_earlier_helpers()
+    satisfies ImportedCallsTests::run
+    crashes? Trap
+{
+    // Both overloads type check. The helper of each selected body lives
+    // before its caller, so the first walk has already passed it.
+    let integer: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(3u32) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
+    check(run_import(integer, 59, true, true, 3, 1) in Result::Typed);
+    let boolean: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(true) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
+    check(run_import(boolean, 59, true, true, 3, 0) in Result::Typed);
+    let both: @[u8] = "use other.omg as src; machine f() -> u32 { |src|::g(3u32) +% |src|::g(true) }machine left() -> u32 { 7u32 } machine right() -> u32 { 9u32 } public machine g(x: bool) -> u32 { left() } public machine g(x: u32) -> u32 { right() }";
+    check(run_import(both, 77, true, true, 5, 0) in Result::Typed);
+    check(run_import(integer, 59, true, false, 5, 0) in Result::Typed);
+}
+
 machine call(
     bytes: @[u8],
     split: u64,
@@ -331,6 +350,20 @@ machine inspect(
     split: u64,
     external: bool,
     demand: bool
+) -> Result
+    requires split <= bytes.length
+    crashes? Trap
+{
+    run_import(bytes, split, external, demand, 0, 0)
+}
+
+machine run_import(
+    bytes: @[u8],
+    split: u64,
+    external: bool,
+    demand: bool,
+    expected: u32,
+    helper: u64
 ) -> Result
     requires split <= bytes.length
     crashes? Trap
@@ -387,7 +420,50 @@ machine inspect(
                     @mutable typed,
                     @mutable output[..]
                 ) {
-                |type_batch|::ModuleResult::Complete -> Result::Typed,
+                |type_batch|::ModuleResult::Complete -> {
+                    match expected > 0 {
+                        false -> {},
+                        true -> {
+                            mutable facts: |prepared|::PreparedSyntaxSideTable;
+                            mutable saved: [|preparation|::PreparedPage; 2];
+                            mutable program: |ir|::LoweredProgram;
+                            check(|preparation|::prepare_with_entry(
+                                @pages[0].parsed.roots,
+                                @first,
+                                @pages[1..],
+                                @bindings[..],
+                                @output[..],
+                                @mutable symbols,
+                                @mutable typed,
+                                @mutable facts,
+                                @mutable saved[..]
+                            ) in |preparation|::ModuleResult::Complete);
+                            check(facts.pending_bodies == 0);
+                            check(|lowering|::lower_with_entry(
+                                entry,
+                                @pages[0].parsed,
+                                @first,
+                                bytes,
+                                @pages[1..],
+                                @bindings[..],
+                                @output[..],
+                                @saved[..],
+                                @mutable symbols,
+                                @mutable typed,
+                                @mutable facts,
+                                @mutable program
+                            ) in |lowering|::ModuleResult::Complete);
+                            check(program.machine_count == expected && helper < 2);
+                            check(program.machines[0].sym_id == first.root_syms[0]);
+                            check(program.machines[1].sym_id == bindings[0].root_syms[helper]);
+                            match expected == 3 {
+                                false -> {},
+                                true -> check(program.machines[2].sym_id == bindings[0].root_syms[helper + 2])
+                            };
+                        }
+                    };
+                    Result::Typed
+                },
                 |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
                     transition {
                         source_id == 1 -> Result::ImportedTypeError,

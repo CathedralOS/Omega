@@ -1932,15 +1932,24 @@ machine request_body(
             let owner: u32 = resolved.machine_overloads[(symbol - 1) as u64].group;
             group(resolved, owner, public_only, demand, 0)
         },
-        _ -> request(resolved, (symbol - 1) as u64)
+        _ -> request(resolved, (symbol - 1) as u64, demand)
     }
 
     machine request(
         resolved: @mutable ResolvedSyntaxSideTable,
-        slot: u64
+        slot: u64,
+        demand: BodyDemand
     )
         requires slot < MAX_SYMBOLS
     {
+        // References and implicit selection helpers have no ordinary
+        // call site. Keep them even if another use was a direct call.
+        match demand in BodyDemand::Reference {
+            true -> {
+                resolved.call_demanded[slot] = false;
+            },
+            false -> {}
+        };
         transition resolved.machine_bodies[slot] in |rside|::MachineBody::Deferred {
             true -> {
                 resolved.machine_bodies[slot] = |rside|::MachineBody::Requested;
@@ -1969,7 +1978,7 @@ machine request_body(
                     BodyDemand::Call { count } -> header.parameter_count == count
                 };
                 match header.group == owner && applicable && (!public_only || resolved.symbol_is_public[slot]) {
-                    true -> request(resolved, slot),
+                    true -> request(resolved, slot, demand),
                     false -> {}
                 };
                 group(resolved, owner, public_only, demand, slot + 1)

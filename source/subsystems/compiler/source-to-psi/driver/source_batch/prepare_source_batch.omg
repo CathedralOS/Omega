@@ -14,6 +14,7 @@ use driver/source_batch/type_source_batch.omg as typing;
 data Pass [copy] {
     case Declarations;
     case Bodies;
+    case Requested;
 }
 
 machine prepare_page(
@@ -32,7 +33,7 @@ machine prepare_page(
             index_constants(roots, resolved, symbols, 0, @mutable initializers[..]);
             prepare_roots(roots, resolved, typed, symbols, phase, @initializers[..], 0, prepared);
         },
-        Pass::Bodies -> {
+        _ -> {
             let empty: [|rel|::PageHandle; 0] = [];
             prepare_roots(roots, resolved, typed, symbols, phase, @empty[..], 0, prepared);
         }
@@ -95,9 +96,11 @@ machine prepare_roots(
                     match {
                         |rside|::body_deferred(resolved, sym) -> {},
                         declarations -> |stage04_prepare|::prepare_machine_spec(@roots.tables, resolved, typed, declaration, sym, index as u32, prepared),
+                        !take_body(resolved, sym, phase, prepared) -> {},
                         _ -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared)
                     }
                 },
+                _ if phase in Pass::Requested -> {},
                 |parser|::Root::Data { item } ->
                     match item {
                         |records|::DataItem::Definition { definition } -> {
@@ -168,6 +171,28 @@ machine prepare_roots(
             false -> {}
         };
         sym
+    }
+}
+
+machine take_body(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    phase: Pass,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool {
+    let id: u64 = symbol as u64;
+    transition {
+        !|pside|::needs_call(resolved, symbol) -> phase in Pass::Bodies,
+        id == 0 || id > prepared.bodies.length || !(prepared.bodies[id - 1] in |pside|::BodyDemand::Pending) -> false,
+        prepared.pending_bodies == 0 -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
+            false
+        },
+        _ -> {
+            prepared.bodies[id - 1] = |pside|::BodyDemand::Prepared;
+            prepared.pending_bodies = prepared.pending_bodies - 1;
+            true
+        }
     }
 }
 
@@ -247,7 +272,7 @@ machine visit(
                     page.expr_const = empty.expr_const;
                     page.calls = empty.calls;
                 },
-                Pass::Bodies -> {}
+                _ -> {}
             };
             transition resolved.has_file_selection && binding.module_scope == |rside|::SYMBOL_NONE {
                 true -> ModuleResult::Complete,
@@ -373,7 +398,40 @@ public machine prepare_with_entry(
                 false -> declarations,
                 true -> walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Bodies, 0)
             };
-            finish(result, entry.source_id, @saved, @prior, resolved, typed, prepared)
+            let complete: ModuleResult = match result in ModuleResult::Complete && prepared.pending_bodies > 0 {
+                false -> result,
+                true -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, |pside|::MAX_PREPARED_SYMS)
+            };
+            finish(complete, entry.source_id, @saved, @prior, resolved, typed, prepared)
+        }
+    }
+
+    // A later file can request a body in an earlier one. Every successful
+    // extra pass must consume at least one previously unprepared symbol.
+    machine drain(
+        roots: @|parser|::ParsedRootItems,
+        entry: @|resolve|::ResolvedPage,
+        additional: @[|batch|::ParsedSource],
+        bindings: @[|resolve|::ResolvedPage],
+        pages: @[|typing|::TypedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        output: @mutable [PreparedPage],
+        fuel: u64
+    ) -> ModuleResult
+        requires additional.length == bindings.length && additional.length < output.length && additional.length < pages.length
+        terminates by fuel
+    {
+        transition fuel > 0 {
+            false -> ModuleResult::Capacity,
+            true -> {
+                let result: ModuleResult = walk(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, Pass::Requested, 0);
+                transition result in ModuleResult::Complete && prepared.pending_bodies > 0 {
+                    false -> result,
+                    true -> drain(roots, entry, additional, bindings, pages, resolved, typed, prepared, output, fuel - 1)
+                }
+            }
         }
     }
 
