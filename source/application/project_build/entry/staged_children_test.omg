@@ -73,6 +73,7 @@ machine named(
     |receiver|::Invocation::Completed {
         root_id: 1,
         receiver_type: 2,
+        tests_disabled: false,
         proof: |receiver|::ProofLimit::Terms { value: 7 },
         destination: |product|::Destination::Named { variant: variant, length: length }
     }
