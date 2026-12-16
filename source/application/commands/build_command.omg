@@ -1,19 +1,19 @@
 use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
 use host_target.omg as hosted;
-use {compiler_source_to_psi}/source-syntax/build_receiver.omg as receiver;
+use {compiler_source_to_psi}/driver/source_batch/build_receiver.omg as receiver;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
 use {checked_program}/checked_program_verdict.omg as verdict;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
-use {compiler_source_to_psi}/source-syntax/lower_source_batch.omg as lowering;
-use {compiler_source_to_psi}/source-syntax/prepare_source_batch.omg as preparation;
-use {compiler_source_to_psi}/source-syntax/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/lower_source_batch.omg as lowering;
+use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {compiler_source_to_psi}/source-syntax/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use commands/build_sources.omg;
-use {compiler_source_to_psi}/source-syntax/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 // Parse once and retain the checked workspace for every requested target.
 use commands/read_file.omg as input;
 use commands/source_diagnostics.omg as diagnostics;

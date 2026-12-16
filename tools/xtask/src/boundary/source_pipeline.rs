@@ -364,6 +364,54 @@ fn check_reader_target(
     ));
 }
 
+/// Enforce `source-syntax` reader boundaries on `{package}/...` imports too,
+/// closing the loophole where cross-package imports bypassed `check_reader_target`.
+pub(super) fn check_package_import(
+    file: &str,
+    line: usize,
+    provider_directory: &str,
+    violations: &mut Vec<String>,
+) {
+    if !is_under_subdir(file, SOURCE_TO_PSI_ROOT, "source-syntax") {
+        return;
+    }
+    let allowed = provider_directory.starts_with("source/foundation/")
+        || provider_directory == "source/subsystems/compiler/foundation"
+        || provider_directory == "source/subsystems/source"
+        || provider_directory == "source/subsystems/source/lexer-literals"
+        || is_under_subdir(provider_directory, SOURCE_TO_PSI_ROOT, "source-syntax")
+        || is_under_subdir(
+            provider_directory,
+            SOURCE_TO_PSI_ROOT,
+            "pipeline/00_ingest/00_source-files-to-tokens",
+        )
+        || is_under_subdir(
+            provider_directory,
+            SOURCE_TO_PSI_ROOT,
+            "pipeline/00_ingest/01_tokens-to-syntax-trees",
+        )
+        || is_under_subdir(
+            provider_directory,
+            SOURCE_TO_PSI_ROOT,
+            "representations/source-files",
+        )
+        || is_under_subdir(
+            provider_directory,
+            SOURCE_TO_PSI_ROOT,
+            "representations/tokens",
+        )
+        || is_under_subdir(
+            provider_directory,
+            SOURCE_TO_PSI_ROOT,
+            "representations/syntax-trees",
+        );
+    if !allowed {
+        violations.push(format!(
+            "{file}:{line}: source-syntax can only compose lexer and parser stages, found `{provider_directory}`"
+        ));
+    }
+}
+
 fn check_representation_target(
     rel: &str,
     line_no: Site,
@@ -516,6 +564,8 @@ const ALIGNED_BUCKET_ALLOWLIST: &[(&str, &[&str])] = &[
             "registered_tests_and_package_handoff",
             "resolve_and_type",
             "rewrite_analysis",
+            "source_batch",
+            "source_to_psi_driver",
         ],
     ),
     (
@@ -1220,5 +1270,47 @@ mod tests {
             "unexpected message: {:?}",
             violations[0]
         );
+    }
+
+    #[test]
+    fn source_syntax_package_imports_reject_later_stages_and_driver() {
+        let reader = format!("{SOURCE_TO_PSI_ROOT}/source-syntax/source_syntax.omg");
+        let mut violations = Vec::new();
+        check_package_import(
+            &reader,
+            1,
+            &format!("{SOURCE_TO_PSI_ROOT}/representations/tokens"),
+            &mut violations,
+        );
+        check_package_import(
+            &reader,
+            2,
+            &format!(
+                "{SOURCE_TO_PSI_ROOT}/pipeline/00_ingest/01_tokens-to-syntax-trees/expressions"
+            ),
+            &mut violations,
+        );
+        assert!(
+            violations.is_empty(),
+            "expected allowed imports: {violations:?}"
+        );
+
+        check_package_import(
+            &reader,
+            3,
+            &format!("{SOURCE_TO_PSI_ROOT}/driver/parse_source_batch"),
+            &mut violations,
+        );
+        check_package_import(
+            &reader,
+            4,
+            &format!(
+                "{SOURCE_TO_PSI_ROOT}/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program"
+            ),
+            &mut violations,
+        );
+        assert_eq!(violations.len(), 2, "expected 2 rejections: {violations:?}");
+        assert!(violations[0].contains("driver/parse_source_batch"));
+        assert!(violations[1].contains("05_prepared-typed-trees-to-lowered-program"));
     }
 }

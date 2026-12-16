@@ -1,7 +1,7 @@
 // The checked entry selects a declaration on the authored page. Project its
 // original parameter into Stage 07's source receiver check before publication.
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use source-syntax/resolve_source_batch.omg as resolve;
+use driver/source_batch/resolve_source_batch.omg as resolve;
 use {stage07_build_custody}/receiver.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/machine_declarations.omg as machines;

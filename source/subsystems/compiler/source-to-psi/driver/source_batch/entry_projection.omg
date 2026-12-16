@@ -1,8 +1,8 @@
 // service_declarations/projection.rs::applied_receivers and collect_service_methods.
 // This owner projects direct, unapplied parents in one selected source page.
 // Imported parents stay explicit. These signatures alone never authorize an entry.
-use source-syntax/entry_candidates.omg as candidates;
-use source-syntax/entry_calling.omg as calling;
+use driver/source_batch/entry_candidates.omg as candidates;
+use driver/source_batch/entry_calling.omg as calling;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;

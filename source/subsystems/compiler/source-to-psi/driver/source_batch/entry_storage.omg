@@ -4,8 +4,8 @@
 use {compiler_foundation}/language-core/bundled_files.omg as bundled;
 use {compiler_foundation}/language-core/core_vocabulary.omg as core;
 use source-syntax/source_syntax.omg as syntax;
-use source-syntax/entry_calling.omg as calling;
-use source-syntax/entry_projection.omg as projection;
+use driver/source_batch/entry_calling.omg as calling;
+use driver/source_batch/entry_projection.omg as projection;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
 use {syntax_trees_to_symbol_resolved_trees}/resolve_syntax.omg as resolve;
