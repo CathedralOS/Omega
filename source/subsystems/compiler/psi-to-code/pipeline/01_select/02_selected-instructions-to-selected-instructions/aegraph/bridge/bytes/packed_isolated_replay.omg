@@ -65,6 +65,7 @@ public const MIX_STATUS_INVALID_PICK: u8 = 22u8;
 public const MIX_STATUS_UNPROVEN_EQUIVALENCE: u8 = 23u8;
 public const MIX_STATUS_UNBOUND_EXPRESSION: u8 = 24u8;
 public const MIX_STATUS_SELECTION_MISMATCH: u8 = 25u8;
+public const MIX_STATUS_EXACT_MISMATCH: u8 = 26u8;
 
 public data MixedCostResult [copy] {
     supported: bool;
@@ -72,7 +73,17 @@ public data MixedCostResult [copy] {
     latency: u32;
 }
 
+public data MixedProof [copy] {
+    present: bool;
+    obligation_id: u32;
+    digest0: u64;
+    digest1: u64;
+    digest2: u64;
+    digest3: u64;
+}
+
 public data MixedInstRow [copy] {
+    proof: MixedProof;
     result_class: u32;
     instruction_id: u32;
     op_kind: u8;
@@ -1927,6 +1938,59 @@ machine check_selected_classes(
     }
 }
 
+// This isolated domain admits intact transport only. A changed subject or
+// eliminated occurrence requires a separate discharge witness.
+machine unique_exact_peer(
+    rows: @[MixedInstRow],
+    subject: MixedInstRow,
+    cursor: u64,
+    found: bool
+) -> bool
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> found,
+        false -> {
+            let peer: MixedInstRow = rows[cursor];
+            match peer.instruction_id != subject.instruction_id {
+                true -> unique_exact_peer(rows, subject, cursor + 1u64, found),
+                false -> {
+                    let same_token: bool = peer.proof.present && peer.proof.obligation_id == subject.proof.obligation_id && peer.proof.digest0 == subject.proof.digest0
+                        && peer.proof.digest1 == subject.proof.digest1 && peer.proof.digest2 == subject.proof.digest2 && peer.proof.digest3 == subject.proof.digest3;
+                    let same_subject: bool = peer.op_kind == subject.op_kind && peer.result_class == subject.result_class && peer.read0 == subject.read0
+                        && (subject.read_count < 2u8 || peer.read1 == subject.read1) && peer.imm_bits == subject.imm_bits && peer.imm_is_signed == subject.imm_is_signed;
+                    match !found && same_token && same_subject {
+                        true -> unique_exact_peer(rows, subject, cursor + 1u64, true),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine exact_occurrences_match(
+    rows: @[MixedInstRow],
+    peers: @[MixedInstRow],
+    cursor: u64
+) -> bool
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> true,
+        false -> {
+            let row: MixedInstRow = rows[cursor];
+            let exact: bool = row.op_kind == MIX_OP_EXACT_ADD || row.op_kind == MIX_OP_EXACT_SUB || row.op_kind == MIX_OP_EXACT_ADD_IMM || row.op_kind == MIX_OP_EXACT_SUB_IMM;
+            match row.proof.present == exact && (!exact || unique_exact_peer(peers, row, 0u64, false)) {
+                true -> exact_occurrences_match(rows, peers, cursor + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
 public machine verify_packed_isolated(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
@@ -2035,7 +2099,11 @@ public machine verify_packed_isolated(
                             picks,
                             0u64
                         ) {
-                        true -> MIX_STATUS_OK,
+                        true ->
+                            match exact_occurrences_match(original, retained, 0u64) && exact_occurrences_match(retained, original, 0u64) {
+                                true -> MIX_STATUS_OK,
+                                false -> MIX_STATUS_EXACT_MISMATCH
+                            },
                         false -> MIX_STATUS_SELECTION_MISMATCH
                     },
                 false -> MIX_STATUS_UNBOUND_EXPRESSION

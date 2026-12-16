@@ -2607,6 +2607,14 @@ machine mk_mix_row(
     clobber_unit: u32
 ) -> |pir|::MixedInstRow {
     |pir|::MixedInstRow {
+        proof: |pir|::MixedProof {
+            present: false,
+            obligation_id: 0u32,
+            digest0: 0u64,
+            digest1: 0u64,
+            digest2: 0u64,
+            digest3: 0u64
+        },
         result_class: result_class,
         instruction_id: instruction_id,
         op_kind: op_kind,
@@ -3182,16 +3190,25 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     ) == |pir|::MIX_STATUS_SCALAR_VECTOR_ALIAS);
 
     // 2. AArch64 direct vector copies beside scalar ExactAddI64Immediate (`isolated.rs:330`).
-    let arm_orig: [|pir|::MixedInstRow; 3] = [
+    mutable arm_orig: [|pir|::MixedInstRow; 3] = [
         mk_mix_row(0u32, 73u32, |pir|::MIX_OP_EXACT_ADD_IMM, 1u8, 12u32, 0u32, 0u16, 34u32, 1u32, 1u64, 4u32, false, 0u32),
         mk_mix_row(1u32, 74u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 92u32, 0u32, 2u16, 35u32, 1u32, 0u64, 4u32, false, 0u32),
         mk_mix_row(2u32, 75u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 93u32, 0u32, 2u16, 36u32, 1u32, 0u64, 4u32, false, 0u32)
     ];
-    let arm_ret: [|pir|::MixedInstRow; 3] = [
+    mutable arm_ret: [|pir|::MixedInstRow; 3] = [
         mk_mix_row(0u32, 73u32, |pir|::MIX_OP_EXACT_ADD_IMM, 1u8, 12u32, 0u32, 0u16, 34u32, 0u32, 1u64, 4u32, false, 0u32),
         mk_mix_row(1u32, 74u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 92u32, 0u32, 2u16, 35u32, 0u32, 0u64, 4u32, false, 0u32),
         mk_mix_row(2u32, 75u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 93u32, 0u32, 2u16, 36u32, 0u32, 0u64, 4u32, false, 0u32)
     ];
+    arm_orig[0u64].proof = |pir|::MixedProof {
+        present: true,
+        obligation_id: 14u32,
+        digest0: 11u64,
+        digest1: 12u64,
+        digest2: 13u64,
+        digest3: 14u64
+    };
+    arm_ret[0u64].proof = arm_orig[0u64].proof;
     require_true(|pir|::validate_mixed_rows(@arm_orig[..], 0u16, 2u16, 97u32) == |pir|::MIX_STATUS_OK);
     require_true(|pir|::verify_packed_copy_identities(@arm_orig[..], @arm_ret[..], false) == |pir|::MIX_STATUS_OK);
 
@@ -3219,6 +3236,113 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     let arm_picks: [u32; 5] = [1u32, 0u32, 0u32, 0u32, |pir|::MIX_PICK_NONE];
     let arm_roots: [u32; 3] = [0u32, 1u32, 2u32];
     let arm_demands: [u32; 3] = [34u32, 35u32, 36u32];
+    mutable changed_exact: [|pir|::MixedInstRow; 3] = arm_ret;
+    changed_exact[0u64].op_kind = |pir|::MIX_OP_ADD_IMM;
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @changed_exact[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNSUPPORTED);
+    changed_exact = arm_ret;
+    changed_exact[0u64].instruction_id = 84u32;
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @changed_exact[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
+    changed_exact = arm_ret;
+    changed_exact[0u64].proof.present = false;
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @changed_exact[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
+    changed_exact = arm_ret;
+    changed_exact[0u64].proof.obligation_id = 15u32;
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @changed_exact[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
+    changed_exact = arm_ret;
+    changed_exact[0u64].proof.digest3 = 90u64;
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @changed_exact[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
+    changed_exact = arm_ret;
+    changed_exact[0u64].instruction_id = 74u32;
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @changed_exact[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
+    changed_exact = arm_ret;
+    changed_exact[1u64].proof = arm_ret[0u64].proof;
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @changed_exact[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
+    changed_exact = arm_ret;
+    changed_exact[1u64].instruction_id = 73u32;
+    mutable collision_original: [|pir|::MixedInstRow; 3] = arm_orig;
+    collision_original[1u64].instruction_id = 73u32;
+    require_true(|pir|::verify_packed_isolated(
+        @collision_original[..],
+        @changed_exact[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
+
     require_true(|pir|::verify_packed_isolated(
         @arm_orig[..],
         @arm_ret[..],
