@@ -162,25 +162,21 @@ public machine clause_receiver_type(
 }
 
 machine domain_tests_loop(
-    tests: @[DomainTestItem; 4],
+    tests: @[DomainTestItem],
     count: u64,
     idx: u64,
     summary: @mutable DomainTestSummary
 ) -> u64
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= tests.length
+    terminates by tests.length - idx
 {
-    match (idx < count) && (idx < 4u64) {
+    match (idx < count) && (idx < tests.length) {
         false -> 0u64,
         true -> {
             let t: DomainTestItem = tests[idx];
             let has_def: bool = t.has_application || t.has_plain_definition;
             match has_def {
-                false ->
-                    match idx < 3u64 {
-                        true -> domain_tests_loop(tests, count, idx + 1u64, summary),
-                        false -> 0u64
-                    },
+                false -> domain_tests_loop(tests, count, idx + 1u64, summary),
                 true ->
                     match t.carrier_ok {
                         false -> 2u64,
@@ -197,10 +193,7 @@ machine domain_tests_loop(
                                 },
                                 false -> {}
                             };
-                            match idx < 3u64 {
-                                true -> domain_tests_loop(tests, count, idx + 1u64, summary),
-                                false -> 0u64
-                            }
+                            domain_tests_loop(tests, count, idx + 1u64, summary)
                         }
                     }
             }
@@ -209,7 +202,7 @@ machine domain_tests_loop(
 }
 
 public machine check_executable_domain_tests(
-    tests: @[DomainTestItem; 4],
+    tests: @[DomainTestItem],
     count: u64
 ) -> DomainTestSummary {
     mutable summary: DomainTestSummary = DomainTestSummary { status: 0u64, checked_count: 0u64, formed_count: 0u64 };
