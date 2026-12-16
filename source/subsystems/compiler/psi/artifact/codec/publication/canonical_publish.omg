@@ -2912,7 +2912,10 @@ public machine publish_entry_abis(
                 let pair: |entry_signatures|::Pair = input.interfaces.schemas[index].entry_signatures;
                 input.interfaces.calling.signatures[first] = pair.first.id;
                 input.interfaces.calling.signatures[first + 1] = pair.second.id;
-                |entry_signatures|::include_pair(catalog, @input.name_pool[..input.name_len], pair) && collect(input, catalog, index + 1, first + 2)
+                transition |entry_signatures|::include_pair(catalog, @input.name_pool[..input.name_len], pair) {
+                    false -> false,
+                    true -> collect(input, catalog, index + 1, first + 2)
+                }
             }
         }
     }
@@ -2928,7 +2931,8 @@ public machine publish_entry_abis(
         transition {
             index == catalog.count -> true,
             index >= catalog.rows.length -> false,
-            _ -> append_entry_abi(input, catalog.rows[index]) && publish(input, catalog, index + 1)
+            !append_entry_abi(input, catalog.rows[index]) -> false,
+            _ -> publish(input, catalog, index + 1)
         }
     }
 }

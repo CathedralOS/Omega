@@ -341,12 +341,9 @@ machine parameters_agree(
     transition {
         ordinal == left.parameter_count -> true,
         ordinal >= 4 -> false,
-        _ ->
-            left.parameters[ordinal].identity == right.parameters[ordinal].identity && same(
-                pool,
-                left.parameters[ordinal].type_name,
-                right.parameters[ordinal].type_name
-            ) && parameters_agree(pool, left, right, ordinal + 1)
+        left.parameters[ordinal].identity != right.parameters[ordinal].identity -> false,
+        !same(pool, left.parameters[ordinal].type_name, right.parameters[ordinal].type_name) -> false,
+        _ -> parameters_agree(pool, left, right, ordinal + 1)
     }
 }
 
