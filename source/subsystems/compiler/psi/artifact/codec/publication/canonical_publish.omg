@@ -7408,6 +7408,9 @@ machine validate_machine_effects_and_ranks(
                                     fb,
                                     @mutable sarg
                                 ),
+                            |sop_enc|::is_collection_length(sop.op_tag) ->
+                                sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(64u16))
+                                    && ca == 1 && materialize_struct_arg(input, fa, @mutable sarg) && sarg.access == |decl_tags|::ACCESS_SHARED_BORROW,
                             sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64
                                     && sop.id_d != 0u64 && ca == 1u64 && materialize_struct_arg(input, fa, @mutable sarg),
@@ -10857,6 +10860,11 @@ machine encode_semantic_module(
             sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_WRITE ->
                 match materialize_operand_path(input, fa, ca, false, @mutable op_path) && materialize_struct_arg(input, fb, @mutable sarg) {
                     true -> |sop_enc|::encode_element_view_write(w, out, @sarg, @op_path, sop.id_a, sop.id_b, sop.id_c, sop.id_d),
+                    false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
+                },
+            |sop_enc|::is_collection_length(sop.op_tag) ->
+                match materialize_struct_arg(input, fa, @mutable sarg) {
+                    true -> |sop_enc|::encode_collection_length(w, out, sop.op_tag, @sarg),
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_SUBSLICE || sop.op_tag == |sop_enc|::OP_ELEMENT_VIEW_SUBSLICE ->
