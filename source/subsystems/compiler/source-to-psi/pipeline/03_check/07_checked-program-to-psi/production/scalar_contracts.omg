@@ -1,0 +1,409 @@
+// Translate Stage 05/06 scalar parameter entry ranges, parameter comparisons,
+// and checked result bounds into canonical wire `MachineContract::requires`
+// and `ensures` propositions (PR #19732).
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as checked;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/integer_evidence.omg as facts;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+
+public data EmittedContract [copy] {
+    ok: bool;
+    first_require: u32;
+    require_count: u32;
+    first_ensure: u32;
+    ensure_count: u32;
+    use_legacy_guarantee: bool;
+}
+
+machine is_integer_carrier(
+    ty: |scalar|::ScalarType
+) -> bool {
+    |facts|::scalar_carrier_range(ty).valid
+}
+
+machine same_prop(
+    left: |facts|::ScalarContractProp,
+    right: |facts|::ScalarContractProp
+) -> bool {
+    left.relation_tag == right.relation_tag && left.left_value_id == right.left_value_id && left.right_value_id == right.right_value_id && left.left_literal == right.left_literal
+        && left.right_literal == right.right_literal && |scalar|::same_type(left.carrier, right.carrier)
+}
+
+machine has_require(
+    input: @|codec|::CanonicalPublishInput,
+    start: u64,
+    end: u64,
+    prop: |facts|::ScalarContractProp
+) -> bool
+    requires start <= end, end <= input.contract_requires.length
+    terminates by end - start
+{
+    transition {
+        start == end -> false,
+        same_prop(input.contract_requires[start], prop) -> true,
+        _ -> has_require(input, start + 1u64, end, prop)
+    }
+}
+
+machine push_unique_require(
+    input: @mutable |codec|::CanonicalPublishInput,
+    first_require: u64,
+    prop: |facts|::ScalarContractProp
+) -> bool {
+    let end: u64 = input.contract_require_count;
+    transition {
+        first_require > end || end > input.contract_requires.length -> false,
+        has_require(input, first_require, end, prop) -> true,
+        _ -> |codec|::push_contract_require(input, prop)
+    }
+}
+
+machine emit_param_range(
+    entry_range: |ir|::EntryRange,
+    val_id: u64,
+    carrier: |scalar|::ScalarType,
+    first_require: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    transition entry_range {
+        |ir|::EntryRange::Unrestricted -> true,
+        |ir|::EntryRange::Bounded { minimum, maximum } -> {
+            let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(carrier);
+            transition {
+                !range.valid || minimum > maximum || minimum < range.minimum || maximum > range.maximum -> false,
+                minimum == maximum ->
+                    push_unique_require(
+                        input,
+                        first_require,
+                        |facts|::ScalarContractProp {
+                            relation_tag: |facts|::SCALAR_PROP_EQUAL,
+                            left_value_id: val_id,
+                            right_literal: minimum,
+                            carrier: carrier,
+                            ..
+                        }
+                    ),
+                _ -> {
+                    let lower_ok: bool = match minimum > range.minimum {
+                        false -> true,
+                        true ->
+                            push_unique_require(
+                                input,
+                                first_require,
+                                |facts|::ScalarContractProp {
+                                    relation_tag: |facts|::SCALAR_PROP_LESS_OR_EQUAL,
+                                    left_literal: minimum,
+                                    right_value_id: val_id,
+                                    carrier: carrier,
+                                    ..
+                                }
+                            )
+                    };
+                    match lower_ok && maximum < range.maximum {
+                        false -> lower_ok,
+                        true ->
+                            push_unique_require(
+                                input,
+                                first_require,
+                                |facts|::ScalarContractProp {
+                                    relation_tag: |facts|::SCALAR_PROP_LESS_OR_EQUAL,
+                                    left_value_id: val_id,
+                                    right_literal: maximum,
+                                    carrier: carrier,
+                                    ..
+                                }
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_param_ranges(
+    program: @|ir|::LoweredProgram,
+    param_start: u64,
+    offset: u64,
+    param_count: u64,
+    local_val: @[u64],
+    local_types: @[|scalar|::ScalarType],
+    first_require: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool
+    requires offset <= param_count
+    terminates by param_count - offset
+{
+    transition offset >= param_count {
+        true -> true,
+        false -> {
+            let slot: u64 = param_start +| offset;
+            transition slot >= program.locals.length || slot >= local_val.length || slot >= local_types.length {
+                true -> false,
+                false -> {
+                    let val_id: u64 = local_val[slot];
+                    let carrier: |scalar|::ScalarType = local_types[slot];
+                    let ok: bool = match val_id != 0u64 && is_integer_carrier(carrier) {
+                        false -> true,
+                        true -> emit_param_range(program.locals[slot].entry_range, val_id, carrier, first_require, input)
+                    };
+                    transition ok {
+                        false -> false,
+                        true -> emit_param_ranges(program, param_start, offset + 1u64, param_count, local_val, local_types, first_require, input)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_param_comparison(
+    cmp: |ir|::ParameterComparison,
+    machine_slot: u64,
+    param_start: u64,
+    param_count: u64,
+    local_val: @[u64],
+    local_types: @[|scalar|::ScalarType],
+    first_require: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    transition cmp.owner != machine_slot || cmp.left_length || cmp.right_length || cmp.left == 0u32 || cmp.right == 0u32 {
+        true -> true,
+        false -> {
+            let left_slot: u64 = (cmp.left as u64) -| 1u64;
+            let right_slot: u64 = (cmp.right as u64) -| 1u64;
+            let in_range: bool = left_slot >= param_start && (left_slot -| param_start) < param_count && right_slot >= param_start && (right_slot -| param_start) < param_count
+                && left_slot < local_val.length && right_slot < local_val.length && left_slot < local_types.length && right_slot < local_types.length;
+            transition !in_range {
+                true -> true,
+                false -> {
+                    let lv: u64 = local_val[left_slot];
+                    let rv: u64 = local_val[right_slot];
+                    let lt: |scalar|::ScalarType = local_types[left_slot];
+                    let rt: |scalar|::ScalarType = local_types[right_slot];
+                    transition lv == 0u64 || rv == 0u64 || lv == rv || !is_integer_carrier(lt) || !|scalar|::same_type(lt, rt) {
+                        true -> true,
+                        false -> {
+                            let rel_tag: u8 = match cmp.relation {
+                                |ir|::ParameterRelation::Equal -> |facts|::SCALAR_PROP_EQUAL,
+                                |ir|::ParameterRelation::Less -> |facts|::SCALAR_PROP_LESS_THAN,
+                                |ir|::ParameterRelation::LessOrEqual -> |facts|::SCALAR_PROP_LESS_OR_EQUAL
+                            };
+                            push_unique_require(
+                                input,
+                                first_require,
+                                |facts|::ScalarContractProp {
+                                    relation_tag: rel_tag,
+                                    left_value_id: lv,
+                                    right_value_id: rv,
+                                    carrier: lt,
+                                    ..
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_param_comparisons(
+    program: @|ir|::LoweredProgram,
+    machine_slot: u64,
+    param_start: u64,
+    param_count: u64,
+    local_val: @[u64],
+    local_types: @[|scalar|::ScalarType],
+    first_require: u64,
+    index: u64,
+    limit: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool
+    requires index <= limit, limit <= program.comparisons.length
+    terminates by limit - index
+{
+    transition index >= limit {
+        true -> true,
+        false -> {
+            transition emit_param_comparison(program.comparisons[index], machine_slot, param_start, param_count, local_val, local_types, first_require, input) {
+                false -> false,
+                true ->
+                    emit_param_comparisons(program, machine_slot, param_start, param_count, local_val, local_types, first_require, index + 1u64, limit, input)
+            }
+        }
+    }
+}
+
+machine emit_result_bounds(
+    declared_result_id: u64,
+    return_scalar_type: |scalar|::ScalarType,
+    minimum: i128,
+    maximum: i128,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool {
+    let range: |facts|::CarrierRange = |facts|::scalar_carrier_range(return_scalar_type);
+    transition {
+        !range.valid || declared_result_id == 0u64 || !is_integer_carrier(return_scalar_type) || minimum > maximum || minimum < range.minimum || maximum > range.maximum ->
+            false,
+        minimum == maximum ->
+            |codec|::push_contract_ensure(
+                input,
+                |facts|::ScalarContractProp {
+                    relation_tag: |facts|::SCALAR_PROP_EQUAL,
+                    left_value_id: declared_result_id,
+                    right_literal: minimum,
+                    carrier: return_scalar_type,
+                    ..
+                }
+            ),
+        _ -> {
+            let lower_ok: bool = match minimum > range.minimum {
+                false -> true,
+                true ->
+                    |codec|::push_contract_ensure(
+                        input,
+                        |facts|::ScalarContractProp {
+                            relation_tag: |facts|::SCALAR_PROP_LESS_OR_EQUAL,
+                            left_literal: minimum,
+                            right_value_id: declared_result_id,
+                            carrier: return_scalar_type,
+                            ..
+                        }
+                    )
+            };
+            match lower_ok && maximum < range.maximum {
+                false -> lower_ok,
+                true ->
+                    |codec|::push_contract_ensure(
+                        input,
+                        |facts|::ScalarContractProp {
+                            relation_tag: |facts|::SCALAR_PROP_LESS_OR_EQUAL,
+                            left_value_id: declared_result_id,
+                            right_literal: maximum,
+                            carrier: return_scalar_type,
+                            ..
+                        }
+                    )
+            }
+        }
+    }
+}
+
+machine make_emitted(
+    first_req: u64,
+    req_count: u64,
+    first_ens: u64,
+    ens_count: u64,
+    use_legacy: bool
+) -> EmittedContract {
+    transition first_req <= 4294967295u64 && req_count <= 4294967295u64 && first_ens <= 4294967295u64 && ens_count <= 4294967295u64 {
+        false -> EmittedContract { .. },
+        true ->
+            EmittedContract {
+                ok: true,
+                first_require: first_req as u32,
+                require_count: req_count as u32,
+                first_ensure: first_ens as u32,
+                ensure_count: ens_count as u32,
+                use_legacy_guarantee: use_legacy
+            }
+    }
+}
+
+machine emit_bounded_ensures(
+    interval: |ir|::EntryRange,
+    declared_result_id: u64,
+    return_scalar_type: |scalar|::ScalarType,
+    first_req: u64,
+    req_count: u64,
+    first_ens: u64,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> EmittedContract {
+    let invalid: EmittedContract = EmittedContract { .. };
+    transition interval {
+        |ir|::EntryRange::Bounded { minimum, maximum } -> {
+            let ok: bool = emit_result_bounds(declared_result_id, return_scalar_type, minimum, maximum, input) && input.contract_ensure_count > first_ens;
+            transition ok {
+                false -> invalid,
+                true -> make_emitted(first_req, req_count, first_ens, input.contract_ensure_count -| first_ens, false)
+            }
+        },
+        _ -> invalid
+    }
+}
+
+public machine emit(
+    program: @|ir|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    machine_slot: u64,
+    param_start: u64,
+    param_count: u64,
+    local_val: @[u64],
+    local_types: @[|scalar|::ScalarType],
+    declared_result_id: u64,
+    return_scalar_type: |scalar|::ScalarType,
+    declared_mask: u8,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> EmittedContract {
+    let invalid: EmittedContract = EmittedContract { .. };
+    let first_req: u64 = input.contract_require_count;
+    let first_ens: u64 = input.contract_ensure_count;
+    let cmp_limit: u64 = match program.comparison_count <= program.comparisons.length {
+        true -> program.comparison_count,
+        false -> program.comparisons.length
+    };
+    transition machine_slot >= program.guarantees.length || machine_slot >= program.result_ranges.length || machine_slot >= program.residual_ensures.length {
+        true -> invalid,
+        false -> {
+            let req_ok: bool = emit_param_ranges(program, param_start, 0u64, param_count, local_val, local_types, first_req, input) && emit_param_comparisons(
+                program,
+                machine_slot,
+                param_start,
+                param_count,
+                local_val,
+                local_types,
+                first_req,
+                0u64,
+                cmp_limit,
+                input
+            );
+            transition !req_ok {
+                true -> invalid,
+                false -> {
+                    let req_count: u64 = input.contract_require_count -| first_req;
+                    let clause: |ir|::ScalarGuarantee = program.guarantees[machine_slot];
+                    let interval: |ir|::EntryRange = program.result_ranges[machine_slot];
+                    let checked_clean: bool = verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64 && !program.residual_ensures[machine_slot]
+                        && declared_mask == 0u8 && declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
+                    transition clause {
+                        |ir|::ScalarGuarantee::Pending -> invalid,
+                        |ir|::ScalarGuarantee::Relation { .. } -> {
+                            transition !return_scalar_type.signed {
+                                true -> make_emitted(first_req, req_count, first_ens, 0u64, true),
+                                false -> {
+                                    transition !checked_clean {
+                                        true -> invalid,
+                                        false -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
+                                    }
+                                }
+                            }
+                        },
+                        |ir|::ScalarGuarantee::Other -> {
+                            transition !checked_clean {
+                                true -> invalid,
+                                false -> emit_bounded_ensures(interval, declared_result_id, return_scalar_type, first_req, req_count, first_ens, input)
+                            }
+                        },
+                        _ -> {
+                            transition interval in |ir|::EntryRange::Unrestricted {
+                                false -> invalid,
+                                true -> make_emitted(first_req, req_count, first_ens, 0u64, false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
