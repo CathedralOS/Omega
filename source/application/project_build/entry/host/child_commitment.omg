@@ -1,0 +1,241 @@
+// A completed bundled Build can be retained after the parent reuses the
+// child interpreter. Bind its checked entry and exact files to the original
+// inventory before that reuse. This is only the Build portion of the package
+// subject. It cannot authorize an import, a provider or a Product.
+use activation/receiver_inputs.omg as receiver;
+use activation/returned_product.omg as product;
+use host/bundled_query_identity.omg as identity;
+use {build_inputs}/package_construction.omg as bytes;
+use {build_inputs_build_execution_inputs}/build_imports.omg as imports;
+use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as source;
+use {compiler_build_inputs_source_consumption}/checked_units.omg;
+use {compiler_build_inputs_source_consumption}/source_consumption.omg as consumption;
+use {compiler_build_inputs_source_consumption}/source_provenance.omg as units;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {pm_bundled_build_store}/member.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as selected;
+use {wire}/hashes/digest_encoder.omg as dde;
+
+public data Result [copy] {
+    case Refused;
+    case Committed(package_key: [u8; 32], digest: [u8; 32]);
+}
+
+public data Scratch {
+    files: [|custody|::SourceFile; |selected|::SRC_MAX_FILES];
+    records: [|units|::ConsumedSourceUnitRow; |selected|::SRC_MAX_FILES];
+    segments: [|units|::SegmentSpan; 4096];
+    starts: [u64; 128];
+    lengths: [u64; 128];
+    encoder: |dde|::DomainDigestEncoder;
+}
+
+// Pass the closed child's selected pages and the original verified library
+// prefix. Directory indices refer to the inventory, never recycled members.
+public machine capture(
+    returned: |receiver|::Invocation,
+    pending: u64,
+    text: @[u8],
+    library: [u8; 32],
+    directory: u64,
+    key: [u8; 32],
+    inventory: @[|member|::Entry],
+    payload: @[u8],
+    entry: |source|::BuildSourceSelection,
+    selection: @|selected|::SourceSelection,
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    scratch: @mutable Scratch
+) -> Result {
+    transition returned {
+        |receiver|::Invocation::Completed { receiver_type, root_id, destination,.. } ->
+            match destination {
+                |product|::Destination::Named { variant, length } ->
+                    match {
+                        pending != 0 || root_id == 0 || receiver_type == 0 || length == 0 || length > text.length -> Result::Refused,
+                        directory >= inventory.length -> Result::Refused,
+                        !|identity|::matches(@key, library, inventory[directory], payload, variant, @text[..length]) -> Result::Refused,
+                        _ -> project(directory, key, inventory, payload, entry, selection, files, pool, scratch)
+                    },
+                _ -> Result::Refused
+            },
+        _ -> Result::Refused
+    }
+}
+
+machine project(
+    directory: u64,
+    key: [u8; 32],
+    inventory: @[|member|::Entry],
+    payload: @[u8],
+    entry: |source|::BuildSourceSelection,
+    selection: @|selected|::SourceSelection,
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    scratch: @mutable Scratch
+) -> Result {
+    let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: key };
+    transition {
+        files.length == 0 || files.length > scratch.files.length || pool.length > |custody|::MAX_BYTES_LEN -> Result::Refused,
+        entry.kind != |source|::BUILD_SOURCE_AUTHORED || entry.source_id != 0 -> Result::Refused,
+        selection.kind != |selected|::SEL_EXPLICIT || selection.flag_len != files.length -> Result::Refused,
+        !restore(files, selection, pool, directory, owner, inventory, payload, @mutable scratch.files[..], 0) -> Result::Refused,
+        _ -> {
+            let path: |custody|::TextSpan = files[0].path;
+            let body: |custody|::TextSpan = files[0].source;
+            let start: u64 = entry.span_start;
+            let end: u64 = entry.span_end;
+            let path_end: u64 = path.start +| path.len;
+            let body_end: u64 = body.start +| body.len;
+            transition {
+                path.start >= path_end || path_end > pool.length || path_end > |custody|::MAX_BYTES_LEN -> Result::Refused,
+                body.start >= body_end || body_end > pool.length || body_end > |custody|::MAX_BYTES_LEN -> Result::Refused,
+                path.len > |custody|::MAX_BYTES_LEN || start >= end || end > body.len || end > |custody|::MAX_BYTES_LEN -> Result::Refused,
+                _ -> {
+                    let name: @[u8] = @pool[path.start..path_end];
+                    let source_bytes: @[u8] = @pool[body.start..body_end];
+                    let chosen: bool = match |member|::entry_in(payload, inventory, directory) {
+                        |member|::EntryPath::Build { .. } -> |bytes|::bytes_equal(name, "build.omg"),
+                        |member|::EntryPath::Main { .. } -> |bytes|::bytes_equal(name, "main.omg"),
+                        _ -> false
+                    };
+                    transition {
+                        !chosen || end > source_bytes.length || !|bytes|::bytes_equal(@source_bytes[start..end], "build") -> Result::Refused,
+                        _ -> {
+                            let roster: [|entries|::PackageBuildEntryRow; 1] = [|entries|::PackageBuildEntryRow { name_start: path.start as u32, name_length: path.len as u32, content_digest: |dde|::content_identity(source_bytes), span_start: start as u32, span_end: end as u32 }];
+                            let result: |consumption|::ConsumptionCommitmentResult = |checked_units|::leaf_build_commitment(
+                                @mutable scratch.encoder,
+                                owner,
+                                @roster[..],
+                                @scratch.files[..files.length],
+                                pool,
+                                @mutable scratch.records[..],
+                                @mutable scratch.segments[..],
+                                @mutable scratch.starts[..],
+                                @mutable scratch.lengths[..]
+                            );
+                            match result.status == |consumption|::CONSUMPTION_OK {
+                                true -> Result::Committed { package_key: key, digest: result.digest },
+                                false -> Result::Refused
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only the capture's package-relative authored paths can inherit its key.
+// Toolchain pages instead retain their own namespace and original bytes.
+machine restore(
+    files: @[|custody|::SourceFile],
+    selection: @|selected|::SourceSelection,
+    pool: @[u8],
+    directory: u64,
+    owner: |provenance|::PackageKeyIdentity,
+    inventory: @[|member|::Entry],
+    payload: @[u8],
+    out: @mutable [|custody|::SourceFile],
+    index: u64
+) -> bool
+    requires index <= files.length
+    terminates by files.length - index
+{
+    transition {
+        index == files.length -> true,
+        index >= selection.flags.length || !selection.flags[index] || index >= out.length -> false,
+        _ -> {
+            let page: |custody|::SourceFile = files[index];
+            let p: |custody|::TextSpan = page.path;
+            let b: |custody|::TextSpan = page.source;
+            let path_end: u64 = p.start +| p.len;
+            let body_end: u64 = b.start +| b.len;
+            transition {
+                page.source_id.index != index || page.package_root.len != 0 -> false,
+                page.resolution_stratum != |custody|::STRATUM_BASE || page.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
+                page.has_package_identity && !|provenance|::package_key_eq(page.package_identity, owner) -> false,
+                !page.has_package_identity && |provenance|::package_key_is_valid(page.package_identity) -> false,
+                p.start >= path_end || path_end > pool.length || path_end > |custody|::MAX_BYTES_LEN -> false,
+                b.start > body_end || body_end > pool.length || body_end > |custody|::MAX_BYTES_LEN -> false,
+                p.start < body_end && b.start < path_end -> false,
+                _ -> {
+                    let path: @[u8] = @pool[p.start..path_end];
+                    let body: @[u8] = @pool[b.start..body_end];
+                    let ok: bool = match page.origin {
+                        |custody|::SOURCE_ORIGIN_USER ->
+                            match |member|::file_in(payload, inventory, directory, path) {
+                                |member|::FileLookup::Found { file } ->
+                                    match file.body <= file.limit && file.limit <= payload.length && |bytes|::bytes_equal(body, @payload[file.body..file.limit]) {
+                                        true -> {
+                                            mutable copy: |custody|::SourceFile = page;
+                                            copy.has_package_identity = true;
+                                            copy.package_identity = owner;
+                                            out[index] = copy;
+                                            true
+                                        },
+                                        false -> false
+                                    },
+                                _ -> false
+                            },
+                        |custody|::SOURCE_ORIGIN_TOOLCHAIN -> index != 0 && !page.has_package_identity && installed(page, path, body, @mutable out[index]),
+                        _ -> false
+                    };
+                    transition ok {
+                        true -> restore(files, selection, pool, directory, owner, inventory, payload, out, index + 1),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine installed(
+    page: |custody|::SourceFile,
+    path: @[u8],
+    body: @[u8],
+    out: @mutable |custody|::SourceFile
+) -> bool {
+    transition {
+        !catalog_match(path, body, 0) -> false,
+        |custody|::is_build_prelude_path(path) -> {
+            $out = page;
+            true
+        },
+        _ -> {
+            // Authored {omega} imports expose language/core and build. Their
+            // installed roots end in core and build respectively.
+            let root: u64 = match {
+                path.length > 14 && |bytes|::bytes_equal(@path[..14], "language/core/") -> 13,
+                path.length > 6 && |bytes|::bytes_equal(@path[..6], "build/") -> 5,
+                _ -> 0
+            };
+            transition root != 0 {
+                true -> {
+                    $out = page;
+                    out.package_root = |custody|::TextSpan { start: page.path.start, len: root };
+                    true
+                },
+                false -> false
+            }
+        }
+    }
+
+    machine catalog_match(
+        path: @[u8],
+        body: @[u8],
+        slot: u64
+    ) -> bool
+        requires slot <= |imports|::FILE_COUNT
+        terminates by |imports|::FILE_COUNT - slot
+    {
+        transition {
+            slot == |imports|::FILE_COUNT -> false,
+            |bytes|::bytes_equal(path, |imports|::unit_path(slot)) -> |bytes|::bytes_equal(body, |imports|::unit_source(slot)),
+            _ -> catalog_match(path, body, slot + 1)
+        }
+    }
+}

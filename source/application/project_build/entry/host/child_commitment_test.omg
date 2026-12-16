@@ -1,0 +1,236 @@
+use {build_inputs}/package_construction.omg as bytes;
+use activation/receiver_inputs.omg as receiver;
+use activation/returned_product.omg as product;
+use host/child_commitment.omg as child;
+use {compiler_build_inputs_anonymous_owner}/canonical_fs.omg as source;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {build_inputs_build_execution_inputs}/build_imports.omg as imports;
+use {pm_bundled_build_store}/member.omg;
+use {pm_dependency_declarations_edit}/identity.omg as keys;
+use {omega}/language/core/cryptography/blake3.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as selected;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/codec_bytes.omg as codec;
+
+public trait ChildCommitmentTests {
+    machine run(
+        scratch: @mutable |child|::Scratch
+    )
+        crashes? Trap;
+}
+
+public data TestFunction = machine(scratch: @mutable |child|::Scratch) crashes? Trap;
+
+public machine with_scratch<const Test: TestFunction>()
+    crashes? Trap
+{
+    mutable scratch: |child|::Scratch;
+    Test(@mutable scratch);
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine entry(
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        path: |custody|::TextSpan { start: 0, len: 9 },
+        source: |custody|::TextSpan { start: 9, len: 104 },
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        ..
+    }
+}
+
+machine capture(
+    scratch: @mutable |child|::Scratch,
+    pending: u64,
+    name: @[u8],
+    start: u64,
+    selected_entry: bool,
+    files: @[|custody|::SourceFile],
+    pool: @[u8]
+) -> |child|::Result {
+    let library: [u8; 32] = |dde|::content_identity("verified snapshot");
+    mutable hasher: |blake3|::Hasher;
+    let key: [u8; 32] = |keys|::package_key_identity_bundled(@mutable hasher, "arch", library, "pkg");
+    let inventory: [|member|::Entry; 2] = [
+        |member|::Entry { directory: true, start: 0, end: 3, .. },
+        |member|::Entry { start: 3, end: 16, body: 16, limit: 120, .. }
+    ];
+    let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        root_id: 2,
+        receiver_type: 9,
+        tests_disabled: false,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named {
+            variant: |project|::PRODUCT_VARIANT_PACKAGE,
+            length: name.length
+        }
+    };
+    mutable selection: |selected|::SourceSelection;
+    selection.kind = |selected|::SEL_EXPLICIT;
+    selection.flag_len = files.length;
+    selection.flags[0] = selected_entry;
+    selection.flags[1] = true;
+    |child|::capture(
+        result,
+        pending,
+        name,
+        library,
+        0,
+        key,
+        @inventory[..],
+        "pkgpkg/build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }",
+        |source|::build_source_authored(0, start, 13),
+        @selection,
+        files,
+        pool,
+        scratch
+    )
+}
+
+machine test_returned_build_must_match_the_original_member(
+    scratch: @mutable |child|::Scratch
+)
+    satisfies ChildCommitmentTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
+    mutable files: [|custody|::SourceFile; 1] = [entry()];
+    // The Rust v5 frame binds the selected build.omg name span and raw
+    // entry hash separately from the domain-separated content hashes.
+    let expected: [u8; 32] = [
+        90u8,
+        230u8,
+        157u8,
+        2u8,
+        225u8,
+        249u8,
+        134u8,
+        56u8,
+        205u8,
+        181u8,
+        149u8,
+        50u8,
+        96u8,
+        161u8,
+        73u8,
+        73u8,
+        100u8,
+        53u8,
+        95u8,
+        218u8,
+        171u8,
+        222u8,
+        147u8,
+        133u8,
+        83u8,
+        167u8,
+        116u8,
+        55u8,
+        231u8,
+        83u8,
+        141u8,
+        180u8
+    ];
+    let result: |child|::Result = capture(scratch, 0, "arch", 8, true, @files[..], pool);
+    check(
+        match result {
+            |child|::Result::Committed { digest,.. } -> |bytes|::bytes_equal(@digest[..], @expected[..]),
+            _ -> false
+        }
+    );
+    check(!files[0].has_package_identity && scratch.files[0].has_package_identity);
+    check(capture(scratch, 0, "wire", 8, true, @files[..], pool) in |child|::Result::Refused);
+    check(capture(scratch, 1, "arch", 8, true, @files[..], pool) in |child|::Result::Refused);
+    check(capture(scratch, 0, "arch", 7, true, @files[..], pool) in |child|::Result::Refused);
+    check(capture(scratch, 0, "arch", 8, false, @files[..], pool) in |child|::Result::Refused);
+    let changed: @[u8] = "build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"wire\" }; }";
+    check(capture(scratch, 0, "arch", 8, true, @files[..], changed) in |child|::Result::Refused);
+    files[0].has_package_identity = true;
+    files[0].package_identity.digest = |dde|::content_identity("elsewhere");
+    check(capture(scratch, 0, "arch", 8, true, @files[..], pool) in |child|::Result::Refused);
+    files[0] = entry();
+    files[0].source_id.index = 1;
+    check(capture(scratch, 0, "arch", 8, true, @files[..], pool) in |child|::Result::Refused);
+}
+
+machine test_build_commitment_checks_installed_core_against_the_catalog(
+    scratch: @mutable |child|::Scratch
+)
+    satisfies ChildCommitmentTests::run
+    crashes? Trap
+{
+    let authored: @[u8] = "build.omgmachine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
+    let path: @[u8] = |imports|::unit_path(9);
+    let body: @[u8] = |imports|::unit_source(9);
+    mutable pool: [u8; 65536];
+    let at: u64 = authored.length +| path.length;
+    check(|codec|::patch_bytes(@mutable pool[..], 0, authored));
+    check(|codec|::patch_bytes(@mutable pool[..], authored.length, path));
+    check(|codec|::patch_bytes(@mutable pool[..], at, body));
+    mutable files: [|custody|::SourceFile; 2] = [entry(), entry()];
+    files[1].source_id.index = 1;
+    files[1].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    files[1].path = |custody|::TextSpan { start: authored.length, len: path.length };
+    files[1].source = |custody|::TextSpan { start: at, len: body.length };
+    // The Rust v5 frame binds the selected build.omg name span and raw
+    // entry hash separately from the domain-separated content hashes.
+    let expected: [u8; 32] = [
+        103u8,
+        51u8,
+        160u8,
+        38u8,
+        33u8,
+        184u8,
+        208u8,
+        234u8,
+        193u8,
+        164u8,
+        127u8,
+        84u8,
+        221u8,
+        254u8,
+        25u8,
+        49u8,
+        65u8,
+        81u8,
+        125u8,
+        161u8,
+        165u8,
+        177u8,
+        37u8,
+        206u8,
+        75u8,
+        213u8,
+        200u8,
+        232u8,
+        216u8,
+        220u8,
+        193u8,
+        130u8
+    ];
+    let result: |child|::Result = capture(scratch, 0, "arch", 8, true, @files[..], @pool[..]);
+    check(
+        match result {
+            |child|::Result::Committed { digest,.. } -> |bytes|::bytes_equal(@digest[..], @expected[..]),
+            _ -> false
+        }
+    );
+    check(scratch.files[1].package_root.len == 13 && !scratch.files[1].has_package_identity);
+    files[1].source.len = body.length -| 1;
+    check(capture(scratch, 0, "arch", 8, true, @files[..], @pool[..]) in |child|::Result::Refused);
+}
