@@ -66,6 +66,14 @@ public data FusionSummary [copy] {
     fused_count: u64;
 }
 
+public data VregMeta [copy] {
+    id: u64;
+    is_entry_defined: bool;
+    has_entry_fixed_view: bool;
+    has_spill_target: bool;
+    spill_target: u64;
+}
+
 public machine classify_alu_kind(
     kind: u64
 ) -> AluClassification {
@@ -495,10 +503,61 @@ public machine block_has_shift_before_alu(
     }
 }
 
-public machine fuse_shifted_alu_block(
+machine seed_vreg_metadata_loop(
+    vregs: @[VregMeta],
+    idx: u64,
+    defs: @mutable [u64],
+    uses: @mutable [u64],
+    pinned: @mutable [bool]
+)
+    requires idx <= vregs.length
+    terminates by vregs.length - idx
+{
+    match idx >= vregs.length {
+        true -> {},
+        false -> {
+            let v: VregMeta = vregs[idx];
+            match v.has_entry_fixed_view && v.id < pinned.length {
+                true -> {
+                    pinned[v.id] = true;
+                },
+                false -> {}
+            };
+            match v.is_entry_defined || v.has_entry_fixed_view {
+                true -> {
+                    inc_u64_sat(defs, v.id);
+                },
+                false -> {}
+            };
+            match v.has_spill_target {
+                true -> {
+                    inc_u64_sat(uses, v.spill_target);
+                    match v.spill_target < pinned.length {
+                        true -> {
+                            pinned[v.spill_target] = true;
+                        },
+                        false -> {}
+                    };
+                    inc_u64_sat(uses, v.id);
+                    match v.id < pinned.length {
+                        true -> {
+                            pinned[v.id] = true;
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            seed_vreg_metadata_loop(vregs, idx + 1u64, defs, uses, pinned)
+        }
+    }
+}
+
+public machine fuse_shifted_alu_block_with_vregs(
     has_multiply_add_i64: bool,
     insts: @mutable [SelectedInstRow],
     len: u64,
+    vregs: @[VregMeta],
     extra_uses: @[u64],
     defs: @mutable [u64],
     uses: @mutable [u64],
@@ -523,6 +582,7 @@ public machine fuse_shifted_alu_block(
             zero_u64_loop(eligible_shift_pos, NO_POS, 0u64);
             zero_u64_loop(last_write_pos, NO_POS, 0u64);
             zero_bool_loop(deleted, false, 0u64);
+            seed_vreg_metadata_loop(vregs, 0u64, defs, uses, pinned);
             count_defs_uses_loop(insts, len, 0u64, defs, uses, pinned);
             add_extra_uses_loop(extra_uses, 0u64, uses);
             let fused: u64 = fuse_block_loop(insts, len, 0u64, defs, uses, pinned, eligible_shift_pos, last_write_pos, NO_POS, deleted, 0u64);
@@ -531,4 +591,36 @@ public machine fuse_shifted_alu_block(
             FusionSummary { new_len: new_len, fused_count: fused }
         }
     }
+}
+
+public machine fuse_shifted_alu_block(
+    has_multiply_add_i64: bool,
+    insts: @mutable [SelectedInstRow],
+    len: u64,
+    extra_uses: @[u64],
+    defs: @mutable [u64],
+    uses: @mutable [u64],
+    pinned: @mutable [bool],
+    eligible_shift_pos: @mutable [u64],
+    last_write_pos: @mutable [u64],
+    deleted: @mutable [bool],
+    settlement_prefix: @mutable [u64]
+) -> FusionSummary
+    requires len <= insts.length && len <= deleted.length && len < settlement_prefix.length
+{
+    let empty_vregs: [VregMeta; 0] = [];
+    fuse_shifted_alu_block_with_vregs(
+        has_multiply_add_i64,
+        insts,
+        len,
+        @empty_vregs[..],
+        extra_uses,
+        defs,
+        uses,
+        pinned,
+        eligible_shift_pos,
+        last_write_pos,
+        deleted,
+        settlement_prefix
+    )
 }

@@ -15,6 +15,7 @@ Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 public const MAX_FORWARD_WINDOW: u64 = 16u64;
 
 public data ForwardVregInfo [copy] {
+    is_entry_defined: bool;
     has_entry_fixed_view: bool;
     entry_fixed_view: u32;
     entry_fixed_mask: u64;
@@ -653,8 +654,8 @@ public machine forward_fixed_views_in_block(
             false -> source_count,
             true -> {
                 let def_info: ForwardVregInfo = vregs[def_slot];
-                let can_push: bool = def_info.total_defs == 1u32 && !def_info.has_entry_fixed_view && !def_info.used_in_multiple_blocks && def_info.has_use_block
-                    && def_info.use_block_index == block_index && !def_info.used_in_terminator && !source_conflicts(
+                let can_push: bool = def_info.total_defs == 1u32 && !def_info.is_entry_defined && !def_info.has_entry_fixed_view && !def_info.used_in_multiple_blocks
+                    && def_info.has_use_block && def_info.use_block_index == block_index && !def_info.used_in_terminator && !source_conflicts(
                     @sources[..],
                     source_count,
                     inst.def_register,
@@ -762,4 +763,13 @@ public machine compute_settlement_prefix_map(
             }
         }
     }
+}
+
+// Mirrors `forward_fixed_views.rs` dead-copy deletion guard (#19125):
+// an entry-defined register has an implicit entry definition and must not be
+// deleted as a single-def dead copy even when its operand use count reaches 0.
+public machine can_delete_forwarded_copy(
+    vreg: ForwardVregInfo
+) -> bool {
+    vreg.total_uses == 0u32 && vreg.total_defs == 1u32 && !vreg.is_entry_defined
 }

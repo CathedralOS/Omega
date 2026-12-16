@@ -18,6 +18,7 @@ public const INST_NORMALIZED_FOREIGN_CALL: u64 = 5u64;
 public data VregInfo [copy] {
     class_id: u64;
     scalar_type: u64;
+    is_entry_defined: bool;
     entry_fixed_view: u64;
     entry_view_mask: u64;
     total_defs: u64;
@@ -456,6 +457,7 @@ machine dec_uses_sat(
     vregs[idx] = VregInfo {
         class_id: v.class_id,
         scalar_type: v.scalar_type,
+        is_entry_defined: v.is_entry_defined,
         entry_fixed_view: v.entry_fixed_view,
         entry_view_mask: v.entry_view_mask,
         total_defs: v.total_defs,
@@ -489,6 +491,7 @@ machine bump_source_use(
     vregs[idx] = VregInfo {
         class_id: v.class_id,
         scalar_type: v.scalar_type,
+        is_entry_defined: v.is_entry_defined,
         entry_fixed_view: v.entry_fixed_view,
         entry_view_mask: v.entry_view_mask,
         total_defs: v.total_defs,
@@ -595,8 +598,8 @@ machine forward_step_loop(
                                                             };
                                                             dec_uses_sat(vregs, src);
                                                             bump_source_use(vregs, a.source_reg, idx);
-                                                            match vregs[src].total_uses == 0u64 && vregs[src].total_defs == 1u64 && a.copy_inst_idx < len
-                                                                    && !insts[a.copy_inst_idx].has_work_obl_edge_mem {
+                                                            match vregs[src].total_uses == 0u64 && vregs[src].total_defs == 1u64 && !vregs[src].is_entry_defined
+                                                                    && a.copy_inst_idx < len && !insts[a.copy_inst_idx].has_work_obl_edge_mem {
                                                                 true -> {
                                                                     dead_copies[a.copy_inst_idx] = true;
                                                                 },
@@ -693,13 +696,8 @@ machine forward_step_loop(
                     && inst.dst_reg < vregs.length {
                 true -> {
                     let dv: VregInfo = vregs[inst.dst_reg];
-                    match dv.total_defs == 1u64 && dv.entry_fixed_view == NO_VIEW && dv.single_block && !dv.used_in_term && !has_conflicting_source_loop(
-                            sources,
-                            0u64,
-                            inst.dst_reg,
-                            inst.dst_fixed_view,
-                            inst.dst_view_mask
-                        ) {
+                    match dv.total_defs == 1u64 && !dv.is_entry_defined && dv.entry_fixed_view == NO_VIEW && dv.single_block && !dv.used_in_term
+                            && !has_conflicting_source_loop(sources, 0u64, inst.dst_reg, inst.dst_fixed_view, inst.dst_view_mask) {
                         true -> {
                             insert_source_loop(sources, 0u64, inst.dst_reg, inst.dst_fixed_view, inst.dst_view_mask);
                         },
