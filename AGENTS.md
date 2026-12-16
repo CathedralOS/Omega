@@ -127,6 +127,7 @@ Format any `source/**/*.omg` files you edit or add with `omega source format <pa
 
 <a id="heavy-checks-run-on-the-lan-vms"></a>
 **Heavy checks run on the LAN VMs, never on a GitHub runner.** Run full-workspace tests, Clippy, complexity comparisons, status-page sweeps, benchmarks, and compiler/Wasm qualification via `mbx xtask vm` (`start`, `fetch`, `complexity`, `status-refresh`, `bench-refresh`, `qualify`) under `~/omega-agent/bin/vm-heavy` ([build_slot.md](wiki/development/build_slot.md#on-the-test-vms)); keep one heavy job per VM. Only light [admission](.github/workflows/admission.yml), [Pages publication](.github/workflows/pages.yml), and branch cleanup run on GitHub Actions — no GitHub self-hosted runners. Run affected crates' all-target Clippy early before long runtime/perf runs, and check all consumers when changing shared Rust APIs. Run builds and tests through `mbx` so the host CPU budget (`mbx xtask doctor`) prevents machine saturation.
+- **LAN VM disk hygiene:** Before starting heavy builds on any LAN VM (`omega-linux`, `omega-mac`, `omega-mac-intel`, etc.), check free disk space (`df -h ~`). After runs finish, clean up temporary build artifacts (`target/`, `~/.cache/mbx`, `~/Library/Caches/mbx`, `~/Library/Caches/CathedralOS`, `~/Library/Caches/omega-*`, finished `~/omega-agent/jobs/*`, and stale worktree `target/` directories — running `chmod -R u+w` first on read-only snapshot directories) so VMs never run out of disk space.
 
 ## The Psi/Omega firewall
 
