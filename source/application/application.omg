@@ -1,5 +1,6 @@
 use {cli_command_policies}/policy.omg as cmd_policies;
 use {cli_options}/compile.omg;
+use {backend_target}/explicit_target_set.omg as sets;
 use {cli_options}/build_section.omg as section;
 use arguments/build_inputs.omg as capture;
 use arguments/arguments.omg as parser;
@@ -431,7 +432,14 @@ public machine run()
                         true -> @argument[0..project_length],
                         false -> "."
                     };
-                    blocks? |packages_cmd|::run_project_audit(has_project, project_slice, details);
+                    let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@names);
+                    transition targets.ok && targets.count <= targets.profiles.length {
+                        false -> {
+                            |usage|::packages_audit(true);
+                            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+                        },
+                        true -> blocks? |packages_cmd|::run_project_audit(@targets.profiles[..targets.count], has_project, project_slice, details)
+                    }
                 }
             }
         },
@@ -457,7 +465,17 @@ public machine run()
                         true -> @argument[0..project_length],
                         false -> "."
                     };
-                    blocks? |packages_cmd|::run_package_command(update, resume, discard_review, has_project, project_slice);
+                    let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@names);
+                    transition targets.ok {
+                        false -> {
+                            match update {
+                                true -> |usage|::packages_update(true),
+                                false -> |usage|::packages_install(true)
+                            };
+                            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+                        },
+                        true -> blocks? |packages_cmd|::run_package_command(update, resume, discard_review, has_project, project_slice)
+                    }
                 }
             }
         },

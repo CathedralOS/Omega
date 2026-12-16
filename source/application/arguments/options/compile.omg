@@ -464,12 +464,24 @@ public machine resolve_targets(
             }
         },
         _ -> {
-            let result: |sets|::ExplicitTargetSetResult = |sets|::explicit_target_set_from_names(@names.ranges[..names.count], @names.bytes[..names.used]);
+            let result: |sets|::ExplicitTargetSetResult = exact_targets(names);
             match result.ok {
                 true -> RequestedTargets::Batch { count: result.count, profiles: result.profiles },
                 false -> RequestedTargets::Refused { errors: result.error_count, first: result.first_error }
             }
         }
+    }
+}
+
+// Package commands use an exact set even for a single name. An empty
+// selection preserves the command default (all accepted targets on audit).
+public machine exact_targets(
+    names: @TargetNames
+) -> |sets|::ExplicitTargetSetResult {
+    transition {
+        names.exhausted || names.count > names.ranges.length || names.used > names.bytes.length -> |sets|::ExplicitTargetSetResult { .. },
+        names.count == 0 -> |sets|::ExplicitTargetSetResult { ok: true, .. },
+        _ -> |sets|::explicit_target_set_from_names(@names.ranges[..names.count], @names.bytes[..names.used])
     }
 }
 

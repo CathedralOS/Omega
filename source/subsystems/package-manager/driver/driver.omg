@@ -480,6 +480,15 @@ machine target_profile_bit(
     }
 }
 
+// Lock bits are indexed by parse_target_profile_id, independently of
+// backend catalog tags. Unknown identities cannot select a lock row.
+public machine lock_accepts_target(
+    summary: @LockfileInspectionSummary,
+    profile_id: u64
+) -> bool {
+    is_lockfile_valid(summary.status) && (summary.target_profile_mask & target_profile_bit(profile_id)) != 0u64
+}
+
 machine mix_bytes_digest_loop(
     bytes: @[u8],
     byte_index: u64,

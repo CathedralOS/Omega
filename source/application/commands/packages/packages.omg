@@ -7,6 +7,9 @@
 // so the command runs cleanly under Linux's default 8 MiB stack limit.
 
 use commands/packages/recovery.omg as publication;
+use {cli_options}/compile.omg;
+use {backend_target}/target_profile.omg as profile;
+use {backend_target}/explicit_target_set.omg as sets;
 use {cli_command_policies}/policy.omg as command_policies;
 use {cli_options}/subcommands.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
@@ -208,6 +211,105 @@ machine probe_path_presence(
     }
 }
 
+// Package target arguments are exact sets, including a single --target.
+// Keep the command's default selection empty until a lock is inspected.
+public machine resolve_targets(
+    names: @|compile|::TargetNames
+) -> |sets|::ExplicitTargetSetResult
+    reaches |process|::StandardError
+{
+    let selected: |sets|::ExplicitTargetSetResult = |compile|::exact_targets(names);
+    match !selected.ok {
+        true ->
+            match selected.error_count == 0 {
+                true -> |err|::ErrorConsole::write_line("error: package target selection exceeds command capacity"),
+                false -> report_invalid_targets(names, 0)
+            },
+        false -> {}
+    };
+    selected
+}
+
+machine report_invalid_targets(
+    names: @|compile|::TargetNames,
+    index: u64
+)
+    reaches |process|::StandardError
+    requires index <= names.ranges.length
+    terminates by names.ranges.length - index
+{
+    transition index < names.count && index < names.ranges.length {
+        false -> {},
+        true -> {
+            let range: |sets|::NameRange = names.ranges[index];
+            match range.start <= names.bytes.length && range.len <= names.bytes.length - range.start {
+                false -> |err|::ErrorConsole::write_line("error: invalid target argument"),
+                true -> report_invalid_target(@names.bytes[range.start..range.start + range.len])
+            };
+            report_invalid_targets(names, index + 1)
+        }
+    }
+}
+
+machine report_invalid_target(
+    name: @[u8]
+)
+    reaches |process|::StandardError
+{
+    transition |profile|::profile_from_target_name(name) == |profile|::PROFILE_NONE {
+        false -> {},
+        true -> {
+            let wildcard: bool = |profile|::bytes_eq(name, "all") || |profile|::bytes_eq(name, "*");
+            mutable output: [u8; 18432];
+            let written: u64 = |compile|::render_target_refusal(name, wildcard, true, @mutable output[..]);
+            // Command usage errors omit the leading newline and indentation of Build diagnostics.
+            transition written > 3 && written <= output.length {
+                true -> |err|::ErrorConsole::write_line(@output[3..written]),
+                false -> |err|::ErrorConsole::write_line("error: invalid target profile")
+            }
+        }
+    }
+}
+
+// The target catalog and the lockfile use different orders. Inspect by
+// canonical identity and report the first missing identity in lock order.
+machine first_missing_target(
+    summary: @|pm_driver|::LockfileInspectionSummary,
+    profiles: @[u8],
+    index: u64,
+    missing: u8,
+    first_id: u64
+) -> u8
+    requires index <= profiles.length
+    terminates by profiles.length - index
+{
+    transition index < profiles.length {
+        false -> missing,
+        true -> {
+            let target: u8 = profiles[index];
+            let id: u64 = |pm_driver|::parse_target_profile_id(|profile|::profile_identity(target));
+            transition !|pm_driver|::lock_accepts_target(summary, id) && (missing == |profile|::PROFILE_NONE || id < first_id) {
+                true -> first_missing_target(summary, profiles, index + 1, target, id),
+                false -> first_missing_target(summary, profiles, index + 1, missing, first_id)
+            }
+        }
+    }
+}
+
+machine missing_target_error(
+    target: u8
+) -> i32
+    reaches |process|::StandardError
+{
+    let name: @[u8] = |profile|::profile_target_name(target);
+    |err|::ErrorConsole::write("cannot inspect packages: omega.lock has no accepted target ");
+    |err|::ErrorConsole::write(name);
+    |err|::ErrorConsole::write("; use omega packages update --target ");
+    |err|::ErrorConsole::write(name);
+    |err|::ErrorConsole::write_line(" for fresh review; no selector was refreshed");
+    |command_policies|::package_audit_exit_status(false, false)
+}
+
 machine audit_error(
     reason: @[u8]
 ) -> i32
@@ -219,6 +321,7 @@ machine audit_error(
 }
 
 machine audit_project_in_scratch(
+    profiles: @[u8],
     project_path: @[u8],
     include_details: bool,
     scratch: @mutable PackageAuditScratch
@@ -262,13 +365,15 @@ machine audit_project_in_scratch(
                         @scratch.lockfile_bytes[0u64..length],
                         |pm_driver|::default_lockfile_limits()
                     );
-                    match !|pm_driver|::is_lockfile_valid(summary.status) {
-                        true -> {
+                    let missing: u8 = first_missing_target(@summary, profiles, 0, |profile|::PROFILE_NONE, 0);
+                    match {
+                        !|pm_driver|::is_lockfile_valid(summary.status) -> {
                             |err|::ErrorConsole::write("cannot inspect packages: ");
                             |err|::ErrorConsole::write_line(|pm_driver|::lockfile_status_message(summary.status));
                             |command_policies|::package_audit_exit_status(false, false)
                         },
-                        false -> {
+                        missing != |profile|::PROFILE_NONE -> missing_target_error(missing),
+                        _ -> {
                             let report_len: u64 = |pm_driver|::render_project_lock_audit_report(
                                 project_path,
                                 @summary,
@@ -908,6 +1013,7 @@ machine audit_local_source_in_scratch(
 // =========================================================================
 
 machine run_project_audit_in_slots(
+    profiles: @[u8],
     project_path: @[u8],
     include_details: bool,
     slots: @mutable [PackageAuditScratch]
@@ -921,11 +1027,12 @@ machine run_project_audit_in_slots(
             |err|::ErrorConsole::write_line("cannot inspect packages: workspace initialization failed");
             1i32
         },
-        true -> blocks? audit_project_in_scratch(project_path, include_details, @mutable slots[0u64])
+        true -> blocks? audit_project_in_scratch(profiles, project_path, include_details, @mutable slots[0u64])
     }
 }
 
 public machine run_project_audit(
+    profiles: @[u8],
     has_project: bool,
     project_path: @[u8],
     include_details: bool
@@ -952,6 +1059,7 @@ public machine run_project_audit(
                 |vmem|::VirtualMemoryResult::Ok { extent } -> {
                     mutable storage: |run|::Run<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch> in |run|::Run::Live<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch> = |run|::Run::initialize_zeroed::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(move extent);
                     let exit_code: i32 = blocks? run_project_audit_in_slots(
+                        profiles,
                         effective_path,
                         include_details,
                         |run|::Run::as_mut_slice::<PackageAuditScratch in PackageAuditScratch::PackageAuditMemory, PackageAuditScratch>(@mutable storage)

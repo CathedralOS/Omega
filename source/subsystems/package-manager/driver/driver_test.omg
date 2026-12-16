@@ -79,6 +79,14 @@ public machine test_valid_lockfile_v4_and_report()
     require_condition(dual.total_acceptance_rows == 0u64);
     require_condition(dual.total_decisions == 0u64);
 
+    let linux: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:linux_x86_64");
+    let windows: u64 = |pm_driver|::parse_target_profile_id("omega.target-profile.v1:windows_x86_64");
+    require_condition(|pm_driver|::lock_accepts_target(@single, linux));
+    require_condition(!|pm_driver|::lock_accepts_target(@single, windows));
+    require_condition(|pm_driver|::lock_accepts_target(@dual, linux));
+    require_condition(|pm_driver|::lock_accepts_target(@dual, windows));
+    require_condition(!|pm_driver|::lock_accepts_target(@dual, |pm_driver|::parse_target_profile_id("windows_x86_64")));
+
     mutable report_buffer: [u8; 512];
     let written: u64 = |pm_driver|::render_project_lock_audit_report(".", @single, true, @mutable report_buffer[..]);
     require_condition(written > 0u64);
