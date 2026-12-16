@@ -2753,6 +2753,56 @@ machine exact_left_fits(
     }
 }
 
+// Naming a declaration selects code, but performs no invocation. Check the
+// selected instance against its symbol and signature without consuming a
+// call argument or propagating the target's normal return facts.
+machine valid_machine_value(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    inst: |lpir|::LoweredInst
+) -> bool {
+    let id: u64 = |lpir|::find_machine_by_spec(program, inst.arg_a) as u64;
+    let symbol: u64 = inst.arg_b as u64;
+    let signature: u32 = inst.type_id;
+    transition {
+        id == 0 || id > program.machines.length || symbol == 0 || symbol > typed.sym_types.length || inst.imm_u64 != 0 -> false,
+        typed.sym_types[symbol - 1] != signature || |tside|::type_kind(@typed.pool, signature) != |tside|::TY_KIND_MACHINE -> false,
+        _ -> {
+            let target: |lpir|::LoweredMachine = program.machines[id - 1];
+            let start: u64 = target.param_start as u64;
+            let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
+            let count: u64 = target.param_count as u64;
+            let used: u64 = typed.pool.args_count as u64;
+            let locals: u64 = program.local_count as u64;
+            transition {
+                target.sym_id != inst.arg_b || target.return_type != |tside|::type_data_c(@typed.pool, signature) -> false,
+                target.param_start != target.local_start || target.param_count != |tside|::type_data_b(@typed.pool, signature) || count >(target.local_count as u64) ->
+                    false,
+                used > typed.pool.args.length || first > used || count > used - first -> false,
+                locals > program.locals.length || start > locals || count > locals - start -> false,
+                _ -> parameters(@program.locals[..], @typed.pool.args[..], start, first, count)
+            }
+        }
+    }
+
+    machine parameters(
+        slots: @[|lpir|::LoweredLocal],
+        types: @[u32],
+        slot: u64,
+        arg: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            slot >= slots.length || arg >= types.length -> false,
+            !slots[slot].is_param || types[arg] == |tside|::TYPE_NONE || slots[slot].type_id != types[arg] -> false,
+            _ -> parameters(slots, types, slot + 1, arg + 1, remaining - 1)
+        }
+    }
+}
+
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -3678,6 +3728,12 @@ machine check_instruction(
                         false -> {}
                     }
                 }
+            };
+        },
+        op == |lpir|::OP_MACHINE_VALUE -> {
+            match valid_machine_value(program, typed, inst) {
+                true -> {},
+                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a)
             };
         },
         op == |lpir|::OP_CALL -> {

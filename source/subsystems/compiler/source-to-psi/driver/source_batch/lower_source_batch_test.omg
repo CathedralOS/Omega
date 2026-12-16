@@ -273,6 +273,56 @@ public machine test_fixed_array_defaults_keep_the_declared_extent()
     check(!(|envelope|::parse_through_check_text(constrained, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public trait MachineValueTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_stored_machine_has_a_value_and_a_checked_declaration()
+    satisfies MachineValueTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let source: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine main() { let stored: Read = read; } machine read(x: i32) -> i32 { x }";
+    check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let value: |ir|::LoweredInst = work.lowered.insts[0];
+    check(value.op == |ir|::OP_MACHINE_VALUE && work.lowered.machine_count == 2);
+    check(value.arg_a == work.lowered.machines[1].spec_id && value.arg_b == work.lowered.machines[1].sym_id);
+    check(work.lowered.insts[1].op == |ir|::OP_STORE_LOCAL && work.lowered.insts[1].arg_b == 1);
+    check(work.lowered.insts[1].type_id == value.type_id && work.lowered.arg_count == 0);
+
+    work.lowered.insts[0].arg_a = 0;
+    refuse(@mutable work);
+    work.lowered.insts[0] = value;
+    work.lowered.insts[0].arg_b = work.lowered.machines[0].sym_id;
+    refuse(@mutable work);
+    work.lowered.insts[0] = value;
+    work.lowered.insts[0].type_id = |types|::TYPE_I32;
+    refuse(@mutable work);
+    work.lowered.insts[0] = value;
+    let start: u32 = work.lowered.machines[1].param_start;
+    work.lowered.machines[1].param_start = work.lowered.local_count;
+    refuse(@mutable work);
+    work.lowered.machines[1].param_start = start;
+    work.lowered.machines[1].return_type = |types|::TYPE_BOOL;
+    refuse(@mutable work);
+
+    let returned: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine read(x: i32) -> i32 { x } machine give() -> Read { read }";
+    check(|envelope|::parse_through_check_text(returned, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let direct: @[u8] = "machine main() { read(); } machine read() {}";
+    check(|envelope|::parse_through_check_text(direct, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.insts[0].op == |ir|::OP_CALL);
+
+    machine refuse(
+        state: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(!|envelope|::check_lowered(@state.lowered, @state.typed, @mutable state.verdict));
+        check(state.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    }
+}
+
 public machine test_record_defaults_follow_the_declaring_page()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
