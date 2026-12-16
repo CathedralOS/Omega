@@ -897,12 +897,8 @@ public machine validate_selection_questions(
     {
         transition candidate_index < declaration_count {
             true ->
-                match p.decls[first_index].purpose == p.decls[candidate_index].purpose && pool_eq(
-                        @p.pool,
-                        p.decls[first_index].identity,
-                        @p.pool,
-                        p.decls[candidate_index].identity
-                    ) {
+                match p.decls[first_index].id == p.decls[candidate_index].id || (p.decls[first_index].purpose == p.decls[candidate_index].purpose
+                        && pool_eq(@p.pool, p.decls[first_index].identity, @p.pool, p.decls[candidate_index].identity)) {
                     true -> true,
                     _ -> has_dup_decl(p, declaration_count, first_index, candidate_index + 1u64)
                 },
@@ -921,16 +917,39 @@ public machine validate_selection_questions(
         transition declaration_index < declaration_count {
             true -> {
                 let d: SelectionDeclaration = p.decls[declaration_index];
-                match d.identity.len == 0u32 || (d.has_callable_identity && d.callable_identity.len == 0u32) {
+                match d.id == 0u64 || d.identity.len == 0u32 || (d.has_callable_identity && d.callable_identity.len == 0u32) {
                     true -> SQ_ERR_EMPTY_IDENTITY,
                     _ ->
-                        match has_dup_decl(p, declaration_count, declaration_index, declaration_index + 1u64) {
-                            true -> SQ_ERR_DUP_DECL,
-                            _ -> check_decls(p, declaration_count, declaration_index + 1u64)
+                        match d.purpose > PURPOSE_PRODUCT {
+                            true -> SQ_ERR_PURPOSE_MISMATCH,
+                            _ ->
+                                match has_dup_decl(p, declaration_count, declaration_index, declaration_index + 1u64) {
+                                    true -> SQ_ERR_DUP_DECL,
+                                    _ -> check_decls(p, declaration_count, declaration_index + 1u64)
+                                }
                         }
                 }
             },
             _ -> SQ_OK
+        }
+    }
+
+    machine has_dup_question_id(
+        p: @SelectionPacket,
+        question_count: u64,
+        first_index: u64,
+        candidate_index: u64
+    ) -> bool
+        requires first_index < question_count && candidate_index <= question_count && question_count <= SQ_MAX_QUESTIONS
+        terminates by question_count - candidate_index
+    {
+        transition candidate_index < question_count {
+            true ->
+                match p.questions[first_index].id == p.questions[candidate_index].id {
+                    true -> true,
+                    _ -> has_dup_question_id(p, question_count, first_index, candidate_index + 1u64)
+                },
+            _ -> false
         }
     }
 
@@ -946,45 +965,59 @@ public machine validate_selection_questions(
         transition question_index < question_count {
             true -> {
                 let q: SelectionQuestion = p.questions[question_index];
-                let own_index: u64 = find_decl_idx(p, declaration_count, q.lexical_owner, 0u64);
-                match own_index >= declaration_count || own_index >= SQ_MAX_DECLS {
-                    true -> SQ_ERR_ABSENT_DECL,
-                    _ -> {
-                        let ref_ok: bool = match q.ref_kind {
-                            0u8 -> find_decl_idx(p, declaration_count, q.ref_decl, 0u64) < declaration_count,
-                            1u8 -> q.ref_text.len > 0u32 && (q.role == ROLE_CONTRACT || q.role == ROLE_EXECUTABLE),
-                            2u8 -> q.role == ROLE_PRODUCT_DESIGNATION,
-                            3u8 -> q.ref_text.len > 0u32,
-                            4u8 -> q.ref_decl == q.lexical_owner && q.ref_local_index != 0u32 && q.ref_local_generation != 0u32,
-                            _ -> false
-                        };
-                        match !ref_ok {
-                            true -> SQ_ERR_BAD_REF,
-                            _ -> {
-                                let node_bad: bool = q.node_kind != NODE_AUTHORED && (q.node_index == 0u32 || q.node_generation == 0u32);
-                                match node_bad {
-                                    true -> SQ_ERR_BAD_NODE,
-                                    _ ->
-                                        match q.role == ROLE_PRODUCT_DESIGNATION {
-                                            true -> {
-                                                let z_in: bool = is_zero32(@q.input_selection);
-                                                let z_st: bool = q.has_static_application && is_zero32(@q.static_application);
-                                                let site_match: bool = q.has_designation_site == (q.form == FORM_PUBLISHED);
-                                                match q.purpose != PURPOSE_PRODUCT || z_in || z_st || !site_match {
-                                                    true -> SQ_ERR_BAD_PRODUCT_DESIGNATION,
-                                                    _ -> check_questions(p, declaration_count, question_count, question_index + 1u64)
+                match has_dup_question_id(p, question_count, question_index, question_index + 1u64) {
+                    true -> SQ_ERR_DUP_SITE,
+                    _ ->
+                        match q.purpose > PURPOSE_PRODUCT {
+                            true -> SQ_ERR_PURPOSE_MISMATCH,
+                            _ ->
+                                match q.form > FORM_PUBLISHED || q.role > ROLE_TYPE {
+                                    true -> SQ_ERR_BAD_REF,
+                                    _ -> {
+                                        let own_index: u64 = find_decl_idx(p, declaration_count, q.lexical_owner, 0u64);
+                                        match own_index >= declaration_count || own_index >= SQ_MAX_DECLS {
+                                            true -> SQ_ERR_ABSENT_DECL,
+                                            _ -> {
+                                                let ref_ok: bool = match q.ref_kind {
+                                                    0u8 -> find_decl_idx(p, declaration_count, q.ref_decl, 0u64) < declaration_count,
+                                                    1u8 -> q.ref_text.len > 0u32 && (q.role == ROLE_CONTRACT || q.role == ROLE_EXECUTABLE),
+                                                    2u8 -> q.role == ROLE_PRODUCT_DESIGNATION,
+                                                    3u8 -> q.ref_text.len > 0u32,
+                                                    4u8 -> q.ref_decl == q.lexical_owner && q.ref_local_index != 0u32 && q.ref_local_generation != 0u32,
+                                                    _ -> false
+                                                };
+                                                match !ref_ok {
+                                                    true -> SQ_ERR_BAD_REF,
+                                                    _ -> {
+                                                        let node_bad: bool = q.node_kind > NODE_TYPE_REF || (q.node_kind != NODE_AUTHORED && (q.node_index == 0u32
+                                                            || q.node_generation == 0u32));
+                                                        match node_bad {
+                                                            true -> SQ_ERR_BAD_NODE,
+                                                            _ ->
+                                                                match q.role == ROLE_PRODUCT_DESIGNATION {
+                                                                    true -> {
+                                                                        let z_in: bool = is_zero32(@q.input_selection);
+                                                                        let z_st: bool = q.has_static_application && is_zero32(@q.static_application);
+                                                                        let site_match: bool = q.has_designation_site == (q.form == FORM_PUBLISHED);
+                                                                        match q.purpose != PURPOSE_PRODUCT || z_in || z_st || !site_match {
+                                                                            true -> SQ_ERR_BAD_PRODUCT_DESIGNATION,
+                                                                            _ -> check_questions(p, declaration_count, question_count, question_index + 1u64)
+                                                                        }
+                                                                    },
+                                                                    _ ->
+                                                                        match p.decls[own_index].purpose != q.purpose {
+                                                                            true -> SQ_ERR_PURPOSE_MISMATCH,
+                                                                            _ -> check_questions(p, declaration_count, question_count, question_index + 1u64)
+                                                                        }
+                                                                }
+                                                        }
+                                                    }
                                                 }
-                                            },
-                                            _ ->
-                                                match p.decls[own_index].purpose != q.purpose {
-                                                    true -> SQ_ERR_PURPOSE_MISMATCH,
-                                                    _ -> check_questions(p, declaration_count, question_count, question_index + 1u64)
-                                                }
+                                            }
                                         }
+                                    }
                                 }
-                            }
                         }
-                    }
                 }
             },
             _ -> SQ_OK
@@ -1242,7 +1275,15 @@ public machine validate_selection_questions(
                                         }
                                 }
                             },
-                            _ -> collect_origins(m, p, dc, join_count, mc, bc, sc, join_index + 1u64)
+                            _ ->
+                                match jn.kind == JOIN_STRUCTURE {
+                                    true ->
+                                        match find_decl_idx(p, dc, jn.declaration, 0u64) >= dc {
+                                            true -> SQ_ERR_BAD_ORIGIN,
+                                            _ -> collect_origins(m, p, dc, join_count, mc, bc, sc, join_index + 1u64)
+                                        },
+                                    _ -> collect_origins(m, p, dc, join_count, mc, bc, sc, join_index + 1u64)
+                                }
                         }
                 }
             },
@@ -1493,7 +1534,7 @@ public machine validate_selection_questions(
                                         match jn.target_kind {
                                             0u8 -> has_origin(sc, jn.target_id, q.ref_decl, 0u64),
                                             1u8 -> find_borigin_decl(sc, jn.target_id, 0u64) == q.ref_decl,
-                                            _ -> {
+                                            2u8 -> {
                                                 let sdi: u64 = find_decl_idx(p, dc, q.ref_decl, 0u64);
                                                 sdi < dc && sdi < SQ_MAX_DECLS && p.decls[sdi].has_callable_identity && pool_eq(
                                                     @m.pool,
@@ -1501,7 +1542,8 @@ public machine validate_selection_questions(
                                                     @p.pool,
                                                     p.decls[sdi].callable_identity
                                                 )
-                                            }
+                                            },
+                                            _ -> false
                                         },
                                     1u8 -> jn.target_kind == CALL_TARGET_SELECTED && pool_eq(@m.pool, c.contract_identity, @p.pool, q.ref_text),
                                     4u8 -> true,
@@ -1600,7 +1642,11 @@ public machine validate_selection_questions(
                                             }
                                         }
                                     },
-                                    _ -> check_joins(m, p, dc, qc, join_count, cc, desc_c, ec, sc, join_index + 1u64)
+                                    _ ->
+                                        match jn.kind == JOIN_MACHINE || jn.kind == JOIN_BOUNDARY || jn.kind == JOIN_STRUCTURE {
+                                            true -> check_joins(m, p, dc, qc, join_count, cc, desc_c, ec, sc, join_index + 1u64),
+                                            _ -> SQ_ERR_BAD_JOIN
+                                        }
                                 }
                         }
                 }
