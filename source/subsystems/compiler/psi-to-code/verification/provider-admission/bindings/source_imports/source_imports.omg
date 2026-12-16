@@ -238,15 +238,15 @@ public machine require_exact_native_declaration_abi(
 }
 
 // =========================================================================
-// Guarded sort + duplicate check for BoundaryInfo[16]
+// Guarded sort + duplicate check for BoundaryInfo slice
 // =========================================================================
 
 machine bounds_is_sorted(
-    arr: @[BoundaryInfo; 16],
+    arr: @[BoundaryInfo],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -260,11 +260,11 @@ machine bounds_is_sorted(
 }
 
 machine insert_bound_step(
-    arr: @mutable [BoundaryInfo; 16],
+    arr: @mutable [BoundaryInfo],
     j: u64,
     key: BoundaryInfo
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
@@ -279,11 +279,11 @@ machine insert_bound_step(
 }
 
 machine sort_bounds_loop(
-    arr: @mutable [BoundaryInfo; 16],
+    arr: @mutable [BoundaryInfo],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -297,11 +297,11 @@ machine sort_bounds_loop(
 }
 
 machine bounds_all_have_identity(
-    arr: @[BoundaryInfo; 16],
+    arr: @[BoundaryInfo],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -315,11 +315,11 @@ machine bounds_all_have_identity(
 }
 
 machine bounds_has_dup(
-    arr: @[BoundaryInfo; 16],
+    arr: @[BoundaryInfo],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -333,13 +333,13 @@ machine bounds_has_dup(
 }
 
 machine bsearch_bound(
-    arr: @[BoundaryInfo; 16],
+    arr: @[BoundaryInfo],
     lo: u64,
     hi: u64,
     bid: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -355,24 +355,24 @@ machine bsearch_bound(
                                 _ -> bsearch_bound(arr, lo, mid, bid)
                             }
                     },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
 // =========================================================================
-// Guarded sort + dedup + bsearch for CallbackSiteEntry[16]
+// Guarded sort + dedup + bsearch for CallbackSiteEntry slice
 // =========================================================================
 
 machine fill_cb_sites_loop(
-    cbs: @[CallbackProposal; 16],
-    sites: @mutable [CallbackSiteEntry; 16],
+    cbs: @[CallbackProposal],
+    sites: @mutable [CallbackSiteEntry],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= cbs.length && n <= sites.length
     terminates by n - i
 {
     transition i < n {
@@ -390,11 +390,11 @@ machine fill_cb_sites_loop(
 }
 
 machine cb_sites_is_sorted(
-    arr: @[CallbackSiteEntry; 16],
+    arr: @[CallbackSiteEntry],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -408,11 +408,11 @@ machine cb_sites_is_sorted(
 }
 
 machine insert_cb_site_step(
-    arr: @mutable [CallbackSiteEntry; 16],
+    arr: @mutable [CallbackSiteEntry],
     j: u64,
     key: CallbackSiteEntry
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && cb_site_lt(key, arr[j - 1]) {
@@ -427,11 +427,11 @@ machine insert_cb_site_step(
 }
 
 machine sort_cb_sites_loop(
-    arr: @mutable [CallbackSiteEntry; 16],
+    arr: @mutable [CallbackSiteEntry],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -445,12 +445,12 @@ machine sort_cb_sites_loop(
 }
 
 machine dedup_cb_sites_loop(
-    arr: @mutable [CallbackSiteEntry; 16],
+    arr: @mutable [CallbackSiteEntry],
     read: u64,
     write: u64,
     n: u64
 ) -> u64
-    requires read <= n && write <= read && n <= 16
+    requires read <= n && write <= read && n <= arr.length
     ensures result <= n
     terminates by n - read
 {
@@ -468,13 +468,13 @@ machine dedup_cb_sites_loop(
 }
 
 machine bsearch_cb_site(
-    arr: @[CallbackSiteEntry; 16],
+    arr: @[CallbackSiteEntry],
     lo: u64,
     hi: u64,
     target: CallbackSiteEntry
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -490,25 +490,25 @@ machine bsearch_cb_site(
                                 _ -> bsearch_cb_site(arr, lo, mid, target)
                             }
                     },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
 // =========================================================================
-// Sorted unique DemandedRow[16] insertion (with O(1) ascending fast path)
+// Sorted unique DemandedRow slice insertion (with O(1) ascending fast path)
 // =========================================================================
 
 machine bsearch_demanded_pos(
-    arr: @[DemandedRow; 16],
+    arr: @[DemandedRow],
     lo: u64,
     hi: u64,
     bid: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= hi
     terminates by hi - lo
 {
     transition lo < hi {
@@ -528,11 +528,11 @@ machine bsearch_demanded_pos(
 }
 
 machine shift_demanded_right(
-    arr: @mutable [DemandedRow; 16],
+    arr: @mutable [DemandedRow],
     pos: u64,
     idx: u64
 )
-    requires pos <= idx && idx < 16
+    requires pos <= idx && idx < arr.length
     terminates by idx - pos
 {
     transition idx > pos {
@@ -545,7 +545,7 @@ machine shift_demanded_right(
 }
 
 machine insert_demanded_sorted(
-    arr: @mutable [DemandedRow; 16],
+    arr: @mutable [DemandedRow],
     len: @mutable u64,
     bid: u64,
     req_id: u64
@@ -554,12 +554,12 @@ machine insert_demanded_sorted(
     mutable fresh: DemandedRow;
     fresh.boundary_id = bid;
     fresh.requirement_id = req_id;
-    transition n > 16 {
+    transition n > arr.length {
         true -> false,
         _ ->
             match n > 0 && arr[n - 1].boundary_id < bid {
                 true ->
-                    match n < 16 {
+                    match n < arr.length {
                         true -> {
                             arr[n] = fresh;
                             $len = n + 1;
@@ -569,10 +569,10 @@ machine insert_demanded_sorted(
                     },
                 _ -> {
                     let pos: u64 = bsearch_demanded_pos(arr, 0, n, bid);
-                    match pos < n && arr[pos].boundary_id == bid {
+                    match pos < n && pos < arr.length && arr[pos].boundary_id == bid {
                         true -> true,
                         _ ->
-                            match n < 16 && pos <= n {
+                            match n < arr.length && pos <= n {
                                 true -> {
                                     shift_demanded_right(arr, pos, n);
                                     arr[pos] = fresh;
@@ -588,15 +588,15 @@ machine insert_demanded_sorted(
 }
 
 // =========================================================================
-// ExpectedReqKey[16] guarded sort + partition_point range slicing
+// ExpectedReqKey slice guarded sort + partition_point range slicing
 // =========================================================================
 
 machine exp_is_sorted(
-    arr: @[ExpectedReqKey; 16],
+    arr: @[ExpectedReqKey],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -610,11 +610,11 @@ machine exp_is_sorted(
 }
 
 machine insert_exp_step(
-    arr: @mutable [ExpectedReqKey; 16],
+    arr: @mutable [ExpectedReqKey],
     j: u64,
     key: ExpectedReqKey
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && key.expected_req < arr[j - 1].expected_req {
@@ -629,11 +629,11 @@ machine insert_exp_step(
 }
 
 machine sort_exp_loop(
-    arr: @mutable [ExpectedReqKey; 16],
+    arr: @mutable [ExpectedReqKey],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -647,13 +647,13 @@ machine sort_exp_loop(
 }
 
 machine partition_point_exp_lt(
-    arr: @[ExpectedReqKey; 16],
+    arr: @[ExpectedReqKey],
     lo: u64,
     hi: u64,
     req: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= hi
     terminates by hi - lo
 {
     transition lo < hi {
@@ -673,13 +673,13 @@ machine partition_point_exp_lt(
 }
 
 machine partition_point_exp_eq(
-    arr: @[ExpectedReqKey; 16],
+    arr: @[ExpectedReqKey],
     lo: u64,
     hi: u64,
     req: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= hi
     terminates by hi - lo
 {
     transition lo < hi {
@@ -703,11 +703,11 @@ machine partition_point_exp_eq(
 // =========================================================================
 
 machine validate_plan_ops_kinds(
-    ops: @[PlanOp; 32],
+    ops: @[PlanOp],
     i: u64,
     ops_n: u64
 ) -> bool
-    requires i <= ops_n && ops_n <= 32
+    requires i <= ops_n && ops_n <= ops.length
     terminates by ops_n - i
 {
     transition i < ops_n {
@@ -721,11 +721,11 @@ machine validate_plan_ops_kinds(
 }
 
 machine validate_plan_rows_kinds(
-    rows: @[SelectedPlanRow; 16],
+    rows: @[SelectedPlanRow],
     i: u64,
     plan_n: u64
 ) -> bool
-    requires i <= plan_n && plan_n <= 16
+    requires i <= plan_n && plan_n <= rows.length
     terminates by plan_n - i
 {
     transition i < plan_n {
@@ -739,17 +739,17 @@ machine validate_plan_rows_kinds(
 }
 
 machine scan_plan_ops_loop(
-    ops: @[PlanOp; 32],
+    ops: @[PlanOp],
     i: u64,
     ops_n: u64,
-    bounds: @[BoundaryInfo; 16],
+    bounds: @[BoundaryInfo],
     bounds_n: u64,
-    demanded: @mutable [DemandedRow; 16],
+    demanded: @mutable [DemandedRow],
     demanded_len: @mutable u64,
-    cb_sites: @mutable [CallbackSiteEntry; 16],
+    cb_sites: @mutable [CallbackSiteEntry],
     cb_sites_n: u64
 ) -> u64
-    requires i <= ops_n && ops_n <= 32 && bounds_n <= 16 && cb_sites_n <= 16
+    requires i <= ops_n && ops_n <= ops.length && bounds_n <= bounds.length && cb_sites_n <= cb_sites.length
     terminates by ops_n - i
 {
     transition i < ops_n {
@@ -762,7 +762,7 @@ machine scan_plan_ops_loop(
                         true -> SI_ERR_INVALID_INPUT,
                         _ -> {
                             let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, op.boundary_id);
-                            match b_idx >= bounds_n {
+                            match b_idx >= bounds_n || b_idx >= bounds.length {
                                 true -> SI_ERR_ABSENT_BOUNDARY,
                                 _ ->
                                     match !insert_demanded_sorted(demanded, demanded_len, op.boundary_id, bounds[b_idx].requirement_id) {
@@ -778,7 +778,7 @@ machine scan_plan_ops_loop(
                                                         boundary_id: 0
                                                     };
                                                     let c_idx: u64 = bsearch_cb_site(cb_sites, 0, cb_sites_n, needle);
-                                                    match c_idx < cb_sites_n {
+                                                    match c_idx < cb_sites_n && c_idx < cb_sites.length {
                                                         true -> {
                                                             let prev_c: u64 = cb_sites[c_idx].seen_count;
                                                             match prev_c < 32 {
@@ -817,13 +817,13 @@ machine scan_plan_ops_loop(
 }
 
 machine find_target_for_req(
-    targets: @[RequirementTarget; 16],
+    targets: @[RequirementTarget],
     i: u64,
     n: u64,
     req_id: u64
 ) -> u64
-    requires i <= n && n <= 16
-    ensures result <= 16
+    requires i <= n && n <= targets.length
+    ensures result <= n
     terminates by n - i
 {
     transition i < n {
@@ -832,29 +832,29 @@ machine find_target_for_req(
                 true -> i,
                 _ -> find_target_for_req(targets, i + 1, n, req_id)
             },
-        _ -> 16
+        _ -> n
     }
 }
 
 machine build_expected_reqs_loop(
-    demanded: @[DemandedRow; 16],
+    demanded: @[DemandedRow],
     i: u64,
     demanded_n: u64,
-    targets: @[RequirementTarget; 16],
+    targets: @[RequirementTarget],
     targets_n: u64,
-    exp: @mutable [ExpectedReqKey; 16],
+    exp: @mutable [ExpectedReqKey],
     exp_len: @mutable u64
 ) -> u64
-    requires i <= demanded_n && demanded_n <= 16 && targets_n <= 16
+    requires i <= demanded_n && demanded_n <= demanded.length && targets_n <= targets.length
     terminates by demanded_n - i
 {
     transition i < demanded_n {
         true -> {
             let t_idx: u64 = find_target_for_req(targets, 0, targets_n, demanded[i].requirement_id);
-            match t_idx < targets_n {
+            match t_idx < targets_n && t_idx < targets.length {
                 true -> {
                     let cur: u64 = $exp_len;
-                    match cur < 16 {
+                    match cur < exp.length {
                         true -> {
                             exp[cur] = ExpectedReqKey {
                                 expected_req: targets[t_idx].expected_requirement_id,
@@ -876,22 +876,22 @@ machine build_expected_reqs_loop(
 }
 
 machine apply_plan_row_range(
-    exp: @[ExpectedReqKey; 16],
+    exp: @[ExpectedReqKey],
     j: u64,
     end: u64,
     plan_row_idx: u64,
     plan_row: SelectedPlanRow,
-    demanded: @mutable [DemandedRow; 16],
+    demanded: @mutable [DemandedRow],
     has_ext: @mutable bool
 ) -> u64
-    requires j <= end && end <= 16
+    requires j <= end && end <= exp.length
     terminates by end - j
 {
     transition j < end {
         true -> {
             let key: ExpectedReqKey = exp[j];
             let d_idx: u64 = key.demanded_idx;
-            match (!key.has_fp || key.expected_fp == plan_row.plan_fingerprint) && d_idx < 16 {
+            match (!key.has_fp || key.expected_fp == plan_row.plan_fingerprint) && d_idx < demanded.length {
                 true -> {
                     let prev_sc: u64 = demanded[d_idx].selected_count;
                     match prev_sc >= 32 {
@@ -919,25 +919,25 @@ machine apply_plan_row_range(
 }
 
 machine join_plan_rows_loop(
-    plan_rows: @[SelectedPlanRow; 16],
+    plan_rows: @[SelectedPlanRow],
     i: u64,
     plan_n: u64,
-    exp: @[ExpectedReqKey; 16],
+    exp: @[ExpectedReqKey],
     exp_n: u64,
-    demanded: @mutable [DemandedRow; 16],
+    demanded: @mutable [DemandedRow],
     has_ext: @mutable bool
 ) -> u64
-    requires i <= plan_n && plan_n <= 16 && exp_n <= 16
+    requires i <= plan_n && plan_n <= plan_rows.length && exp_n <= exp.length
     terminates by plan_n - i
 {
     transition i < plan_n {
         true -> {
             let row: SelectedPlanRow = plan_rows[i];
             let start: u64 = partition_point_exp_lt(exp, 0, exp_n, row.requirement_id);
-            let step_st: u64 = match start < exp_n && exp[start].expected_req == row.requirement_id {
+            let step_st: u64 = match start < exp_n && start < exp.length && exp[start].expected_req == row.requirement_id {
                 true -> {
                     let end: u64 = partition_point_exp_eq(exp, start, exp_n, row.requirement_id);
-                    match start <= end && end <= exp_n {
+                    match start <= end && end <= exp_n && end <= exp.length {
                         true -> apply_plan_row_range(exp, start, end, i, row, demanded, has_ext),
                         _ -> SI_OK
                     }
@@ -954,20 +954,20 @@ machine join_plan_rows_loop(
 }
 
 machine apply_external_range(
-    exp: @[ExpectedReqKey; 16],
+    exp: @[ExpectedReqKey],
     j: u64,
     end: u64,
     ext_idx: u64,
-    demanded: @mutable [DemandedRow; 16]
+    demanded: @mutable [DemandedRow]
 ) -> u64
-    requires j <= end && end <= 16
+    requires j <= end && end <= exp.length
     terminates by end - j
 {
     transition j < end {
         true -> {
             let key: ExpectedReqKey = exp[j];
             let d_idx: u64 = key.demanded_idx;
-            match d_idx < 16 && demanded[d_idx].has_selected_external && (!key.has_fp || key.expected_fp == demanded[d_idx].selected_plan_fp) {
+            match d_idx < demanded.length && demanded[d_idx].has_selected_external && (!key.has_fp || key.expected_fp == demanded[d_idx].selected_plan_fp) {
                 true -> {
                     let prev_ec: u64 = demanded[d_idx].external_count;
                     match prev_ec >= 32 {
@@ -988,24 +988,24 @@ machine apply_external_range(
 }
 
 machine join_externals_loop(
-    exts: @[ExternalRow; 16],
+    exts: @[ExternalRow],
     i: u64,
     ext_n: u64,
-    exp: @[ExpectedReqKey; 16],
+    exp: @[ExpectedReqKey],
     exp_n: u64,
-    demanded: @mutable [DemandedRow; 16]
+    demanded: @mutable [DemandedRow]
 ) -> u64
-    requires i <= ext_n && ext_n <= 16 && exp_n <= 16
+    requires i <= ext_n && ext_n <= exts.length && exp_n <= exp.length
     terminates by ext_n - i
 {
     transition i < ext_n {
         true -> {
             let ext: ExternalRow = exts[i];
             let start: u64 = partition_point_exp_lt(exp, 0, exp_n, ext.requirement_id);
-            let step_st: u64 = match start < exp_n && exp[start].expected_req == ext.requirement_id {
+            let step_st: u64 = match start < exp_n && start < exp.length && exp[start].expected_req == ext.requirement_id {
                 true -> {
                     let end: u64 = partition_point_exp_eq(exp, start, exp_n, ext.requirement_id);
-                    match start <= end && end <= exp_n {
+                    match start <= end && end <= exp_n && end <= exp.length {
                         true -> apply_external_range(exp, start, end, i, demanded),
                         _ -> SI_OK
                     }
@@ -1022,19 +1022,19 @@ machine join_externals_loop(
 }
 
 machine join_native_bindings_loop(
-    nbs: @[NativeBindingRow; 16],
+    nbs: @[NativeBindingRow],
     i: u64,
     nb_n: u64,
-    demanded: @mutable [DemandedRow; 16],
+    demanded: @mutable [DemandedRow],
     demanded_n: u64
 ) -> u64
-    requires i <= nb_n && nb_n <= 16 && demanded_n <= 16
+    requires i <= nb_n && nb_n <= nbs.length && demanded_n <= demanded.length
     terminates by nb_n - i
 {
     transition i < nb_n {
         true -> {
             let pos: u64 = bsearch_demanded_pos(demanded, 0, demanded_n, nbs[i].boundary_id);
-            match pos < demanded_n && demanded[pos].boundary_id == nbs[i].boundary_id {
+            match pos < demanded_n && pos < demanded.length && demanded[pos].boundary_id == nbs[i].boundary_id {
                 true -> {
                     let prev_nb: u64 = demanded[pos].native_binding_count;
                     match prev_nb >= 32 {
@@ -1062,13 +1062,13 @@ data CallingSearch [copy] {
 }
 
 machine find_installed_calling_by_abi(
-    rows: @[InstalledCallingRow; 16],
+    rows: @[InstalledCallingRow],
     i: u64,
     n: u64,
     abi_id: u64,
     acc: CallingSearch
 ) -> CallingSearch
-    requires i <= n && n <= 16 && acc.count <= i
+    requires i <= n && n <= rows.length && acc.count <= i
     terminates by n - i
 {
     transition i < n {
@@ -1110,7 +1110,7 @@ machine authenticate_callback(
                             match prow.schema_method_matches > 1 {
                                 true -> SI_ERR_CALLBACK_PROVIDER_METHOD_AMBIGUOUS,
                                 _ -> {
-                                    let t_idx: u64 = find_target_for_req(@input.targets, 0, targets_n, bound.requirement_id);
+                                    let t_idx: u64 = find_target_for_req(@input.targets[..], 0, targets_n, bound.requirement_id);
                                     let req_matches: bool = t_idx < targets_n && input.targets[t_idx].expected_requirement_id == prow.requirement_id
                                         && (!input.targets[t_idx].has_expected_fingerprint || input.targets[t_idx].expected_fingerprint == prow.plan_fingerprint);
                                     let calling_matches: bool = prow.schema_calling_present && prow.schema_calling_abi_id == cb.app_abi_id && prow.schema_calling_report_fp == cb.app_report_fingerprint;
@@ -1136,7 +1136,7 @@ machine authenticate_callback(
                         true -> SI_ERR_ABI_MISSING,
                         _ -> {
                             let found: CallingSearch = find_installed_calling_by_abi(
-                                @input.installed_calling,
+                                @input.installed_calling[..],
                                 0,
                                 ic_n,
                                 bound.abi_id,
@@ -1170,17 +1170,24 @@ machine attach_callbacks_loop(
     input: @SourceImportsInput,
     i: u64,
     cb_n: u64,
-    cb_sites: @[CallbackSiteEntry; 16],
+    cb_sites: @[CallbackSiteEntry],
     cb_sites_n: u64,
-    bounds: @[BoundaryInfo; 16],
+    bounds: @[BoundaryInfo],
     bounds_n: u64,
-    demanded: @mutable [DemandedRow; 16],
+    demanded: @mutable [DemandedRow],
     demanded_n: u64,
     plan_n: u64,
     targets_n: u64,
     ic_n: u64
 ) -> u64
-    requires i <= cb_n && cb_n <= 16 && cb_sites_n <= 16 && bounds_n <= 16 && demanded_n <= 16 && plan_n <= 16 && targets_n <= 16 && ic_n <= 16
+    requires i <= cb_n
+        && cb_n <= 16
+        && cb_sites_n <= cb_sites.length
+        && bounds_n <= bounds.length
+        && demanded_n <= demanded.length
+        && plan_n <= 16
+        && targets_n <= 16
+        && ic_n <= 16
     terminates by cb_n - i
 {
     transition i < cb_n {
@@ -1193,16 +1200,16 @@ machine attach_callbacks_loop(
                 boundary_id: 0
             };
             let s_idx: u64 = bsearch_cb_site(cb_sites, 0, cb_sites_n, needle);
-            match s_idx >= cb_sites_n || cb_sites[s_idx].seen_count != 1 {
+            match s_idx >= cb_sites_n || s_idx >= cb_sites.length || cb_sites[s_idx].seen_count != 1 {
                 true -> SI_ERR_CALLBACK_SITE_COUNT,
                 _ -> {
                     let bid: u64 = cb_sites[s_idx].boundary_id;
                     let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, bid);
-                    match b_idx >= bounds_n {
+                    match b_idx >= bounds_n || b_idx >= bounds.length {
                         true -> SI_ERR_ABSENT_BOUNDARY,
                         _ -> {
                             let d_pos: u64 = bsearch_demanded_pos(demanded, 0, demanded_n, bid);
-                            match d_pos >= demanded_n || demanded[d_pos].boundary_id != bid {
+                            match d_pos >= demanded_n || d_pos >= demanded.length || demanded[d_pos].boundary_id != bid {
                                 true -> SI_ERR_CALLBACK_NO_REGISTRAR,
                                 _ -> {
                                     let auth_st: u64 = authenticate_callback(input, bounds[b_idx], @demanded[d_pos], @cb, plan_n, targets_n, ic_n);
@@ -1249,20 +1256,20 @@ machine attach_callbacks_loop(
 // =========================================================================
 
 machine all_import_callbacks_agree(
-    cbs: @[CallbackProposal; 16],
-    cb_indices: @[u64; 8],
+    cbs: @[CallbackProposal],
+    cb_indices: @[u64],
     i: u64,
     n: u64,
     expected_plan: u64,
     expected_ctx: u64
 ) -> bool
-    requires i <= n && n <= 8
+    requires i <= n && n <= cb_indices.length
     terminates by n - i
 {
     transition i < n {
         true -> {
             let idx: u64 = cb_indices[i];
-            match idx >= 16 {
+            match idx >= cbs.length {
                 true -> false,
                 _ ->
                     match cbs[idx].registrar_boundary_entry_plan != expected_plan || cbs[idx].registrar_context_hash != expected_ctx {
@@ -1276,12 +1283,12 @@ machine all_import_callbacks_agree(
 }
 
 machine u64_arr16_contains(
-    arr: @[u64; 16],
+    arr: @[u64],
     i: u64,
     n: u64,
     val: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -1302,7 +1309,7 @@ machine record_darwin_clock_row(
     transition dc_n > 16 {
         true -> SI_ERR_CAPACITY,
         _ ->
-            match u64_arr16_contains(@out.darwin_clock_rows, 0, dc_n, row_id) {
+            match u64_arr16_contains(@out.darwin_clock_rows[..], 0, dc_n, row_id) {
                 true -> SI_OK,
                 _ ->
                     match dc_n < 16 {
@@ -1319,16 +1326,16 @@ machine record_darwin_clock_row(
 
 machine derive_demanded_loop(
     input: @SourceImportsInput,
-    demanded: @[DemandedRow; 16],
+    demanded: @[DemandedRow],
     i: u64,
     demanded_n: u64,
-    bounds: @[BoundaryInfo; 16],
+    bounds: @[BoundaryInfo],
     bounds_n: u64,
     plan_n: u64,
     ext_n: u64,
     out: @mutable SourceImportsResult
 ) -> u64
-    requires i <= demanded_n && demanded_n <= 16 && bounds_n <= 16 && plan_n <= 16 && ext_n <= 16
+    requires i <= demanded_n && demanded_n <= demanded.length && bounds_n <= bounds.length && plan_n <= 16 && ext_n <= 16
     terminates by demanded_n - i
 {
     transition i < demanded_n {
@@ -1338,7 +1345,7 @@ machine derive_demanded_loop(
                 true -> derive_demanded_loop(input, demanded, i + 1, demanded_n, bounds, bounds_n, plan_n, ext_n, out),
                 _ -> {
                     let b_idx: u64 = bsearch_bound(bounds, 0, bounds_n, drow.boundary_id);
-                    match b_idx >= bounds_n || !bounds[b_idx].has_abi {
+                    match b_idx >= bounds_n || b_idx >= bounds.length || !bounds[b_idx].has_abi {
                         true -> SI_ERR_ABI_MISSING,
                         _ -> {
                             let binfo: BoundaryInfo = bounds[b_idx];
@@ -1406,8 +1413,8 @@ machine derive_demanded_loop(
                                                                                         true -> false,
                                                                                         _ ->
                                                                                             all_import_callbacks_agree(
-                                                                                                @input.callbacks,
-                                                                                                @drow.cb_indices,
+                                                                                                @input.callbacks[..],
+                                                                                                @drow.cb_indices[..],
                                                                                                 0,
                                                                                                 cb_cnt,
                                                                                                 ext_plan,
@@ -1490,13 +1497,13 @@ public machine derive_source_evaluated_mechanisms(
             let nb_n: u64 = input.native_binding_count;
             let ic_n: u64 = input.installed_calling_count;
             let cb_n: u64 = input.callback_count;
-            match !validate_plan_ops_kinds(@input.ops, 0, ops_n) || !validate_plan_rows_kinds(@input.plan_rows, 0, plan_n) {
+            match !validate_plan_ops_kinds(@input.ops[..], 0, ops_n) || !validate_plan_rows_kinds(@input.plan_rows[..], 0, plan_n) {
                 true -> {
                     out.status = SI_ERR_INVALID_INPUT;
                     out
                 },
                 _ ->
-                    match !bounds_all_have_identity(@input.boundaries, 0, bounds_n) {
+                    match !bounds_all_have_identity(@input.boundaries[..], 0, bounds_n) {
                         true -> {
                             out.status = SI_ERR_BOUNDARY_NO_IDENTITY;
                             out
@@ -1506,11 +1513,11 @@ public machine derive_source_evaluated_mechanisms(
                             mutable bounds_dup: bool = false;
                             match bounds_n > 1 {
                                 true -> {
-                                    match bounds_is_sorted(@bounds, 1, bounds_n) {
+                                    match bounds_is_sorted(@bounds[..], 1, bounds_n) {
                                         true -> {},
-                                        _ -> sort_bounds_loop(@mutable bounds, 1, bounds_n)
+                                        _ -> sort_bounds_loop(@mutable bounds[..], 1, bounds_n)
                                     };
-                                    bounds_dup = bounds_has_dup(@bounds, 1, bounds_n);
+                                    bounds_dup = bounds_has_dup(@bounds[..], 1, bounds_n);
                                 },
                                 _ -> {}
                             };
@@ -1521,28 +1528,28 @@ public machine derive_source_evaluated_mechanisms(
                                 },
                                 _ -> {
                                     mutable cb_sites: [CallbackSiteEntry; 16];
-                                    fill_cb_sites_loop(@input.callbacks, @mutable cb_sites, 0, cb_n);
+                                    fill_cb_sites_loop(@input.callbacks[..], @mutable cb_sites[..], 0, cb_n);
                                     let cb_sites_n_ok: u64 = match cb_n > 1 {
                                         true -> {
-                                            match cb_sites_is_sorted(@cb_sites, 1, cb_n) {
+                                            match cb_sites_is_sorted(@cb_sites[..], 1, cb_n) {
                                                 true -> {},
-                                                _ -> sort_cb_sites_loop(@mutable cb_sites, 1, cb_n)
+                                                _ -> sort_cb_sites_loop(@mutable cb_sites[..], 1, cb_n)
                                             };
-                                            dedup_cb_sites_loop(@mutable cb_sites, 0, 0, cb_n)
+                                            dedup_cb_sites_loop(@mutable cb_sites[..], 0, 0, cb_n)
                                         },
                                         _ -> cb_n
                                     };
                                     mutable demanded: [DemandedRow; 16];
                                     mutable demanded_len: u64 = 0;
                                     let scan_st: u64 = scan_plan_ops_loop(
-                                        @input.ops,
+                                        @input.ops[..],
                                         0,
                                         ops_n,
-                                        @bounds,
+                                        @bounds[..],
                                         bounds_n,
-                                        @mutable demanded,
+                                        @mutable demanded[..],
                                         @mutable demanded_len,
-                                        @mutable cb_sites,
+                                        @mutable cb_sites[..],
                                         cb_sites_n_ok
                                     );
                                     match scan_st != SI_OK {
@@ -1567,12 +1574,12 @@ public machine derive_source_evaluated_mechanisms(
                                                             mutable exp: [ExpectedReqKey; 16];
                                                             mutable exp_len: u64 = 0;
                                                             let exp_st: u64 = build_expected_reqs_loop(
-                                                                @demanded,
+                                                                @demanded[..],
                                                                 0,
                                                                 demanded_n,
-                                                                @input.targets,
+                                                                @input.targets[..],
                                                                 targets_n,
-                                                                @mutable exp,
+                                                                @mutable exp[..],
                                                                 @mutable exp_len
                                                             );
                                                             let exp_n: u64 = exp_len;
@@ -1585,29 +1592,29 @@ public machine derive_source_evaluated_mechanisms(
                                                                     mutable join_st: u64 = SI_OK;
                                                                     match exp_n > 0 {
                                                                         true -> {
-                                                                            match exp_n > 1 && !exp_is_sorted(@exp, 1, exp_n) {
-                                                                                true -> sort_exp_loop(@mutable exp, 1, exp_n),
+                                                                            match exp_n > 1 && !exp_is_sorted(@exp[..], 1, exp_n) {
+                                                                                true -> sort_exp_loop(@mutable exp[..], 1, exp_n),
                                                                                 _ -> {}
                                                                             };
                                                                             mutable has_ext: bool = false;
                                                                             join_st = join_plan_rows_loop(
-                                                                                @input.plan_rows,
+                                                                                @input.plan_rows[..],
                                                                                 0,
                                                                                 plan_n,
-                                                                                @exp,
+                                                                                @exp[..],
                                                                                 exp_n,
-                                                                                @mutable demanded,
+                                                                                @mutable demanded[..],
                                                                                 @mutable has_ext
                                                                             );
                                                                             match join_st == SI_OK && has_ext {
                                                                                 true -> {
                                                                                     join_st = join_externals_loop(
-                                                                                        @input.externals,
+                                                                                        @input.externals[..],
                                                                                         0,
                                                                                         ext_n,
-                                                                                        @exp,
+                                                                                        @exp[..],
                                                                                         exp_n,
-                                                                                        @mutable demanded
+                                                                                        @mutable demanded[..]
                                                                                     );
                                                                                 },
                                                                                 _ -> {}
@@ -1618,10 +1625,10 @@ public machine derive_source_evaluated_mechanisms(
                                                                     match join_st == SI_OK && demanded_n > 0 {
                                                                         true -> {
                                                                             join_st = join_native_bindings_loop(
-                                                                                @input.native_bindings,
+                                                                                @input.native_bindings[..],
                                                                                 0,
                                                                                 nb_n,
-                                                                                @mutable demanded,
+                                                                                @mutable demanded[..],
                                                                                 demanded_n
                                                                             );
                                                                         },
@@ -1637,11 +1644,11 @@ public machine derive_source_evaluated_mechanisms(
                                                                                 input,
                                                                                 0,
                                                                                 cb_n,
-                                                                                @cb_sites,
+                                                                                @cb_sites[..],
                                                                                 cb_sites_n_ok,
-                                                                                @bounds,
+                                                                                @bounds[..],
                                                                                 bounds_n,
-                                                                                @mutable demanded,
+                                                                                @mutable demanded[..],
                                                                                 demanded_n,
                                                                                 plan_n,
                                                                                 targets_n,
@@ -1655,10 +1662,10 @@ public machine derive_source_evaluated_mechanisms(
                                                                                 _ -> {
                                                                                     let derive_st: u64 = derive_demanded_loop(
                                                                                         input,
-                                                                                        @demanded,
+                                                                                        @demanded[..],
                                                                                         0,
                                                                                         demanded_n,
-                                                                                        @bounds,
+                                                                                        @bounds[..],
                                                                                         bounds_n,
                                                                                         plan_n,
                                                                                         ext_n,
