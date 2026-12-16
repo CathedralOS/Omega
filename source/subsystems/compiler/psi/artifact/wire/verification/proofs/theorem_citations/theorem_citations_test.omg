@@ -195,7 +195,13 @@ machine test_application_subjects_and_recorded_roles()
     over_tbl.citation_count = 0;
     over_tbl.parameter_count = |tc|::MAX_PARAMETERS + 1;
     require_true(|tc|::validate_parameters_roster(@over_tbl) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    require_true(|tc|::validate_theorem_supply_sites(@over_tbl) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    require_true(|tc|::validate_instantiation_supply(@over_tbl, 1, 1, 0, |tc|::SOURCE_FORMAL, 0, 0, 0) == |tc|::STATUS_CAPACITY_EXCEEDED);
     over_tbl.parameter_count = 0;
+    over_tbl.carrier_count = |tc|::MAX_CARRIERS + 1;
+    require_true(|tc|::validate_parameters_roster(@over_tbl) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    require_true(|tc|::validate_instantiation_supply(@over_tbl, 1, 1, 0, |tc|::SOURCE_FORMAL, 0, 0, 0) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    over_tbl.carrier_count = 0;
     over_tbl.machine_count = 1;
     over_tbl.machines[0].machine_id = 1;
     over_tbl.machines[0].op_count = |tc|::MAX_OPERATIONS + 1;
@@ -203,6 +209,7 @@ machine test_application_subjects_and_recorded_roles()
     over_tbl.machines[0].op_count = 0;
     over_tbl.machines[0].proof_formal_count = |tc|::MAX_PROOF_FORMALS + 1;
     require_true(|tc|::validate_parameters_roster(@over_tbl) == |tc|::STATUS_CAPACITY_EXCEEDED);
+    require_true(|tc|::validate_instantiation_supply(@over_tbl, 1, 1, 0, |tc|::SOURCE_FORMAL, 0, 0, 0) == |tc|::STATUS_CAPACITY_EXCEEDED);
 
     apps[0].arg_count = |tc|::MAX_ARGS + 1;
     require_true(|tc|::validate_application_subjects(@decls, 2, @dom, @apps, 1) == |tc|::STATUS_CAPACITY_EXCEEDED);
