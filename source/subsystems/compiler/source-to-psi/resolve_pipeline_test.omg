@@ -3588,3 +3588,31 @@ public machine test_service_reach_resolves_only_declared_boundary_traits()
     let applied: @[u8] = "boundary trait Sensor<T> {} machine read() reaches Sensor<u64> {}";
     require_ok(|envelope|::parse_and_resolve_text(applied, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
 }
+
+public machine test_invokes_resolves_the_formal_before_a_same_named_service()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage02Workspace;
+    let source: @[u8] = "data Callback = machine() reaches none; machine relay(Handler: Callback) reaches Handler invokes Handler invokes Other {} boundary trait Handler {} boundary trait Other {}";
+    require_ok(|envelope|::parse_and_resolve_text(source, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let root: u32 = |envelope|::STAGE02_ROOT_SYMBOL;
+    let owner: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "relay", |envelope|::STAGE02_NS_VALUE);
+    let formal: u32 = |envelope|::resolved_lookup_symbol(@workspace, owner, "Handler", |envelope|::STAGE02_NS_VALUE);
+    let handler: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "Handler", |envelope|::STAGE02_NS_TYPE);
+    let other: u32 = |envelope|::resolved_lookup_symbol(@workspace, root, "Other", |envelope|::STAGE02_NS_TYPE);
+    require_ok(owner != 0 && handler != 0 && other != 0 && formal != 0 && formal != handler);
+    require_ok(workspace.parsed.roots.tables.type_references.argument_count == 3);
+    let reach: u64 = workspace.parsed.roots.tables.type_references.arguments[0].arena_index as u64;
+    let callback: u64 = workspace.parsed.roots.tables.type_references.arguments[1].arena_index as u64;
+    let service: u64 = workspace.parsed.roots.tables.type_references.arguments[2].arena_index as u64;
+    require_ok(reach > 0 && reach <= workspace.resolved.type_syms.length && workspace.resolved.type_syms[reach - 1] == handler);
+    require_ok(callback > 0 && callback <= workspace.resolved.type_syms.length && workspace.resolved.type_syms[callback - 1] == formal);
+    require_ok(service > 0 && service <= workspace.resolved.type_syms.length && workspace.resolved.type_syms[service - 1] == other);
+
+    let applied: @[u8] = "boundary trait Sensor<T> {} machine read() invokes Sensor<u64> {}";
+    require_ok(|envelope|::parse_and_resolve_text(applied, @mutable workspace) in |envelope|::ParseAndResolveResult::Complete);
+    let shadowed: @[u8] = "boundary trait Sensor<T> {} data Callback = machine() reaches none; machine read(Sensor: Callback) invokes Sensor<u64> {}";
+    require_ok(|envelope|::parse_and_resolve_text(shadowed, @mutable workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
+    require_ok(|envelope|::parse_and_resolve_text("machine f() invokes Missing {}", @mutable workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
+}
