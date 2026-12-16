@@ -83,7 +83,7 @@ machine project(
                         _ -> project_generic_instance(@typed.pool, bindings, slot, a, original, limit)
                     }
                 },
-                kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_UNTYPED_INT ->
+                kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_MACHINE || kind == |tside|::TY_KIND_UNTYPED_INT ->
                     original,
                 _ -> |tside|::TYPE_NONE
             };

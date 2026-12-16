@@ -2642,3 +2642,228 @@ public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers(
     );
     require_ok(program.residual_requires[0]);
 }
+
+public machine test_const_value_and_conformance_spec_instances_and_plain_type_refusals()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+
+    let read_gate_name: u32 = |rside|::intern_name(@mutable resolved.names, "read_gate");
+    let read_gate_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, read_gate_name, true, 0u32, 0u64, 9u64);
+    let apply_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
+    let apply_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, apply_name, true, 1u32, 10u64, 15u64);
+    let conf_name: u32 = |rside|::intern_name(@mutable resolved.names, "Selected");
+    let conf_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_CONFORMANCE, |rside|::ROOT_SYMBOL, conf_name, true, 2u32, 16u64, 24u64);
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U64);
+    require_ok(read_gate_sym > 0u32 && apply_sym > 0u32 && conf_sym > 0u32 && fn_ty != |tside|::TYPE_NONE);
+    set_sym_type(@mutable typed, read_gate_sym, fn_ty);
+    set_sym_type(@mutable typed, apply_sym, fn_ty);
+
+    match read_gate_sym > 0u32 && (read_gate_sym as u64) <= |rside|::MAX_SYMBOLS && apply_sym > 0u32 && (apply_sym as u64) <= |rside|::MAX_SYMBOLS {
+        false -> require_ok(false),
+        true -> {
+            let rg_slot: u64 = (read_gate_sym - 1u32) as u64;
+            let ap_slot: u64 = (apply_sym - 1u32) as u64;
+            resolved.type_parameters[rg_slot] = make_span(0u64, 1u64);
+            resolved.generic_binders[rg_slot] = |rside|::GenericBinders { plain_types: false, bounded: false, .. };
+            resolved.type_parameters[ap_slot] = make_span(0u64, 1u64);
+            resolved.generic_binders[ap_slot] = |rside|::GenericBinders { plain_types: false, bounded: false, .. };
+
+            let const_syms: [u32; 1] = [|rside|::SYMBOL_NONE];
+            let const_types: [u32; 1] = [|tside|::TYPE_NONE];
+            let const_flags: [bool; 1] = [true];
+            let const_vals: [u64; 1] = [0u64];
+            let const_spec: u32 = |pside|::register_application_with_consts(
+                @mutable prepared,
+                read_gate_sym,
+                0u32,
+                false,
+                1u64,
+                @const_syms[..],
+                @const_types[..],
+                @const_flags[..],
+                @const_vals[..]
+            );
+            let conf_syms: [u32; 1] = [conf_sym];
+            let conf_spec: u32 = |pside|::register_parameterized_spec(@mutable prepared, apply_sym, 1u32, false, 1u64, @conf_syms[..]);
+            require_ok(const_spec != |pside|::SPEC_NONE && conf_spec != |pside|::SPEC_NONE);
+
+            mutable tables: |trees|::SyntaxTreeTables;
+            |trees|::clear(@mutable tables);
+            tables.expressions.nodes[0] = |exprs|::ExpressionNode::Integer { value: |numbers|::int_lit_from_value(42), .. };
+            tables.expressions.count = 1u64;
+            typed.expr_types[0] = |tside|::TYPE_U64;
+            tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(0u64) };
+            tables.statements.handles[0] = make_handle(0u64);
+            tables.statements.count = 1u32;
+            tables.statements.handle_count = 1u32;
+            mutable decl: |machines|::Machine;
+            decl.generics.type_parameters = make_span(0u64, 1u64);
+            decl.statements = make_span(0u64, 1u64);
+
+            mutable params: |machines|::ParameterPage;
+            mutable clauses: |machines|::ClausePage;
+            mutable program: |lpir|::LoweredProgram;
+
+            // Positive A: const-value specialization argument lowers cleanly on non-plain generic machine.
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine(
+                "read_gate apply Selected",
+                "",
+                @tables,
+                @resolved,
+                @typed,
+                @prepared,
+                @params,
+                @clauses,
+                decl,
+                read_gate_sym,
+                @mutable program
+            );
+            require_ok(|lowerer|::is_ok(@program) && program.machine_count == 1u32);
+
+            // Negative A: plain-type generic machine refuses const-value specialization argument fail-closed.
+            resolved.generic_binders[rg_slot] = |rside|::GenericBinders { plain_types: true, bounded: false, .. };
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine(
+                "read_gate apply Selected",
+                "",
+                @tables,
+                @resolved,
+                @typed,
+                @prepared,
+                @params,
+                @clauses,
+                decl,
+                read_gate_sym,
+                @mutable program
+            );
+            require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+
+            // Positive B: KIND_CONFORMANCE specialization argument lowers cleanly on non-plain generic machine.
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine(
+                "read_gate apply Selected",
+                "",
+                @tables,
+                @resolved,
+                @typed,
+                @prepared,
+                @params,
+                @clauses,
+                decl,
+                apply_sym,
+                @mutable program
+            );
+            require_ok(|lowerer|::is_ok(@program) && program.machine_count == 1u32);
+
+            // Negative B: plain-type generic machine refuses KIND_CONFORMANCE specialization argument fail-closed.
+            resolved.generic_binders[ap_slot] = |rside|::GenericBinders { plain_types: true, bounded: false, .. };
+            |lowerer|::init_lowered_program(@mutable program);
+            |lowerer|::lower_machine(
+                "read_gate apply Selected",
+                "",
+                @tables,
+                @resolved,
+                @typed,
+                @prepared,
+                @params,
+                @clauses,
+                decl,
+                apply_sym,
+                @mutable program
+            );
+            require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+        }
+    };
+}
+
+public machine test_unqualified_size_of_and_aliased_machine_value_twins()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    let src: @[u8] = "main size_of add_one PureStep Plain";
+    // main: 0..4, size_of: 5..12, add_one: 13..20, PureStep: 21..29, Plain: 30..35
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+
+    let main_name: u32 = |rside|::intern_name(@mutable resolved.names, "main");
+    let main_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, main_name, true, 0u32, 0u64, 4u64);
+    let add_name: u32 = |rside|::intern_name(@mutable resolved.names, "add_one");
+    let add_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, add_name, true, 1u32, 13u64, 20u64);
+    let alias_name: u32 = |rside|::intern_name(@mutable resolved.names, "PureStep");
+    let alias_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, alias_name, true, 2u32, 21u64, 29u64);
+    let plain_name: u32 = |rside|::intern_name(@mutable resolved.names, "Plain");
+    let plain_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, plain_name, true, 3u32, 30u64, 35u64);
+
+    let main_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U64);
+    let step_fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_U32);
+    let alias_data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, alias_sym, 0u32, 0u32);
+    let plain_data_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, plain_sym, 0u32, 0u32);
+    set_sym_type(@mutable typed, main_sym, main_ty);
+    set_sym_type(@mutable typed, add_sym, step_fn_ty);
+    set_sym_type(@mutable typed, alias_sym, step_fn_ty);
+    set_sym_type(@mutable typed, plain_sym, plain_data_ty);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, main_sym, 0u32, false) != |pside|::SPEC_NONE);
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, add_sym, 1u32, false) != |pside|::SPEC_NONE);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    // Expr 0: unqualified `size_of` (members.count == 0)
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 5u64, end: 12u64 } }),
+        ..
+    };
+    // Expr 1: `size_of::<Plain>()`
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            callee: make_handle(0u64),
+            machine_arguments: make_span(0u64, 1u64),
+            ..
+        }
+    };
+    // Expr 2: `add_one` typed as aliased `PureStep` (`TY_KIND_DATA` -> `TY_KIND_MACHINE`)
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_source_backed(1u32, |rel|::SyntaxSourceSpan { source_id: 0u64, span: |rel|::SyntaxSpan { start: 13u64, end: 20u64 } }),
+        ..
+    };
+    tables.expressions.count = 3u64;
+    typed.static_types[0] = plain_data_ty;
+    typed.expr_types[1] = |tside|::TYPE_U64;
+    typed.expr_types[2] = alias_data_ty;
+    resolved.expr_syms[2] = add_sym;
+
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(2u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.count = 2u32;
+    tables.statements.handle_count = 2u32;
+    mutable decl: |machines|::Machine;
+    decl.statements = make_span(0u64, 2u64);
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+    mutable program: |lpir|::LoweredProgram;
+
+    // Positive twins: aliased machine value emits OP_MACHINE_VALUE and unqualified size_of emits OP_SIZE_OF.
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(src, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, main_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count >= 2u32);
+    require_ok(program.insts[0].op == |lpir|::OP_MACHINE_VALUE && program.insts[1].op == |lpir|::OP_SIZE_OF && program.insts[1].arg_a == plain_data_ty);
+
+    // Negative twin: machine name typed with non-callable `Plain` refuses LOWER_REFUSAL_UNRESOLVED_CALL fail-closed.
+    typed.expr_types[2] = plain_data_ty;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(src, "", @tables, @resolved, @typed, @prepared, @params, @clauses, decl, main_sym, @mutable program);
+    require_ok(!|lowerer|::is_ok(@program) && program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+}
