@@ -2937,6 +2937,74 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
 
+    // Packed copies must retain their order and operands. Scalar rows may move independently.
+    mutable injected: [|pir|::MixedInstRow; 4] = x86_ret;
+    injected[2u64] = mk_mix_row(5u32, |pir|::MIX_OP_PACKED_COPY, 1u8, 92u32, 0u32, 5u16, 8u32, 0u32, 0u64, 4u32, false, 0u32);
+    require_true(|pir|::verify_packed_isolated(
+        @x86_orig[..],
+        @injected[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_CHANGED_COPY_IDENTITY);
+
+    mutable swapped_sources: [|pir|::MixedInstRow; 3] = arm_ret;
+    swapped_sources[1u64].read0 = 93u32;
+    swapped_sources[2u64].read0 = 92u32;
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @swapped_sources[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_CHANGED_COPY_IDENTITY);
+
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @arm_bad_id[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_CHANGED_COPY_IDENTITY);
+
+    let reordered: [|pir|::MixedInstRow; 3] = [arm_ret[0u64], arm_ret[2u64], arm_ret[1u64]];
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @reordered[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_CHANGED_COPY_IDENTITY);
+
+    let moved_scalar: [|pir|::MixedInstRow; 3] = [arm_ret[1u64], arm_ret[0u64], arm_ret[2u64]];
+    require_true(|pir|::verify_packed_isolated(
+        @arm_orig[..],
+        @moved_scalar[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_OK);
+
     // Duplicate vector root `[0, 1, 1]` rejects (`PACKED_ROOT_MISMATCH`).
     let arm_dup_roots: [u32; 3] = [0u32, 1u32, 1u32];
     require_true(|pir|::verify_packed_isolated(
