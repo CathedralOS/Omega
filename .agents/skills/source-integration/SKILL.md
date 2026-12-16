@@ -82,6 +82,10 @@ execution through both Psi and native.
 For a one-based machine or block ID, guard both ends before subtracting
 one. A test assertion without an `ensures` clause does not transfer that
 range to the following access. Use a branch that exits on invalid input.
+For a suffix before a delimiter, check the end before subtracting one,
+then check the resulting position against the suffix length. A single
+strict comparison can leave the second subtraction unproved in the
+codec and every application importing it.
 
 When two checks fail creating package review sessions, check disk space
 and inode availability at the temporary path. Concurrent builds copy

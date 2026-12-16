@@ -805,10 +805,15 @@ public machine append_toolchain_entry(
     let entry_start: u64 = reserved_end(machine_start, policy_machine.length);
     let proof_start: u64 = reserved_end(entry_start, policy_entry.length);
     let surface_start: u64 = reserved_end(proof_start, policy_declaration.length);
+    // The callable is the final argument, followed by the closing parenthesis.
+    let closing: u64 = match surface_start > 0 {
+        true -> surface_start - 1,
+        false -> 0
+    };
     transition {
         index >= input.interfaces.schemas.length || declaration.length == 0 || application.length == 0 -> false,
         policy_machine.length == 0 || policy_entry.length == 0 -> false,
-        callable_length == 0 || callable_length >= policy_declaration.length || surface_start <= callable_length -> false,
+        callable_length == 0 || callable_length >= policy_declaration.length || closing <= callable_length -> false,
         surface_start >= CANONICAL_MAX_NAMES || surface.length == 0 || surface.length > CANONICAL_MAX_NAMES - surface_start -> false,
         _ -> {
             let signatures: |entry_signatures|::Pair = |entry_signatures|::prepare(surface, surface_start, physical, storage);
@@ -826,8 +831,7 @@ public machine append_toolchain_entry(
                     let machine_name: u64 = push_name_bytes(input, policy_machine);
                     let entry_name: u64 = push_name_bytes(input, policy_entry);
                     let proof_name: u64 = push_name_bytes(input, policy_declaration);
-                    // callable_declaration_path ends with the callable and one closing parenthesis.
-                    let callable_start: u64 = surface_start - callable_length - 1;
+                    let callable_start: u64 = closing - callable_length;
                     let data_start: u64 = push_name_bytes(input, surface);
                     input.interfaces.schemas[index] = |interfaces|::ServiceSchema {
                         entry_signatures: signatures,
