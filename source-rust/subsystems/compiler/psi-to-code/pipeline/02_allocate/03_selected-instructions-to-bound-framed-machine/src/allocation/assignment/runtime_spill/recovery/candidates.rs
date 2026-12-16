@@ -294,6 +294,113 @@ fn loop_depth_weight(depth: u32) -> u64 {
 }
 
 #[derive(Default)]
+pub(crate) struct LoopTopologyScratch {
+    succ_offsets: Vec<usize>,
+    succ_targets: Vec<usize>,
+    index_of: Vec<u32>,
+    lowlink: Vec<u32>,
+    on_stack: Vec<bool>,
+    component: Vec<usize>,
+    tarjan_stack: Vec<usize>,
+    call_stack: Vec<(usize, usize)>,
+    scc_scratch: Vec<usize>,
+    cyclic_nodes: Vec<usize>,
+    pub(crate) depths: Vec<u32>,
+}
+
+/// Computes per-`SelectedBlockId` loop nesting depths into `scratch.depths`,
+/// reusing all intermediate CFG and Tarjan SCC buffers across functions.
+pub(crate) fn compute_loop_depths_into(
+    ranges: &FunctionLiveRanges,
+    body: Option<&SelectedFunction>,
+    scratch: &mut LoopTopologyScratch,
+) {
+    scratch.depths.clear();
+    if let Some(body) = body {
+        let block_count = body.blocks.len();
+        if block_count == 0 {
+            return;
+        }
+        let position = |id: SelectedBlockId| -> Option<usize> {
+            if body
+                .blocks
+                .get(id.0 as usize)
+                .is_some_and(|block| block.id == id)
+            {
+                Some(id.0 as usize)
+            } else {
+                body.block_index(id)
+            }
+        };
+        scratch.succ_offsets.clear();
+        scratch.succ_targets.clear();
+        scratch.succ_offsets.reserve(block_count + 1);
+        for block in &body.blocks {
+            let edge_start = scratch.succ_targets.len();
+            scratch.succ_offsets.push(edge_start);
+            for successor in terminator_successors(&block.terminator) {
+                if let Some(tgt_pos) = position(successor.block)
+                    && !scratch.succ_targets[edge_start..].contains(&tgt_pos)
+                {
+                    scratch.succ_targets.push(tgt_pos);
+                }
+            }
+        }
+        scratch.succ_offsets.push(scratch.succ_targets.len());
+
+        if block_count == 1 && scratch.succ_targets.is_empty() {
+            return;
+        }
+
+        find_cyclic_sccs_csr_into(block_count, scratch);
+        if scratch.cyclic_nodes.is_empty() {
+            return;
+        }
+
+        let (pred_offsets, pred_targets) =
+            build_pred_csr(block_count, &scratch.succ_offsets, &scratch.succ_targets);
+        let dominance = crate::allocation::BlockDominance::of_function(0, body).ok();
+        let mut depths_by_pos = natural_and_scc_loop_depths_csr(
+            block_count,
+            &scratch.succ_offsets,
+            &scratch.succ_targets,
+            &pred_offsets,
+            &pred_targets,
+            dominance.as_ref(),
+            &scratch.component,
+            &scratch.cyclic_nodes,
+            |_src, _tgt| {},
+        );
+        if let Some(dom) = dominance.as_ref() {
+            discount_conditional_cold_call_blocks_csr(
+                body,
+                &scratch.succ_offsets,
+                &scratch.succ_targets,
+                dom,
+                &mut depths_by_pos,
+            );
+        }
+        if depths_by_pos.iter().all(|&d| d == 0) {
+            return;
+        }
+        let max_block_id = (0..block_count)
+            .map(|pos| body.blocks[pos].id.0 as usize)
+            .max()
+            .unwrap_or(0);
+        scratch.depths.resize(max_block_id + 1, 0);
+        for (pos, &depth) in depths_by_pos.iter().enumerate() {
+            if depth > 0 {
+                scratch.depths[body.blocks[pos].id.0 as usize] = depth;
+            }
+        }
+        return;
+    }
+
+    let topology = compute_loop_topology(ranges, None);
+    scratch.depths.extend_from_slice(&topology.depths);
+}
+
+#[derive(Default)]
 pub(crate) struct LoopTopology {
     pub(crate) depths: Vec<u32>,
     // One row per exited natural loop. SCC-only exits have at least one row.
@@ -558,6 +665,77 @@ fn build_pred_csr(
         }
     }
     (pred_offsets, pred_targets)
+}
+
+fn find_cyclic_sccs_csr_into(block_count: usize, scratch: &mut LoopTopologyScratch) {
+    scratch.index_of.clear();
+    scratch.index_of.resize(block_count, u32::MAX);
+    scratch.lowlink.clear();
+    scratch.lowlink.resize(block_count, 0);
+    scratch.on_stack.clear();
+    scratch.on_stack.resize(block_count, false);
+    scratch.component.clear();
+    scratch.component.resize(block_count, usize::MAX);
+    scratch.tarjan_stack.clear();
+    scratch.call_stack.clear();
+    scratch.scc_scratch.clear();
+    scratch.cyclic_nodes.clear();
+    let succ_offsets = &scratch.succ_offsets;
+    let succ_targets = &scratch.succ_targets;
+    let mut next_idx = 0u32;
+
+    for start in 0..block_count {
+        if scratch.index_of[start] != u32::MAX {
+            continue;
+        }
+        scratch.index_of[start] = next_idx;
+        scratch.lowlink[start] = next_idx;
+        next_idx += 1;
+        scratch.tarjan_stack.push(start);
+        scratch.on_stack[start] = true;
+        scratch.call_stack.push((start, succ_offsets[start]));
+        while let Some((u, edge_pos)) = scratch.call_stack.last_mut() {
+            let u = *u;
+            let edge_end = succ_offsets[u + 1];
+            if *edge_pos < edge_end {
+                let v = succ_targets[*edge_pos];
+                *edge_pos += 1;
+                if scratch.index_of[v] == u32::MAX {
+                    scratch.index_of[v] = next_idx;
+                    scratch.lowlink[v] = next_idx;
+                    next_idx += 1;
+                    scratch.tarjan_stack.push(v);
+                    scratch.on_stack[v] = true;
+                    scratch.call_stack.push((v, succ_offsets[v]));
+                } else if scratch.on_stack[v] {
+                    scratch.lowlink[u] = scratch.lowlink[u].min(scratch.index_of[v]);
+                }
+            } else {
+                scratch.call_stack.pop();
+                if let Some(&(parent, _)) = scratch.call_stack.last() {
+                    scratch.lowlink[parent] = scratch.lowlink[parent].min(scratch.lowlink[u]);
+                }
+                if scratch.lowlink[u] == scratch.index_of[u] {
+                    scratch.scc_scratch.clear();
+                    while let Some(w) = scratch.tarjan_stack.pop() {
+                        scratch.on_stack[w] = false;
+                        scratch.component[w] = u;
+                        scratch.scc_scratch.push(w);
+                        if w == u {
+                            break;
+                        }
+                    }
+                    let is_loop = scratch.scc_scratch.len() > 1
+                        || succ_targets[succ_offsets[scratch.scc_scratch[0]]
+                            ..succ_offsets[scratch.scc_scratch[0] + 1]]
+                            .contains(&scratch.scc_scratch[0]);
+                    if is_loop {
+                        scratch.cyclic_nodes.extend_from_slice(&scratch.scc_scratch);
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn find_cyclic_sccs_csr(

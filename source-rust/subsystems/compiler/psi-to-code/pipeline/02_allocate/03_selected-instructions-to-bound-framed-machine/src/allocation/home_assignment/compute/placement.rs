@@ -9,12 +9,40 @@ use selected_instructions::{ConsecutiveRegisterTuple, LiveRangePoint, VirtualReg
 
 use super::domain::{AllocationDomain, build_domains};
 use super::prepared_affinities::PreparedAffinities;
-use super::prepared_conflicts::PreparedConflicts;
+use super::prepared_conflicts::{PreparedConflicts, PreparedConflictsScratch};
 use super::preservation_preference::{PreservationPreference, ViewChoice};
 use super::two_address::PreparedTwoAddressPreferences;
+use crate::allocation::assignment::runtime_spill::recovery::{
+    LoopTopologyScratch, compute_loop_depths_into,
+};
 use crate::allocation::{FunctionRegisterHomes, RegisterHomeError, VirtualRegisterHome};
 use register_homes::FunctionAllocationLegality;
 use selected_instructions::{FunctionLiveRanges, SelectedFunction};
+
+/// Growable per-session register-placement scratch buffers reset and reused
+/// across functions (zero hard caps; every `Vec` grows to the compilation
+/// unit's high-water mark and is cleared without reallocating).
+#[derive(Default)]
+pub(crate) struct PlacementScratch {
+    domain_of: Vec<u32>,
+    loop_topology: LoopTopologyScratch,
+    affinities: PreparedAffinities,
+    consecutive: PreparedConsecutiveTuples,
+    conflicts: PreparedConflicts,
+    conflicts_scratch: PreparedConflictsScratch,
+    two_address: PreparedTwoAddressPreferences,
+    viable_masks: Vec<u128>,
+    degrees: Vec<usize>,
+    static_keys_u64: Vec<u64>,
+    static_keys_u128: Vec<u128>,
+    active: Vec<bool>,
+    homes: Vec<Option<RegisterViewId>>,
+    assigned_partner_mask: Vec<u128>,
+    viable_counts: Vec<u32>,
+    selection_tree_u64: PackedSelectionTree<u64>,
+    selection_tree_u128: PackedSelectionTree<u128>,
+    used_preserved: Vec<bool>,
+}
 
 pub(crate) fn compute_function(
     function: usize,
@@ -36,6 +64,7 @@ pub(crate) fn compute_function(
     )
 }
 
+#[cfg_attr(feature = "allocation-research", allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compute_function_with_avoided_views(
     function: usize,
@@ -47,8 +76,34 @@ pub(crate) fn compute_function_with_avoided_views(
     avoid_views: &[bool],
     pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    let compute = |pressure: Option<&mut Vec<RegisterHomeError>>| {
-        assign(
+    let mut scratch = PlacementScratch::default();
+    compute_function_with_avoided_views_and_scratch(
+        function,
+        legality,
+        ranges,
+        selected,
+        physical,
+        avoid_mask,
+        avoid_views,
+        pressure,
+        &mut scratch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_function_with_avoided_views_and_scratch(
+    function: usize,
+    legality: &FunctionAllocationLegality,
+    ranges: &FunctionLiveRanges,
+    selected: Option<&SelectedFunction>,
+    physical: &ValidatedPhysicalRegisterModel,
+    avoid_mask: u128,
+    avoid_views: &[bool],
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+    scratch: &mut PlacementScratch,
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let mut compute = |pressure: Option<&mut Vec<RegisterHomeError>>| {
+        assign_with_scratch(
             function,
             legality,
             ranges,
@@ -57,6 +112,7 @@ pub(crate) fn compute_function_with_avoided_views(
             avoid_mask,
             avoid_views,
             pressure,
+            scratch,
         )
     };
     #[cfg(feature = "home-probes")]
@@ -76,7 +132,7 @@ pub(crate) fn compute_function_with_avoided_views(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn assign(
+fn assign_with_scratch(
     function: usize,
     legality: &FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
@@ -85,6 +141,7 @@ fn assign(
     avoid_mask: u128,
     avoid_views: &[bool],
     pressure: Option<&mut Vec<RegisterHomeError>>,
+    scratch: &mut PlacementScratch,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     if legality.virtual_registers.len() != ranges.virtual_registers.len() {
         return Err(RegisterHomeError::FunctionMismatch { function });
@@ -96,114 +153,136 @@ fn assign(
             assignments: Vec::new(),
         });
     }
-    let domain_of = domain_indices(legality, &domains);
-    let max_reg_id = domain_of.len() - 1;
-    let loop_topology =
-        crate::allocation::assignment::runtime_spill::recovery::compute_loop_topology(
-            ranges, selected,
+    fill_domain_indices(legality, &domains, &mut scratch.domain_of);
+    let max_reg_id = scratch.domain_of.len() - 1;
+    let architecture = physical.model().architecture;
+    let needs_two_address_depths = selected.is_some_and(|body| body.blocks.len() > 1)
+        && !matches!(
+            architecture,
+            target::Architecture::Alpha
+                | target::Architecture::Wasm32
+                | target::Architecture::Wasm64
         );
-    let affinities = PreparedAffinities::new_weighted(
+    if !ranges.copy_affinities.is_empty() || needs_two_address_depths {
+        compute_loop_depths_into(ranges, selected, &mut scratch.loop_topology);
+    } else {
+        scratch.loop_topology.depths.clear();
+    }
+    scratch.affinities.reset_weighted(
         domains.len(),
-        &domain_of,
+        &scratch.domain_of,
         &ranges.copy_affinities,
-        &loop_topology.depths,
+        &scratch.loop_topology.depths,
     );
-    let consecutive =
-        PreparedConsecutiveTuples::new(domains.len(), &domain_of, &ranges.consecutive_tuples);
-    let conflicts = PreparedConflicts::new(
+    scratch.consecutive.reset(
+        domains.len(),
+        &scratch.domain_of,
+        &ranges.consecutive_tuples,
+    );
+    scratch.conflicts.reset(
         function,
         &domains,
-        &domain_of,
+        &scratch.domain_of,
         ranges,
         physical,
-        &affinities,
+        &scratch.affinities,
+        &mut scratch.conflicts_scratch,
     )?;
-    let two_address = PreparedTwoAddressPreferences::new_weighted(
-        physical.model().architecture,
+    scratch.two_address.reset_weighted(
+        architecture,
         domains.len(),
-        &domain_of,
+        &scratch.domain_of,
         selected,
-        &conflicts,
-        &loop_topology.depths,
+        &scratch.conflicts,
+        &scratch.loop_topology.depths,
     );
     let preference = PreservationPreference::with_avoided_views(physical, avoid_mask, avoid_views);
-    if conflicts.uses_bitmasks() {
-        return compute_function_bitmask(
+    if scratch.conflicts.uses_bitmasks() {
+        return compute_function_bitmask_with_scratch(
             function,
             legality,
             &domains,
             max_reg_id,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
             physical,
             &preference,
             pressure,
+            scratch,
         );
     }
     let mut unplaced = recolor::Unplaced::new(pressure);
-    let mut active = vec![true; domains.len()];
-    let mut homes = vec![None::<RegisterViewId>; max_reg_id + 1];
-    let mut used_preserved = vec![false; physical.model().views.len()];
+    scratch.active.clear();
+    scratch.active.resize(domains.len(), true);
+    scratch.homes.clear();
+    scratch.homes.resize(max_reg_id + 1, None);
+    scratch.used_preserved.clear();
+    scratch
+        .used_preserved
+        .resize(physical.model().views.len(), false);
     let mut viable = domains
         .iter()
         .map(AllocationDomain::materialize_candidates)
         .collect::<Vec<_>>();
-    let mut degrees = (0..domains.len())
-        .map(|domain_index| conflicts.degree(domain_index))
-        .collect::<Vec<_>>();
+    scratch.degrees.clear();
+    scratch
+        .degrees
+        .extend((0..domains.len()).map(|domain_index| scratch.conflicts.degree(domain_index)));
     let mut unassigned = PackedSelectionTree::from_fn(domains.len(), |domain_index| {
-        selection_key(domain_index, &viable, &degrees, &domains)
+        selection_key(domain_index, &viable, &scratch.degrees, &domains)
     });
     while let Some(domain_index) = unassigned.pop_first() {
-        active[domain_index] = false;
+        scratch.active[domain_index] = false;
         let view = preferred_view(
             domain_index,
             &domains,
             &viable,
-            &active,
-            &homes,
-            &affinities,
-            &two_address,
-            &consecutive,
-            &conflicts,
+            &scratch.active,
+            &scratch.homes,
+            &scratch.affinities,
+            &scratch.two_address,
+            &scratch.consecutive,
+            &scratch.conflicts,
             physical,
             ViewChoice {
                 preference: &preference,
                 used_mask: 0,
-                used: &used_preserved,
+                used: &scratch.used_preserved,
             },
         );
         let Some(view) = view else {
             unplaced.record(function, &domains, domain_index)?;
-            for remaining in conflicts.get_constrained_neighbors(domain_index) {
-                if active[remaining] {
-                    degrees[remaining] -= 1;
+            for remaining in scratch.conflicts.get_constrained_neighbors(domain_index) {
+                if scratch.active[remaining] {
+                    scratch.degrees[remaining] -= 1;
                     unassigned.set_key(
                         remaining,
-                        selection_key(remaining, &viable, &degrees, &domains),
+                        selection_key(remaining, &viable, &scratch.degrees, &domains),
                     );
                 }
             }
             continue;
         };
-        preference.mark_used(view, &mut used_preserved);
-        homes[domains[domain_index].leader_member.virtual_register.0 as usize] = Some(view);
+        preference.mark_used(view, &mut scratch.used_preserved);
+        scratch.homes[domains[domain_index].leader_member.virtual_register.0 as usize] = Some(view);
         for &member in &domains[domain_index].extra_members {
-            homes[member.virtual_register.0 as usize] = Some(view);
+            scratch.homes[member.virtual_register.0 as usize] = Some(view);
         }
-        for (remaining, pair) in conflicts.get_constrained_neighbors_with_pair(domain_index) {
-            if !active[remaining] {
+        for (remaining, pair) in scratch
+            .conflicts
+            .get_constrained_neighbors_with_pair(domain_index)
+        {
+            if !scratch.active[remaining] {
                 continue;
             }
-            degrees[remaining] -= 1;
+            scratch.degrees[remaining] -= 1;
             let rev_pair = pair.reversed();
             let candidates = &mut viable[remaining];
             let mut retained = 0;
             for position in 0..candidates.len() {
                 let candidate = candidates[position];
-                if !conflicts.conflicts_with_pair(rev_pair, candidate, view) {
+                if !scratch
+                    .conflicts
+                    .conflicts_with_pair(rev_pair, candidate, view)
+                {
                     candidates[retained] = candidate;
                     retained += 1;
                 }
@@ -211,32 +290,48 @@ fn assign(
             candidates.truncate(retained);
             unassigned.set_key(
                 remaining,
-                selection_key(remaining, &viable, &degrees, &domains),
+                selection_key(remaining, &viable, &scratch.degrees, &domains),
             );
         }
     }
-    unplaced.resolve(function, &domains, &conflicts, &mut homes)?;
-    recolor::coalesce(&domains, &conflicts, &mut homes, &affinities, &preference);
-    Ok(assemble_homes(legality, &homes))
+    unplaced.resolve(function, &domains, &scratch.conflicts, &mut scratch.homes)?;
+    recolor::coalesce(
+        &domains,
+        &scratch.conflicts,
+        &mut scratch.homes,
+        &scratch.affinities,
+        &preference,
+    );
+    Ok(assemble_homes(legality, &scratch.homes))
 }
 
-fn domain_indices(
+fn fill_domain_indices(
     legality: &FunctionAllocationLegality,
     domains: &[AllocationDomain<'_>],
-) -> Vec<u32> {
+    domain_of: &mut Vec<u32>,
+) {
     let max_reg_id = legality
         .virtual_registers
         .iter()
         .map(|register| register.virtual_register.0 as usize)
         .max()
         .unwrap_or(0);
-    let mut domain_of = vec![u32::MAX; max_reg_id + 1];
+    domain_of.clear();
+    domain_of.resize(max_reg_id + 1, u32::MAX);
     for (domain_index, domain) in domains.iter().enumerate() {
         domain_of[domain.leader_member.virtual_register.0 as usize] = domain_index as u32;
         for &member in &domain.extra_members {
             domain_of[member.virtual_register.0 as usize] = domain_index as u32;
         }
     }
+}
+
+fn domain_indices(
+    legality: &FunctionAllocationLegality,
+    domains: &[AllocationDomain<'_>],
+) -> Vec<u32> {
+    let mut domain_of = Vec::new();
+    fill_domain_indices(legality, domains, &mut domain_of);
     domain_of
 }
 
@@ -698,17 +793,33 @@ struct PackedSelectionTree<K: SelectionOrder> {
     tree: Vec<K>,
 }
 
+impl<K: SelectionOrder> Default for PackedSelectionTree<K> {
+    fn default() -> Self {
+        Self {
+            base: 1,
+            tree: Vec::new(),
+        }
+    }
+}
+
 impl<K: SelectionOrder> PackedSelectionTree<K> {
-    fn from_fn(n: usize, mut key_for: impl FnMut(usize) -> K) -> Self {
+    fn from_fn(n: usize, key_for: impl FnMut(usize) -> K) -> Self {
+        let mut tree = Self::default();
+        tree.reset_from_fn(n, key_for);
+        tree
+    }
+
+    fn reset_from_fn(&mut self, n: usize, mut key_for: impl FnMut(usize) -> K) {
         let base = n.next_power_of_two().max(1);
-        let mut tree = vec![K::EMPTY; 2 * base];
+        self.base = base;
+        self.tree.clear();
+        self.tree.resize(2 * base, K::EMPTY);
         for idx in 0..n {
-            tree[base + idx] = key_for(idx);
+            self.tree[base + idx] = key_for(idx);
         }
         for idx in (1..base).rev() {
-            tree[idx] = tree[2 * idx].min(tree[2 * idx + 1]);
+            self.tree[idx] = self.tree[2 * idx].min(self.tree[2 * idx + 1]);
         }
-        Self { base, tree }
     }
 
     #[inline]
@@ -758,85 +869,94 @@ impl<K: SelectionOrder> PackedSelectionTree<K> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn compute_function_bitmask(
+fn compute_function_bitmask_with_scratch(
     function: usize,
     legality: &FunctionAllocationLegality,
     domains: &[AllocationDomain<'_>],
     max_reg_id: usize,
-    affinities: &PreparedAffinities,
-    two_address: &PreparedTwoAddressPreferences,
-    consecutive: &PreparedConsecutiveTuples,
-    conflicts: &PreparedConflicts,
     physical: &ValidatedPhysicalRegisterModel,
     preference: &PreservationPreference,
     pressure: Option<&mut Vec<RegisterHomeError>>,
+    scratch: &mut PlacementScratch,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    let viable_masks = domains
-        .iter()
-        .map(|domain| domain.candidates_mask)
-        .collect::<Vec<_>>();
-    let degrees = (0..domains.len())
-        .map(|domain_index| conflicts.degree(domain_index))
-        .collect::<Vec<_>>();
+    scratch.viable_masks.clear();
+    scratch
+        .viable_masks
+        .extend(domains.iter().map(|domain| domain.candidates_mask));
+    scratch.degrees.clear();
+    scratch
+        .degrees
+        .extend((0..domains.len()).map(|domain_index| scratch.conflicts.degree(domain_index)));
     if domains.len() <= u16::MAX as usize
         && domains.windows(2).all(|w| w[0].leader() < w[1].leader())
         && domains.iter().all(|d| d.first_point.0 < (1 << 24))
-        && degrees.iter().all(|&degree| degree <= u16::MAX as usize)
-    {
-        let static_keys = domains
+        && scratch
+            .degrees
             .iter()
-            .enumerate()
-            .map(|(domain_index, domain)| {
+            .all(|&degree| degree <= u16::MAX as usize)
+    {
+        scratch.static_keys_u64.clear();
+        scratch
+            .static_keys_u64
+            .extend(domains.iter().enumerate().map(|(domain_index, domain)| {
                 ((domain.first_point.0 as u64) << 16) | (domain_index as u64)
-            })
-            .collect::<Vec<_>>();
-        place_packed(
+            }));
+        place_packed_with_scratch(
             function,
             legality,
             domains,
             max_reg_id,
-            affinities,
-            two_address,
-            consecutive,
-            conflicts,
+            &scratch.affinities,
+            &scratch.two_address,
+            &scratch.consecutive,
+            &scratch.conflicts,
             physical,
             preference,
             pressure,
-            viable_masks,
-            degrees,
-            &static_keys,
+            &mut scratch.viable_masks,
+            &mut scratch.degrees,
+            &scratch.static_keys_u64,
+            &mut scratch.active,
+            &mut scratch.homes,
+            &mut scratch.assigned_partner_mask,
+            &mut scratch.viable_counts,
+            &mut scratch.selection_tree_u64,
         )
     } else {
-        let static_keys = domains
-            .iter()
-            .enumerate()
-            .map(|(domain_index, domain)| {
+        scratch.static_keys_u128.clear();
+        scratch
+            .static_keys_u128
+            .extend(domains.iter().enumerate().map(|(domain_index, domain)| {
                 ((domain.first_point.0 as u128) << 56)
                     | ((domain.leader().0 as u128) << 24)
                     | (domain_index as u128)
-            })
-            .collect::<Vec<_>>();
-        place_packed(
+            }));
+        place_packed_with_scratch(
             function,
             legality,
             domains,
             max_reg_id,
-            affinities,
-            two_address,
-            consecutive,
-            conflicts,
+            &scratch.affinities,
+            &scratch.two_address,
+            &scratch.consecutive,
+            &scratch.conflicts,
             physical,
             preference,
             pressure,
-            viable_masks,
-            degrees,
-            &static_keys,
+            &mut scratch.viable_masks,
+            &mut scratch.degrees,
+            &scratch.static_keys_u128,
+            &mut scratch.active,
+            &mut scratch.homes,
+            &mut scratch.assigned_partner_mask,
+            &mut scratch.viable_counts,
+            &mut scratch.selection_tree_u128,
         )
     }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn place_packed<K: PackedSelectionKey>(
+fn place_packed_with_scratch<K: PackedSelectionKey>(
     function: usize,
     legality: &FunctionAllocationLegality,
     domains: &[AllocationDomain<'_>],
@@ -848,24 +968,28 @@ fn place_packed<K: PackedSelectionKey>(
     physical: &ValidatedPhysicalRegisterModel,
     preference: &PreservationPreference,
     pressure: Option<&mut Vec<RegisterHomeError>>,
-    mut viable_masks: Vec<u128>,
-    mut degrees: Vec<usize>,
+    viable_masks: &mut [u128],
+    degrees: &mut [usize],
     static_keys: &[K],
+    active: &mut Vec<bool>,
+    homes: &mut Vec<Option<RegisterViewId>>,
+    assigned_partner_mask: &mut Vec<u128>,
+    viable_counts: &mut Vec<u32>,
+    unassigned: &mut PackedSelectionTree<K>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
     let mut unplaced = recolor::Unplaced::new(pressure);
-    let mut active = vec![true; domains.len()];
-    let mut homes = vec![None::<RegisterViewId>; max_reg_id + 1];
-    let mut assigned_partner_mask = if affinities.is_empty() {
-        Vec::new()
-    } else {
-        vec![0u128; domains.len()]
-    };
-    let mut viable_counts = viable_masks
-        .iter()
-        .map(|mask| mask.count_ones())
-        .collect::<Vec<_>>();
+    active.clear();
+    active.resize(domains.len(), true);
+    homes.clear();
+    homes.resize(max_reg_id + 1, None);
+    assigned_partner_mask.clear();
+    if !affinities.is_empty() {
+        assigned_partner_mask.resize(domains.len(), 0);
+    }
+    viable_counts.clear();
+    viable_counts.extend(viable_masks.iter().map(|mask| mask.count_ones()));
     let mut colorable_remaining = viable_counts.iter().filter(|&&count| count > 0).count();
-    let mut unassigned = PackedSelectionTree::<K>::from_fn(domains.len(), |domain_index| {
+    unassigned.reset_from_fn(domains.len(), |domain_index| {
         K::pack(
             viable_counts[domain_index],
             degrees[domain_index],
@@ -878,10 +1002,10 @@ fn place_packed<K: PackedSelectionKey>(
         let view = preferred_view_mask(
             domain_index,
             domains,
-            &viable_masks,
-            &active,
-            &homes,
-            &assigned_partner_mask,
+            viable_masks,
+            active,
+            homes,
+            assigned_partner_mask,
             affinities,
             two_address,
             consecutive,
@@ -951,9 +1075,9 @@ fn place_packed<K: PackedSelectionKey>(
             }
         }
     }
-    unplaced.resolve(function, domains, conflicts, &mut homes)?;
-    recolor::coalesce(domains, conflicts, &mut homes, affinities, preference);
-    Ok(assemble_homes(legality, &homes))
+    unplaced.resolve(function, domains, conflicts, homes)?;
+    recolor::coalesce(domains, conflicts, homes, affinities, preference);
+    Ok(assemble_homes(legality, homes))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1198,24 +1322,38 @@ struct DomainConsecutiveRef {
     slot: u8,
 }
 
+#[derive(Default)]
 struct PreparedConsecutiveTuples {
     tuples: Vec<ConsecutiveTupleDomains>,
     offsets: Vec<u32>,
     entries: Vec<DomainConsecutiveRef>,
+    cursors: Vec<u32>,
 }
 
 impl PreparedConsecutiveTuples {
+    #[cfg_attr(not(test), allow(dead_code))]
     fn new(
         domain_count: usize,
         domain_of: &[u32],
         raw_tuples: &[ConsecutiveRegisterTuple],
     ) -> Self {
+        let mut prepared = Self::default();
+        prepared.reset(domain_count, domain_of, raw_tuples);
+        prepared
+    }
+
+    fn reset(
+        &mut self,
+        domain_count: usize,
+        domain_of: &[u32],
+        raw_tuples: &[ConsecutiveRegisterTuple],
+    ) {
+        self.tuples.clear();
+        self.offsets.clear();
+        self.entries.clear();
+        self.cursors.clear();
         if raw_tuples.is_empty() {
-            return Self {
-                tuples: Vec::new(),
-                offsets: Vec::new(),
-                entries: Vec::new(),
-            };
+            return;
         }
         let lookup = |id: VirtualRegisterId| -> Option<usize> {
             domain_of
@@ -1224,8 +1362,8 @@ impl PreparedConsecutiveTuples {
                 .filter(|&d| d != u32::MAX)
                 .map(|d| d as usize)
         };
-        let mut tuples = Vec::with_capacity(raw_tuples.len());
-        let mut offsets = vec![0u32; domain_count + 1];
+        self.tuples.reserve(raw_tuples.len());
+        self.offsets.resize(domain_count + 1, 0);
         for t in raw_tuples {
             let count = usize::from(t.count).min(4);
             let mut doms = [None; 4];
@@ -1241,49 +1379,42 @@ impl PreparedConsecutiveTuples {
             }
             for &d in &doms[..count] {
                 if let Some(d) = d {
-                    offsets[d + 1] += 1;
+                    self.offsets[d + 1] += 1;
                 }
             }
-            tuples.push(ConsecutiveTupleDomains {
+            self.tuples.push(ConsecutiveTupleDomains {
                 count: count as u8,
                 domains: doms,
                 registers: t.registers,
             });
         }
-        if tuples.is_empty() {
-            return Self {
-                tuples: Vec::new(),
-                offsets: Vec::new(),
-                entries: Vec::new(),
-            };
+        if self.tuples.is_empty() {
+            self.offsets.clear();
+            return;
         }
         for i in 0..domain_count {
-            offsets[i + 1] += offsets[i];
+            self.offsets[i + 1] += self.offsets[i];
         }
-        let mut cursors = offsets[..domain_count].to_vec();
-        let mut entries = vec![
+        self.cursors
+            .extend_from_slice(&self.offsets[..domain_count]);
+        self.entries.resize(
+            self.offsets[domain_count] as usize,
             DomainConsecutiveRef {
                 tuple_index: 0,
                 slot: 0,
-            };
-            offsets[domain_count] as usize
-        ];
-        for (ti, t) in tuples.iter().enumerate() {
+            },
+        );
+        for (ti, t) in self.tuples.iter().enumerate() {
             for (slot, &dom) in t.domains.iter().enumerate().take(usize::from(t.count)) {
                 if let Some(d) = dom {
-                    let c = &mut cursors[d];
-                    entries[*c as usize] = DomainConsecutiveRef {
+                    let c = &mut self.cursors[d];
+                    self.entries[*c as usize] = DomainConsecutiveRef {
                         tuple_index: ti as u32,
                         slot: slot as u8,
                     };
                     *c += 1;
                 }
             }
-        }
-        Self {
-            tuples,
-            offsets,
-            entries,
         }
     }
 
@@ -3258,5 +3389,187 @@ mod tests {
         );
         assert_eq!(mask_choice, Some(view_inner));
         assert_eq!(fallback_choice, Some(view_inner));
+    }
+
+    fn build_synthetic_function(
+        env: &register_environment::ValidatedTargetRegisterEnvironment,
+        machine_id: u64,
+        reg_count: u32,
+        max_candidates: usize,
+        clique_width: u32,
+    ) -> (FunctionAllocationLegality, FunctionLiveRanges) {
+        use register_homes::VirtualLegalitySpan;
+        use selected_instructions::{LiveRangeFragment, SelectedInstructionId, VirtualLiveRange};
+        use std::sync::Arc;
+        let model = env.physical().model();
+        let gpr_class = model.views[0].class;
+        let views: Arc<[RegisterViewId]> = model
+            .views
+            .iter()
+            .filter(|v| v.class == gpr_class)
+            .take(max_candidates)
+            .map(|v| v.id)
+            .collect::<Vec<_>>()
+            .into();
+        let machine = MachineId::new(machine_id).unwrap();
+        let mut legality_regs = Vec::with_capacity(reg_count as usize);
+        let mut range_regs = Vec::with_capacity(reg_count as usize);
+        let mut interference = Vec::new();
+        let mut copy_affinities = Vec::new();
+        for id in 0..reg_count {
+            let start = LiveRangePoint(id * 2);
+            let end = LiveRangePoint((id + clique_width) * 2);
+            legality_regs.push(VirtualRegisterAllocationLegality {
+                virtual_register: VirtualRegisterId(id),
+                class: gpr_class,
+                spans: vec![VirtualLegalitySpan {
+                    block: SelectedBlockId(0),
+                    start,
+                    end,
+                    candidates: Arc::clone(&views),
+                }],
+                early_clobber_points: Vec::new(),
+                entry_transitions: Vec::new(),
+            });
+            range_regs.push(VirtualLiveRange {
+                virtual_register: VirtualRegisterId(id),
+                class: gpr_class,
+                occurrences: Vec::new(),
+                fixed_constraints: Vec::new(),
+                fragments: vec![LiveRangeFragment {
+                    block: SelectedBlockId(0),
+                    start,
+                    end,
+                }],
+                edge_connectors: Vec::new(),
+            });
+            let upper = (id + clique_width).min(reg_count);
+            for other in (id + 1)..upper {
+                interference.push(selected_instructions::VirtualInterference {
+                    lower: VirtualRegisterId(id),
+                    higher: VirtualRegisterId(other),
+                });
+            }
+            if id >= clique_width {
+                copy_affinities.push(CopyAffinity {
+                    block: SelectedBlockId(0),
+                    instruction: SelectedInstructionId(id),
+                    source: VirtualRegisterId(id - clique_width),
+                    destination: VirtualRegisterId(id),
+                });
+            }
+        }
+        (
+            FunctionAllocationLegality {
+                machine,
+                virtual_registers: legality_regs,
+            },
+            FunctionLiveRanges {
+                machine,
+                block_domains: Vec::new(),
+                virtual_registers: range_regs,
+                architectural_units: Vec::new(),
+                interference: interference.into(),
+                tied_pairs: Vec::new(),
+                edge_transfers: Vec::new(),
+                copy_affinities,
+                consecutive_tuples: Vec::new(),
+                early_clobbers: Vec::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn placement_scratch_reuse_matches_fresh_across_heterogeneous_functions() {
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let cases = [
+            build_synthetic_function(&env, 1, 6, 8, 3),
+            build_synthetic_function(&env, 2, 48, 12, 6),
+            build_synthetic_function(&env, 3, 0, 8, 1),
+            // High pressure failure (clique 5 into 3 candidates) followed by valid functions.
+            build_synthetic_function(&env, 4, 8, 3, 5),
+            build_synthetic_function(&env, 5, 12, 8, 4),
+            // Exceeds any small fixed cap (160 registers) to verify zero hard caps.
+            build_synthetic_function(&env, 6, 160, 12, 5),
+            build_synthetic_function(&env, 7, 10, 8, 3),
+        ];
+        let mut scratch = PlacementScratch::default();
+        for (index, (legality, ranges)) in cases.iter().enumerate() {
+            let fresh = compute_function(index, legality, ranges, None, env.physical(), None);
+            let reused = compute_function_with_avoided_views_and_scratch(
+                index,
+                legality,
+                ranges,
+                None,
+                env.physical(),
+                0,
+                &[],
+                None,
+                &mut scratch,
+            );
+            assert_eq!(reused, fresh, "mismatch on synthetic function {index}");
+        }
+        assert!(scratch.domain_of.capacity() >= 160);
+        assert!(scratch.homes.capacity() >= 160);
+    }
+
+    #[test]
+    #[ignore]
+    fn placement_scratch_reuse_benchmark() {
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let functions: Vec<_> = (0..500u32)
+            .map(|idx| {
+                let reg_count = 16 + (idx % 48);
+                let clique = 4 + (idx % 4);
+                build_synthetic_function(&env, u64::from(idx + 1), reg_count, 12, clique)
+            })
+            .collect();
+        let mut fresh_samples = Vec::with_capacity(5);
+        let mut reused_samples = Vec::with_capacity(5);
+        let mut checksum = 0usize;
+        for _ in 0..5 {
+            let start = std::time::Instant::now();
+            for _ in 0..4 {
+                for (index, (legality, ranges)) in functions.iter().enumerate() {
+                    let homes =
+                        compute_function(index, legality, ranges, None, env.physical(), None)
+                            .unwrap();
+                    checksum ^= homes.assignments.len();
+                }
+            }
+            fresh_samples.push(start.elapsed().as_micros());
+
+            let start = std::time::Instant::now();
+            let mut scratch = PlacementScratch::default();
+            for _ in 0..4 {
+                for (index, (legality, ranges)) in functions.iter().enumerate() {
+                    let homes = compute_function_with_avoided_views_and_scratch(
+                        index,
+                        legality,
+                        ranges,
+                        None,
+                        env.physical(),
+                        0,
+                        &[],
+                        None,
+                        &mut scratch,
+                    )
+                    .unwrap();
+                    checksum ^= homes.assignments.len();
+                }
+            }
+            reused_samples.push(start.elapsed().as_micros());
+        }
+        fresh_samples.sort_unstable();
+        reused_samples.sort_unstable();
+        let fresh_med = fresh_samples[2];
+        let reused_med = reused_samples[2];
+        eprintln!(
+            "placement_scratch_reuse_benchmark (2000 fns): fresh_median={}us reused_median={}us speedup={:.2}x checksum={}",
+            fresh_med,
+            reused_med,
+            fresh_med as f64 / reused_med.max(1) as f64,
+            checksum
+        );
     }
 }

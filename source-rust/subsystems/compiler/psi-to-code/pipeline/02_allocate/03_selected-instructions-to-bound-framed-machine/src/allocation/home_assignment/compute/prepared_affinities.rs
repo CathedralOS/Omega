@@ -10,6 +10,7 @@ pub(crate) struct DomainAffinity {
     pub(crate) weight: u16,
 }
 
+#[derive(Default)]
 pub(crate) struct PreparedAffinities {
     offsets: Vec<u32>,
     entries: Vec<DomainAffinity>,
@@ -27,11 +28,22 @@ impl PreparedAffinities {
         affinities: &[CopyAffinity],
         block_depths: &[u32],
     ) -> Self {
+        let mut prepared = Self::default();
+        prepared.reset_weighted(domain_count, domain_of, affinities, block_depths);
+        prepared
+    }
+
+    pub(crate) fn reset_weighted(
+        &mut self,
+        domain_count: usize,
+        domain_of: &[u32],
+        affinities: &[CopyAffinity],
+        block_depths: &[u32],
+    ) {
+        self.offsets.clear();
+        self.entries.clear();
         if affinities.is_empty() || domain_count == 0 {
-            return Self {
-                offsets: Vec::new(),
-                entries: Vec::new(),
-            };
+            return;
         }
         let lookup = |id: VirtualRegisterId| -> Option<usize> {
             domain_of
@@ -40,37 +52,35 @@ impl PreparedAffinities {
                 .filter(|&d| d != u32::MAX)
                 .map(|d| d as usize)
         };
-        let mut offsets = vec![0u32; domain_count + 1];
+        self.offsets.resize(domain_count + 1, 0);
         for affinity in affinities {
             let source_domain = lookup(affinity.source);
             let destination_domain = lookup(affinity.destination);
             if let Some(source_domain) = source_domain {
-                offsets[source_domain + 1] += 1;
+                self.offsets[source_domain + 1] += 1;
             }
             if let Some(destination_domain) = destination_domain
                 && Some(destination_domain) != source_domain
             {
-                offsets[destination_domain + 1] += 1;
+                self.offsets[destination_domain + 1] += 1;
             }
         }
         for i in 0..domain_count {
-            offsets[i + 1] += offsets[i];
+            self.offsets[i + 1] += self.offsets[i];
         }
-        let total = offsets[domain_count] as usize;
+        let total = self.offsets[domain_count] as usize;
         if total == 0 {
-            return Self {
-                offsets: Vec::new(),
-                entries: Vec::new(),
-            };
+            self.offsets.clear();
+            return;
         }
-        let mut entries = vec![
+        self.entries.resize(
+            total,
             DomainAffinity {
                 partner: VirtualRegisterId(0),
                 partner_domain: None,
                 weight: 1,
-            };
-            total
-        ];
+            },
+        );
         for affinity in affinities {
             let source_domain = lookup(affinity.source);
             let destination_domain = lookup(affinity.destination);
@@ -80,29 +90,28 @@ impl PreparedAffinities {
                 .unwrap_or(0);
             let weight = 1u16 << depth.min(4);
             if let Some(source_domain) = source_domain {
-                let write_pos = offsets[source_domain] as usize;
-                entries[write_pos] = DomainAffinity {
+                let write_pos = self.offsets[source_domain] as usize;
+                self.entries[write_pos] = DomainAffinity {
                     partner: affinity.destination,
                     partner_domain: destination_domain,
                     weight,
                 };
-                offsets[source_domain] += 1;
+                self.offsets[source_domain] += 1;
             }
             if let Some(destination_domain) = destination_domain
                 && Some(destination_domain) != source_domain
             {
-                let write_pos = offsets[destination_domain] as usize;
-                entries[write_pos] = DomainAffinity {
+                let write_pos = self.offsets[destination_domain] as usize;
+                self.entries[write_pos] = DomainAffinity {
                     partner: affinity.source,
                     partner_domain: source_domain,
                     weight,
                 };
-                offsets[destination_domain] += 1;
+                self.offsets[destination_domain] += 1;
             }
         }
-        offsets.copy_within(0..domain_count, 1);
-        offsets[0] = 0;
-        Self { offsets, entries }
+        self.offsets.copy_within(0..domain_count, 1);
+        self.offsets[0] = 0;
     }
 
     #[inline]

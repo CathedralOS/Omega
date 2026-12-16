@@ -99,7 +99,7 @@ fn alpha_spills_excess_live_values_and_reuses_slots_after_their_last_read() {
     entry.instructions.push(instruction(20..=38, None));
     let homes = allocate(&[entry]);
     assert_eq!(homes.len(), 38);
-    for group in homes.chunks_exact(19) {
+    for group in homes.as_chunks::<19>().0 {
         assert_distinct(group);
         for slot in 0..3 {
             assert!(group.contains(&ScalarHome::Spill(slot)));

@@ -21,7 +21,8 @@ pub(crate) fn compute_function_with_avoided_views(
     avoid_views: &[bool],
     pressure: Option<&mut Vec<RegisterHomeError>>,
 ) -> Result<FunctionRegisterHomes, RegisterHomeError> {
-    let result = placement::compute_function_with_avoided_views(
+    let mut scratch = placement::PlacementScratch::default();
+    compute_function_with_avoided_views_and_scratch(
         function,
         legality,
         ranges,
@@ -30,6 +31,32 @@ pub(crate) fn compute_function_with_avoided_views(
         avoid_mask,
         avoid_views,
         pressure,
+        &mut scratch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compute_function_with_avoided_views_and_scratch(
+    function: usize,
+    legality: &FunctionAllocationLegality,
+    ranges: &FunctionLiveRanges,
+    selected: Option<&SelectedFunction>,
+    physical: &ValidatedPhysicalRegisterModel,
+    avoid_mask: u128,
+    avoid_views: &[bool],
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+    scratch: &mut placement::PlacementScratch,
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let result = placement::compute_function_with_avoided_views_and_scratch(
+        function,
+        legality,
+        ranges,
+        selected,
+        physical,
+        avoid_mask,
+        avoid_views,
+        pressure,
+        scratch,
     );
     if crate::measurements::enabled() {
         use std::sync::atomic::{AtomicU64, Ordering};
