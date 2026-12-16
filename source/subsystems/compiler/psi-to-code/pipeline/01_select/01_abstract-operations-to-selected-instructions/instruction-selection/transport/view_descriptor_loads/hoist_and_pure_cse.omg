@@ -462,6 +462,8 @@ machine slice_contains_u32(
 }
 
 // 1:1 port of alias-aware written-place expansion in `DescriptorMutability::analyze`.
+// Iterates to a fixpoint so sibling aliases sharing a root (e.g. `a1 -> r <- a2`)
+// all propagate when any member of the alias component is written.
 public machine expand_aliased_written_places(
     aliases: @[DescriptorAlias],
     written_places: @mutable [u32],
@@ -475,7 +477,7 @@ public machine expand_aliased_written_places(
         true -> written_count,
         false -> {
             let max_capacity: u64 = written_places.length;
-            expand_step(aliases, written_places, written_count, written_count, max_capacity, 0u64)
+            expand_fixpoint(aliases, written_places, written_count, max_capacity, aliases.length)
         }
     }
 
@@ -502,13 +504,12 @@ public machine expand_aliased_written_places(
     machine expand_step(
         aliases: @[DescriptorAlias],
         written_places: @mutable [u32],
-        base_count: u64,
         current_count: u64,
         max_capacity: u64,
         alias_index: u64
     ) -> u64
         requires max_capacity == written_places.length
-        requires base_count <= current_count && current_count <= max_capacity
+        requires current_count <= max_capacity
         requires alias_index <= aliases.length
         ensures result <= max_capacity
         terminates by aliases.length - alias_index
@@ -517,11 +518,35 @@ public machine expand_aliased_written_places(
             false -> current_count,
             true -> {
                 let alias: DescriptorAlias = aliases[alias_index];
-                let access_written: bool = slice_contains_u32(@written_places[..], base_count, alias.access_place, 0u64);
-                let root_written: bool = slice_contains_u32(@written_places[..], base_count, alias.root_place, 0u64);
+                let access_written: bool = slice_contains_u32(@written_places[..], current_count, alias.access_place, 0u64);
+                let root_written: bool = slice_contains_u32(@written_places[..], current_count, alias.root_place, 0u64);
                 let count_after_root: u64 = maybe_push_if_absent(access_written, written_places, current_count, max_capacity, alias.root_place);
                 let count_after_access: u64 = maybe_push_if_absent(root_written, written_places, count_after_root, max_capacity, alias.access_place);
-                expand_step(aliases, written_places, base_count, count_after_access, max_capacity, alias_index + 1u64)
+                expand_step(aliases, written_places, count_after_access, max_capacity, alias_index + 1u64)
+            }
+        }
+    }
+
+    machine expand_fixpoint(
+        aliases: @[DescriptorAlias],
+        written_places: @mutable [u32],
+        current_count: u64,
+        max_capacity: u64,
+        remaining_rounds: u64
+    ) -> u64
+        requires max_capacity == written_places.length
+        requires current_count <= max_capacity
+        ensures result <= max_capacity
+        terminates by remaining_rounds
+    {
+        transition (remaining_rounds == 0u64) {
+            true -> current_count,
+            false -> {
+                let next_count: u64 = expand_step(aliases, written_places, current_count, max_capacity, 0u64);
+                match next_count == current_count {
+                    true -> next_count,
+                    false -> expand_fixpoint(aliases, written_places, next_count, max_capacity, remaining_rounds - 1u64)
+                }
             }
         }
     }
@@ -731,7 +756,7 @@ public machine scan_block_pure_cse(
             false -> counts,
             true -> {
                 let inst: PureCseInst = instructions[inst_index];
-                match block_has_call && inst.is_call_barrier {
+                match inst.is_call_barrier {
                     true -> {
                         let next_epoch: u64 = match max_cross_call_fp_consts > 0u64 && inst.is_ordinary_call {
                             true -> counts.call_epoch + 1u64,
@@ -849,7 +874,8 @@ public machine scan_block_pure_cse(
                                 let fp_allowed: bool = fp_match.found && (!fp_crosses_call || fp_already_extended || counts.extended_fp_count < max_cross_call_fp_consts);
 
                                 let reuse_direct: bool = direct_match.found && direct_match.type_tag == inst.destination_type_tag;
-                                let can_reuse: bool = inst.can_substitute_destination && (reuse_direct || fp_allowed);
+                                let dest_slot: u64 = inst.destination_register as u64;
+                                let can_reuse: bool = inst.can_substitute_destination && dest_slot < substitutions.length && (reuse_direct || fp_allowed);
                                 let replacement_reg: u32 = match reuse_direct {
                                     true -> direct_match.register_id,
                                     false -> fp_match.register_id
@@ -857,13 +883,7 @@ public machine scan_block_pure_cse(
 
                                 match can_reuse {
                                     true -> {
-                                        let dest_slot: u64 = inst.destination_register as u64;
-                                        match dest_slot < substitutions.length {
-                                            true -> {
-                                                substitutions[dest_slot] = replacement_reg;
-                                            },
-                                            false -> {}
-                                        };
+                                        substitutions[dest_slot] = replacement_reg;
                                         let next_ext_count: u64 = match !reuse_direct && fp_crosses_call && !fp_already_extended && counts.extended_fp_count < extended_fp_consts.length {
                                             true -> {
                                                 extended_fp_consts[counts.extended_fp_count] = fp_match.register_id;

@@ -577,7 +577,13 @@ public machine compute_dominators_and_loops(
     }
 }
 
+data PushPredsResult [copy] {
+    ok: bool;
+    stack_len: u64;
+}
+
 // Mirrors `is_call_free_from_idom` with zero-alloc epoch-stamped reachability.
+// Fails closed (`false`) on out-of-bounds blocks, malformed predecessor spans, or stack overflow.
 public machine is_call_free_from_idom(
     blocks: @[BlockEdges],
     pred_pool: @[u64],
@@ -614,10 +620,19 @@ public machine is_call_free_from_idom(
                                         true -> true,
                                         false -> {
                                             reach_marks[parent_block] = epoch;
-                                            let seed_len: u64 = push_preds(pred_pool, c_start, c_count, 0u64, reach_marks, epoch, reach_stack, 0u64);
-                                            transition seed_len <= reach_stack.length {
+                                            let seeded: PushPredsResult = push_preds(pred_pool, c_start, c_count, 0u64, reach_marks, epoch, reach_stack, 0u64);
+                                            transition seeded.ok && seeded.stack_len <= reach_stack.length {
                                                 true ->
-                                                    dfs_back(blocks, pred_pool, block_has_call, reach_marks, epoch, reach_stack, seed_len, blocks.length + 1u64),
+                                                    dfs_back(
+                                                        blocks,
+                                                        pred_pool,
+                                                        block_has_call,
+                                                        reach_marks,
+                                                        epoch,
+                                                        reach_stack,
+                                                        seeded.stack_len,
+                                                        blocks.length + 1u64
+                                                    ),
                                                 false -> false
                                             }
                                         }
@@ -625,9 +640,10 @@ public machine is_call_free_from_idom(
                                 },
                                 false -> {
                                     reach_marks[parent_block] = epoch;
-                                    let seed_len: u64 = push_preds(pred_pool, c_start, c_count, 0u64, reach_marks, epoch, reach_stack, 0u64);
-                                    transition seed_len <= reach_stack.length {
-                                        true -> dfs_back(blocks, pred_pool, block_has_call, reach_marks, epoch, reach_stack, seed_len, blocks.length + 1u64),
+                                    let seeded: PushPredsResult = push_preds(pred_pool, c_start, c_count, 0u64, reach_marks, epoch, reach_stack, 0u64);
+                                    transition seeded.ok && seeded.stack_len <= reach_stack.length {
+                                        true ->
+                                            dfs_back(blocks, pred_pool, block_has_call, reach_marks, epoch, reach_stack, seeded.stack_len, blocks.length + 1u64),
                                         false -> false
                                     }
                                 }
@@ -648,22 +664,31 @@ public machine is_call_free_from_idom(
         epoch: u32,
         stack: @mutable [u64],
         stack_len: u64
-    ) -> u64
+    ) -> PushPredsResult
         requires start <= pred_pool.length && count <= pred_pool.length - start
         requires edge_index <= count && stack_len <= stack.length
         terminates by count - edge_index
     {
         transition edge_index < count {
-            false -> stack_len,
+            false -> PushPredsResult { ok: true, stack_len: stack_len },
             true -> {
                 let pred_block: u64 = pred_pool[start + edge_index];
-                transition pred_block < marks.length && marks[pred_block] != epoch && stack_len < stack.length {
-                    true -> {
-                        marks[pred_block] = epoch;
-                        stack[stack_len] = pred_block;
-                        push_preds(pred_pool, start, count, edge_index + 1u64, marks, epoch, stack, stack_len + 1u64)
-                    },
-                    false -> push_preds(pred_pool, start, count, edge_index + 1u64, marks, epoch, stack, stack_len)
+                transition pred_block < marks.length {
+                    false -> PushPredsResult { ok: false, stack_len: stack_len },
+                    true ->
+                        match marks[pred_block] == epoch {
+                            true -> push_preds(pred_pool, start, count, edge_index + 1u64, marks, epoch, stack, stack_len),
+                            false -> {
+                                transition stack_len < stack.length {
+                                    false -> PushPredsResult { ok: false, stack_len: stack_len },
+                                    true -> {
+                                        marks[pred_block] = epoch;
+                                        stack[stack_len] = pred_block;
+                                        push_preds(pred_pool, start, count, edge_index + 1u64, marks, epoch, stack, stack_len + 1u64)
+                                    }
+                                }
+                            }
+                        }
                 }
             }
         }
@@ -694,7 +719,7 @@ public machine is_call_free_from_idom(
                         let next_len: u64 = stack_len - 1u64;
                         let blk_idx: u64 = stack[next_len];
                         transition blk_idx < blocks.length {
-                            false -> dfs_back(blocks, pred_pool, block_has_call, marks, epoch, stack, next_len, budget - 1u64),
+                            false -> false,
                             true ->
                                 match block_has_call[blk_idx] {
                                     true -> false,
@@ -703,11 +728,11 @@ public machine is_call_free_from_idom(
                                         let p_start: u64 = edges.pred_start;
                                         let p_count: u64 = edges.pred_count;
                                         transition p_start <= pred_pool.length && p_count <= pred_pool.length - p_start {
-                                            false -> dfs_back(blocks, pred_pool, block_has_call, marks, epoch, stack, next_len, budget - 1u64),
+                                            false -> false,
                                             true -> {
-                                                let grown: u64 = push_preds(pred_pool, p_start, p_count, 0u64, marks, epoch, stack, next_len);
-                                                transition grown <= stack.length {
-                                                    true -> dfs_back(blocks, pred_pool, block_has_call, marks, epoch, stack, grown, budget - 1u64),
+                                                let pushed: PushPredsResult = push_preds(pred_pool, p_start, p_count, 0u64, marks, epoch, stack, next_len);
+                                                transition pushed.ok && pushed.stack_len <= stack.length {
+                                                    true -> dfs_back(blocks, pred_pool, block_has_call, marks, epoch, stack, pushed.stack_len, budget - 1u64),
                                                     false -> false
                                                 }
                                             }

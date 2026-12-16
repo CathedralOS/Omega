@@ -769,3 +769,198 @@ public machine test_base_view_readiness_csr_and_exit_jump_bfs()
     require_true(exits[0u64] && exits[1u64] && exits[2u64]);
     require_true(!exits[3u64] && !exits[4u64]);
 }
+
+public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
+    satisfies ViewDescriptorLoadsTests::run
+    crashes? Trap
+{
+    // 1. is_call_free_from_idom fails closed on OOB predecessor block ID or malformed pred range.
+    //    B0 -> B1 -> B2 (positive: call-free); B1 has OOB pred 99 (negative: must return false!).
+    let blocks_ok: [|vdl|::BlockEdges; 3] = [
+        |vdl|::BlockEdges {
+            succ_start: 0u64,
+            succ_count: 1u64,
+            pred_start: 0u64,
+            pred_count: 0u64
+        },
+        |vdl|::BlockEdges {
+            succ_start: 1u64,
+            succ_count: 1u64,
+            pred_start: 0u64,
+            pred_count: 1u64
+        },
+        |vdl|::BlockEdges {
+            succ_start: 2u64,
+            succ_count: 0u64,
+            pred_start: 1u64,
+            pred_count: 1u64
+        }
+    ];
+    let pred_ok: [u64; 2] = [0u64, 1u64];
+    let pred_oob: [u64; 2] = [99u64, 1u64];
+    let has_call_none_on_path: [bool; 3] = [false, false, false];
+    mutable marks: [u32; 3] = [0u32, 0u32, 0u32];
+    mutable stack: [u64; 3] = [0u64, 0u64, 0u64];
+    require_true(|vdl|::is_call_free_from_idom(
+        @blocks_ok[..],
+        @pred_ok[..],
+        @has_call_none_on_path[..],
+        true,
+        0u64,
+        2u64,
+        @mutable marks[..],
+        1u32,
+        @mutable stack[..]
+    ));
+    require_true(!|vdl|::is_call_free_from_idom(
+        @blocks_ok[..],
+        @pred_oob[..],
+        @has_call_none_on_path[..],
+        true,
+        0u64,
+        2u64,
+        @mutable marks[..],
+        2u32,
+        @mutable stack[..]
+    ));
+
+    // Malformed pred range on intermediate B1 (pred_start=10 > pred_ok.length) must fail closed.
+    let blocks_bad_span: [|vdl|::BlockEdges; 3] = [
+        blocks_ok[0u64],
+        |vdl|::BlockEdges {
+            succ_start: 1u64,
+            succ_count: 1u64,
+            pred_start: 10u64,
+            pred_count: 1u64
+        },
+        blocks_ok[2u64]
+    ];
+    require_true(!|vdl|::is_call_free_from_idom(
+        @blocks_bad_span[..],
+        @pred_ok[..],
+        @has_call_none_on_path[..],
+        true,
+        0u64,
+        2u64,
+        @mutable marks[..],
+        3u32,
+        @mutable stack[..]
+    ));
+
+    // 2. Sibling aliases sharing a root (access 10 -> root 1, access 20 -> root 1):
+    //    Writing access 10 must mark BOTH root 1 and sibling access 20 as written!
+    let aliases: [|hpc|::DescriptorAlias; 2] = [
+        |hpc|::DescriptorAlias { access_place: 10u32, root_place: 1u32 },
+        |hpc|::DescriptorAlias { access_place: 20u32, root_place: 1u32 }
+    ];
+    mutable written: [u32; 4] = [10u32, 0u32, 0u32, 0u32];
+    let w_count: u64 = |hpc|::expand_aliased_written_places(@aliases[..], @mutable written[..], 1u64, false);
+    let no_slots: [u32; 1] = [0u32];
+    require_true(w_count == 3u64);
+    require_true(!|hpc|::is_descriptor_function_immutable(1u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
+    require_true(!|hpc|::is_descriptor_function_immutable(20u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
+    require_true(|hpc|::is_descriptor_function_immutable(30u32, false, 0u32, false, false, @written[..], w_count, @no_slots[..], 0u64));
+
+    // 3. scan_block_pure_cse honors is_call_barrier even if block_has_call == false,
+    //    and refuses to count reuse when destination_register >= substitutions.length.
+    let barrier_insts: [|hpc|::PureCseInst; 3] = [
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_ADD_I64,
+            operand0: 0u32,
+            operand1: 1u32,
+            operand2: 0u32,
+            immediate: 0u64,
+            float_format_tag: 0u8,
+            destination_register: 2u32,
+            destination_type_tag: 1u8,
+            can_substitute_destination: true
+        },
+        |hpc|::PureCseInst {
+            is_call_barrier: true,
+            is_ordinary_call: false,
+            is_pure_expr: false,
+            expr_kind: 0u8,
+            operand0: 0u32,
+            operand1: 0u32,
+            operand2: 0u32,
+            immediate: 0u64,
+            float_format_tag: 0u8,
+            destination_register: 0u32,
+            destination_type_tag: 0u8,
+            can_substitute_destination: false
+        },
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_ADD_I64,
+            operand0: 0u32,
+            operand1: 1u32,
+            operand2: 0u32,
+            immediate: 0u64,
+            float_format_tag: 0u8,
+            destination_register: 3u32,
+            destination_type_tag: 1u8,
+            can_substitute_destination: true
+        }
+    ];
+    mutable dom_e: [|hpc|::PureCseBinding; 4];
+    mutable loc_e: [|hpc|::PureCseBinding; 4];
+    mutable imm_e: [|hpc|::Imm64Binding; 4];
+    mutable fp_e: [|hpc|::CrossCallFpBinding; 4];
+    mutable ext_e: [u32; 4];
+    mutable subs_4: [u32; 4] = [
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION,
+        |hpc|::NO_SUBSTITUTION
+    ];
+    let res_barrier: |hpc|::PureCseBlockResult = |hpc|::scan_block_pure_cse(
+        @barrier_insts[..],
+        false,
+        0u64,
+        @mutable dom_e[..],
+        0u64,
+        @mutable loc_e[..],
+        @mutable imm_e[..],
+        @mutable fp_e[..],
+        @mutable ext_e[..],
+        @mutable subs_4[..]
+    );
+    require_true(res_barrier.reused_count == 0u64 && subs_4[3u64] == |hpc|::NO_SUBSTITUTION);
+
+    // OOB destination_register (>= substitutions.length) must not increment reused_count.
+    let oob_dest_insts: [|hpc|::PureCseInst; 2] = [
+        barrier_insts[0u64],
+        |hpc|::PureCseInst {
+            is_call_barrier: false,
+            is_ordinary_call: false,
+            is_pure_expr: true,
+            expr_kind: |vdl|::EXPR_ADD_I64,
+            operand0: 0u32,
+            operand1: 1u32,
+            operand2: 0u32,
+            immediate: 0u64,
+            float_format_tag: 0u8,
+            destination_register: 9u32,
+            destination_type_tag: 1u8,
+            can_substitute_destination: true
+        }
+    ];
+    let res_oob_dest: |hpc|::PureCseBlockResult = |hpc|::scan_block_pure_cse(
+        @oob_dest_insts[..],
+        false,
+        0u64,
+        @mutable dom_e[..],
+        0u64,
+        @mutable loc_e[..],
+        @mutable imm_e[..],
+        @mutable fp_e[..],
+        @mutable ext_e[..],
+        @mutable subs_4[..]
+    );
+    require_true(res_oob_dest.reused_count == 0u64);
+}
