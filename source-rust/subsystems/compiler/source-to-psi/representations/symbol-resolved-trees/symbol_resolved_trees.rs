@@ -38,6 +38,7 @@ pub mod continuations;
 mod nodes;
 mod roots;
 mod selections;
+pub mod side_table;
 pub mod tables;
 
 pub use nodes::{
@@ -54,6 +55,10 @@ pub mod block_values {
 pub use selections::{
     AuthoredSelectionExtensionFrontier, AuthoredSelectionExtensionRebaseError,
     AuthoredSelectionOccurrenceStore,
+};
+pub use side_table::{
+    CallRoute, CallRouteEntry, CallRouteKind, FileAliasEntry, MachineOverloadEntry, ResolveRefusal,
+    ResolveRefusalKind, ResolvedSideTable, ResolvedSyntaxProgram, SymbolId,
 };
 pub use tables::{
     SymbolResolvedBodyStorage, SymbolResolvedDeclarationStorage, SymbolResolvedTypeStorage,
