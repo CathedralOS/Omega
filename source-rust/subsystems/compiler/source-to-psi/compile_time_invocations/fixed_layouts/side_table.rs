@@ -11,7 +11,9 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use layout_plans::{LayoutPlacementReport, LayoutTargetFacts, StorageGeometry};
 use symbols::SymbolHandle;
 use syntax_trees::item::{DataMember, Item, ItemHandle};
-use typed_trees::side_table::{TypeId, TypeKind};
+use typed_trees::side_table::{
+    PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind, TypeId, TypeKind,
+};
 
 use super::placements;
 pub use super::reflection::LayoutSchema;
@@ -21,9 +23,6 @@ use super::validation;
 use crate::compile_time_invocations::BuildTimeValue;
 use crate::compile_time_invocations::constants::side_table::resolve_array_extent_from_side_tables;
 use crate::compile_time_invocations::side_table::SideTableContext;
-use crate::source_state::{
-    PlanLaidFieldLayoutSource, PlanLaidSchemaField, PlanLaidSchemaFieldKind,
-};
 
 /// One closed `data` declaration reflected from additive side-tables for fixed-layout planning.
 pub struct SideTableLayoutDemand {
