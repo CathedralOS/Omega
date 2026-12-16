@@ -206,8 +206,10 @@ public machine record(
         !|checked|::is_ok(verdict) -> {},
         caller == 0 || callee == 0 || caller_slot >= |ir|::MAX_LOWERED_MACHINES || callee_slot >= |ir|::MAX_LOWERED_MACHINES || owner == 0 || owner > program.blocks.length || value == 0 || value > program.insts.length ->
             |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_INVALID_CALL_TARGET, caller, block_id, instruction, callee),
-        !permits(@program.reach, |ceilings|::AXIS_REACH, caller_slot, callee_slot) || !permits(@program.entries, |ceilings|::AXIS_ENTRIES, caller_slot, callee_slot) || (!program.progress[caller_slot].may_diverge && program.progress[callee_slot].may_diverge) ->
+        !permits(@program.reach, |ceilings|::AXIS_REACH, caller_slot, callee_slot) || !permits(@program.entries, |ceilings|::AXIS_ENTRIES, caller_slot, callee_slot) ->
             |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_PRECONDITION, caller, block_id, instruction, callee),
+        !program.progress[caller_slot].may_diverge && program.progress[callee_slot].may_diverge ->
+            |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_TERMINATION_CEILING, caller, block_id, instruction, callee),
         _ -> {
             let body: |ir|::LoweredBlock = program.blocks[owner - 1];
             let tail: bool = body.terminator_kind == |ir|::TERM_RETURN && value == (body.inst_start as u64) + (body.inst_count as u64) && (body.term_val_a == instruction

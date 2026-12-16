@@ -352,6 +352,7 @@ machine source_check_error(
                 |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> "omega: CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS",
                 |verdict|::CHECK_REFUSAL_LOAN_CONFLICT -> "omega: CHECK_REFUSAL_LOAN_CONFLICT",
                 |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE -> "omega: CHECK_REFUSAL_UNRANKED_CYCLE",
+                |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> "omega: termination promise invokes a callable without a termination guarantee (termination)",
                 |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "omega: CHECK_REFUSAL_INVALID_POLICY",
                 |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "omega: CHECK_REFUSAL_UNCOVERED_CRASH",
                 |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "omega: CHECK_REFUSAL_NORMAL_RETURN",
@@ -361,6 +362,86 @@ machine source_check_error(
                 |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> "omega: CHECK_REFUSAL_DOMAIN_RESTORATION",
                 _ -> "omega: unknown source verification refusal"
             }
+    }
+}
+
+// The input buffer has already been released. Resolve each end of the
+// checked call through its own specialization and retained symbol.
+machine report_check_failure(
+    check: SourceCheck,
+    workspace: @|frontend|::Stage06Workspace,
+    fallback: @[u8]
+) -> bool
+    reaches |process|::StandardError
+{
+    transition check {
+        SourceCheck::Finished { outcome } ->
+            match outcome {
+                |frontend|::ParseThroughCheckResult::CheckRefused { refusal } ->
+                    match refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING {
+                        true -> report_call(workspace, refusal, fallback),
+                        false -> failure(fallback)
+                    },
+                _ -> failure(fallback)
+            },
+        _ -> failure(fallback)
+    }
+
+    machine report_call(
+        workspace: @|frontend|::Stage06Workspace,
+        refusal: |verdict|::CheckRefusal,
+        fallback: @[u8]
+    ) -> bool
+        reaches |process|::StandardError
+    {
+        let caller: u64 = name_slot(workspace, refusal.machine_index);
+        let callee: u64 = name_slot(workspace, refusal.related_id);
+        transition {
+            caller >= |symbols|::MAX_NAMES || callee >= |symbols|::MAX_NAMES -> failure(fallback),
+            _ -> {
+                let pool: @|symbols|::NamePool = @workspace.resolved.names;
+                let first: u64 = pool.starts[caller] as u64;
+                let last: u64 = first + (pool.lengths[caller] as u64);
+                let start: u64 = pool.starts[callee] as u64;
+                let end: u64 = start + (pool.lengths[callee] as u64);
+                transition {
+                    first >= last || last > pool.bytes.length || start >= end || end > pool.bytes.length -> failure(fallback),
+                    _ -> {
+                        |err|::ErrorConsole::write("omega: termination promise invokes a callable without a termination guarantee: machine `");
+                        |err|::ErrorConsole::write(@pool.bytes[first..last]);
+                        |err|::ErrorConsole::write("` guarantees termination but calls `");
+                        |err|::ErrorConsole::write(@pool.bytes[start..end]);
+                        |err|::ErrorConsole::write("`, which does not; declare `terminates?` on `");
+                        |err|::ErrorConsole::write(@pool.bytes[first..last]);
+                        failure("` (termination)")
+                    }
+                }
+            }
+        }
+    }
+
+    machine name_slot(
+        workspace: @|frontend|::Stage06Workspace,
+        id: u32
+    ) -> u64 {
+        let row: u64 = (id as u64) -| 1;
+        transition {
+            id == 0 || id > workspace.lowered.machine_count || row >= workspace.lowered.machines.length -> |symbols|::MAX_NAMES,
+            _ -> {
+                let symbol: u64 = workspace.lowered.machines[row].sym_id as u64;
+                let index: u64 = symbol -| 1;
+                transition {
+                    symbol == 0 || symbol >(workspace.resolved.symbol_count as u64) || index >= workspace.resolved.symbol_name.length -> |symbols|::MAX_NAMES,
+                    _ -> {
+                        let name: u32 = workspace.resolved.symbol_name[index];
+                        match name > 0 && name <= workspace.resolved.names.count {
+                            true -> (name as u64) - 1,
+                            false -> |symbols|::MAX_NAMES
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -767,6 +848,7 @@ machine build_input_error(
                 |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS -> "index out of bounds in Build",
                 |verdict|::CHECK_REFUSAL_LOAN_CONFLICT -> "conflicting loans in Build",
                 |verdict|::CHECK_REFUSAL_UNRANKED_CYCLE -> "Build cycle has no established ranking",
+                |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> "Build termination promise invokes a callable without a termination guarantee (termination)",
                 |verdict|::CHECK_REFUSAL_INVALID_POLICY -> "invalid arithmetic policy in Build",
                 |verdict|::CHECK_REFUSAL_UNCOVERED_CRASH -> "Build does not cover a possible crash",
                 |verdict|::CHECK_REFUSAL_NORMAL_RETURN -> "unexpected normal return in Build",
@@ -829,7 +911,7 @@ public machine plan_target(
         request.tests || request.compare_tests -> failure("omega: hosted test builds are unavailable"),
         plan.selected_target_profile != directory.target || (slot.exists && slot.owner != directory.target) -> failure("omega: target entry mismatch"),
         !slot.exists && (!plan_request.check_only || project.roots.free_main_machine_count != 0) -> failure("omega: missing program entry"),
-        check_error.length != 0 -> failure(check_error),
+        check_error.length != 0 -> report_check_failure(project.source_check, @project.workspace, check_error),
         plan_request.check_only -> {
             transition {
                 project.workspace.parsed.roots.import_count != 0 -> failure("omega: checking imported sources is unavailable"),
