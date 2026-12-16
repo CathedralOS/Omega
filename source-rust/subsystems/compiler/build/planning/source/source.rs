@@ -3,6 +3,7 @@
 use super::super::{PlanningServices, refusal};
 
 mod build_recheck;
+mod handoff_cache;
 mod product_queries;
 mod successor_providers;
 use crate::build_execution::{
@@ -312,6 +313,28 @@ impl PlannedProduct {
             ),
             || self.product_stage(&[profile]),
         )?;
+        let lookup = timings.is_enabled().then(std::time::Instant::now);
+        let cache = source_compiler::core_artifact_backend().and_then(|backend| {
+            handoff_cache::Entry::new(
+                backend,
+                stage.source().declaration_source_key()?,
+                &handoff,
+                build,
+            )
+        });
+        if let Some(entry) = &cache
+            && let Some(saved) = entry.load()
+        {
+            timings.add_completed(
+                artifacts::compile_timings::StageMeta::new(
+                    "dependency handoff / reuse admitted declarations",
+                    "ProductStage",
+                    "PackageBuildHandoff",
+                ),
+                lookup.map_or(0, |started| started.elapsed().as_micros()),
+            );
+            return Ok(saved);
+        }
         let declarations = source_compiler::package_handoff_declarations_with_timings(
             stage.source(),
             &build.native_formations,
@@ -327,13 +350,17 @@ impl PlannedProduct {
             )
             .map_err(|why| refusal(why.to_owned()))?
             .with_deferred_services(declarations.deferred_services);
-        handoff
+        let handoff = handoff
             .with_native_binding_outputs(
                 declarations.native,
                 declarations.intents,
                 build.config.native_binding_evaluation.clone(),
             )
-            .map_err(refusal)
+            .map_err(refusal)?;
+        if let Some(entry) = cache {
+            entry.save(&handoff);
+        }
+        Ok(handoff)
     }
 
     pub fn attribute_diagnostics(&self, rows: &mut [Diagnostic]) {
