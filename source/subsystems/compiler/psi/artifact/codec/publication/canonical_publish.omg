@@ -3242,7 +3242,7 @@ public machine push_structural_return(
 public machine push_residual(
     input: @mutable CanonicalPublishInput,
     moved: PublishedStructArg,
-    ordinal: u64,
+    field_id: u64,
     storage: u64
 ) -> bool {
     let at: u64 = input.cleanup_action_count;
@@ -3250,7 +3250,9 @@ public machine push_residual(
     let prefix: u64 = moved.first_seg as u64;
     let leaf: u64 = first +| ((moved.seg_count as u64) -| 1);
     transition {
-        moved.place_id == 0 || storage == 0 || storage > input.structural_type_count || ordinal >= CANONICAL_MAX_STRUCTURAL_FIELDS -> false,
+        moved.place_id == 0 || storage == 0 || storage > input.structural_type_count -> false,
+        field_id == 0 || field_id > input.structural_field_count || field_id > input.structural_fields.length -> false,
+        input.structural_fields[field_id - 1].id != field_id -> false,
         moved.seg_count == 0 || moved.seg_count > 2 || prefix >= first || prefix >= input.path_segs.length -> false,
         at >= input.cleanup_actions.length || first >= input.path_segs.length || leaf >= input.path_segs.length -> false,
         _ -> {
@@ -3261,7 +3263,7 @@ public machine push_residual(
                 },
                 false -> {}
             };
-            input.path_segs[leaf] = PublishedPathSeg { tag: |places|::SEG_FIELD, field_index: ordinal as u32, .. };
+            input.path_segs[leaf] = PublishedPathSeg { tag: |places|::SEG_FIELD, u64_a: field_id, .. };
             input.path_seg_count = leaf + 1;
             input.cleanup_actions[at] = PublishedCleanupAction {
                 tag: |spwire|::TAG_CLEANUP_DISCARD_RESIDUAL,
@@ -3618,7 +3620,7 @@ public machine push_field_copy(
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[slot];
             let valid: bool = match access {
-                |decl_tags|::ACCESS_SHARED_BORROW -> count != 0 && shared_byte_view(row),
+                |decl_tags|::ACCESS_SHARED_BORROW -> count != 0 && (shared_byte_view(row) || shared_byte_list(input, row)),
                 |decl_tags|::ACCESS_OWNED ->
                     (row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM) && !row.owns_linear_claim && row.descriptor_cleanup,
                 _ -> false
@@ -3772,6 +3774,37 @@ machine shared_byte_view(
     spec: PublishedStructuralTypeSpec
 ) -> bool {
     spec.shape_tag == |stype|::TAG_BYTE_SEQUENCE && spec.has_target_access && spec.target_access == |sfield|::TAG_ACCESS_SHARED_BORROW
+}
+
+machine shared_byte_list(
+    input: @CanonicalPublishInput,
+    spec: PublishedStructuralTypeSpec
+) -> bool {
+    let element: u64 = spec.target_type;
+    spec.shape_tag == |stype|::TAG_ELEMENT_VIEW && spec.has_target_access && spec.target_access == |decl_tags|::ACCESS_SHARED_BORROW && element > 0
+        && element <= input.structural_type_count && element <= input.structural_types.length && input.structural_types[element - 1].id == element
+        && shared_byte_view(input.structural_types[element - 1])
+}
+
+// The declaration identifies the kind of measurement. A borrowed list
+// contains descriptors, so its length counts elements, never backing bytes.
+public machine collection_length_tag(
+    input: @CanonicalPublishInput,
+    storage: u64
+) -> u8 {
+    transition {
+        storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[storage - 1];
+            transition {
+                row.id != storage -> 0,
+                row.shape_tag == |stype|::TAG_FIXED_ARRAY -> |sop_enc|::OP_FIXED_ARRAY_LENGTH,
+                shared_byte_view(row) -> |sop_enc|::OP_BYTE_SEQUENCE_LENGTH,
+                shared_byte_list(input, row) -> |sop_enc|::OP_ELEMENT_VIEW_LENGTH,
+                _ -> 0
+            }
+        }
+    }
 }
 
 public data ArrayIndex [copy] {
@@ -12445,14 +12478,80 @@ machine encode_operation_evidence_section(
     }
 }
 
+// Stage 07 assigns field ids densely when it constructs the declaration
+// table. A canonical path preserves that id. An operand path instead
+// encodes the field name's interned identity (encoding.md, structural path).
+// Resolve both representations from the same field after interning.
+public machine publish_source_psiart_v4(
+    input: @mutable CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    out: @mutable [u8]
+) -> CanonicalPublishResult {
+    let prepared: bool = build_identities(input, scratch) && bind_fields(
+        @mutable input.path_segs[..],
+        input.path_seg_count,
+        @input.structural_fields[..],
+        input.structural_field_count,
+        @scratch.structural_field_id_idx[..],
+        scratch.identity_count,
+        0
+    );
+    encode_publication(input, scratch, out, prepared)
+
+    machine bind_fields(
+        segments: @mutable [PublishedPathSeg],
+        count: u64,
+        fields: @[PublishedStructuralField],
+        field_count: u64,
+        names: @[u32],
+        name_count: u64,
+        index: u64
+    ) -> bool
+        requires index <= count
+        terminates by count - index
+    {
+        transition {
+            count > segments.length || field_count > fields.length || field_count > names.length -> false,
+            index == count -> true,
+            _ -> {
+                let field: u64 = segments[index].u64_a;
+                let ok: bool = match {
+                    segments[index].tag != |places|::SEG_FIELD -> true,
+                    field == 0 || field > field_count || fields[field - 1].id != field -> false,
+                    names[field - 1] == 0 || (names[field - 1] as u64) > name_count -> false,
+                    _ -> {
+                        segments[index].field_index = names[field - 1];
+                        true
+                    }
+                };
+                transition ok {
+                    false -> false,
+                    true -> bind_fields(segments, count, fields, field_count, names, name_count, index + 1)
+                }
+            }
+        }
+    }
+}
+
+// Preassembled wire input already gives the field identities directly.
 public machine publish_canonical_psiart_v4(
     input: @CanonicalPublishInput,
     scratch: @mutable CanonicalPublishScratch,
     out: @mutable [u8]
 ) -> CanonicalPublishResult {
+    let prepared: bool = build_identities(input, scratch);
+    encode_publication(input, scratch, out, prepared)
+}
+
+machine encode_publication(
+    input: @CanonicalPublishInput,
+    scratch: @mutable CanonicalPublishScratch,
+    out: @mutable [u8],
+    prepared: bool
+) -> CanonicalPublishResult {
     mutable zero_fp: [u8; 32];
     let fail: CanonicalPublishResult = CanonicalPublishResult { ok: false, written: 0u64, fingerprint: zero_fp };
-    transition !build_identities(input, scratch) {
+    transition !prepared {
         true -> fail,
         _ -> {
             let sem_res: |codec_bytes|::WriteResult = encode_semantic_module(input, scratch);

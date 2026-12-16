@@ -2613,10 +2613,37 @@ public machine test_publish_shared_byte_fields_in_lifetime_record(
     require_ok(bufs.workspace.input.structural_params[1].access == |declaration|::ACCESS_SHARED_BORROW);
     let copied: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[0];
     require_ok(copied.op_tag == |structural|::OP_STRUCTURAL_LEAF_COPY && copied.id_a == bufs.workspace.input.structural_params[0].place_id);
-    require_ok(copied.count_a == 1 && bufs.workspace.input.path_segs[0].field_index == 1);
+    require_ok(copied.count_a == 1 && bufs.workspace.input.path_segs[0].field_index == bufs.workspace.scratch.structural_field_id_idx[1]);
+    require_ok(bufs.workspace.input.path_segs[0].u64_a == bufs.workspace.input.structural_fields[1].id);
     require_ok(bufs.workspace.input.struct_op_results[0].structural_type == 1 && bufs.workspace.input.struct_op_results[0].place_id == bufs.workspace.value_places[4].id);
     require_ok(bufs.workspace.value_places[4].access == |declaration|::ACCESS_SHARED_BORROW && bufs.workspace.val_remap[4] == 0);
     program.insts[4].arg_b = 0;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Measure both descriptors. The list counts elements, not the bytes
+    // in its first element or the bytes of the neighboring field.
+    program.insts[4].arg_b = 1;
+    let label_size: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_COLLECTION_LENGTH, |typed_table|::TYPE_U64, 5, 0, 0);
+    let sequence: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_FIELD_READ, list, receiver, 0, 0);
+    let count: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_COLLECTION_LENGTH, |typed_table|::TYPE_U64, sequence, 0, 0);
+    require_ok(label_size == 6 && sequence == 7 && count == 8);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_RETURN, count, 0, 0, 0);
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.struct_op_count == 4 && bufs.workspace.input.struct_arg_count == 2);
+    require_ok(bufs.workspace.input.struct_ops[1].op_tag == |structural|::OP_BYTE_SEQUENCE_LENGTH);
+    require_ok(bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_STRUCTURAL_LEAF_COPY);
+    require_ok(bufs.workspace.input.path_segs[1].field_index == bufs.workspace.scratch.structural_field_id_idx[0]);
+    require_ok(bufs.workspace.input.path_segs[1].field_index > 0 && bufs.workspace.input.path_segs[0].field_index != bufs.workspace.input.path_segs[1].field_index);
+    require_ok(bufs.workspace.input.struct_ops[3].op_tag == |structural|::OP_ELEMENT_VIEW_LENGTH);
+    require_ok(bufs.workspace.input.struct_args[0].place_id == bufs.workspace.value_places[4].id);
+    require_ok(bufs.workspace.input.struct_args[1].place_id == bufs.workspace.value_places[6].id && bufs.workspace.value_places[6].storage == 2);
+    require_ok(bufs.workspace.input.struct_args[1].access == |declaration|::ACCESS_SHARED_BORROW && bufs.workspace.val_remap[7] != 0);
+    bufs.workspace.input.path_segs[1].u64_a = 3;
+    require_ok(!|canonical_publish|::publish_source_psiart_v4(@mutable bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.out_bytes[..]).ok);
+    program.insts[7].type_id = |typed_table|::TYPE_U32;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[7].type_id = |typed_table|::TYPE_U64;
+    program.insts[7].arg_a = receiver;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 
     machine shared(
@@ -4641,6 +4668,57 @@ public machine test_sum_parameters_publish_case_payload_partitions(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     verdict.payload_case[7] = empty;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_published_lengths_of_a_local_array_and_a_byte_literal(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let slice: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0, 0);
+    let view: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, slice, |typed_table|::REF_ACCESS_SHARED, 0);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U64, |typed_table|::FixedArrayLength::Literal { value: 2 });
+    let pair: u32 = |lowered_ir|::append_local(@mutable program, 100, array, false, false);
+    program.machines[0].local_count = 1;
+    require_ok(|lowered_ir|::append_arg(@mutable program, 1));
+    require_ok(|lowered_ir|::append_arg(@mutable program, 2));
+    let values: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_ARRAY_INIT, array, 0, 2, 2);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STORE_LOCAL, array, pair, values, 0);
+    let local: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_LOAD_LOCAL, array, pair, 0, 0);
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_COLLECTION_LENGTH, |typed_table|::TYPE_U64, local, 0, 0);
+    let bytes: u32 = |lowered_ir|::append_bytes(@mutable program, 1, view, "ten");
+    let size: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_COLLECTION_LENGTH, |typed_table|::TYPE_U64, bytes, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, 1, |lowered_ir|::TERM_RETURN, size, 0, 0, 0);
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    let custody: |canonical_stage07|::CanonicalPublicationCustody = |canonical_stage07|::default_portable_publication_custody();
+    let published: |canonical_stage07|::CanonicalPsiCustodyPublishResult = |canonical_stage07|::publish_canonical_psiart_with_custody(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    let written: u64 = published.result.written;
+    require_ok(published.result.ok && written > 0 && written <= bufs.out_bytes.length);
+    require_ok(local_admission(@bufs.out_bytes[..written], @published.closed_module.identity, 1, 1));
+    require_ok(bufs.workspace.input.struct_op_count == 4 && bufs.workspace.input.struct_arg_count == 2);
+    require_ok(bufs.workspace.input.struct_ops[1].op_tag == |structural|::OP_FIXED_ARRAY_LENGTH);
+    require_ok(bufs.workspace.input.struct_ops[3].op_tag == |structural|::OP_BYTE_SEQUENCE_LENGTH);
+    require_ok(bufs.workspace.input.struct_args[0].place_id == bufs.workspace.input.structural_places[0].place_id);
+    require_ok(bufs.workspace.input.struct_args[1].place_id == bufs.workspace.input.structural_places[1].place_id);
+    require_ok(bufs.workspace.input.struct_args[0].access == |declaration|::ACCESS_SHARED_BORROW);
+    bufs.workspace.input.struct_args[0].access = |declaration|::ACCESS_WRITE_ONLY_BORROW;
+    require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.out_bytes[..]).ok);
 }
 
 public machine test_byte_literal_destinations_have_dense_ordinals_and_no_operation_result(

@@ -28,6 +28,13 @@ public machine shared_bytes(
     shared_element(pool, ty) == |types|::TYPE_U8
 }
 
+public machine shared_byte_list(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> bool {
+    shared_bytes(pool, shared_element(pool, ty))
+}
+
 // record_casts.byte_field checks the selected domain at the source
 // occurrence. Establish that predicate on the bytes held by this exact
 // literal, without creating a new descriptor or extending a loan.
@@ -93,7 +100,22 @@ public machine declare(
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length -> 0,
                 input.structural_types[id - 1].shape_tag != |wire|::TAG_BYTE_SEQUENCE -> 0,
                 bytes == ty -> id,
-                _ -> append(input, id, "ref(slice(ref(slice(named(name(u8))))))")
+                ty == 0 || (ty as u64) > ids.length -> 0,
+                _ -> {
+                    let slot: u64 = (ty as u64) - 1;
+                    match ids[slot] == 0 {
+                        true -> {
+                            ids[slot] = append(input, id, "ref(slice(ref(slice(named(name(u8))))))");
+                        },
+                        false -> {}
+                    };
+                    let list: u64 = ids[slot];
+                    transition {
+                        list == 0 || list > input.structural_type_count || list > input.structural_types.length -> 0,
+                        input.structural_types[list - 1].shape_tag != |wire|::TAG_ELEMENT_VIEW || input.structural_types[list - 1].target_type != id -> 0,
+                        _ -> list
+                    }
+                }
             }
         }
     }

@@ -1039,7 +1039,7 @@ machine emit_projection(
                 !write && !workspace.needs_value[slot] && (aggregate || |typed_table|::type_kind(@typed.pool, inst.type_id) == |typed_table|::TY_KIND_ARRAY) ->
                     state,
                 !write && aggregate -> capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace),
-                !write && |views|::shared_bytes(@typed.pool, inst.type_id) ->
+                !write && (|views|::shared_bytes(@typed.pool, inst.type_id) || |views|::shared_byte_list(@typed.pool, inst.type_id)) ->
                     capture_field(inst.type_id, |declaration|::ACCESS_SHARED_BORROW, slot, place, @path, state, workspace),
                 !aggregate && |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) && !writable_record_root(program, program.insts[root], place, workspace) ->
@@ -1276,6 +1276,10 @@ machine emit_element_view(
             let source: |projection|::Place = workspace.value_places[a - 1];
             let slice: u32 = |typed_table|::type_data_a(@typed.pool, ty);
             let element: u64 = |collection_views|::nominal_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
+            let tag: u8 = match element != 0 {
+                true -> |structural|::OP_ELEMENT_VIEW_LENGTH,
+                false -> |collection_views|::length_tag(@typed.pool, ty, source, @workspace.input)
+            };
             let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
                 id: state.next_value_id,
                 scalar_type: |scalar_body|::unsigned_type(64)
@@ -1286,8 +1290,9 @@ machine emit_element_view(
                 increment_u64_clamped(state.next_value_id)
             );
             transition {
-                element == 0 || (read && inst.type_id != |typed_table|::type_data_a(@typed.pool, slice)) -> invalid,
-                !|collection_views|::measure(@mutable workspace.input, source.id, state.next_op_id, measured) -> block_state_error(CANONICAL_PUB_CAPACITY),
+                tag == 0 || (!length && element == 0) -> invalid,
+                read && inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
+                !|collection_views|::measure(@mutable workspace.input, source, tag, state.next_op_id, measured) -> block_state_error(CANONICAL_PUB_CAPACITY),
                 length -> {
                     workspace.val_remap[slot] = measured.id;
                     workspace.val_types[slot] = measured.scalar_type;
@@ -1863,8 +1868,8 @@ machine publish_selected(
                                                     failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
                                                 _ -> {
                                                     workspace.input.entry = |semantic_prefix|::CallableEntry::Machine { id: entry_id };
-                                                    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
-                                                        @workspace.input,
+                                                    let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_source_psiart_v4(
+                                                        @mutable workspace.input,
                                                         @mutable workspace.scratch,
                                                         output
                                                     );
@@ -2205,7 +2210,10 @@ machine publish_selected(
         transition !local.is_param || access == 0 {
             true -> CANONICAL_PUB_UNSUPPORTED_TYPE,
             false -> {
-                let selected: |storage|::Declaration = match |views|::shared_bytes(@typed.pool, local.type_id) {
+                let selected: |storage|::Declaration = match |views|::shared_bytes(@typed.pool, local.type_id) || |views|::shared_byte_list(
+                        @typed.pool,
+                        local.type_id
+                    ) {
                     true -> {
                         let id: u64 = |views|::declare(@typed.pool, local.type_id, @mutable workspace.storage_types.ids[..], @mutable workspace.input);
                         match id == 0 {

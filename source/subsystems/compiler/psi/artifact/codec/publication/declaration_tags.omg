@@ -7,6 +7,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 public const ACCESS_MUTABLE_BORROW: u8 = |tags|::ACCESS_MUTABLE_BORROW;
 public const ACCESS_OWNED: u8 = |tags|::ACCESS_OWNED;
 public const ACCESS_SHARED_BORROW: u8 = |tags|::ACCESS_SHARED_BORROW;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = |tags|::ACCESS_WRITE_ONLY_BORROW;
 public const CALL_RESULT_SCALAR: u8 = |tags|::CALL_RESULT_SCALAR;
 public const CALL_RESULT_STRUCTURAL: u8 = |tags|::CALL_RESULT_STRUCTURAL;
 public const CALL_RESULT_UNIT: u8 = |tags|::CALL_RESULT_UNIT;
