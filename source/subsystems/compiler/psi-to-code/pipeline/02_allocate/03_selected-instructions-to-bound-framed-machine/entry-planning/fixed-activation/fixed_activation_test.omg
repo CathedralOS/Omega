@@ -494,7 +494,117 @@ public machine test_import_recipe_dedup_and_target_resources()
     );
     assert_eq_u64(bad_target.status, |imp|::IMP_STATUS_TARGET_MISMATCH);
 
-    // Wasm with non-empty imports rejects.
+    // Wasm with non-empty imports rejects, while Wasm with empty imports yields RECIPE_EMPTY.
     let wasm_err: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(1u64, |imp|::FMT_WASM, |imp|::IMP_ARCH_WASM32, @inputs[..], @mutable retained[..]);
     assert_eq_u64(wasm_err.status, |imp|::IMP_STATUS_WASM_UNSUPPORTED);
+    let empty_inputs: [|imp|::ImportLocatorRow; 0] = [];
+    let wasm_empty: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(
+        1u64,
+        |imp|::FMT_WASM,
+        |imp|::IMP_ARCH_WASM32,
+        @empty_inputs[..],
+        @mutable retained[..]
+    );
+    assert_eq_u64(wasm_empty.status, |imp|::IMP_STATUS_OK);
+    assert_eq_u64(wasm_empty.recipe, |imp|::RECIPE_EMPTY);
+
+    // COFF AArch64 uses Aarch64Indirect; unknown object_format or arch fails closed.
+    let coff_arm: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(
+        1u64,
+        |imp|::FMT_COFF,
+        |imp|::IMP_ARCH_AARCH64,
+        @inputs[..],
+        @mutable retained[..]
+    );
+    assert_eq_u64(coff_arm.status, |imp|::IMP_STATUS_OK);
+    assert_eq_u64(coff_arm.recipe, |imp|::RECIPE_AARCH64_INDIRECT);
+
+    let bad_fmt: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(1u64, 99u64, |imp|::IMP_ARCH_X86_64, @inputs[..], @mutable retained[..]);
+    assert_eq_u64(bad_fmt.status, |imp|::IMP_STATUS_UNSUPPORTED_TARGET);
+    let bad_arch: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(1u64, |imp|::FMT_ELF, 99u64, @inputs[..], @mutable retained[..]);
+    assert_eq_u64(bad_arch.status, |imp|::IMP_STATUS_UNSUPPORTED_TARGET);
+    let bad_empty_fmt: |imp|::ImportProgramPlanResult = |imp|::plan_import_program(
+        1u64,
+        99u64,
+        |imp|::IMP_ARCH_X86_64,
+        @empty_inputs[..],
+        @mutable retained[..]
+    );
+    assert_eq_u64(bad_empty_fmt.status, |imp|::IMP_STATUS_UNSUPPORTED_TARGET);
+}
+
+public machine test_fixed_activation_checked_bounds_and_alignment()
+    satisfies FixedActivationTests::run
+    crashes? Trap
+{
+    let ok_edges: [|fa|::CallEdgeRow; 2] = [
+        |fa|::CallEdgeRow { caller: 1u64, callee: 2u64 },
+        |fa|::CallEdgeRow { caller: 2u64, callee: 63u64 }
+    ];
+    let checked_ok: |fa|::MaySuspendMaskResult = |fa|::compute_may_suspend_mask_checked(|fa|::machine_bit(63u64), @ok_edges[..]);
+    assert_eq_u64(checked_ok.status, |fa|::FIX_STATUS_OK);
+    assert_eq_u64(checked_ok.mask, |fa|::machine_bit(1u64) | |fa|::machine_bit(2u64) | |fa|::machine_bit(63u64));
+
+    let oob_caller_edges: [|fa|::CallEdgeRow; 1] = [|fa|::CallEdgeRow { caller: 64u64, callee: 2u64 }];
+    let checked_oob_caller: |fa|::MaySuspendMaskResult = |fa|::compute_may_suspend_mask_checked(|fa|::machine_bit(2u64), @oob_caller_edges[..]);
+    assert_eq_u64(checked_oob_caller.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
+
+    let oob_callee_edges: [|fa|::CallEdgeRow; 1] = [|fa|::CallEdgeRow { caller: 1u64, callee: 64u64 }];
+    let checked_oob_callee: |fa|::MaySuspendMaskResult = |fa|::compute_may_suspend_mask_checked(0u64, @oob_callee_edges[..]);
+    assert_eq_u64(checked_oob_callee.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
+
+    let empty_val: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
+        present: false,
+        is_borrowed_ref: false,
+        byte_size: 0u64,
+        alignment: 1u64
+    };
+    let no_demands: [|fa|::SplitCalleeDemandRow; 0] = [];
+    mutable sites: [|fa|::SplitSwitchSiteRow; 2] = [|fa|::empty_switch_site(), |fa|::empty_switch_site()];
+    let over_u32_align: u64 = 4294967296u64;
+
+    // 4 GiB alignment with zero bytes has stack_top == 0 but exceeds u32 layout alignment.
+    let bad_fixed_align: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_FIXED,
+        false,
+        0u64,
+        16u64,
+        0u64,
+        empty_val,
+        empty_val,
+        1u64,
+        0u64,
+        0u64,
+        over_u32_align,
+        0u64,
+        16u64,
+        0u64,
+        @no_demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(bad_fixed_align.status, |fa|::FIX_STATUS_INVALID_ALIGNMENT);
+
+    // Split mode with a caller >= 64 in callee_demands fails closed instead of silently skipping.
+    let oob_demands: [|fa|::SplitCalleeDemandRow; 1] = [|fa|::SplitCalleeDemandRow { caller: 64u64, callee: 5u64, outgoing_copy_bytes: 0u64, callee_ceiling_bytes: 64u64, callee_stack_alignment: 16u64 }];
+    let bad_caller: |fa|::SplitPlanResult = |fa|::measure_activation_storage(
+        |fa|::ARCH_X86_64,
+        |fa|::STORAGE_SPLIT,
+        false,
+        0u64,
+        16u64,
+        32u64,
+        empty_val,
+        empty_val,
+        1u64,
+        32u64,
+        240u64,
+        16u64,
+        64u64,
+        16u64,
+        |fa|::machine_bit(1u64),
+        @oob_demands[..],
+        @mutable sites[..]
+    );
+    assert_eq_u64(bad_caller.status, |fa|::FIX_STATUS_CAPACITY_EXCEEDED);
 }
