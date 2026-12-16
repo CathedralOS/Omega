@@ -1440,6 +1440,26 @@ public machine test_local_trait_arguments_check_operation_refinements()
         |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
         @mutable workspace
     );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks; } trait LocalLogger = Logger { machine * suspends false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() -> u32 reaches none { 1 } } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine other blocks false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
+    verify_selection(
+        "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none {} machine read() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}",
+        |types|::TYPE_REFUSAL_CONTRACT_MISMATCH,
+        @mutable workspace
+    );
 
     machine verify_selection(
         source: @[u8],

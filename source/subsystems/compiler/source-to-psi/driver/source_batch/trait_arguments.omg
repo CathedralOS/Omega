@@ -1,6 +1,7 @@
 // Trait applications use syntax handles into one page and symbols into the
 // whole module. Compare the selected conformance to the formal trait, then
 // apply each refined ceiling to the implementation of its base operation.
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/names/identifiers.omg as ids;
@@ -137,17 +138,22 @@ machine select_provider(
                                     let parent: |parser|::Root = roots.items[root];
                                     match parent {
                                         |parser|::Root::Trait { declaration } ->
-                                            requirements(
-                                                source,
-                                                roots,
-                                                table,
-                                                base,
-                                                declaration.machines,
-                                                bound.refinement_clauses,
-                                                provider.members,
-                                                declaration.machines.count,
-                                                typed
-                                            ),
+                                            match {
+                                                declaration.generics.type_parameters.count != 0 || declaration.refines.arena_index != 0 || declaration.parents.count != 0 || declaration.machines.count != provider.members.count ->
+                                                    mismatch(typed, provider.alias),
+                                                _ ->
+                                                    requirements(
+                                                        source,
+                                                        roots,
+                                                        table,
+                                                        base,
+                                                        declaration.machines,
+                                                        bound.refinement_clauses,
+                                                        provider.members,
+                                                        declaration.machines.count,
+                                                        typed
+                                                    )
+                                            },
                                         _ -> mismatch(typed, provider.alias)
                                     }
                                 }
@@ -172,6 +178,59 @@ machine name_id(
         true -> |symbols|::lookup_name_id(@table.names, @source[start..end]),
         false -> 0
     }
+}
+
+// Waiting clauses survive on the typed signature. Reject obligations
+// that cannot yet be represented by a boundary application.
+public machine supported_clauses(
+    page: @|machines|::ClausePage,
+    span: |rel|::PageHandleSpan,
+    generation: u32
+) -> bool {
+    let first: u64 = span.start.arena_index as u64;
+    let count: u64 = span.count as u64;
+    let used: u64 = page.used as u64;
+    transition {
+        count == 0 -> true,
+        generation == 0 || span.start.generation != generation -> false,
+        used > page.items.length || first == 0 || first > used || count > used - first + 1 -> false,
+        _ -> clauses(@page.items[..used], first - 1, count)
+    }
+}
+
+machine clauses(
+    items: @[|machines|::OperationalClause],
+    index: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 -> true,
+        index >= items.length || items[index].facts.count != 0 -> false,
+        _ -> {
+            let kind: |machines|::ClauseKind = items[index].kind;
+            transition kind in |machines|::ClauseKind::ReachesNone || kind in |machines|::ClauseKind::Reaches || kind in |machines|::ClauseKind::Suspends
+                    || kind in |machines|::ClauseKind::Blocks {
+                false -> false,
+                true -> clauses(items, index + 1, count - 1)
+            }
+        }
+    }
+}
+
+// Until inline signatures have typed slots, a parameter, result or
+// service row needs evidence unavailable to this comparison.
+machine closed_signature(
+    roots: @|parser|::ParsedRootItems,
+    signature: |machines|::Machine
+) -> bool {
+    signature.parameters.count == 0 && signature.native_callback_parameters.count == 0 && signature.return_type.arena_index == 0 && signature.generics.type_parameters.count == 0
+        && signature.service_reaches.count == 0 && !signature.service_reach_is_installation_bound && signature.invokes.count == 0 && supported_clauses(
+        @roots.clauses,
+        signature.clauses,
+        roots.tables.text.sources[0].generation
+    )
 }
 
 machine requirements(
@@ -216,7 +275,10 @@ machine requirements(
                                         blocks: declaration.block_modality,
                                         suspends: declaration.suspend_modality
                                     };
-                                    match declaration.parameters.count == base.parameters.count && actual.blocks <= base.block_modality && actual.suspends <= base.suspend_modality {
+                                    match closed_signature(roots, base) && closed_signature(roots, declaration) && |semantics|::modality_satisfies(
+                                            actual.blocks,
+                                            base.block_modality
+                                        ) && |semantics|::modality_satisfies(actual.suspends, base.suspend_modality) {
                                         false -> mismatch(typed, name),
                                         true ->
                                             ceilings(
@@ -224,7 +286,7 @@ machine requirements(
                                                 roots,
                                                 table,
                                                 refinements,
-                                                Operation { symbol: operation, name: name, key: key },
+                                                Operation { owner: base_symbol, symbol: operation, name: name, key: key },
                                                 actual,
                                                 refinements.count,
                                                 typed
@@ -275,6 +337,7 @@ machine member(
 }
 
 data Operation [copy] {
+    owner: u32;
     symbol: u32;
     name: |ids|::Identifier;
     key: u32;
@@ -306,15 +369,21 @@ machine ceilings(
         _ -> {
             let clause: |machines|::Machine = roots.signatures.items[at - 1];
             let path: u64 = clause.path.start.arena_index as u64;
-            match clause.path.count == 0 || (path > 0 && path <= roots.members.length && operation.key == name_id(source, table, roots.members[path - 1])) {
-                true -> {
+            let key: u32 = match clause.path.count == 1 && path > 0 && path <= roots.members.length {
+                true -> name_id(source, table, roots.members[path - 1]),
+                false -> 0
+            };
+            match {
+                clause.path.count != 0 && |symbols|::find_child_by_name_and_kind(table, operation.owner, key, |symbols|::KIND_STATE) == 0 ->
+                    mismatch(typed, operation.name),
+                clause.path.count == 0 || operation.key == key -> {
                     let limit: Effects = Effects {
                         blocks: clause.block_modality,
                         suspends: clause.suspend_modality
                     };
                     check_axes(@roots.clauses, clause.clauses, operation, actual, limit, clause.clauses.count, typed)
                 },
-                false -> {}
+                _ -> {}
             };
             ceilings(source, roots, table, refinements, operation, actual, remaining - 1, typed)
         }
@@ -340,8 +409,10 @@ machine check_axes(
         _ -> {
             let kind: |machines|::ClauseKind = page.items[id - 1].kind;
             let violation: u8 = match {
-                kind in |machines|::ClauseKind::Blocks && actual.blocks > limit.blocks -> |types|::TYPE_REFUSAL_REFINED_BLOCKING,
-                kind in |machines|::ClauseKind::Suspends && actual.suspends > limit.suspends -> |types|::TYPE_REFUSAL_REFINED_SUSPENSION,
+                kind in |machines|::ClauseKind::Blocks && !|semantics|::modality_satisfies(actual.blocks, limit.blocks) ->
+                    |types|::TYPE_REFUSAL_REFINED_BLOCKING,
+                kind in |machines|::ClauseKind::Suspends && !|semantics|::modality_satisfies(actual.suspends, limit.suspends) ->
+                    |types|::TYPE_REFUSAL_REFINED_SUSPENSION,
                 kind in |machines|::ClauseKind::Blocks || kind in |machines|::ClauseKind::Suspends -> |types|::TYPE_REFUSAL_NONE,
                 _ -> |types|::TYPE_REFUSAL_CONTRACT_MISMATCH
             };

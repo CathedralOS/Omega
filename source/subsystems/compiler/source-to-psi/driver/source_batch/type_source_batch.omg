@@ -268,49 +268,11 @@ machine type_signatures(
         transition {
             !signature.bodyless || (!selection && signature.generics.type_parameters.count != 0) || signature.native_callback_parameters.count != 0 -> false,
             signature.service_reach_is_installation_bound -> false,
-            signature.invokes.count != 0 || !supported_clauses(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation) -> false,
+            signature.invokes.count != 0 || !|trait_arguments|::supported_clauses(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation) ->
+                false,
             count == 0 -> true,
             used > parameters.items.length || first == 0 || first > used || count > used - first + 1 -> false,
             _ -> runtime_parameters(@parameters.items[..used], first - 1, count)
-        }
-    }
-
-    // Waiting clauses survive on the typed signature. Reject obligations
-    // that cannot yet be represented by a boundary application.
-    machine supported_clauses(
-        page: @|machine_decl|::ClausePage,
-        span: |rel|::PageHandleSpan,
-        generation: u32
-    ) -> bool {
-        let first: u64 = span.start.arena_index as u64;
-        let count: u64 = span.count as u64;
-        let used: u64 = page.used as u64;
-        transition {
-            count == 0 -> true,
-            generation == 0 || span.start.generation != generation -> false,
-            used > page.items.length || first == 0 || first > used || count > used - first + 1 -> false,
-            _ -> clauses(@page.items[..used], first - 1, count)
-        }
-    }
-
-    machine clauses(
-        items: @[|machine_decl|::OperationalClause],
-        index: u64,
-        count: u64
-    ) -> bool
-        terminates by count
-    {
-        transition {
-            count == 0 -> true,
-            index >= items.length || items[index].facts.count != 0 -> false,
-            _ -> {
-                let kind: |machine_decl|::ClauseKind = items[index].kind;
-                transition kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Reaches || kind in |machine_decl|::ClauseKind::Suspends
-                        || kind in |machine_decl|::ClauseKind::Blocks {
-                    false -> false,
-                    true -> clauses(items, index + 1, count - 1)
-                }
-            }
         }
     }
 
