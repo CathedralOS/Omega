@@ -2421,10 +2421,13 @@ machine type_build_selection(
     let activation: u32 = |tside|::type_data_c(@typed.pool, setup);
     let result_type: u32 = |tside|::type_data_c(@typed.pool, call);
     let used: u64 = expressions.handle_count as u64;
-    let selected: |vocabulary|::CoreVocabularyResult = static_vocabulary(resolved, site.machine_arguments, route);
+    let requirement: u32 = requirement_symbol(resolved, site.machine_arguments, route);
+    let selected: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, requirement);
     transition {
         !root && !static_arity(route.operation, site.machine_arguments.count as u64) ->
             refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, site.machine_arguments.count),
+        requirement != |rside|::SYMBOL_NONE && !boundary_requirement(resolved, requirement) ->
+            refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, requirement, 0),
         !root && !product_names(expressions, site, route.operation, selected) -> refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, 0),
         plan.protocol_op == |selections|::PROTO_INVALID -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
         arity == 0 || (facet && args.count != 0) || (root && args.count != 3) -> refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, args.count),
@@ -2478,6 +2481,7 @@ machine type_build_selection(
                                 root: request_row,
                                 route: route,
                                 protocol: plan.protocol_op,
+                                requirement_symbol: requirement,
                                 unsafe_atom: selected.vocab.sub,
                                 receiver: match facet {
                                     true -> |tside|::SelectionReceiver::Tests { shared: shared },
@@ -2507,16 +2511,28 @@ machine type_build_selection(
         }
     }
 
-    machine static_vocabulary(
+    machine requirement_symbol(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         span: |rel|::PageHandleSpan,
         route: |rside|::CallRoute
-    ) -> |vocabulary|::CoreVocabularyResult {
+    ) -> u32 {
         let first: u64 = span.start.arena_index as u64;
         transition {
-            route.kind != |rside|::CALL_PRODUCT || route.operation != |build_ops|::BUILD_OP_ENABLE_UNSAFE || span.count != 1 || first == 0 || first > resolved.static_syms.length ->
-                |vocabulary|::CoreVocabularyResult { found: false, .. },
-            _ -> |rside|::symbol_vocabulary(resolved, resolved.static_syms[first - 1])
+            route.kind != |rside|::CALL_PRODUCT || span.count != 1 || first == 0 || first > resolved.static_syms.length -> |rside|::SYMBOL_NONE,
+            route.operation == |build_ops|::BUILD_OP_ENABLE_UNSAFE || route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION ->
+                resolved.static_syms[first - 1],
+            _ -> |rside|::SYMBOL_NONE
+        }
+    }
+
+    machine boundary_requirement(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32
+    ) -> bool {
+        let index: u64 = (symbol as u64) -| 1;
+        transition {
+            symbol == 0 || symbol > resolved.symbol_count || index >= resolved.symbol_kind.length || index >= resolved.symbol_is_boundary_trait.length -> false,
+            _ -> resolved.symbol_kind[index] == |rside|::KIND_TRAIT && resolved.symbol_is_boundary_trait[index]
         }
     }
 

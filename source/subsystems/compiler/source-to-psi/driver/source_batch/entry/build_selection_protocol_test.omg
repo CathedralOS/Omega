@@ -131,6 +131,15 @@ public machine test_product_calls_commit_by_ordinary_arity()
     product("machine f(b: @mutable Plan) -> Service { Build::service::<|app|::Channel>(b) }", "describe_service", 0);
 }
 
+public machine test_service_requires_a_boundary_when_supplied_by_build()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    product("public boundary trait LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "describe_service", 0);
+    product("public trait LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
+    product("public data LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
+}
+
 public machine test_enable_unsafe_refuses_a_user_boundary_with_the_core_name()
     satisfies BuildSelectionProtocolTests::run
     crashes? Trap
@@ -200,7 +209,7 @@ machine product(
 )
     crashes? Trap
 {
-    let bytes: @[u8] = "<build-prelude>/Build/mod.omg machine unrelated_module() { missing(); }public data Marker {}public data Plan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; machine enable_unsafe(a: u64) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 } machine unrelated_shared() { missing(); }";
+    let bytes: @[u8] = "<build-prelude>/Build/mod.omg machine unrelated_module() { missing(); }public data Marker {}public data Plan {} public data BuildPlan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; machine enable_unsafe(a: u64) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 } machine unrelated_shared() { missing(); }";
     verify_pages(entry, true, operation, error, bytes, 92, true, 0);
 }
 
@@ -212,6 +221,20 @@ public machine test_product_calls_require_the_installed_namespace_and_static_ari
     verify_pages("machine f(b: u64) { Build::accept_boundary::<|app|::Roots>(b); }", false, "", 0, bytes, 50, false, |side|::REFUSAL_UNDECLARED_IDENTIFIER);
     product("machine f(b: @mutable Plan) { Build::select_provider::<|app|::Only>(b); }", "", |types|::TYPE_REFUSAL_ARITY_MISMATCH);
     product("machine f(b: @mutable Plan) { Build::accept_boundary::<1u64>(b); }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
+}
+
+machine has_service(
+    rows: @[|ir|::ServiceClosure],
+    count: u64,
+    owner: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 || count > rows.length -> false,
+        rows[count - 1].owner == owner -> true,
+        _ -> has_service(rows, count - 1, owner)
+    }
 }
 
 machine verify_pages(
@@ -336,6 +359,17 @@ machine verify_pages(
                             };
                             check(id < typed.selection_count && id < typed.selections.length);
                             let row: |types|::BuildSelection = typed.selections[id];
+                            let local: u32 = |side|::lookup_name_id(@symbols.names, "LocalService");
+                            match local != 0 {
+                                true ->
+                                    check(row.requirement_symbol != 0 && row.requirement_symbol == |side|::find_child_by_name_and_kind(
+                                        @symbols,
+                                        |side|::ROOT_SYMBOL,
+                                        local,
+                                        |side|::KIND_TRAIT
+                                    )),
+                                false -> check(row.requirement_symbol == 0)
+                            };
                             check(|side|::body_deferred(@symbols, symbols.selection_receiver) == (row.receiver in |types|::SelectionReceiver::Tests));
                             match symbols.selection_target != 0 {
                                 true -> check(|side|::body_deferred(@symbols, symbols.selection_target) == (row.target == 0)),
@@ -401,6 +435,14 @@ machine verify_pages(
                                 @mutable prepared,
                                 @mutable program
                             ) in |lower|::ModuleResult::Complete);
+                            match row.requirement_symbol != 0 {
+                                true -> {
+                                    check(symbols.build_plan != 0);
+                                    check(has_service(@program.service_closures[..], program.service_closure_count, row.requirement_symbol as u64));
+                                    check(program.reach.counts[0] == 0 && program.entries.counts[0] == 0);
+                                },
+                                false -> {}
+                            };
                             mutable checked: |verdict|::CheckedProgramVerdict;
                             |checking|::check_lowered_program(@program, @typed, @mutable checked);
                             check(|checking|::is_admitted(@checked));
