@@ -1592,7 +1592,7 @@ machine concrete_type_symbol(
         true -> {
             let kind: u8 = resolved.symbol_kind[id - 1];
             match (kind == |rside|::KIND_BUILTIN_TYPE || kind == |rside|::KIND_DATA || kind == |rside|::KIND_MACHINE || kind == |rside|::KIND_CONSTANT
-                    || kind == |rside|::KIND_TRAIT) && resolved.type_parameters[id - 1].count == 0 {
+                    || kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_CONFORMANCE) && resolved.type_parameters[id - 1].count == 0 {
                 true -> symbol,
                 false -> |rside|::SYMBOL_NONE
             }
@@ -1686,13 +1686,19 @@ machine extract_call_static_type_args(
                         },
                     _ -> |rside|::SYMBOL_NONE
                 };
-                let index: u64 = base_slot + offset;
-                let structured: u32 = match index < typed.static_types.length && (static_arg in |exprs|::StaticMachineArgument::TypeReference
-                        || static_arg in |exprs|::StaticMachineArgument::Name) {
-                    true -> |tside|::structured_argument(resolved, @typed.pool, typed.static_types[index]),
-                    false -> |tside|::TYPE_NONE
+                let is_valid_const_arg: bool = match static_arg {
+                    |exprs|::StaticMachineArgument::ConstLiteral { value,.. } -> value.magnitude <= MAX_U32_U64,
+                    _ -> false
                 };
-                match resolved_arg_sym == |rside|::SYMBOL_NONE && structured == |tside|::TYPE_NONE {
+                let index: u64 = base_slot + offset;
+                let structured: u32 = match {
+                    index < typed.static_types.length && |tside|::type_kind(@typed.pool, typed.static_types[index]) == |tside|::TY_KIND_CONST_INTEGER ->
+                        typed.static_types[index],
+                    index < typed.static_types.length && (static_arg in |exprs|::StaticMachineArgument::TypeReference || static_arg in |exprs|::StaticMachineArgument::Name) ->
+                        |tside|::structured_argument(resolved, @typed.pool, typed.static_types[index]),
+                    _ -> |tside|::TYPE_NONE
+                };
+                match resolved_arg_sym == |rside|::SYMBOL_NONE && structured == |tside|::TYPE_NONE && !is_valid_const_arg {
                     true -> {
                         |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, 0u64, 0u64, 0u32);
                         offset
@@ -2010,6 +2016,24 @@ machine prepare_call_expression(
                     let open_callable_param: bool = spec_id == |pside|::SPEC_NONE && body_kind == |rside|::KIND_GENERIC_PARAM && caller_slot > 0
                         && caller_slot <= resolved.type_parameters.length && resolved.type_parameters[caller_slot - 1].count > 0 && body_sym > 0
                         && (body_sym as u64) <= typed.sym_types.length && |tside|::type_kind(@typed.pool, typed.sym_types[(body_sym - 1) as u64]) == |tside|::TY_KIND_MACHINE;
+                    let receiver_param_sym: u32 = match call_value.receiver.arena_index > 0u32 {
+                        true -> {
+                            let recv_slot: u64 = (call_value.receiver.arena_index - 1u32) as u64;
+                            match recv_slot < |rside|::MAX_EXPR_SYMS {
+                                true -> resolved.expr_syms[recv_slot],
+                                false -> |rside|::SYMBOL_NONE
+                            }
+                        },
+                        false -> |rside|::SYMBOL_NONE
+                    };
+                    let body_parent: u32 = match body_sym > 0u32 && ((body_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS {
+                        true -> resolved.symbol_parent[(body_sym - 1u32) as u64],
+                        false -> |rside|::SYMBOL_NONE
+                    };
+                    let body_is_nonboundary_trait_req: bool = body_kind == |rside|::KIND_MACHINE && body_parent > 0u32 && ((body_parent - 1u32) as u64) < |rside|::MAX_SYMBOLS
+                        && resolved.symbol_kind[(body_parent - 1u32) as u64] == |rside|::KIND_TRAIT && !resolved.symbol_is_boundary_trait[(body_parent - 1u32) as u64];
+                    let open_conformance_member: bool = spec_id == |pside|::SPEC_NONE && body_is_nonboundary_trait_req && caller_slot > 0 && caller_slot <= resolved.type_parameters.length
+                        && resolved.type_parameters[caller_slot - 1].count > 0 && caller_binder(resolved, caller, receiver_param_sym);
                     match {
                         spec_id != |pside|::SPEC_NONE -> {
                             prepared.calls[expr_slot].target = |pside|::CallTarget::Machine { spec: spec_id };
@@ -2021,6 +2045,19 @@ machine prepare_call_expression(
                                     caller,
                                     expr_slot as u32,
                                     |pside|::OpenTarget::Machine { symbol: body_sym, first: 0u32, count: 0u32 }
+                                ) {
+                                true -> {
+                                    prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                                },
+                                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, span_start, span_end, body_sym)
+                            };
+                        },
+                        open_conformance_member -> {
+                            match |pside|::append_open_call(
+                                    prepared,
+                                    caller,
+                                    expr_slot as u32,
+                                    |pside|::OpenTarget::Machine { symbol: body_sym, first: receiver_param_sym, count: 0u32 }
                                 ) {
                                 true -> {
                                     prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
@@ -4187,6 +4224,32 @@ machine close_machine(
                 false -> |pside|::CallTarget::Missing
             }
         },
+        count == 0 && first != 0 && resolved.symbol_kind[target -1] == |rside|::KIND_MACHINE -> {
+            let parent_sym: u32 = resolved.symbol_parent[target -1];
+            let is_trait_req: bool = parent_sym > 0u32 && ((parent_sym - 1u32) as u64) < |rside|::MAX_SYMBOLS && resolved.symbol_kind[(parent_sym - 1u32) as u64] == |rside|::KIND_TRAIT
+                && !resolved.symbol_is_boundary_trait[(parent_sym - 1u32) as u64];
+            transition is_trait_req {
+                false -> |pside|::CallTarget::Missing,
+                true -> {
+                    let actual: ClosedArgument = close_type(resolved, @prepared.specs, cursor, caller, first);
+                    let conf_slot: u64 = actual.symbol as u64;
+                    let is_conf: bool = actual.symbol != |rside|::SYMBOL_NONE && actual.structure == |tside|::TYPE_NONE && conf_slot <= |rside|::MAX_SYMBOLS
+                        && conf_slot <= (resolved.symbol_count as u64) && resolved.symbol_kind[conf_slot - 1] == |rside|::KIND_CONFORMANCE;
+                    let member_sym: u32 = match is_conf {
+                        true -> |rside|::find_child_by_name_and_kind(resolved, actual.symbol, resolved.symbol_name[target -1], |rside|::KIND_MACHINE),
+                        false -> |rside|::SYMBOL_NONE
+                    };
+                    let spec: u32 = match member_sym != |rside|::SYMBOL_NONE {
+                        true -> |pside|::find_monomorphic_spec(@prepared.specs, member_sym),
+                        false -> |pside|::SPEC_NONE
+                    };
+                    transition spec != |pside|::SPEC_NONE {
+                        true -> |pside|::CallTarget::Machine { spec: spec },
+                        false -> |pside|::CallTarget::Missing
+                    }
+                }
+            }
+        },
         count == 0 && resolved.symbol_parent[target -1] == caller -> {
             let parent_count: u64 = prepared.specs.arg_count[cursor] as u64;
             let parent_start: u64 = prepared.specs.arg_start[cursor] as u64;
@@ -4376,7 +4439,10 @@ machine extract_inferred_arguments(
             index >= typed.pool.args.length || index >= (typed.pool.args_count as u64) -> false,
             _ -> {
                 let ty: u32 = typed.pool.args[index];
-                let structure: u32 = |tside|::structured_argument(resolved, @typed.pool, ty);
+                let structure: u32 = match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_CONST_INTEGER {
+                    true -> ty,
+                    false -> |tside|::structured_argument(resolved, @typed.pool, ty)
+                };
                 let symbol: u32 = match {
                     structure != |tside|::TYPE_NONE -> |rside|::SYMBOL_NONE,
                     |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA -> |tside|::type_data_a(@typed.pool, ty),
