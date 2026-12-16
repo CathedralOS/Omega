@@ -35,27 +35,34 @@ public machine test_theorem_and_conformance_wire_codecs()
 {
     mutable buf: [u8; 256];
 
-    // TheoremSource Named & Formal round-trip + invalid/zero-ID rejection.
-    let c1: |ppb|::WireCursor = |ppb|::write_theorem_source(@mutable buf, 0u64, |ppb|::TheoremSourceRow { tag: |ppb|::SOURCE_NAMED, id_or_pos: 7u32 });
-    require_true(c1.code == |ppb|::OK && c1.offset == 5u64);
-    let c2: |ppb|::WireCursor = |ppb|::write_theorem_source(@mutable buf, c1.offset, |ppb|::TheoremSourceRow { tag: |ppb|::SOURCE_FORMAL, id_or_pos: 3u32 });
-    require_true(c2.code == |ppb|::OK && c2.offset == 10u64);
+    // TheoremSource Named (1 + 8 = 9B) & Formal (1 + 4 = 5B) round-trip + invalid/zero-ID/overflow rejection.
+    let named_id: u64 = 4294967303u64;
+    let c1: |ppb|::WireCursor = |ppb|::write_theorem_source(@mutable buf, 0u64, |ppb|::TheoremSourceRow { tag: |ppb|::SOURCE_NAMED, id_or_pos: named_id });
+    require_true(c1.code == |ppb|::OK && c1.offset == 9u64);
+    let c2: |ppb|::WireCursor = |ppb|::write_theorem_source(@mutable buf, c1.offset, |ppb|::TheoremSourceRow { tag: |ppb|::SOURCE_FORMAL, id_or_pos: 3u64 });
+    require_true(c2.code == |ppb|::OK && c2.offset == 14u64);
 
     let r1: |ppb|::ReadTheoremSource = |ppb|::read_theorem_source(@buf, c2.offset, 0u64);
-    require_true(r1.code == |ppb|::OK && r1.source.tag == |ppb|::SOURCE_NAMED && r1.source.id_or_pos == 7u32);
+    require_true(r1.code == |ppb|::OK && r1.source.tag == |ppb|::SOURCE_NAMED && r1.source.id_or_pos == named_id);
     let r2: |ppb|::ReadTheoremSource = |ppb|::read_theorem_source(@buf, c2.offset, r1.offset);
-    require_true(r2.code == |ppb|::OK && r2.source.tag == |ppb|::SOURCE_FORMAL && r2.source.id_or_pos == 3u32 && r2.offset == c2.offset);
+    require_true(r2.code == |ppb|::OK && r2.source.tag == |ppb|::SOURCE_FORMAL && r2.source.id_or_pos == 3u64 && r2.offset == c2.offset);
 
-    // Zero machine ID is rejected for Named source; nested proof_parameters rejected for Hypothesis.
-    let bad_zero: |ppb|::WireCursor = |ppb|::write_theorem_source(@mutable buf, 0u64, |ppb|::TheoremSourceRow { tag: |ppb|::SOURCE_NAMED, id_or_pos: 0u32 });
+    // Zero machine ID is rejected for Named source; >u32::MAX rejected for Formal; nested proof_parameters rejected for Hypothesis.
+    let bad_zero: |ppb|::WireCursor = |ppb|::write_theorem_source(@mutable buf, 0u64, |ppb|::TheoremSourceRow { tag: |ppb|::SOURCE_NAMED, id_or_pos: 0u64 });
     require_true(bad_zero.code == |ppb|::ERR_ZERO_ID);
+    let bad_formal_ovf: |ppb|::WireCursor = |ppb|::write_theorem_source(
+        @mutable buf,
+        0u64,
+        |ppb|::TheoremSourceRow { tag: |ppb|::SOURCE_FORMAL, id_or_pos: 4294967296u64 }
+    );
+    require_true(bad_formal_ovf.code == |ppb|::ERR_VALUE_OVERFLOW && bad_formal_ovf.offset == 0u64);
 
-    let empty_ds: |ppb|::DataSubjectRow = |ppb|::DataSubjectRow { place: 0u32, structural_type: 0u32 };
+    let empty_ds: |ppb|::DataSubjectRow = |ppb|::DataSubjectRow { place: 0u64, structural_type: 0u64 };
     let good_hyp: |ppb|::HypothesisHeader = |ppb|::HypothesisHeader {
         param_count: 0u32,
         subject_count: 1u64,
         subjects: [
-            |ppb|::DataSubjectRow { place: 1u32, structural_type: 4u32 },
+            |ppb|::DataSubjectRow { place: 1u64, structural_type: 4u64 },
             empty_ds,
             empty_ds,
             empty_ds,
@@ -68,36 +75,38 @@ public machine test_theorem_and_conformance_wire_codecs()
         ensures_count: 0u32,
         proof_param_count: 0u32
     };
+    // 4 (param_count) + 4 (subject_count) + 16 (2 x u64 IDs) + 4 (requires) + 4 (ensures) = 32 bytes.
     let hc: |ppb|::WireCursor = |ppb|::write_hypothesis_header(@mutable buf, 0u64, @good_hyp);
-    require_true(hc.code == |ppb|::OK && hc.offset == 24u64);
+    require_true(hc.code == |ppb|::OK && hc.offset == 32u64);
 
     mutable nested_hyp: |ppb|::HypothesisHeader = good_hyp;
     nested_hyp.proof_param_count = 1u32;
     require_true(|ppb|::write_hypothesis_header(@mutable buf, 0u64, @nested_hyp).code == |ppb|::ERR_NESTED_PROOF_PARAMS);
 
-    // ClosedConformanceCallableResult round-trip + tag bounds.
+    // ClosedConformanceCallableResult round-trip + tag bounds (1 + 2 + 9 = 12 bytes).
+    let struct_id: u64 = 8589934634u64;
     let cc1: |ppb|::WireCursor = |ppb|::write_closed_callable_result(
         @mutable buf,
         0u64,
-        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_UNIT, scalar_or_id: 0u32 }
+        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_UNIT, scalar_or_id: 0u64 }
     );
     let cc2: |ppb|::WireCursor = |ppb|::write_closed_callable_result(
         @mutable buf,
         cc1.offset,
-        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_SCALAR, scalar_or_id: 9u32 }
+        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_SCALAR, scalar_or_id: 9u64 }
     );
     let cc3: |ppb|::WireCursor = |ppb|::write_closed_callable_result(
         @mutable buf,
         cc2.offset,
-        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_STRUCTURAL, scalar_or_id: 42u32 }
+        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_STRUCTURAL, scalar_or_id: struct_id }
     );
-    require_true(cc3.code == |ppb|::OK && cc3.offset == 8u64);
+    require_true(cc3.code == |ppb|::OK && cc3.offset == 12u64);
     let rc1: |ppb|::ReadClosedCallableResult = |ppb|::read_closed_callable_result(@buf, cc3.offset, 0u64);
     let rc2: |ppb|::ReadClosedCallableResult = |ppb|::read_closed_callable_result(@buf, cc3.offset, rc1.offset);
     let rc3: |ppb|::ReadClosedCallableResult = |ppb|::read_closed_callable_result(@buf, cc3.offset, rc2.offset);
     require_true(rc1.code == |ppb|::OK && rc1.res.tag == |ppb|::CC_RES_UNIT);
-    require_true(rc2.code == |ppb|::OK && rc2.res.tag == |ppb|::CC_RES_SCALAR && rc2.res.scalar_or_id == 9u32);
-    require_true(rc3.code == |ppb|::OK && rc3.res.tag == |ppb|::CC_RES_STRUCTURAL && rc3.res.scalar_or_id == 42u32 && rc3.offset == cc3.offset);
+    require_true(rc2.code == |ppb|::OK && rc2.res.tag == |ppb|::CC_RES_SCALAR && rc2.res.scalar_or_id == 9u64);
+    require_true(rc3.code == |ppb|::OK && rc3.res.tag == |ppb|::CC_RES_STRUCTURAL && rc3.res.scalar_or_id == struct_id && rc3.offset == cc3.offset);
     require_true(|ppb|::is_valid_cc_param_kind(|ppb|::CC_PARAM_MACHINE) && !|ppb|::is_valid_cc_param_kind(5u8));
     require_true(|ppb|::is_valid_cc_schema_kind(|ppb|::CC_SCHEMA_OPEN) && !|ppb|::is_valid_cc_schema_kind(0u8));
 }
@@ -109,14 +118,14 @@ public machine test_proof_outputs_and_borrow_wire_codecs()
 {
     mutable buf: [u8; 256];
 
-    // ProofCallableTarget + ProofRuntimeResult round-trip.
+    // ProofCallableTarget (9 + 17) + ProofRuntimeResult (1 + 9) = 36 bytes.
     let pt1: |ppb|::WireCursor = |ppb|::write_proof_callable_target(
         @mutable buf,
         0u64,
         |ppb|::ProofCallableTarget {
             tag: |ppb|::PO_TARGET_MACHINE,
-            first_id: 12u32,
-            second_id: 0u32
+            first_id: 12u64,
+            second_id: 0u64
         }
     );
     let pt2: |ppb|::WireCursor = |ppb|::write_proof_callable_target(
@@ -124,30 +133,30 @@ public machine test_proof_outputs_and_borrow_wire_codecs()
         pt1.offset,
         |ppb|::ProofCallableTarget {
             tag: |ppb|::PO_TARGET_RUNTIME,
-            first_id: 3u32,
-            second_id: 99u32
+            first_id: 3u64,
+            second_id: 4294967395u64
         }
     );
     let pr1: |ppb|::WireCursor = |ppb|::write_proof_runtime_result(
         @mutable buf,
         pt2.offset,
-        |ppb|::ProofRuntimeResult { tag: |ppb|::PO_RES_NO_NORMAL, payload: 0u32 }
+        |ppb|::ProofRuntimeResult { tag: |ppb|::PO_RES_NO_NORMAL, payload: 0u64 }
     );
     let pr2: |ppb|::WireCursor = |ppb|::write_proof_runtime_result(
         @mutable buf,
         pr1.offset,
-        |ppb|::ProofRuntimeResult { tag: |ppb|::PO_RES_STRUCTURAL, payload: 77u32 }
+        |ppb|::ProofRuntimeResult { tag: |ppb|::PO_RES_STRUCTURAL, payload: 77u64 }
     );
-    require_true(pr2.code == |ppb|::OK && pr2.offset == 20u64);
+    require_true(pr2.code == |ppb|::OK && pr2.offset == 36u64);
 
     let rpt1: |ppb|::ReadProofCallableTarget = |ppb|::read_proof_callable_target(@buf, pr2.offset, 0u64);
     let rpt2: |ppb|::ReadProofCallableTarget = |ppb|::read_proof_callable_target(@buf, pr2.offset, rpt1.offset);
     let rpr1: |ppb|::ReadProofRuntimeResult = |ppb|::read_proof_runtime_result(@buf, pr2.offset, rpt2.offset);
     let rpr2: |ppb|::ReadProofRuntimeResult = |ppb|::read_proof_runtime_result(@buf, pr2.offset, rpr1.offset);
-    require_true(rpt1.code == |ppb|::OK && rpt1.target.tag == |ppb|::PO_TARGET_MACHINE && rpt1.target.first_id == 12u32);
-    require_true(rpt2.code == |ppb|::OK && rpt2.target.tag == |ppb|::PO_TARGET_RUNTIME && rpt2.target.first_id == 3u32 && rpt2.target.second_id == 99u32);
+    require_true(rpt1.code == |ppb|::OK && rpt1.target.tag == |ppb|::PO_TARGET_MACHINE && rpt1.target.first_id == 12u64);
+    require_true(rpt2.code == |ppb|::OK && rpt2.target.tag == |ppb|::PO_TARGET_RUNTIME && rpt2.target.first_id == 3u64 && rpt2.target.second_id == 4294967395u64);
     require_true(rpr1.code == |ppb|::OK && rpr1.res.tag == |ppb|::PO_RES_NO_NORMAL);
-    require_true(rpr2.code == |ppb|::OK && rpr2.res.tag == |ppb|::PO_RES_STRUCTURAL && rpr2.res.payload == 77u32 && rpr2.offset == pr2.offset);
+    require_true(rpr2.code == |ppb|::OK && rpr2.res.tag == |ppb|::PO_RES_STRUCTURAL && rpr2.res.payload == 77u64 && rpr2.offset == pr2.offset);
 
     // BorrowBoundary + BorrowPlaceSegment + truncation check.
     let bb1: |ppb|::WireCursor = |ppb|::write_borrow_boundary(
@@ -201,13 +210,13 @@ public machine test_proof_outputs_and_borrow_wire_codecs()
     let bad_cc_scalar: |ppb|::WireCursor = |ppb|::write_closed_callable_result(
         @mutable buf,
         0u64,
-        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_SCALAR, scalar_or_id: 256u32 }
+        |ppb|::ClosedCallableResult { tag: |ppb|::CC_RES_SCALAR, scalar_or_id: 256u64 }
     );
     require_true(bad_cc_scalar.code == |ppb|::ERR_VALUE_OVERFLOW && bad_cc_scalar.offset == 0u64);
     let bad_pr_scalar: |ppb|::WireCursor = |ppb|::write_proof_runtime_result(
         @mutable buf,
         0u64,
-        |ppb|::ProofRuntimeResult { tag: |ppb|::PO_RES_SCALAR, payload: 300u32 }
+        |ppb|::ProofRuntimeResult { tag: |ppb|::PO_RES_SCALAR, payload: 300u64 }
     );
     require_true(bad_pr_scalar.code == |ppb|::ERR_VALUE_OVERFLOW && bad_pr_scalar.offset == 0u64);
     let bad_seg_field: |ppb|::WireCursor = |ppb|::write_borrow_place_segment(

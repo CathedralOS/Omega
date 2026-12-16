@@ -133,20 +133,6 @@ public machine write_u32_le(
     }
 }
 
-public machine write_id(
-    buf: @mutable [u8; 256],
-    offset: u64,
-    id: u32
-) -> WireCursor
-    requires offset <= MAX_BUF
-    ensures result.offset <= MAX_BUF
-{
-    match id == 0u32 {
-        true -> WireCursor { code: ERR_ZERO_ID, offset: offset },
-        _ -> write_u32_le(buf, offset, id)
-    }
-}
-
 public machine write_u64_le(
     buf: @mutable [u8; 256],
     offset: u64,
@@ -166,6 +152,20 @@ public machine write_u64_le(
                 _ -> write_u32_le(buf, c1.offset, hi)
             }
         }
+    }
+}
+
+public machine write_id(
+    buf: @mutable [u8; 256],
+    offset: u64,
+    id: u64
+) -> WireCursor
+    requires offset <= MAX_BUF
+    ensures result.offset <= MAX_BUF
+{
+    match id == 0u64 {
+        true -> WireCursor { code: ERR_ZERO_ID, offset: offset },
+        _ -> write_u64_le(buf, offset, id)
     }
 }
 
@@ -205,26 +205,6 @@ public machine read_u32_le(
     }
 }
 
-public machine read_id(
-    buf: @[u8; 256],
-    len: u64,
-    offset: u64
-) -> ReadU32
-    requires len <= MAX_BUF
-    requires offset <= len
-    ensures result.offset <= len
-{
-    let r: ReadU32 = read_u32_le(buf, len, offset);
-    match r.code != OK {
-        true -> r,
-        _ ->
-            match r.value == 0u32 {
-                true -> ReadU32 { code: ERR_ZERO_ID, offset: r.offset, value: 0u32 },
-                _ -> r
-            }
-    }
-}
-
 public machine read_u64_le(
     buf: @[u8; 256],
     len: u64,
@@ -240,7 +220,7 @@ public machine read_u64_le(
         _ -> {
             let r1: ReadU32 = read_u32_le(buf, len, r0.offset);
             match r1.code != OK {
-                true -> ReadU64 { code: r1.code, offset: r1.offset, value: 0u64 },
+                true -> ReadU64 { code: r1.code, offset: offset, value: 0u64 },
                 _ -> {
                     let lo: u64 = r0.value as u64;
                     let hi: u64 = (r1.value as u64) << 32u64;
@@ -251,13 +231,33 @@ public machine read_u64_le(
     }
 }
 
+public machine read_id(
+    buf: @[u8; 256],
+    len: u64,
+    offset: u64
+) -> ReadU64
+    requires len <= MAX_BUF
+    requires offset <= len
+    ensures result.offset <= len
+{
+    let r: ReadU64 = read_u64_le(buf, len, offset);
+    match r.code != OK {
+        true -> r,
+        _ ->
+            match r.value == 0u64 {
+                true -> ReadU64 { code: ERR_ZERO_ID, offset: offset, value: 0u64 },
+                _ -> r
+            }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 1. TheoremSource & TheoremDataSubject / Hypothesis (`theorem_parameter_wire.rs`)
 // ---------------------------------------------------------------------------
 
 public data TheoremSourceRow [copy] {
     tag: u8;
-    id_or_pos: u32;
+    id_or_pos: u64;
 }
 
 public data ReadTheoremSource [copy] {
@@ -282,13 +282,17 @@ public machine write_theorem_source(
                 _ -> write_id(buf, c1.offset, src.id_or_pos)
             }
         },
-        2u8 -> {
-            let c1: WireCursor = write_u8(buf, offset, SOURCE_FORMAL);
-            match c1.code != OK {
-                true -> c1,
-                _ -> write_u32_le(buf, c1.offset, src.id_or_pos)
-            }
-        },
+        2u8 ->
+            match src.id_or_pos > 4294967295u64 {
+                true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
+                _ -> {
+                    let c1: WireCursor = write_u8(buf, offset, SOURCE_FORMAL);
+                    match c1.code != OK {
+                        true -> c1,
+                        _ -> write_u32_le(buf, c1.offset, src.id_or_pos as u32)
+                    }
+                }
+            },
         _ -> WireCursor { code: ERR_INVALID_TAG, offset: offset }
     }
 }
@@ -302,14 +306,14 @@ public machine read_theorem_source(
     requires offset <= len
     ensures result.offset <= len
 {
-    let empty_src: TheoremSourceRow = TheoremSourceRow { tag: 0u8, id_or_pos: 0u32 };
+    let empty_src: TheoremSourceRow = TheoremSourceRow { tag: 0u8, id_or_pos: 0u64 };
     let t: ReadU8 = read_u8(buf, len, offset);
     match t.code != OK {
         true -> ReadTheoremSource { code: t.code, offset: t.offset, source: empty_src },
         _ ->
             match t.value {
                 1u8 -> {
-                    let r: ReadU32 = read_id(buf, len, t.offset);
+                    let r: ReadU64 = read_id(buf, len, t.offset);
                     ReadTheoremSource {
                         code: r.code,
                         offset: r.offset,
@@ -321,7 +325,7 @@ public machine read_theorem_source(
                     ReadTheoremSource {
                         code: r.code,
                         offset: r.offset,
-                        source: TheoremSourceRow { tag: SOURCE_FORMAL, id_or_pos: r.value }
+                        source: TheoremSourceRow { tag: SOURCE_FORMAL, id_or_pos: r.value as u64 }
                     }
                 },
                 _ -> ReadTheoremSource { code: ERR_INVALID_TAG, offset: t.offset, source: empty_src }
@@ -330,8 +334,8 @@ public machine read_theorem_source(
 }
 
 public data DataSubjectRow [copy] {
-    place: u32;
-    structural_type: u32;
+    place: u64;
+    structural_type: u64;
 }
 
 public data HypothesisHeader [copy] {
@@ -421,7 +425,7 @@ public machine write_hypothesis_header(
 
 public data ClosedCallableResult [copy] {
     tag: u8;
-    scalar_or_id: u32;
+    scalar_or_id: u64;
 }
 
 public data ReadClosedCallableResult [copy] {
@@ -441,7 +445,7 @@ public machine write_closed_callable_result(
     match res.tag {
         1u8 -> write_u8(buf, offset, CC_RES_UNIT),
         2u8 ->
-            match res.scalar_or_id > 255u32 {
+            match res.scalar_or_id > 255u64 {
                 true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
                 _ -> {
                     let c1: WireCursor = write_u8(buf, offset, CC_RES_SCALAR);
@@ -471,7 +475,7 @@ public machine read_closed_callable_result(
     requires offset <= len
     ensures result.offset <= len
 {
-    let empty: ClosedCallableResult = ClosedCallableResult { tag: 0u8, scalar_or_id: 0u32 };
+    let empty: ClosedCallableResult = ClosedCallableResult { tag: 0u8, scalar_or_id: 0u64 };
     let t: ReadU8 = read_u8(buf, len, offset);
     match t.code != OK {
         true -> ReadClosedCallableResult { code: t.code, offset: t.offset, res: empty },
@@ -480,18 +484,18 @@ public machine read_closed_callable_result(
                 1u8 -> ReadClosedCallableResult {
                         code: OK,
                         offset: t.offset,
-                        res: ClosedCallableResult { tag: CC_RES_UNIT, scalar_or_id: 0u32 }
+                        res: ClosedCallableResult { tag: CC_RES_UNIT, scalar_or_id: 0u64 }
                     },
                 2u8 -> {
                     let s: ReadU8 = read_u8(buf, len, t.offset);
                     ReadClosedCallableResult {
                         code: s.code,
                         offset: s.offset,
-                        res: ClosedCallableResult { tag: CC_RES_SCALAR, scalar_or_id: s.value as u32 }
+                        res: ClosedCallableResult { tag: CC_RES_SCALAR, scalar_or_id: s.value as u64 }
                     }
                 },
                 3u8 -> {
-                    let id: ReadU32 = read_id(buf, len, t.offset);
+                    let id: ReadU64 = read_id(buf, len, t.offset);
                     ReadClosedCallableResult {
                         code: id.code,
                         offset: id.offset,
@@ -532,8 +536,8 @@ public machine is_valid_cc_schema_kind(
 
 public data ProofCallableTarget [copy] {
     tag: u8;
-    first_id: u32;
-    second_id: u32;
+    first_id: u64;
+    second_id: u64;
 }
 
 public data ReadProofCallableTarget [copy] {
@@ -584,26 +588,26 @@ public machine read_proof_callable_target(
     requires offset <= len
     ensures result.offset <= len
 {
-    let empty: ProofCallableTarget = ProofCallableTarget { tag: 0u8, first_id: 0u32, second_id: 0u32 };
+    let empty: ProofCallableTarget = ProofCallableTarget { tag: 0u8, first_id: 0u64, second_id: 0u64 };
     let t: ReadU8 = read_u8(buf, len, offset);
     match t.code != OK {
         true -> ReadProofCallableTarget { code: t.code, offset: t.offset, target: empty },
         _ ->
             match t.value {
                 1u8 -> {
-                    let m: ReadU32 = read_id(buf, len, t.offset);
+                    let m: ReadU64 = read_id(buf, len, t.offset);
                     ReadProofCallableTarget {
                         code: m.code,
                         offset: m.offset,
-                        target: ProofCallableTarget { tag: PO_TARGET_MACHINE, first_id: m.value, second_id: 0u32 }
+                        target: ProofCallableTarget { tag: PO_TARGET_MACHINE, first_id: m.value, second_id: 0u64 }
                     }
                 },
                 2u8 -> {
-                    let c: ReadU32 = read_id(buf, len, t.offset);
+                    let c: ReadU64 = read_id(buf, len, t.offset);
                     match c.code != OK {
                         true -> ReadProofCallableTarget { code: c.code, offset: c.offset, target: empty },
                         _ -> {
-                            let callee: ReadU32 = read_id(buf, len, c.offset);
+                            let callee: ReadU64 = read_id(buf, len, c.offset);
                             ReadProofCallableTarget {
                                 code: callee.code,
                                 offset: callee.offset,
@@ -623,7 +627,7 @@ public machine read_proof_callable_target(
 
 public data ProofRuntimeResult [copy] {
     tag: u8;
-    payload: u32;
+    payload: u64;
 }
 
 public data ReadProofRuntimeResult [copy] {
@@ -643,7 +647,7 @@ public machine write_proof_runtime_result(
     match res.tag {
         0u8 -> write_u8(buf, offset, PO_RES_UNIT),
         1u8 ->
-            match res.payload > 255u32 {
+            match res.payload > 255u64 {
                 true -> WireCursor { code: ERR_VALUE_OVERFLOW, offset: offset },
                 _ -> {
                     let c1: WireCursor = write_u8(buf, offset, PO_RES_SCALAR);
@@ -674,7 +678,7 @@ public machine read_proof_runtime_result(
     requires offset <= len
     ensures result.offset <= len
 {
-    let empty: ProofRuntimeResult = ProofRuntimeResult { tag: 0u8, payload: 0u32 };
+    let empty: ProofRuntimeResult = ProofRuntimeResult { tag: 0u8, payload: 0u64 };
     let t: ReadU8 = read_u8(buf, len, offset);
     match t.code != OK {
         true -> ReadProofRuntimeResult { code: t.code, offset: t.offset, res: empty },
@@ -683,23 +687,23 @@ public machine read_proof_runtime_result(
                 0u8 -> ReadProofRuntimeResult {
                         code: OK,
                         offset: t.offset,
-                        res: ProofRuntimeResult { tag: PO_RES_UNIT, payload: 0u32 }
+                        res: ProofRuntimeResult { tag: PO_RES_UNIT, payload: 0u64 }
                     },
                 1u8 -> {
                     let s: ReadU8 = read_u8(buf, len, t.offset);
                     ReadProofRuntimeResult {
                         code: s.code,
                         offset: s.offset,
-                        res: ProofRuntimeResult { tag: PO_RES_SCALAR, payload: s.value as u32 }
+                        res: ProofRuntimeResult { tag: PO_RES_SCALAR, payload: s.value as u64 }
                     }
                 },
                 2u8 -> ReadProofRuntimeResult {
                         code: OK,
                         offset: t.offset,
-                        res: ProofRuntimeResult { tag: PO_RES_NO_NORMAL, payload: 0u32 }
+                        res: ProofRuntimeResult { tag: PO_RES_NO_NORMAL, payload: 0u64 }
                     },
                 3u8 -> {
-                    let st: ReadU32 = read_id(buf, len, t.offset);
+                    let st: ReadU64 = read_id(buf, len, t.offset);
                     ReadProofRuntimeResult {
                         code: st.code,
                         offset: st.offset,
