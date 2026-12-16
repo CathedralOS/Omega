@@ -93,15 +93,46 @@ machine run_canonical_native_pipeline(
     image_output: @mutable [u8]
 ) -> CanonicalNativeResult {
     workspace.completed = AllocationSummary { .. };
-    let limit: u64 = batch_end(0, input.function_count, selected_profile);
-    let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_first_batch(
-        input,
-        @mutable workspace.abstract_program,
-        @mutable workspace.selected_program,
-        limit
-    );
+    let published: |abstract_ir|::PublishedEntry = match input.entry {
+        |abstract_ir|::EntryInput::Published { entry } -> entry,
+        _ -> |abstract_ir|::PublishedEntry { .. }
+    };
+    transition published.target_profile != 0 && published.target_profile != selected_profile {
+        true ->
+            CanonicalNativeResult {
+                failed_stage: STAGE_ADMIT,
+                status_code: |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH,
+                target_profile: selected_profile,
+                entry_machine_id: input.entry_machine_id,
+                program_fingerprint: published.program_fingerprint,
+                ..
+            },
+        false -> {
+            let limit: u64 = batch_end(0, input.function_count, selected_profile);
+            let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_first_batch(
+                input,
+                @mutable workspace.abstract_program,
+                @mutable workspace.selected_program,
+                limit
+            );
 
-    compile_batches(input, selected_profile, workspace, image_output, 0, limit, front, 0, 0, 0, input.function_count)
+            mutable result: CanonicalNativeResult = compile_batches(
+                input,
+                selected_profile,
+                workspace,
+                image_output,
+                0,
+                limit,
+                front,
+                0,
+                0,
+                0,
+                input.function_count
+            );
+            result.program_fingerprint = published.program_fingerprint;
+            result
+        }
+    }
 }
 
 // Alpha realizes a whole bootstrap image and has no hosted relocation pass.

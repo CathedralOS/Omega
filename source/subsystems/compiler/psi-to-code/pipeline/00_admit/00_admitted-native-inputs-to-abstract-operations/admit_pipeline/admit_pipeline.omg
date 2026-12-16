@@ -686,6 +686,139 @@ machine lower_functions_loop(
     }
 }
 
+machine resolve_declaration(
+    custody: |abstract_ir|::AdmittedEntryCustodyInput,
+    policy: |abstract_ir|::AdmittedCallingPolicyInput,
+    target_arch: u8,
+    policy_arch: u8,
+    out_program: @mutable |abstract_ir|::AbstractOperationProgram
+) -> u32 {
+    let custody_check: |entry_admit|::SchemaCustodyCheck = |entry_admit|::SchemaCustodyCheck {
+        custody_kind: custody.custody_kind,
+        custody_package_id: custody.custody_package_id,
+        trait_has_package: custody.trait_has_package,
+        trait_package_id: custody.trait_package_id,
+        slot_has_boundary_schema: custody.slot_has_boundary_schema,
+        slot_boundary_schema_id: custody.slot_boundary_schema_id,
+        trait_name_id: custody.trait_name_id
+    };
+    match |entry_admit|::admit_entry_schema(custody_check) == |entry_admit|::VERDICT_OK {
+        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, 0u64),
+        true -> {
+            mutable policy_requests: [|call_select|::CallingPolicyRequestSummary; 1];
+            policy_requests[0u64] = |call_select|::CallingPolicyRequestSummary {
+                has_declaration: policy.has_declaration,
+                declaration_identifier: policy.declaration_identifier,
+                instance_count: policy.instance_count
+            };
+            let roster_status: u64 = |call_select|::validate_calling_policy_roster(@policy_requests[..]);
+            let ctrl_status: u32 = |call_plans|::check_binding_entry_control(policy.binding_kind, policy_arch, policy.entry_control, policy.syscall_immediate);
+            let empty_formals: [|call_plans|::FormalParamRow; 0] = [];
+            let empty_operands: [|call_plans|::OperandRow; 0] = [];
+            let default_eligible: bool = |call_plans|::default_abi_eligible(policy.declared_default_eligible, @empty_formals[..], @empty_operands[..]);
+            transition policy.settled_count <= 2u64 && policy.policy_instance_count <= 1u64 {
+                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 1u64),
+                true -> {
+                    mutable settled_rows: [|call_select|::SettledCallingApplicationRecord; 2];
+                    settled_rows[0u64] = |call_select|::SettledCallingApplicationRecord {
+                        abi_identifier: policy.settled_abi_0,
+                        target_identifier: policy.settled_target_0,
+                        owner_application_identifier: policy.settled_owner_0,
+                        application_identifier: policy.settled_app_0
+                    };
+                    settled_rows[1u64] = |call_select|::SettledCallingApplicationRecord {
+                        abi_identifier: policy.settled_abi_1,
+                        target_identifier: policy.settled_target_1,
+                        owner_application_identifier: policy.settled_owner_1,
+                        application_identifier: policy.settled_app_1
+                    };
+                    mutable policy_instances: [|call_select|::CallingPolicyInstanceRecord; 1];
+                    policy_instances[0u64] = |call_select|::CallingPolicyInstanceRecord {
+                        declaring_application_identifier: policy.policy_declaring_app_0
+                    };
+                    let selection: |call_select|::CallingSelectionSummary = |call_select|::select_calling_application_or_default(
+                        @settled_rows[..policy.settled_count],
+                        @policy_instances[..policy.policy_instance_count],
+                        policy.abi_identifier,
+                        (target_arch as u64) + 1u64,
+                        policy.declaring_application_identifier,
+                        policy.owner_application_identifier,
+                        policy.has_owner_filter,
+                        default_eligible
+                    );
+                    let selection_accepted: bool = selection.status_code == |call_select|::CALLING_SELECT_SETTLED || selection.status_code == |call_select|::CALLING_SELECT_DEFAULT_FALLBACK;
+                    match roster_status == |call_select|::POLICY_ROSTER_ACCEPTED && ctrl_status == |call_plans|::CTRL_OK && selection_accepted {
+                        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 2u64),
+                        true -> {
+                            let leaf_key: |target_supply|::DirectLeafKey = |target_supply|::select_boundary_leaf_key(
+                                custody.boundary_kind,
+                                custody.execution_kind,
+                                custody.semantic_declaration_hash,
+                                custody.machine_identity_hash,
+                                custody.callable_identity_hash
+                            );
+
+                            out_program.published_entry = |abstract_ir|::PublishedEntry { .. };
+                            out_program.calling_policy_verdict = selection.status_code;
+                            out_program.selected_application_id = selection.selected_application_identifier;
+                            out_program.leaf_key_declaration_hash = leaf_key.declaration_identity_hash;
+                            out_program.leaf_key_callable_hash = leaf_key.callable_identity_hash;
+                            |abstract_ir|::ADMIT_OK
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_commitment(
+    digest: @[u8],
+    index: u64
+) -> bool
+    requires index <= digest.length
+    terminates by digest.length - index
+{
+    transition {
+        index == digest.length -> false,
+        digest[index] != 0 -> true,
+        _ -> has_commitment(digest, index + 1)
+    }
+}
+
+machine admit_entry(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    policy_arch: u8,
+    out_program: @mutable |abstract_ir|::AbstractOperationProgram
+) -> u32 {
+    match input.entry {
+        |abstract_ir|::EntryInput::Declared { custody, policy } -> resolve_declaration(custody, policy, input.target_arch, policy_arch, out_program),
+        |abstract_ir|::EntryInput::Published { entry } -> {
+            let installed: bool = entry.contract_entry != 0;
+            let committed: bool = has_commitment(@entry.physical_source_digest[..], 0);
+            transition {
+                entry.target_profile == 0 || entry.vocabulary_marker == 0 ->
+                    record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, input.entry_machine_id),
+                installed && entry.contract_entry != input.entry_machine_id ->
+                    record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, entry.contract_entry),
+                installed != committed || installed != (entry.schema_declaration != 0) || installed != (entry.schema_application != 0) ->
+                    record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, input.entry_machine_id),
+                _ -> {
+                    out_program.published_entry = entry;
+                    out_program.calling_policy_verdict = match installed {
+                        true -> |call_select|::CALLING_SELECT_SETTLED,
+                        false -> |call_select|::CALLING_SELECT_DEFAULT_FALLBACK
+                    };
+                    out_program.selected_application_id = entry.schema_application as u64;
+                    out_program.leaf_key_declaration_hash = 0;
+                    out_program.leaf_key_callable_hash = 0;
+                    |abstract_ir|::ADMIT_OK
+                }
+            }
+        }
+    }
+}
+
 public machine admit_native_inputs_to_abstract_operations(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
@@ -693,136 +826,37 @@ public machine admit_native_inputs_to_abstract_operations(
     let function_limit: u64 = input.function_count;
     let block_limit: u64 = input.block_count;
     let operation_limit: u64 = input.operation_count;
-    transition function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS && operation_limit <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
-        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0u64),
-        true -> {
-            transition function_limit == 0u64 || block_limit == 0u64 || input.entry_machine_id == 0u64 {
-                true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0u64),
-                false ->
-                    match has_duplicate_machine_id(input, function_limit) {
-                        true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, 0u64),
-                        false ->
-                            match find_input_entry_function(input, input.entry_machine_id, 0u64, function_limit) {
-                                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, input.entry_machine_id),
-                                true -> {
-                                    let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
-                                    let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
-                                    match scope_arch == 255u8 || policy_arch == 255u8 {
-                                        true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0u64),
-                                        false -> {
-                                            let custody_check: |entry_admit|::SchemaCustodyCheck = |entry_admit|::SchemaCustodyCheck {
-                                                custody_kind: input.entry_custody.custody_kind,
-                                                custody_package_id: input.entry_custody.custody_package_id,
-                                                trait_has_package: input.entry_custody.trait_has_package,
-                                                trait_package_id: input.entry_custody.trait_package_id,
-                                                slot_has_boundary_schema: input.entry_custody.slot_has_boundary_schema,
-                                                slot_boundary_schema_id: input.entry_custody.slot_boundary_schema_id,
-                                                trait_name_id: input.entry_custody.trait_name_id
-                                            };
-                                            match |entry_admit|::admit_entry_schema(custody_check) == |entry_admit|::VERDICT_OK {
-                                                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, 0u64),
-                                                true -> {
-                                                    mutable policy_requests: [|call_select|::CallingPolicyRequestSummary; 1];
-                                                    policy_requests[0u64] = |call_select|::CallingPolicyRequestSummary {
-                                                        has_declaration: input.calling_policy.has_declaration,
-                                                        declaration_identifier: input.calling_policy.declaration_identifier,
-                                                        instance_count: input.calling_policy.instance_count
-                                                    };
-                                                    let roster_status: u64 = |call_select|::validate_calling_policy_roster(@policy_requests[..]);
-                                                    let ctrl_status: u32 = |call_plans|::check_binding_entry_control(
-                                                        input.calling_policy.binding_kind,
-                                                        policy_arch,
-                                                        input.calling_policy.entry_control,
-                                                        input.calling_policy.syscall_immediate
-                                                    );
-                                                    let empty_formals: [|call_plans|::FormalParamRow; 0] = [];
-                                                    let empty_operands: [|call_plans|::OperandRow; 0] = [];
-                                                    let default_eligible: bool = |call_plans|::default_abi_eligible(
-                                                        input.calling_policy.declared_default_eligible,
-                                                        @empty_formals[..],
-                                                        @empty_operands[..]
-                                                    );
-                                                    transition input.calling_policy.settled_count <= 2u64 && input.calling_policy.policy_instance_count <= 1u64 {
-                                                        false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 1u64),
-                                                        true -> {
-                                                            mutable settled_rows: [|call_select|::SettledCallingApplicationRecord; 2];
-                                                            settled_rows[0u64] = |call_select|::SettledCallingApplicationRecord {
-                                                                abi_identifier: input.calling_policy.settled_abi_0,
-                                                                target_identifier: input.calling_policy.settled_target_0,
-                                                                owner_application_identifier: input.calling_policy.settled_owner_0,
-                                                                application_identifier: input.calling_policy.settled_app_0
-                                                            };
-                                                            settled_rows[1u64] = |call_select|::SettledCallingApplicationRecord {
-                                                                abi_identifier: input.calling_policy.settled_abi_1,
-                                                                target_identifier: input.calling_policy.settled_target_1,
-                                                                owner_application_identifier: input.calling_policy.settled_owner_1,
-                                                                application_identifier: input.calling_policy.settled_app_1
-                                                            };
-                                                            mutable policy_instances: [|call_select|::CallingPolicyInstanceRecord; 1];
-                                                            policy_instances[0u64] = |call_select|::CallingPolicyInstanceRecord {
-                                                                declaring_application_identifier: input.calling_policy.policy_declaring_app_0
-                                                            };
-                                                            let selection: |call_select|::CallingSelectionSummary = |call_select|::select_calling_application_or_default(
-                                                                @settled_rows[..input.calling_policy.settled_count],
-                                                                @policy_instances[..input.calling_policy.policy_instance_count],
-                                                                input.calling_policy.abi_identifier,
-                                                                (input.target_arch as u64) + 1u64,
-                                                                input.calling_policy.declaring_application_identifier,
-                                                                input.calling_policy.owner_application_identifier,
-                                                                input.calling_policy.has_owner_filter,
-                                                                default_eligible
-                                                            );
-                                                            let selection_accepted: bool = selection.status_code == |call_select|::CALLING_SELECT_SETTLED
-                                                                || selection.status_code == |call_select|::CALLING_SELECT_DEFAULT_FALLBACK;
-                                                            match roster_status == |call_select|::POLICY_ROSTER_ACCEPTED && ctrl_status == |call_plans|::CTRL_OK
-                                                                    && selection_accepted {
-                                                                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 2u64),
-                                                                true -> {
-                                                                    let leaf_key: |target_supply|::DirectLeafKey = |target_supply|::select_boundary_leaf_key(
-                                                                        input.entry_custody.boundary_kind,
-                                                                        input.entry_custody.execution_kind,
-                                                                        input.entry_custody.semantic_declaration_hash,
-                                                                        input.entry_custody.machine_identity_hash,
-                                                                        input.entry_custody.callable_identity_hash
-                                                                    );
-                                                                    let fn_status: u32 = lower_functions_loop(
-                                                                        input,
-                                                                        scope_arch,
-                                                                        0u64,
-                                                                        function_limit,
-                                                                        block_limit,
-                                                                        operation_limit,
-                                                                        out_program
-                                                                    );
-                                                                    match fn_status != |abstract_ir|::ADMIT_OK {
-                                                                        true -> fn_status,
-                                                                        false -> {
-                                                                            out_program.admitted = true;
-                                                                            out_program.refusal_code = |abstract_ir|::ADMIT_OK;
-                                                                            out_program.refusal_site = 0u64;
-                                                                            out_program.target_arch = input.target_arch;
-                                                                            out_program.entry_machine_id = input.entry_machine_id;
-                                                                            out_program.calling_policy_verdict = selection.status_code;
-                                                                            out_program.selected_application_id = selection.selected_application_identifier;
-                                                                            out_program.leaf_key_declaration_hash = leaf_key.declaration_identity_hash;
-                                                                            out_program.leaf_key_callable_hash = leaf_key.callable_identity_hash;
-                                                                            out_program.function_count = function_limit;
-                                                                            out_program.block_count = block_limit;
-                                                                            out_program.operation_count = operation_limit;
-                                                                            |abstract_ir|::ADMIT_OK
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+    let scope_arch: u8 = to_execution_scope_arch(input.target_arch);
+    let policy_arch: u8 = to_calling_policy_arch(input.target_arch);
+    transition {
+        function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS ->
+            record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
+        function_limit == 0 || block_limit == 0 || input.entry_machine_id == 0 -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0),
+        has_duplicate_machine_id(input, function_limit) -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, 0),
+        !find_input_entry_function(input, input.entry_machine_id, 0, function_limit) ->
+            record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, input.entry_machine_id),
+        scope_arch == 255 || policy_arch == 255 -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0),
+        _ -> {
+            let status: u32 = admit_entry(input, policy_arch, out_program);
+            transition status != |abstract_ir|::ADMIT_OK {
+                true -> status,
+                false -> {
+                    let functions: u32 = lower_functions_loop(input, scope_arch, 0, function_limit, block_limit, operation_limit, out_program);
+                    match functions == |abstract_ir|::ADMIT_OK {
+                        false -> functions,
+                        true -> {
+                            out_program.admitted = true;
+                            out_program.refusal_code = |abstract_ir|::ADMIT_OK;
+                            out_program.refusal_site = 0;
+                            out_program.target_arch = input.target_arch;
+                            out_program.entry_machine_id = input.entry_machine_id;
+                            out_program.function_count = function_limit;
+                            out_program.block_count = block_limit;
+                            out_program.operation_count = operation_limit;
+                            |abstract_ir|::ADMIT_OK
+                        }
                     }
+                }
             }
         }
     }

@@ -2504,55 +2504,26 @@ public machine compile_with_inspection(
                                                 true -> failed_bridge(translated.error_code, translated.error_site, selected_profile),
                                                 false -> {
                                                     workspace.input_program.entry_machine_id = id;
-                                                    workspace.input_program.entry_custody = |abstract_ir|::AdmittedEntryCustodyInput {
-                                                        custody_kind: 1u32,
-                                                        custody_package_id: 0u32,
-                                                        trait_has_package: false,
-                                                        trait_package_id: 0u32,
-                                                        slot_has_boundary_schema: true,
-                                                        slot_boundary_schema_id: 10u32,
-                                                        trait_name_id: 10u32,
-                                                        boundary_kind: 2u64,
-                                                        execution_kind: 1u64,
-                                                        semantic_declaration_hash: 1001u64,
-                                                        machine_identity_hash: 2002u64,
-                                                        callable_identity_hash: 3003u64
-                                                    };
-                                                    workspace.input_program.calling_policy = |abstract_ir|::AdmittedCallingPolicyInput {
-                                                        has_declaration: true,
-                                                        declaration_identifier: 42u64,
-                                                        instance_count: 1u64,
-                                                        declared_default_eligible: true,
-                                                        abi_identifier: 7u64,
-                                                        declaring_application_identifier: 100u64,
-                                                        owner_application_identifier: 100u64,
-                                                        has_owner_filter: false,
-                                                        binding_kind: 0u8,
-                                                        entry_control: 0u8,
-                                                        syscall_immediate: 0u32,
-                                                        settled_count: 1u64,
-                                                        settled_abi_0: 7u64,
-                                                        settled_target_0: (target_arch as u64) + 1u64,
-                                                        settled_owner_0: 100u64,
-                                                        settled_app_0: 700u64,
-                                                        settled_abi_1: 0u64,
-                                                        settled_target_1: 0u64,
-                                                        settled_owner_1: 0u64,
-                                                        settled_app_1: 0u64,
-                                                        policy_instance_count: 0u64,
-                                                        policy_declaring_app_0: 0u64
+                                                    workspace.input_program.entry = |abstract_ir|::EntryInput::Published {
+                                                        entry: |abstract_ir|::PublishedEntry {
+                                                            vocabulary_marker: scratch.summary.identity.vocabulary_marker,
+                                                            program_fingerprint: scratch.summary.identity.program_fingerprint,
+                                                            target_profile: selected_profile,
+                                                            contract_entry: scratch.summary.contract.entry,
+                                                            schema_declaration: scratch.summary.contract.schema_declaration,
+                                                            schema_application: scratch.summary.contract.schema_application,
+                                                            physical_source_digest: scratch.summary.contract.physical_source_digest
+                                                        }
                                                     };
                                                     workspace.input_program.function_count = machine_count;
                                                     workspace.input_program.block_count = translated.total_blocks;
                                                     workspace.input_program.operation_count = translated.total_ops;
-                                                    mutable res: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+                                                    |driver|::run_canonical_native_pipeline(
                                                         @workspace.input_program,
                                                         selected_profile,
                                                         @mutable workspace.pipeline_workspace,
                                                         image_output
-                                                    );
-                                                    res.program_fingerprint = scratch.summary.identity.program_fingerprint;
-                                                    res
+                                                    )
                                                 }
                                             }
                                         }
