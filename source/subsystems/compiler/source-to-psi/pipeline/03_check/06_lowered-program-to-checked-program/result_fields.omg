@@ -14,6 +14,7 @@ public machine proves(
     let end: u64 = block.term_val_a as u64;
     transition {
         owner >= program.result_fields.length || owner >= program.machines.length -> false,
+        !proves_embedding(program, typed, owner, block) -> false,
         program.result_fields[owner].parameter == 0 -> true,
         end == 0 || end > program.insts.length || end >(program.inst_count as u64) || end <= start || start + (block.inst_count as u64) != end -> false,
         _ -> {
@@ -37,6 +38,59 @@ public machine proves(
                 }
             }
         }
+    }
+}
+
+// Stage 06 checks exact integer casts before processing a return. Only
+// accept an immutable formal read in this block, optionally followed by
+// one such cast. Wrapping arithmetic and bit reinterpretation lose identity.
+machine proves_embedding(
+    program: @|ir|::LoweredProgram,
+    typed: @|types|::TypedSyntaxSideTable,
+    owner: u64,
+    block: |ir|::LoweredBlock
+) -> bool {
+    let start: u64 = block.inst_start as u64;
+    let end: u64 = block.term_val_a as u64;
+    transition {
+        owner >= program.result_embeddings.length || owner >= program.machines.length -> false,
+        program.result_embeddings[owner] == 0 -> true,
+        end == 0 || end > program.insts.length || end >(program.inst_count as u64) || end <= start || start + (block.inst_count as u64) != end -> false,
+        _ -> {
+            let row: |ir|::LoweredMachine = program.machines[owner];
+            let first: u64 = row.param_start as u64;
+            let parameter: u64 = program.result_embeddings[owner] as u64;
+            let last: |ir|::LoweredInst = program.insts[end - 1];
+            transition {
+                parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
+                    false,
+                !program.locals[parameter - 1].is_param || program.locals[parameter - 1].is_mutable -> false,
+                last.type_id != row.return_type || !integer(typed, last.type_id) -> false,
+                _ -> {
+                    let cast: bool = last.op == |ir|::OP_CAST && last.imm_u64 == 0;
+                    let input: u64 = match cast {
+                        true -> last.arg_a as u64,
+                        false -> end
+                    };
+                    transition input > start && input > 0 && input <= end && input <= program.insts.length && (!cast || input < end) {
+                        false -> false,
+                        true -> {
+                            let read: |ir|::LoweredInst = program.insts[input - 1];
+                            (read.op == |ir|::OP_LOAD_LOCAL || read.op == |ir|::OP_PARAM) && (read.arg_a as u64) == parameter && read.type_id == program.locals[parameter - 1].type_id
+                                && integer(typed, read.type_id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine integer(
+        typed: @|types|::TypedSyntaxSideTable,
+        carrier: u32
+    ) -> bool {
+        let width: u32 = |types|::type_data_b(@typed.pool, carrier);
+        |types|::type_kind(@typed.pool, carrier) == |types|::TY_KIND_INT && width > 0 && width <= 64
     }
 }
 

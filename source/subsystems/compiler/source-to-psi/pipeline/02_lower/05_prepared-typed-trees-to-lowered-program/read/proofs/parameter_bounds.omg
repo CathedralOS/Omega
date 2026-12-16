@@ -517,6 +517,12 @@ machine collect(
                             pending[b - 1] = true;
                             true
                         },
+                        id <= typed.call_targets.length && typed.call_targets[id - 1] == 0 && (expression.operator in |exprs|::BinaryOperator::LessOrEqual || expression.operator in |exprs|::BinaryOperator::GreaterOrEqual || expression.operator in |exprs|::BinaryOperator::Equal) && a <= typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[a - 1]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+                            match target {
+                                Target::Machine { machine_index, postcondition } ->
+                                    postcondition && retain_embedding(tables, resolved, typed, machine_index, generation, a - 1, b - 1, program),
+                                _ -> false
+                            },
                         expression.operator in |exprs|::BinaryOperator::Or ->
                             match target {
                                 Target::Record { symbol, subject } ->
@@ -572,6 +578,111 @@ machine collect(
                 _ -> false
             }
         }
+    }
+}
+
+// A proof of equality also discharges either non-strict ordering. Keep
+// this obligation local to the callee. Callers gain no relational fact.
+machine retain_embedding(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    owner: u64,
+    generation: u32,
+    lhs: u64,
+    rhs: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let symbol: u32 = |rside|::find_direct_child_in_namespace(
+        resolved,
+        |rside|::ROOT_SYMBOL,
+        |rside|::lookup_name_id(@resolved.names, "embed"),
+        |rside|::NS_BUILTIN_FUNCTION
+    );
+    let a: u64 = embedded_name(tables, resolved, typed, generation, symbol, lhs);
+    let b: u64 = embedded_name(tables, resolved, typed, generation, symbol, rhs);
+    transition {
+        owner >= program.machines.length || owner >= (program.machine_count as u64) || owner >= program.result_embeddings.length || owner >= program.guarantees.length ->
+            false,
+        a == 0 || b == 0 || a > resolved.result_owner.length || b > resolved.result_owner.length -> false,
+        _ -> {
+            let row: |ir|::LoweredMachine = program.machines[owner];
+            let left: bool = resolved.result_owner[a - 1] != 0;
+            let result_id: u64 = match left {
+                true -> a,
+                false -> b
+            };
+            let input: u64 = match left {
+                true -> b,
+                false -> a
+            };
+            transition {
+                result_id == 0 || result_id > resolved.result_owner.length || result_id > typed.expr_types.length || input == 0 || input > resolved.result_owner.length || input > resolved.expr_syms.length || input > typed.expr_types.length ->
+                    false,
+                row.sym_id == 0 || resolved.result_owner[result_id - 1] != row.sym_id || typed.expr_types[result_id - 1] != row.return_type || resolved.result_owner[input - 1] != 0 ->
+                    false,
+                _ -> {
+                    let parameter: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, resolved.expr_syms[input - 1]);
+                    let id: u64 = parameter as u64;
+                    let prior: u32 = program.result_embeddings[owner];
+                    transition {
+                        id == 0 || id > program.locals.length || id >(program.local_count as u64) || (prior != 0 && prior != parameter) -> false,
+                        !program.locals[id - 1].is_param || program.locals[id - 1].is_mutable || program.locals[id - 1].type_id != typed.expr_types[input - 1] ->
+                            false,
+                        _ -> {
+                            program.result_embeddings[owner] = parameter;
+                            program.guarantees[owner] = |ir|::ScalarGuarantee::Other;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine embedded_name(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    generation: u32,
+    symbol: u32,
+    slot: u64
+) -> u64 {
+    transition {
+        symbol == 0 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
+            0,
+        resolved.expr_syms[slot] != symbol || typed.call_targets[slot] != symbol || |tside|::type_kind(@typed.pool, typed.expr_types[slot]) != |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
+            0,
+        _ ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Call { value } -> {
+                    let first: u64 = value.arguments.start.arena_index as u64;
+                    transition {
+                        value.receiver.arena_index != 0 || value.machine_arguments.count != 0 || value.lifetime_arguments.count != 0 || value.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) ->
+                            0,
+                        value.arguments.count != 1 || value.arguments.start.generation != generation || first == 0 || first >(tables.expressions.handle_count as u64) || first > tables.expressions.expression_handles.length ->
+                            0,
+                        _ -> {
+                            let handle: |rel|::PageHandle = tables.expressions.expression_handles[first - 1];
+                            let index: u64 = handle.arena_index as u64;
+                            transition handle.generation == generation && index > 0 && index <= slot && index <= tables.expressions.nodes.length {
+                                false -> 0,
+                                true ->
+                                    match tables.expressions.nodes[index - 1] {
+                                        |exprs|::ExpressionNode::Name { members, application,.. } ->
+                                            match members.count == 1 && application.member.arena_index == 0 && !|exprs|::has_application(application) {
+                                                true -> index,
+                                                false -> 0
+                                            },
+                                        _ -> 0
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> 0
+            }
     }
 }
 
