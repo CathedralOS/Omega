@@ -769,6 +769,49 @@ fn resolves_and_types_data_requires_self_and_callable_data_alias_invokes() {
 }
 
 #[test]
+fn scalar_bindings_require_the_selected_domain_at_each_write() {
+    for (body, valid) in [
+        ("let x: u64 in Small = 4u64;", false),
+        ("let x: u64 in Small = 4u64 as +Other;", false),
+        (
+            "let x: u64 in Small = 4u64 as +Small; let y: u64 = x;",
+            false,
+        ),
+        ("mutable x: u64 in Small; x = 4u64;", false),
+        ("mutable x: u64 in Small; x = n;", true),
+        ("let x: u64 = n;", false),
+        ("let x: u64 = n as -Small;", true),
+        (
+            "let x: u64 in Small = 4u64 as +Small; let y: u64 in Small = x;",
+            true,
+        ),
+        ("let ok: bool = 4u64 in Small;", true),
+    ] {
+        let source = format!(
+            "domain u64::Small; domain u64::Other; machine read(n: u64 in Small) {{ {body} }}"
+        );
+        let typed = parse_resolve_and_type(&source);
+        assert!(
+            typed.resolved.is_ok(),
+            "{body}: {:?}",
+            typed.resolved.refusals()
+        );
+        if valid {
+            assert!(typed.is_ok(), "{body}: {:?}", typed.refusals());
+        } else {
+            assert!(
+                typed
+                    .refusals()
+                    .iter()
+                    .any(|r| r.kind == TypeRefusalKind::DomainConstraint),
+                "{body}: {:?}",
+                typed.refusals()
+            );
+        }
+    }
+}
+
+#[test]
 fn types_collection_length_and_domain_entry_exit_casts() {
     let source = "
         domain u64::Small requires self >= 0 && self <= 5;

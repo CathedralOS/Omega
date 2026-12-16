@@ -889,6 +889,7 @@ pub enum TypeRefusalKind {
     PackageField = 23,
     PackageOpening = 24,
     PackageEscape = 25,
+    DomainConstraint = 26,
     UnsupportedMathematics = 27,
     InvalidArrayExtent = 28,
     InvalidLifetimeArgument = 29,
