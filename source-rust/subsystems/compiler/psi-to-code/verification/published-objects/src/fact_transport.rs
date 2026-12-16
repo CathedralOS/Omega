@@ -467,7 +467,7 @@ pub(super) fn audit_snapshot(
     let backed_non_exact_facts = collect_backed_non_exact_facts(legalized_plan, &lowered_machines);
     let integer_constants = collect_integer_constants(legalized_plan, &lowered_machines);
     let all_downstream_tokens =
-        collect_selected_exact_tokens(selected_plan, &definitions, &integer_constants);
+        collect_selected_exact_tokens(selected_plan, &definitions, &integer_constants, &mut report);
 
     let token_report = reconcile_selected_tokens_with_provenance(
         &upstream_tokens,
@@ -2850,6 +2850,49 @@ fn temporary_producer<'a>(
     Some((producer, register.scalar_type))
 }
 
+/// A proof key identifies the source operation. Its arithmetic family alone
+/// cannot distinguish signed division, remainder or right shift from unsigned.
+fn checked_exact_definition<'source>(
+    definitions: &[&'source ExactDefinition],
+    key: ProofKey,
+    kind: SelectedInstructionKind,
+) -> Result<Option<&'source ExactDefinition>, &'static str> {
+    use SelectedInstructionKind::*;
+    let start = definitions.partition_point(|row| proof_key(&row.token) < key);
+    let Some(&definition) = definitions
+        .get(start)
+        .filter(|row| proof_key(&row.token) == key)
+    else {
+        // Some selected operations are backed by non-exact source operations.
+        // The caller must still reconcile these against their own evidence.
+        return Ok(None);
+    };
+    if definitions
+        .get(start + 1)
+        .is_some_and(|row| proof_key(&row.token) == key)
+    {
+        return Err("ambiguous exact definition");
+    }
+    let selected_sign = match kind {
+        ExactDivideI64 { .. } | ExactRemainderI64 { .. } | ExactShiftRightI64 { .. } => {
+            IntegerSign::Signed
+        }
+        ExactDivideU64 { .. } | ExactRemainderU64 { .. } | ExactShiftRightU64 { .. } => {
+            IntegerSign::Unsigned
+        }
+        _ => return Ok(Some(definition)),
+    };
+    let ScalarType::Integer(integer) = definition.scalar_type.as_checking() else {
+        return Err("non-integer exact result");
+    };
+    // A zero-extended narrow unsigned operand fits a signed word. For full
+    // words the top bit changes the denotation of all three operations.
+    if integer.bits() == Some(64) && integer.sign() != selected_sign {
+        return Err("exact word signedness changed");
+    }
+    Ok(Some(definition))
+}
+
 fn temporary_exact_result(
     definitions: &[&ExactDefinition],
     machine: MachineId,
@@ -2858,14 +2901,8 @@ fn temporary_exact_result(
 ) -> Option<ValueId> {
     let (operator, obligation, accepted, _, _) = extract_selected_exact_instruction(kind)?;
     let key = (machine, obligation, accepted.bytes());
-    let at = definitions.partition_point(|row| proof_key(&row.token) < key);
-    let definition = definitions.get(at)?;
-    (proof_key(&definition.token) == key
-        && definitions
-            .get(at + 1)
-            .is_none_or(|row| proof_key(&row.token) != key)
-        && definition.token.operator == operator
-        && definition.scalar_type.as_checking() == scalar)
+    let definition = checked_exact_definition(definitions, key, kind).ok()??;
+    (definition.token.operator == operator && definition.scalar_type.as_checking() == scalar)
         .then_some(definition.value)
 }
 
@@ -2910,10 +2947,39 @@ fn shifted_product(
     products.next().is_none().then_some(product)
 }
 
+fn audit_selected_word(
+    definitions: &[&ExactDefinition],
+    key: ProofKey,
+    operator: ExactArithmeticKind,
+    kind: SelectedInstructionKind,
+    report: &mut FactTransportAuditReport,
+) -> Result<(), ()> {
+    if matches!(
+        operator,
+        ExactArithmeticKind::Divide
+            | ExactArithmeticKind::Remainder
+            | ExactArithmeticKind::ShiftRight
+    ) && let Err(reason) = checked_exact_definition(definitions, key, kind)
+    {
+        report.exact_tokens_in += 1;
+        report.exact_tokens_substituted += 1;
+        report
+            .violations
+            .push(FactTransportViolation::SilentSubstitution {
+                stage_boundary: "stage04_to_stage06",
+                machine: key.0,
+                detail: format!("{reason} on {operator:?} for {:?}", key.1),
+            });
+        return Err(());
+    }
+    Ok(())
+}
+
 fn collect_selected_exact_tokens(
     selected_plan: &SelectedInstructionPlan,
     definitions: &OperandDefinitions,
     constants: &[(MachineId, ValueId, i128)],
+    report: &mut FactTransportAuditReport,
 ) -> Vec<SelectedExactTokenRecord> {
     let mut exact: Vec<_> = definitions.arithmetic.iter().collect();
     exact.sort_unstable_by_key(|row| proof_key(&row.token));
@@ -2936,6 +3002,17 @@ fn collect_selected_exact_tokens(
                 if let Some((operator, obligation, accepted_fact, is_immediate, immediate)) =
                     extract_selected_exact_instruction(instruction.kind)
                 {
+                    if audit_selected_word(
+                        &exact,
+                        (function.machine, obligation, accepted_fact.bytes()),
+                        operator,
+                        instruction.kind,
+                        report,
+                    )
+                    .is_err()
+                    {
+                        continue;
+                    }
                     let mut read_values = [None, None];
                     let mut literals = [None, None];
                     for (slot, id) in instruction.vreg_uses().take(2).enumerate() {
@@ -4440,6 +4517,95 @@ mod tests {
             assert!(!missing.is_clean(true), "retained bit {bit}");
             assert_eq!(missing.exact_tokens_absent, 1);
             assert_eq!(missing.exact_tokens_as_provenance, 0);
+        }
+    }
+
+    #[test]
+    fn exact_word_operations_preserve_signedness_when_recovering_results() {
+        use SelectedInstructionKind::*;
+        use semantic_vocabulary::{ClosedIntegerType, ClosedScalarType};
+        let machine = MachineId::new(1).unwrap();
+        let obligation = ObligationId::new(2).unwrap();
+        let accepted_fact = AcceptedObligationFactIdentity::from_bytes([17; 32]);
+        for (operator, signed, unsigned) in [
+            (
+                ExactArithmeticKind::Divide,
+                ExactDivideI64 {
+                    obligation,
+                    accepted_fact,
+                },
+                ExactDivideU64 {
+                    obligation,
+                    accepted_fact,
+                },
+            ),
+            (
+                ExactArithmeticKind::Remainder,
+                ExactRemainderI64 {
+                    obligation,
+                    accepted_fact,
+                },
+                ExactRemainderU64 {
+                    obligation,
+                    accepted_fact,
+                },
+            ),
+            (
+                ExactArithmeticKind::ShiftRight,
+                ExactShiftRightI64 {
+                    obligation,
+                    accepted_fact,
+                },
+                ExactShiftRightU64 {
+                    obligation,
+                    accepted_fact,
+                },
+            ),
+        ] {
+            for (sign, correct, swapped) in [
+                (IntegerSign::Unsigned, unsigned, signed),
+                (IntegerSign::Signed, signed, unsigned),
+            ] {
+                let definition = ExactDefinition {
+                    operation: OperationId::new(1).unwrap(),
+                    value: ValueId::new(3).unwrap(),
+                    scalar_type: ClosedScalarType::Integer(
+                        ClosedIntegerType::new(sign, 64).unwrap(),
+                    ),
+                    token: ExactOperationTokenRecord {
+                        machine,
+                        operator,
+                        obligation,
+                        accepted_fact,
+                        left_value: ValueId::new(1),
+                        right_value: ValueId::new(2),
+                    },
+                };
+                let recover = |kind| {
+                    temporary_exact_result(
+                        &[&definition],
+                        machine,
+                        kind,
+                        definition.scalar_type.as_checking(),
+                    )
+                };
+                assert_eq!(recover(correct), Some(definition.value));
+                assert_eq!(recover(swapped), None, "{operator:?} {sign:?}");
+                let mut report = FactTransportAuditReport::default();
+                let key = proof_key(&definition.token);
+                assert!(
+                    audit_selected_word(&[&definition], key, operator, correct, &mut report)
+                        .is_ok()
+                );
+                assert!(report.is_clean(true));
+                assert!(
+                    audit_selected_word(&[&definition], key, operator, swapped, &mut report)
+                        .is_err()
+                );
+                assert_eq!(report.exact_tokens_substituted, 1);
+                assert!(!report.is_clean(false));
+                assert!(report.denominators_conserved());
+            }
         }
     }
 
