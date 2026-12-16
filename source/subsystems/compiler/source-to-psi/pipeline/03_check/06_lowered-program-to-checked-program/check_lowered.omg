@@ -1244,6 +1244,7 @@ machine check_preconditions(
     typed: @|tside|::TypedSyntaxSideTable,
     callee_id: u32,
     base: u32,
+    block: u64,
     machine_idx: u32,
     block_idx: u32,
     inst_id: u32,
@@ -1262,7 +1263,7 @@ machine check_preconditions(
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, callee_id),
                 true -> {
                     prove(program, typed, base, callee_id, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, workspace, verdict);
-                    prove_identities(program, typed, base, index - 1, machine_idx, block_idx, inst_id, program.identity_count, verdict)
+                    prove_comparisons(program, typed, workspace, block, base, index - 1, machine_idx, block_idx, inst_id, program.comparison_count, verdict)
                 }
             }
         }
@@ -1285,9 +1286,11 @@ machine check_preconditions(
         }
     }
 
-    machine prove_identities(
+    machine prove_comparisons(
         program: @|lpir|::LoweredProgram,
         typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @MachineCheckWorkspace,
+        block: u64,
         base: u32,
         owner: u64,
         machine_idx: u32,
@@ -1300,10 +1303,10 @@ machine check_preconditions(
     {
         transition {
             remaining == 0 || !|cverdict|::is_ok(verdict) -> {},
-            remaining > program.identities.length || owner >= program.machines.length ->
+            remaining > program.comparisons.length || owner >= program.machines.length ->
                 |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
             _ -> {
-                let pair: |lpir|::ParameterIdentity = program.identities[remaining - 1];
+                let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1];
                 match {
                     pair.owner >= (program.machine_count as u64) ->
                         |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
@@ -1311,14 +1314,14 @@ machine check_preconditions(
                         let target: |lpir|::LoweredMachine = program.machines[owner];
                         let left: u32 = actual(program, target, pair.left, pair.carrier, base);
                         let right: u32 = actual(program, target, pair.right, pair.carrier, base);
-                        match same_value(program, typed, pair.carrier, left, right, verdict) {
+                        match comparison_holds(program, typed, workspace, block, pair.carrier, pair.relation, left, right, verdict) {
                             true -> record_discharged_obligation(verdict),
                             false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left)
                         };
                     },
                     _ -> {}
                 };
-                prove_identities(program, typed, base, owner, machine_idx, block_idx, inst_id, remaining - 1, verdict)
+                prove_comparisons(program, typed, workspace, block, base, owner, machine_idx, block_idx, inst_id, remaining - 1, verdict)
             }
         }
     }
@@ -1366,12 +1369,15 @@ machine check_preconditions(
         }
     }
 
-    // Distinct loads can still read the same immutable binding. Otherwise
-    // equal intervals only prove equality when both are exact singletons.
-    machine same_value(
+    // An immutable binding equals itself. For independent values the
+    // relation must hold for every pair in the two checked intervals.
+    machine comparison_holds(
         program: @|lpir|::LoweredProgram,
         typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @MachineCheckWorkspace,
+        block: u64,
         carrier: u32,
+        relation: |lpir|::ParameterRelation,
         left: u32,
         right: u32,
         verdict: @|cverdict|::CheckedProgramVerdict
@@ -1384,12 +1390,48 @@ machine check_preconditions(
             |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
                 false,
             a == 0 || b == 0 || a > |cverdict|::MAX_CHECKED_VALUES || b > |cverdict|::MAX_CHECKED_VALUES -> false,
-            a == b || (local != |lpir|::LOCAL_NONE && local == |branch_bounds|::stable_local(program, right)) -> true,
+            a == b || (local != |lpir|::LOCAL_NONE && local == |branch_bounds|::stable_local(program, right)) -> !(relation in |lpir|::ParameterRelation::Less),
             _ -> {
                 let first: |cverdict|::Interval = verdict.ranges[a - 1];
                 let second: |cverdict|::Interval = verdict.ranges[b - 1];
-                first.known && second.known && first.minimum == first.maximum && second.minimum == second.maximum && first.minimum == second.minimum
-                    && first.minimum >= 0 && first.maximum <= |s6_kb|::all_bits_u64(width)
+                let limit: i128 = |s6_kb|::all_bits_u64(width) as i128;
+                transition {
+                    !first.known || !second.known || first.minimum > first.maximum || second.minimum > second.maximum -> false,
+                    first.minimum < 0 || second.minimum < 0 || first.maximum > limit || second.maximum > limit -> false,
+                    _ ->
+                        match relation {
+                            |lpir|::ParameterRelation::Equal ->
+                                first.minimum == first.maximum && second.minimum == second.maximum && first.minimum == second.minimum,
+                            |lpir|::ParameterRelation::Less ->
+                                first.maximum < second.minimum || guarded(program, typed, workspace, block, left, right, true, verdict),
+                            |lpir|::ParameterRelation::LessOrEqual ->
+                                first.maximum <= second.minimum || guarded(program, typed, workspace, block, left, right, false, verdict)
+                        }
+                }
+            }
+        }
+    }
+
+    // A dominating edge can order the two arguments even when their
+    // independent intervals overlap. Only reuse immutable bindings.
+    machine guarded(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @MachineCheckWorkspace,
+        block: u64,
+        left: u32,
+        right: u32,
+        strict: bool,
+        verdict: @|cverdict|::CheckedProgramVerdict
+    ) -> bool {
+        let a: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, left);
+        let b: |branch_bounds|::Operand = |branch_bounds|::operand(program, typed, verdict, right);
+        transition {
+            block >= workspace.dominators.length || a.local == 0 || b.local == 0 -> false,
+            _ -> {
+                let guard: Dominators = workspace.dominators[block];
+                let order: |branch_bounds|::Order = |branch_bounds|::relative(@workspace.branches[..], @guard.positive, @guard.negative, a, b);
+                !order.greater && (order.less || order.equal) && (!strict || !order.equal)
             }
         }
     }
@@ -2996,6 +3038,68 @@ machine valid_machine_value(
     }
 }
 
+// A call has to establish each normalized comparison at entry. Reuse
+// it only for immutable loads of those same two formal parameters.
+// Subtraction asks about the minuend first, opposite to a lower bound.
+machine difference_order(
+    program: @|lpir|::LoweredProgram,
+    machine_id: u32,
+    carrier: u32,
+    left: u32,
+    right: u32,
+    prior: |branch_bounds|::Order
+) -> |branch_bounds|::Order {
+    let machine_slot: u64 = machine_id as u64;
+    let a: u64 = left as u64;
+    let b: u64 = right as u64;
+    transition {
+        !prior.less || program.comparison_count == 0 || program.comparison_count > program.comparisons.length -> prior,
+        machine_slot == 0 || machine_slot > program.machine_count as u64 || machine_slot > program.machines.length -> prior,
+        a == 0 || b == 0 || a > program.locals.length || b > program.locals.length -> prior,
+        _ -> {
+            let target: |lpir|::LoweredMachine = program.machines[machine_slot - 1];
+            let start: u64 = target.param_start as u64;
+            let limit: u64 = start + (target.param_count as u64);
+            transition {
+                a <= start || b <= start || a > limit || b > limit || limit > program.local_count as u64 -> prior,
+                !program.locals[a - 1].is_param || !program.locals[b - 1].is_param -> prior,
+                program.locals[a - 1].type_id != carrier || program.locals[b - 1].type_id != carrier -> prior,
+                _ -> find(program, machine_slot - 1, carrier, left, right, prior, program.comparison_count)
+            }
+        }
+    }
+
+    machine find(
+        program: @|lpir|::LoweredProgram,
+        owner: u64,
+        carrier: u32,
+        left: u32,
+        right: u32,
+        prior: |branch_bounds|::Order,
+        remaining: u64
+    ) -> |branch_bounds|::Order
+        requires remaining <= program.comparisons.length
+        terminates by remaining
+    {
+        transition remaining > 0 {
+            false -> prior,
+            true -> {
+                let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1];
+                let equal: bool = pair.relation in |lpir|::ParameterRelation::Equal;
+                transition {
+                    pair.owner == owner && pair.carrier == carrier && ((pair.left == right && pair.right == left) || (equal && pair.left == left && pair.right == right)) ->
+                        |branch_bounds|::Order {
+                            equal: !(pair.relation in |lpir|::ParameterRelation::Less),
+                            greater: !equal,
+                            ..
+                        },
+                    _ -> find(program, owner, carrier, left, right, prior, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -3327,7 +3431,17 @@ machine check_instruction(
                                 inst.arg_a == inst.arg_b -> |branch_bounds|::Order { equal: true, .. },
                                 _ -> {
                                     let dominators: Dominators = workspace.dominators[block_local_slot];
-                                    |branch_bounds|::relative(@workspace.branches[..], @dominators.positive, @dominators.negative, left, right)
+                                    let edge: |branch_bounds|::Order = |branch_bounds|::relative(
+                                        @workspace.branches[..],
+                                        @dominators.positive,
+                                        @dominators.negative,
+                                        left,
+                                        right
+                                    );
+                                    match is_signed {
+                                        true -> edge,
+                                        false -> difference_order(program, machine_idx, inst.type_id, left.local, right.local, edge)
+                                    }
                                 }
                             };
                             let result: |cverdict|::Interval = |integer_bounds|::exact(op, a, b, relation, effective_width, is_signed);
@@ -3346,6 +3460,11 @@ machine check_instruction(
                                     // proves a guarded unsigned difference is nonnegative.
                                     match op == |lpir|::OP_SUB && !is_signed && !relation.less && inst.arg_a != inst.arg_b {
                                         true -> {
+                                            // Unconstrained parameters may have no stored interval.
+                                            // Retain the carrier bounds used above for the evidence
+                                            // writer. The order itself belongs only to this subtraction.
+                                            |cverdict|::set_value_range(verdict, inst.arg_a, a);
+                                            |cverdict|::set_value_range(verdict, inst.arg_b, b);
                                             verdict.operand_order[inst_slot] = |cverdict|::ValueOrder { lower: inst.arg_b, upper: inst.arg_a };
                                         },
                                         false -> {}
@@ -3975,7 +4094,18 @@ machine check_instruction(
                                     ),
                                 false -> {
                                     check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
-                                    check_preconditions(program, typed, callee_id, inst.arg_b, machine_idx, block_idx, inst_id, workspace, verdict);
+                                    check_preconditions(
+                                        program,
+                                        typed,
+                                        callee_id,
+                                        inst.arg_b,
+                                        block_local_slot,
+                                        machine_idx,
+                                        block_idx,
+                                        inst_id,
+                                        workspace,
+                                        verdict
+                                    );
                                     let first: u64 = callee.param_start as u64;
                                     match |cverdict|::is_ok(verdict) && callee.return_type == inst.type_id {
                                         true -> finish_call_borrow(program, typed, inst, inst_id, first, states, workspace),

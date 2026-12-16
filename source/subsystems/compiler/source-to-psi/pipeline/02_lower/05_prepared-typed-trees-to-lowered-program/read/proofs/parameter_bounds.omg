@@ -295,6 +295,7 @@ machine retain_pair(
                 owner,
                 generation,
                 typed.static_types[argument - 1],
+                |exprs|::BinaryOperator::Equal,
                 tables.expressions.expression_handles[first - 1],
                 tables.expressions.expression_handles[first],
                 program
@@ -303,8 +304,8 @@ machine retain_pair(
     }
 }
 
-// Builtin unsigned equality and fixed Identity impose the same obligation
-// on the two actual values. Keep the declared carrier and both local IDs.
+// The authenticated Identity call and builtin equality impose the same
+// obligation. Retain order separately from the per-parameter intervals.
 machine retain_parameters(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -313,6 +314,7 @@ machine retain_parameters(
     owner: u64,
     generation: u32,
     carrier: u32,
+    operator: |exprs|::BinaryOperator,
     lhs: |rel|::PageHandle,
     rhs: |rel|::PageHandle,
     program: @mutable |ir|::LoweredProgram
@@ -320,17 +322,37 @@ machine retain_parameters(
     let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
     let left: u32 = parameter(tables, resolved, typed, target, carrier, generation, lhs, program);
     let right: u32 = parameter(tables, resolved, typed, target, carrier, generation, rhs, program);
-    let next: u64 = program.identity_count;
+    let next: u64 = program.comparison_count;
+    let reverse: bool = operator in |exprs|::BinaryOperator::Greater || operator in |exprs|::BinaryOperator::GreaterOrEqual;
+    let strict: bool = operator in |exprs|::BinaryOperator::Less || operator in |exprs|::BinaryOperator::Greater;
+    let equal: bool = operator in |exprs|::BinaryOperator::Equal;
     transition {
         |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 -> false,
         left == |ir|::LOCAL_NONE || right == |ir|::LOCAL_NONE -> false,
-        next >= program.identities.length -> {
+        !equal && !strict && !reverse && !(operator in |exprs|::BinaryOperator::LessOrEqual) -> false,
+        next >= program.comparisons.length -> {
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, target.sym_id);
             false
         },
         _ -> {
-            program.identities[next] = |ir|::ParameterIdentity { owner: owner, left: left, right: right, carrier: carrier };
-            program.identity_count = next + 1;
+            program.comparisons[next] = |ir|::ParameterComparison {
+                owner: owner,
+                carrier: carrier,
+                left: match reverse {
+                    true -> right,
+                    false -> left
+                },
+                right: match reverse {
+                    true -> left,
+                    false -> right
+                },
+                relation: match {
+                    equal -> |ir|::ParameterRelation::Equal,
+                    strict -> |ir|::ParameterRelation::Less,
+                    _ -> |ir|::ParameterRelation::LessOrEqual
+                }
+            };
+            program.comparison_count = next + 1;
             true
         }
     }
@@ -517,9 +539,8 @@ machine collect(
                                 program
                             ) || match target {
                                 Target::Machine { machine_index, postcondition } ->
-                                    match !postcondition && expression.operator in |exprs|::BinaryOperator::Equal && machine_index < (program.machine_count as u64)
-                                            && machine_index < program.machines.length && id <= typed.call_targets.length && typed.call_targets[id - 1] == 0
-                                            && lhs < typed.expr_types.length {
+                                    match !postcondition && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
+                                            && id <= typed.call_targets.length && typed.call_targets[id - 1] == 0 && lhs < typed.expr_types.length {
                                         true ->
                                             retain_parameters(
                                                 tables,
@@ -529,6 +550,7 @@ machine collect(
                                                 machine_index,
                                                 generation,
                                                 typed.expr_types[lhs],
+                                                expression.operator,
                                                 expression.left,
                                                 expression.right,
                                                 program

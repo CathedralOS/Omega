@@ -147,10 +147,18 @@ public data EntryRange [copy] {
     case Bounded(minimum: i128, maximum: i128);
 }
 
-// One direct Identity obligation per fact. The owner is the zero-based
-// machine slot, and both subjects are one-based parameter local IDs.
-public const MAX_PARAMETER_IDENTITIES: u64 = 640;
-public data ParameterIdentity [copy] {
+// Normalize reversed comparisons by swapping the parameter IDs.
+public data ParameterRelation [copy] {
+    case Equal;
+    case Less;
+    case LessOrEqual;
+}
+
+// The owner is the zero-based machine slot. Both subjects are
+// one-based parameter local IDs in that machine.
+public const MAX_PARAMETER_COMPARISONS: u64 = 640;
+public data ParameterComparison [copy] {
+    relation: ParameterRelation;
     owner: u64;
     left: u32;
     right: u32;
@@ -372,9 +380,9 @@ public data LoweredProgram {
     literal_count: u64;
     crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
     crash_route_count: u64;
-    identities: [ParameterIdentity; MAX_PARAMETER_IDENTITIES];
-    identity_count: u64;
-    // Predicates outside the supported intervals and identities remain owed.
+    comparisons: [ParameterComparison; MAX_PARAMETER_COMPARISONS];
+    comparison_count: u64;
+    // Predicates outside the supported intervals and comparisons remain owed.
     guarantees: [ScalarGuarantee; MAX_LOWERED_MACHINES];
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
     // An empty result type or a false guarantee rules out normal return.
@@ -471,7 +479,7 @@ public machine init_lowered_program(
     program.machine_count = 0u32;
     bump_machine_spec_epoch(program);
     program.machine_spec_indexed_count = 0u32;
-    program.identity_count = 0;
+    program.comparison_count = 0;
     program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
     program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
     program.domain_bounds = zero_value::<[DomainBounds; MAX_RECORD_SYMBOLS]>();
