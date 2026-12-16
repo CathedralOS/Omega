@@ -14,6 +14,7 @@ use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {stage07_build_custody}/receiver.omg as admission;
 use {checked_program_to_psi}/production/build_requests.omg as requests;
 
@@ -90,6 +91,21 @@ public machine test_selected_build_keeps_both_calls_to_one_dependency_method()
 {
     let source: @[u8] = "machine build(b: @mutable BuildPlan) { let fs: ChildFilesystem = ChildFilesystem {}; _ = BuildRequestOperations::register_path_dependency(b, false, \"\", \"a\", DependencyOptions {}, @fs); _ = BuildRequestOperations::register_path_dependency(b, false, \"\", \"b\", DependencyOptions {}, @fs); } machine main() {}";
     exercise(source, true, |admission|::RECEIVER_OK, Scenario::Requests);
+}
+
+machine verify_binding(
+    sites: @|requests|::Companions,
+    id: u32
+)
+    crashes? Trap
+{
+    check(sites.count == 0 && sites.roots.count == 1);
+    check(sites.roots.rows[0].prepare.machine_id == id as u64 && sites.roots.rows[0].bind.machine_id == id as u64);
+    check(sites.roots.rows[0].prepare.operation_id > 0 && sites.roots.rows[0].prepare.operation_id < sites.roots.rows[0].bind.operation_id);
+    check(sites.roots.rows[0].prepare.boundary_id != 0 && sites.roots.rows[0].bind.boundary_id != 0);
+    check(sites.roots.rows[0].prepare.boundary_id != sites.roots.rows[0].bind.boundary_id);
+    check(|symbols|::name_equals(@sites.roots.names, sites.roots.rows[0].request.slot, "linux_x86_64::ProgramEntry"));
+    check(|symbols|::name_equals(@sites.roots.names, sites.roots.rows[0].request.implementation, "main"));
 }
 
 machine verify_site(
@@ -243,28 +259,52 @@ machine exercise(
                     );
                     match outcome {
                         |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
-                            check(!(scenario in Scenario::Binding) && machine_id == id && machine_symbol == selected && build_plan_symbol == plan);
+                            check(machine_id == id && machine_symbol == selected && build_plan_symbol == plan);
                             check(written > 0 && written <= buffer.length);
-                            check(publication.publication.input.structural_case_count == 3);
-                            check(publication.publication.input.structural_field_count == 8);
+                            match scenario {
+                                Scenario::Binding -> check(publication.publication.input.boundary_machine_count == 2),
+                                _ -> {
+                                    check(publication.publication.input.structural_case_count == 3);
+                                    check(publication.publication.input.structural_field_count == 8);
+                                }
+                            };
                             let sites: @|requests|::Companions = @publication.publication.boundaries.requests;
                             check(sites.entry_id == id as u64 && !sites.refused);
                             check(sites.fingerprint[0] == fingerprint[0] && sites.fingerprint[31] == fingerprint[31]);
-                            match scenario in Scenario::Requests {
-                                false -> check(sites.count == 0),
-                                true -> {
+                            match scenario {
+                                Scenario::Binding -> verify_binding(sites, id),
+                                Scenario::Requests -> {
                                     check(sites.count == 2 && publication.publication.input.boundary_machine_count == 1);
                                     check(sites.calls[0].operation_id > 0 && sites.calls[0].operation_id < sites.calls[1].operation_id);
                                     verify_site(sites.calls[0], @publication, id);
                                     verify_site(sites.calls[1], @publication, id);
-                                }
+                                },
+                                _ -> check(sites.count == 0)
                             };
                         },
-                        |frontend|::BuildPublication::Refused { status } -> {
-                            check((scenario in Scenario::Binding) && status == |canonical|::CANONICAL_PUB_INVALID_OPERAND);
+                        |frontend|::BuildPublication::Refused { .. } -> {
+                            crash Trap;
+                        }
+                    };
+                    match scenario {
+                        Scenario::Binding -> {
+                            // Keep the borrowed plan and both calls intact. Removing
+                            // just the installed helper must invalidate the pair.
+                            let original: u32 = work.resolved.selection_receiver;
+                            check(original != 0);
+                            work.resolved.selection_receiver = 0;
+                            match |frontend|::publish_checked_build(id, selected, plan, 1, @work, @mutable publication, @mutable buffer[..]) {
+                                |frontend|::BuildPublication::Refused { status } -> check(status == |canonical|::CANONICAL_PUB_INVALID_OPERAND),
+                                _ -> {
+                                    crash Trap;
+                                }
+                            };
                             check(publication.publication.input.struct_op_result_count > 0);
                             check(publication.publication.input.boundary_machine_count == 0);
-                        }
+                            check(publication.publication.boundaries.requests.entry_id == 0);
+                            work.resolved.selection_receiver = original;
+                        },
+                        _ -> {}
                     };
                     check(|frontend|::publish_checked_build(id, first.root_syms[1], plan, 1, @work, @mutable publication, @mutable buffer[..]) in |frontend|::BuildPublication::Refused);
                     check(publication.publication.boundaries.requests.entry_id == 0);
