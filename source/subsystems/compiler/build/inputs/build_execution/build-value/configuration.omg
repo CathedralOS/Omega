@@ -297,18 +297,31 @@ public machine decode_proof_work_policy(
     present: bool,
     value: i64
 ) -> ProofWorkDecodeResult {
+    let terms: u64 = match value > 0i64 {
+        true -> value as u64,
+        false -> 0
+    };
+    decode_proof_work_limit(present, terms)
+}
+
+// The checked receiver has an unsigned cell. Preserve its entire range
+// through normalization, including budgets above the signed maximum.
+public machine decode_proof_work_limit(
+    present: bool,
+    value: u64
+) -> ProofWorkDecodeResult {
     transition !present {
         true -> ProofWorkDecodeResult {
                 status: CONFIG_OK,
                 index_expansion_terms: |ns|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
             },
         _ -> {
-            transition value <= 0i64 {
+            transition value == 0 {
                 true -> ProofWorkDecodeResult {
                         status: CONFIG_ERR_INVALID_PROOF_TERMS,
                         index_expansion_terms: 0u64
                     },
-                _ -> ProofWorkDecodeResult { status: CONFIG_OK, index_expansion_terms: value as u64 }
+                _ -> ProofWorkDecodeResult { status: CONFIG_OK, index_expansion_terms: value }
             }
         }
     }

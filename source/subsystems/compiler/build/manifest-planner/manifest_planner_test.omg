@@ -137,7 +137,7 @@ public machine test_positive_package_and_application_manifests()
     parsed_manifest.has_package_root = true;
     parsed_manifest.package_root = root_span.span;
     parsed_manifest.has_proof_terms = true;
-    parsed_manifest.proof_index_expansion_terms = 128i64;
+    parsed_manifest.proof_index_expansion_terms = 128u64;
     require_true(|planner|::manifest_add_dependency(
         @mutable parsed_manifest,
         |planner|::DEP_SOURCE_PATH,
@@ -458,7 +458,7 @@ public machine test_negative_targets_paths_and_settings_twins()
     // Zero proof index expansion terms rejected.
     init_single_product_manifest(@mutable parsed_manifest, |planner|::PRODUCT_KIND_PACKAGE, "bad_proof");
     parsed_manifest.has_proof_terms = true;
-    parsed_manifest.proof_index_expansion_terms = 0i64;
+    parsed_manifest.proof_index_expansion_terms = 0u64;
     |planner|::plan_build_manifest(@parsed_manifest, "pkg/build.omg", "linux_x86_64", request, @mutable validated_plan);
     require_true(validated_plan.status == |planner|::PLAN_ERR_INVALID_PROOF_POLICY);
 }
