@@ -280,6 +280,10 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     require_true(!|body|::supports_native_output(@mixed, false));
     let op: |body|::ScalarOperation = operations[2];
     require_true(|body|::is_trapping_shift(@op) && op.id == 3 && op.kind == 91 && op.constant == 7 && op.left == 1 && op.right == 2);
+    require_true(|body|::normal_return_kind(@op) == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT);
+    mutable invalid: |body|::ScalarOperation = op;
+    invalid.constant = 263;
+    require_true(!|body|::is_trapping_integer(@invalid) && !|body|::is_trapping_shift(@invalid));
     let word: |body|::ScalarType = |body|::unsigned_type(64);
     require_true(!|body|::valid_leaf(@op, word, word) && |body|::leaf_arity(op.kind) == 0);
     mutable output: [u8; 512];
@@ -336,6 +340,7 @@ public machine test_rust_trapping_shift_preserves_the_primitive()
     let converted: |body|::ScalarBodyResult = read(@unary[..], @mutable operations[..], @mutable table);
     require_true(converted.ok && converted.next_offset == unary.length && |body|::supports_native_output(@converted, false));
     require_true(|body|::is_trapping_conversion(@operations[2]) && operations[2].left == 1 && operations[2].right == 0);
+    require_true(|body|::normal_return_kind(@operations[2]) == |structural|::OP_INTEGER_EXACT_CAST);
     unary[267] = 0;
     require_true(!read(@unary[..], @mutable operations[..], @mutable table).ok);
     unary[267] = 3;

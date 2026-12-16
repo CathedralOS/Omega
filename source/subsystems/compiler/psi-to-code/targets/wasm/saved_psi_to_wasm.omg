@@ -665,7 +665,7 @@ machine plan_module_signatures(
                     // Native inspection already bound integer proof seals to
                     // their operations. Wasm still requires a scalar ABI and
                     // an empty write frame for these operations.
-                    !machine_row.body.ok || !machine_row.body.has_empty_write_frame || machine_row.body.layout.parameter.count != 0 || !mapped.ok || first_param > MAX_PARAMETERS || param_count > MAX_PARAMETERS - first_param ->
+                    !|scalar_body|::supports_native_output(@machine_row.body, true) || machine_row.body.layout.parameter.count != 0 || !mapped.ok || first_param > MAX_PARAMETERS || param_count > MAX_PARAMETERS - first_param ->
                         WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE,
                     _ -> {
                         let end: u64 = write_param_types(state, first_param, param_count, 0, val_type_cursor);
@@ -1000,7 +1000,7 @@ machine lower_scalar_operation_to_wasm(
     //   MAX_OPS_POOL + 1       -> capacity exceeded
     //   MAX_OPS_POOL + 2       -> unresolved value / callee
     //   MAX_OPS_POOL + 3       -> unsupported operation
-    let kind: u8 = operation.kind;
+    let kind: u8 = |scalar_body|::normal_return_kind(@operation);
     transition {
         kind == |scalar_body|::INTEGER_CONSTANT -> {
             let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
@@ -1071,7 +1071,7 @@ machine lower_scalar_operation_to_wasm(
             let right: LocalBinding = lookup_value_binding(workspace, binding_count, operation.right);
             transition destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 {
                 true -> MAX_OPS_POOL + 2u64,
-                false -> emit_binary_wasm_op(workspace, ops_cursor, left, right, |atomics|::OP_I32_EQ, destination, false)
+                false -> emit_binary_wasm_op(workspace, ops_cursor, left, right, |atomics|::OP_I32_EQ, destination)
             }
         },
         kind == |scalar_body|::INTEGER_BITWISE_NOT -> {
@@ -1104,9 +1104,9 @@ machine lower_scalar_operation_to_wasm(
             let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
             let left: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left);
             let right: LocalBinding = lookup_value_binding(workspace, binding_count, operation.right);
-            transition destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 || destination.val_type != left.val_type || destination.val_type != right.val_type {
+            transition destination.value_id == 0 || left.value_id == 0 || (right.value_id == 0 && !|arithmetic|::conversion(kind)) {
                 true -> MAX_OPS_POOL + 2u64,
-                false -> |arithmetic|::emit(@mutable workspace.ops_pool[..], ops_cursor, kind, left, right, destination)
+                false -> |arithmetic|::emit(@mutable workspace.ops_pool[..], ops_cursor, kind, operation.kind != kind, left, right, destination)
             }
         },
         kind == |scalar_body|::INTEGER_BITWISE_AND || kind == |scalar_body|::INTEGER_BITWISE_OR || kind == |scalar_body|::INTEGER_BITWISE_XOR -> {
@@ -1130,31 +1130,7 @@ machine lower_scalar_operation_to_wasm(
                                 _ -> |atomics|::OP_I64_XOR
                             }
                     };
-                    emit_binary_wasm_op(workspace, ops_cursor, left, right, op_kind, destination, false)
-                }
-            }
-        },
-        kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT || kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT -> {
-            let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result.id);
-            let left: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left);
-            let right: LocalBinding = lookup_value_binding(workspace, binding_count, operation.right);
-            transition destination.value_id == 0 || left.value_id == 0 || right.value_id == 0 || destination.val_type != left.val_type {
-                true -> MAX_OPS_POOL + 2u64,
-                false -> {
-                    let wasm_val_kind: u64 = match destination.val_type == |atomics|::VALTYPE_I32 {
-                        true -> |lower_ops|::WASM_VALUE_I32,
-                        false -> |lower_ops|::WASM_VALUE_I64
-                    };
-                    let shift_dir: u64 = match kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT {
-                        true -> |lower_ops|::SHIFT_DIR_LEFT,
-                        false -> |lower_ops|::SHIFT_DIR_RIGHT
-                    };
-                    let selected_opcode: u64 = |lower_ops|::select_integer_shift_opcode(wasm_val_kind, shift_dir, destination.scalar.signed);
-                    let op_kind: u8 = map_lower_ops_opcode_to_wasm_op_kind(selected_opcode);
-                    transition op_kind == 255u8 {
-                        true -> MAX_OPS_POOL + 3u64,
-                        false -> emit_binary_wasm_op(workspace, ops_cursor, left, right, op_kind, destination, true)
-                    }
+                    emit_binary_wasm_op(workspace, ops_cursor, left, right, op_kind, destination)
                 }
             }
         },
@@ -1242,19 +1218,14 @@ machine lower_scalar_operation_to_wasm(
         left: LocalBinding,
         right: LocalBinding,
         op_kind: u8,
-        destination: LocalBinding,
-        shift: bool
+        destination: LocalBinding
     ) -> u64
         requires cursor <= MAX_OPS_POOL
         ensures result <= MAX_OPS_POOL + 1u64
     {
         let lhs: u64 = push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, left.local_index));
         let rhs: u64 = push_wasm_op(@mutable state.ops_pool[..], lhs, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, right.local_index));
-        let operands: u64 = match shift {
-            true -> wrapping_shift_count(@mutable state.ops_pool[..], rhs, left, right),
-            false -> rhs
-        };
-        let result_cursor: u64 = push_wasm_op(@mutable state.ops_pool[..], operands, |atomics|::wasm_op_simple(op_kind));
+        let result_cursor: u64 = push_wasm_op(@mutable state.ops_pool[..], rhs, |atomics|::wasm_op_simple(op_kind));
         store_integer_result(@mutable state.ops_pool[..], result_cursor, destination)
     }
 
