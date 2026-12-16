@@ -2678,3 +2678,31 @@ fn pure_no_use_invokes_service_and_domain_pattern_match_twins() {
         );
     }
 }
+
+#[test]
+fn stage03_scalar_binding_domain_check_allows_compound_qualified_expressions() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    let product_inputs = standalone_product_inputs();
+    for (rel, uses_imports) in [
+        ("samples/programs/algorithms/longest_run/main.omg", true),
+        ("samples/programs/algorithms/maze_flood/main.omg", true),
+        (
+            "samples/spec/language/selected_scalar_initializer/local/main.omg",
+            false,
+        ),
+    ] {
+        let res = if uses_imports {
+            publish_sample_entry_with_imports(&root, rel, &library_root).map(|_| ())
+        } else {
+            publish_sample_files_via_side_tables(&root, &[rel.to_owned()], &product_inputs)
+                .map(|_| ())
+        };
+        assert!(
+            res.is_ok(),
+            "expected `{rel}` to pass Stage 03 domain check and publish cleanly, got: {:?}",
+            res.err()
+                .and_then(|errs| errs.first().map(|diag| diag.message.clone()))
+        );
+    }
+}
