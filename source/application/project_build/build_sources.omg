@@ -604,7 +604,7 @@ public machine select_entry(
     typed: @|types|::TypedSyntaxSideTable
 ) -> |execution|::BuildMachineSelectResult {
     mutable candidates: [|execution|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
-    let count: u64 = |execution|::typed_machine_candidates(resolved, typed, @inputs.selection, @mutable candidates);
+    let count: u64 = |execution|::typed_machine_candidates(resolved, typed, @inputs.selection, @mutable candidates[..]);
     |execution|::select_unique_build_machine(
         @candidates[..],
         count,

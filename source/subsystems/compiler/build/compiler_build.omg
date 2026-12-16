@@ -232,7 +232,7 @@ public machine run_project_build_driver(
         },
         false -> {
             mutable build_machines: [|execution_inputs|::TypedMachineCandidate; |symbols|::MAX_SYMBOLS];
-            let count: u64 = |execution_inputs|::typed_machine_candidates(resolved, typed, selection, @mutable build_machines);
+            let count: u64 = |execution_inputs|::typed_machine_candidates(resolved, typed, selection, @mutable build_machines[..]);
             |project_build_driver|::execute_project_build_pipeline(
                 requested_target_name,
                 setting_field_name,

@@ -318,12 +318,13 @@ public machine typed_machine_candidates(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     selection: @|sources|::SourceSelection,
-    output: @mutable [TypedMachineCandidate; |symbols|::MAX_SYMBOLS]
+    output: @mutable [TypedMachineCandidate]
 ) -> u64
-    ensures result <= |symbols|::MAX_SYMBOLS
+    ensures result <= |symbols|::MAX_SYMBOLS && result <= output.length
 {
     let count: u64 = resolved.symbol_count as u64;
-    transition !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || count > |symbols|::MAX_SYMBOLS || count > |types|::MAX_TYPED_SYMBOLS || (typed.pool.count as u64) > |types|::MAX_TYPES {
+    transition !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || count > |symbols|::MAX_SYMBOLS || count > |types|::MAX_TYPED_SYMBOLS || count > output.length
+            || (typed.pool.count as u64) > |types|::MAX_TYPES {
         true -> 0,
         false -> collect(resolved, typed, selection, output, 0, count, 0)
     }
@@ -331,14 +332,14 @@ public machine typed_machine_candidates(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         selection: @|sources|::SourceSelection,
-        output: @mutable [TypedMachineCandidate; |symbols|::MAX_SYMBOLS],
+        output: @mutable [TypedMachineCandidate],
         slot: u64,
         count: u64,
         used: u64
     ) -> u64
         requires used <= slot && slot <= count
-        requires count <= |symbols|::MAX_SYMBOLS && count <= |types|::MAX_TYPED_SYMBOLS
-        ensures result <= |symbols|::MAX_SYMBOLS
+        requires count <= |symbols|::MAX_SYMBOLS && count <= |types|::MAX_TYPED_SYMBOLS && count <= output.length
+        ensures result <= |symbols|::MAX_SYMBOLS && result <= output.length
         terminates by count - slot
     {
         transition slot < count {
