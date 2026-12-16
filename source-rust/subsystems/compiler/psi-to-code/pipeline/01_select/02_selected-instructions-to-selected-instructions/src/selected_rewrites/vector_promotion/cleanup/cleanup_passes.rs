@@ -562,6 +562,30 @@ pub(super) fn fuse_compare_zero_branches(
     any_fused
 }
 
+// Resolve the exact immutable object. An inlined operation is numbered
+// in the callee, even when the caller has a literal with the same number.
+fn published_literal(
+    facts: &target_vocabulary::NativePublicationFacts,
+    machine: semantic_vocabulary::MachineId,
+    reference: selected_instructions::SelectedImageAddressReference,
+) -> Option<&[u8]> {
+    use selected_instructions::SelectedImageAddressReference as Image;
+    let (owner, operation, place) = match reference {
+        Image::ByteLiteral { operation, place } => (machine, operation, place),
+        Image::InlinedByteLiteral {
+            owner,
+            operation,
+            place,
+        } => (owner, operation, place),
+        Image::PrivateFunction { .. }
+        | Image::NativeCodeLayout { .. }
+        | Image::RetainedEntryStorageStart
+        | Image::MachineDescriptor { .. } => return None,
+    };
+    let literal = facts.function(owner)?.byte_literal(operation)?;
+    (literal.place == place).then_some(literal.bytes.as_ref())
+}
+
 /// On x86-64, `PackedTblU8x16Reg` lowers to a 6-instruction index-sanitization
 /// prefix (setting bit 7 on signed bytes 16..=127 so `vpshufb` zeroes them)
 /// followed by `vpshufb`. Split/hoist that sanitization to the defining site
@@ -571,10 +595,10 @@ pub(super) fn split_x86_tbl_u8x16(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,
+    publication: Option<&target_vocabulary::NativePublicationFacts>,
     vec128_class: RegisterClassId,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    next_inst_id: &mut u32,
-    next_vreg_id: &mut u32,
+    (next_inst_id, next_vreg_id): (&mut u32, &mut u32),
 ) -> bool {
     let (Some(sanitize_key), Some(raw_key)) = (
         keys.packed_sanitize_tbl_indices_u8x16_reg,
@@ -605,8 +629,17 @@ pub(super) fn split_x86_tbl_u8x16(
     }
 
     let mut const_gpr: StampMap<u64> = StampMap::new();
+    let mut literals: StampMap<&[u8]> = StampMap::new();
     for block in &function.blocks {
         for inst in &block.instructions {
+            if let SelectedInstructionKind::ImageAddress { reference } = inst.kind
+                && let [dst] = inst.operands.as_slice()
+                && !is_multi_def(dst.virtual_register)
+                && let Some(facts) = publication
+                && let Some(bytes) = published_literal(facts, function.machine, reference)
+            {
+                literals.insert(dst.virtual_register.0, bytes);
+            }
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                 && inst.operands.len() == 1
             {
@@ -691,8 +724,24 @@ pub(super) fn split_x86_tbl_u8x16(
                 }
             }
             #[allow(clippy::wildcard_enum_match_arm)]
-            // Only tracks instructions that sanitize upper byte lanes; other instructions do not seed already_sanitized.
+            // Only definitions with known selector bytes can seed these sets.
             match inst.kind {
+                SelectedInstructionKind::PackedLoad128 { byte_offset } => {
+                    if let [address, dst] = inst.operands.as_slice()
+                        && !is_multi_def(dst.virtual_register)
+                        && let Some(data) = literals.get(address.virtual_register.0)
+                        && let Some(bytes) = data
+                            .get(byte_offset as usize..)
+                            .and_then(|tail| tail.first_chunk::<16>())
+                        && bytes.iter().all(|b| !(16..128).contains(b))
+                    {
+                        already_sanitized.insert(dst.virtual_register.0);
+                        if bytes.iter().all(|&b| b < 16) {
+                            low_nibbles.insert(dst.virtual_register.0);
+                        }
+                        any_seeded = true;
+                    }
+                }
                 SelectedInstructionKind::PackedMaterializeZero if inst.operands.len() == 1 => {
                     let dst = inst.operands[0].virtual_register;
                     if !is_multi_def(dst) {

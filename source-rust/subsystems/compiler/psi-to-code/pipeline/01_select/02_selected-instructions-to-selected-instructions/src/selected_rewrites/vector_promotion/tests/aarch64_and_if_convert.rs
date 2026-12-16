@@ -12387,7 +12387,7 @@ fn pack_zero_extended_32bit_lanes_skips_redundant_zext_and_stack() {
         };
 
         let mut funcs = vec![func];
-        super::promote_packed_functions(&mut funcs, &env).expect("promote_packed_functions");
+        super::promote_packed_functions(&mut funcs, None, &env).expect("promote_packed_functions");
         func = funcs.pop().unwrap();
         let kinds: Vec<SelectedInstructionKind> =
             func.blocks[0].instructions.iter().map(|i| i.kind).collect();
@@ -12685,7 +12685,7 @@ fn match_gpr32_lane_prefers_upper32_zero_vreg_over_later_packed_pair() {
         };
 
         let mut funcs = vec![func];
-        super::promote_packed_functions(&mut funcs, &env).expect("promote_packed_functions");
+        super::promote_packed_functions(&mut funcs, None, &env).expect("promote_packed_functions");
         func = funcs.pop().unwrap();
         let kinds: Vec<SelectedInstructionKind> =
             func.blocks[0].instructions.iter().map(|i| i.kind).collect();
