@@ -997,7 +997,7 @@ CLI_DEPENDENCIES = {
     ),
     'build_entry': (
         'build_package_entries_and_bindings', 'compiler_build_inputs_source_consumption',
-        'compiler_build_settings',
+        'compiler_build_settings', 'build_inputs_product_queries',
         'wire', 'omega_interpreter', 'build_evaluation_activation', 'build_host_requests',
         'build_evaluation_host_product_queries', 'build_host_native_bindings',
         'psi_application_identity', 'psi_artifact_codec', 'psi_artifact_wire', 'psi_declaration_encoding',

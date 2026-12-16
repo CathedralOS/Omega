@@ -1,0 +1,307 @@
+// A leaf package starts with the actual Build declaration, the sibling
+// Product root and the installed Build pages. This commitment covers that
+// seed only. Subsequent Product requests and dependencies need a new join.
+use host/bundled_entry.omg as entered;
+use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
+use {build_inputs_build_execution_inputs}/build_imports.omg as imports;
+use {build_inputs_build_execution_inputs}/installed_prelude.omg as installed;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use {compiler_build_inputs_source_consumption}/source_consumption.omg as consumption;
+use {compiler_build_inputs_source_consumption}/source_provenance.omg as sp;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {pm_bundled_build_store}/member.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as sources;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {wire}/record_views.omg as views;
+
+const CAPACITY: u64 = 2 + |prelude|::PRELUDE_UNIT_COUNT;
+
+public data Workspace {
+    encoder: |digest|::DomainDigestEncoder;
+    names: [u8; 12288];
+    used: u64;
+    segments: [|sp|::SegmentSpan; 512];
+    length: u64;
+    rows: [|sp|::ConsumedSourceUnitRow; CAPACITY];
+    count: u64;
+}
+
+public data Seed [copy] {
+    case Pending;
+    case Invalid;
+    case Captured(key: [u8; 32], digest: [u8; 32], count: u64);
+}
+
+machine equal(
+    left: @[u8],
+    right: @[u8]
+) -> bool {
+    |views|::view_bytes_equal(left, |views|::FieldSpan { offset: 0, length: left.length }, right)
+}
+
+// There is exactly one entry, one sibling and one occurrence per
+// installed slot in this seed. A repeated coordinate is malformed.
+machine insert(
+    rows: @mutable [|sp|::ConsumedSourceUnitRow],
+    at: u64,
+    row: |sp|::ConsumedSourceUnitRow,
+    names: @[u8],
+    segments: @[|sp|::SegmentSpan]
+) -> bool
+    requires at < rows.length
+    terminates by at
+{
+    transition at == 0 {
+        true -> {
+            rows[0] = row;
+            true
+        },
+        false -> {
+            let previous: |sp|::ConsumedSourceUnitRow = rows[at - 1];
+            let order: i8 = |consumption|::compare_source_coordinates(previous, row, names, segments);
+            transition {
+                order < 0i8 -> {
+                    rows[at] = row;
+                    true
+                },
+                order == 1i8 -> {
+                    rows[at] = previous;
+                    insert(rows, at - 1, row, names, segments)
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine append(
+    work: @mutable Workspace,
+    path: @[u8],
+    body: @[u8],
+    kind: u8,
+    key: [u8; 32]
+) -> bool {
+    let base: u64 = work.used;
+    let start: u64 = work.length;
+    let count: u64 = work.count;
+    let owned: bool = kind == |sp|::UNIT_KIND_TOOLCHAIN_OWNED;
+    let skip: u64 = match owned {
+        true -> 14,
+        false -> 0
+    };
+    transition {
+        base > work.names.length || path.length > work.names.length - base || count >= work.rows.length -> false,
+        path.length <= skip || start > work.segments.length -> false,
+        owned && !equal(@path[..skip], "language/core/") -> false,
+        _ -> {
+            let copied: |views|::SliceCopyResult = |views|::view_copy_slice(
+                path,
+                |views|::FieldSpan { offset: 0, length: path.length },
+                @mutable work.names[base..]
+            );
+            mutable starts: [u64; 64];
+            mutable lengths: [u64; 64];
+            let parts: |custody|::ComponentListResult = |custody|::canonical_path_components(
+                @path[skip..],
+                base + skip,
+                @mutable starts[..],
+                @mutable lengths[..]
+            );
+            transition {
+                !copied.ok || parts.status != |custody|::CUSTODY_OK || parts.count == 0 || parts.count > work.segments.length - start -> false,
+                !save_parts(@mutable work.segments[start..], @starts[..], @lengths[..], parts.count, 0) -> false,
+                _ -> {
+                    let row: |sp|::ConsumedSourceUnitRow = |sp|::ConsumedSourceUnitRow {
+                        kind: kind,
+                        has_package: kind == |sp|::UNIT_KIND_PACKAGE_AUTHORED,
+                        package_digest: key,
+                        has_namespace: owned,
+                        ns_start: base + 9,
+                        ns_len: 4,
+                        seg_start: start,
+                        seg_len: parts.count,
+                        byte_count: body.length,
+                        content_digest: |sp|::source_content_digest(@mutable work.encoder, body)
+                    };
+                    let end: u64 = base + path.length;
+                    let limit: u64 = start + parts.count;
+                    transition {
+                        !|sp|::validate_consumed_source_unit(row, @work.names[..end], @work.segments[..limit]) -> false,
+                        !insert(@mutable work.rows[..], count, row, @work.names[..end], @work.segments[..limit]) -> false,
+                        _ -> {
+                            work.count = count + 1;
+                            work.length = limit;
+                            work.used = end;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine save_parts(
+        out: @mutable [|sp|::SegmentSpan],
+        starts: @[u64],
+        lengths: @[u64],
+        count: u64,
+        pos: u64
+    ) -> bool
+        requires pos <= count
+        terminates by count - pos
+    {
+        transition {
+            pos == count -> true,
+            pos >= out.length || pos >= starts.length || pos >= lengths.length -> false,
+            _ -> {
+                out[pos] = |sp|::SegmentSpan { start: starts[pos], len: lengths[pos] };
+                save_parts(out, starts, lengths, count, pos + 1)
+            }
+        }
+    }
+}
+
+machine installed_pages(
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    units: @|prelude|::PreludeSources,
+    work: @mutable Workspace,
+    slot: u64
+) -> bool
+    requires slot <= units.source_ids.length
+    terminates by units.source_ids.length - slot
+{
+    transition slot == units.source_ids.length {
+        true -> true,
+        false -> {
+            let id: u64 = units.source_ids[slot];
+            transition {
+                id == 0 || id >= files.length -> false,
+                _ -> {
+                    let file: |custody|::SourceFile = files[id];
+                    let name: |custody|::TextSpan = file.path;
+                    let body: |custody|::TextSpan = file.source;
+                    let kind: u8 = match slot < |installed|::UNIT_COUNT {
+                        true -> |sp|::UNIT_KIND_TOOLCHAIN_VIRTUAL,
+                        false -> |sp|::UNIT_KIND_TOOLCHAIN_OWNED
+                    };
+                    let path: @[u8] = |imports|::unit_path(slot);
+                    let bytes: @[u8] = |imports|::unit_source(slot);
+                    mutable absent: [u8; 32];
+                    transition {
+                        file.source_id.index != id || file.origin != |custody|::SOURCE_ORIGIN_TOOLCHAIN -> false,
+                        file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE || file.package_root.len != 0 -> false,
+                        file.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
+                        !|views|::view_bytes_equal(pool, |views|::FieldSpan { offset: name.start, length: name.len }, path) -> false,
+                        !|views|::view_bytes_equal(pool, |views|::FieldSpan { offset: body.start, length: body.len }, bytes) -> false,
+                        !append(work, path, bytes, kind, absent) -> false,
+                        _ -> installed_pages(files, pool, units, work, slot + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine finish(
+    key: [u8; 32],
+    original: |entries|::PackageBuildEntryRow,
+    work: @mutable Workspace
+) -> Seed {
+    let count: u64 = work.count;
+    let length: u64 = work.length;
+    let used: u64 = work.used;
+    transition {
+        count != work.rows.length || length > work.segments.length || used > work.names.length -> Seed::Invalid,
+        _ -> {
+            // The pinned name was copied first. Only its offset changes.
+            mutable entry: |entries|::PackageBuildEntryRow = original;
+            entry.name_start = 0u32;
+            let rows: [|entries|::PackageBuildEntryRow; 1] = [entry];
+            let packages: [|consumption|::PackageEntryDigestRow; 1] = [|consumption|::PackageEntryDigestRow { package_digest: key, build_entries: |entries|::EntryRange { start: 0, count: 1 } }];
+            mutable edges: [|consumption|::DependencyEdgeRow; 1];
+            let result: |consumption|::ConsumptionCommitmentResult = |consumption|::derive_source_consumption_commitment(
+                @mutable work.encoder,
+                key,
+                |consumption|::CONSUMPTION_ROLE_PACKAGE,
+                @packages[..],
+                @rows[..],
+                @edges[..0],
+                @work.rows[..count],
+                @work.names[..used],
+                @work.segments[..length]
+            );
+            transition result.status == |consumption|::CONSUMPTION_OK {
+                true -> Seed::Captured { key: key, digest: result.digest, count: count },
+                false -> Seed::Invalid
+            }
+        }
+    }
+}
+
+// Called immediately after retain, before the child workspace can be
+// recycled. Other entry forms and larger closures remain outstanding.
+public machine capture(
+    snapshot: @[u8],
+    members: @[|member|::Entry],
+    key: [u8; 32],
+    evidence: |entered|::Evidence,
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    units: @|prelude|::PreludeSources,
+    selection: @|sources|::SourceSelection,
+    work: @mutable Workspace
+) -> Seed {
+    work.used = 0;
+    work.length = 0;
+    work.count = 0;
+    transition {
+        evidence in |entered|::Evidence::Refused || files.length == 0 -> Seed::Invalid,
+        files.length != |prelude|::LOCAL_BASE -> Seed::Pending,
+        selection.kind != |sources|::SEL_ALL && (selection.kind != |sources|::SEL_EXPLICIT || selection.flag_len != files.length) -> Seed::Invalid,
+        !|sources|::source_selection_includes(selection, 0u32) || units.count != |prelude|::PRELUDE_UNIT_COUNT || !|prelude|::prelude_selected(units, selection) ->
+            Seed::Invalid,
+        _ -> {
+            let entry: |entries|::PackageBuildEntryRow = match evidence {
+                |entered|::Evidence::Entered { row } -> row,
+                _ -> |entries|::PackageBuildEntryRow { .. }
+            };
+            let start: u64 = entry.name_start as u64;
+            let length: u64 = entry.name_length as u64;
+            let size: u64 = files[0].source.len;
+            transition {
+                start > snapshot.length || length > snapshot.length - start -> Seed::Invalid,
+                !equal(@snapshot[start..start + length], "build.omg") -> Seed::Pending,
+                files[0].source.start != 0 || size < entry.span_end as u64 -> Seed::Invalid,
+                size > pool.length -> Seed::Invalid,
+                !matches_entry(entry, @pool[..size]) -> Seed::Invalid,
+                !append(work, @snapshot[start..start + length], @pool[..size], |sp|::UNIT_KIND_PACKAGE_AUTHORED, key) -> Seed::Invalid,
+                _ -> {
+                    transition |member|::file(snapshot, members, "main.omg") {
+                        |member|::FileLookup::Missing -> Seed::Pending,
+                        |member|::FileLookup::Invalid -> Seed::Invalid,
+                        |member|::FileLookup::Found { file } -> {
+                            transition {
+                                file.directory || file.start >= file.end || file.end > snapshot.length || file.body > file.limit || file.limit > snapshot.length ->
+                                    Seed::Invalid,
+                                !append(work, @snapshot[file.start..file.end], @snapshot[file.body..file.limit], |sp|::UNIT_KIND_PACKAGE_AUTHORED, key) ->
+                                    Seed::Invalid,
+                                !installed_pages(files, pool, units, work, 0) -> Seed::Invalid,
+                                _ -> finish(key, entry, work)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine matches_entry(
+    entry: |entries|::PackageBuildEntryRow,
+    body: @[u8]
+) -> bool {
+    let actual: [u8; 32] = |digest|::content_identity(body);
+    equal(@entry.content_digest[..], @actual[..])
+}

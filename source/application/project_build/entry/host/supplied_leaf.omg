@@ -1,0 +1,222 @@
+use {build_host_requests}/activation_handles.omg as handles;
+// A successor borrows a checked dependency as a Build library. Resolve
+// every handle through its original registration and retained leaf. The
+// source key, entry, member identity and consumption digest stay full width.
+use host/bundled_leaf.omg as leaf;
+use host/bundled_entry.omg as entered;
+use host/bundled_consumption.omg as consumed;
+use host/staged_children.omg as children;
+use host/dependency_requests.omg as requests;
+use host/bundled_query_identity.omg as identity;
+use {build_host_requests}/registrations.omg;
+use {build_inputs_product_queries}/checked_sources.omg as checked;
+use {build_inputs_declarations_and_library}/build_declarations.omg as purpose;
+use {build_inputs_declarations_and_library}/build_library.omg as supplied;
+use {build_evaluation_activation}/project_and_providers.omg as project;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {pm_bundled_build_store}/member.omg;
+use {wire}/record_views.omg as views;
+use {wire}/hashes/digest_encoder.omg as hashes;
+
+public data Library [copy] {
+    record: |leaf|::Record;
+    alias: |planner|::ManifestTextSpan;
+    alias_digest: [u8; 32];
+    custody: |checked|::CheckedSourceCustody;
+    handoff: |checked|::HandoffBuildResult;
+}
+
+public data Selection [copy] {
+    case Pending;
+    case Refused;
+    case Supplied(value: Library);
+}
+
+machine issued(
+    record: |leaf|::Record,
+    host: @|requests|::Host
+) -> bool {
+    let slot: u64 = record.slot;
+    transition |registrations|::lookup(@host.registrations, @host.issued[..], record.marker.opaque_identity, record.marker.structural_type) {
+        |registrations|::Lookup::Registered { slot as index, dependency, prepared } ->
+            index == slot && !prepared && dependency.purpose in |registrations|::Purpose::Product && dependency.request_ordinal == slot,
+        _ -> false
+    }
+}
+
+// For a single-package closure the unique issued coordinate addresses
+// the package, its singleton closure and its sealed source commitment
+// in the same record. No digest is cast to an integer. Without that
+// record the scalar custody and handoff fields have no meaning.
+machine supply(
+    record: |leaf|::Record,
+    owner: u64,
+    alias: |planner|::ManifestTextSpan,
+    name: @[u8],
+    profile: u8
+) -> Selection {
+    let handle: u64 = record.marker.opaque_identity;
+    transition {
+        owner == 0 || handle != owner || record.units < 2 -> Selection::Refused,
+        _ -> {
+            let build: |checked|::BuildSourceCustody = |checked|::BuildSourceCustody {
+                source_file_count: record.units,
+                has_build_execution_profile: true,
+                build_execution_profile: record.profile as u64,
+                has_base_commitment: false,
+                base_commitment_digest: 0
+            };
+            let custody: |checked|::CheckedSourceCustody = |checked|::seal_source_custody(
+                build,
+                handle,
+                true,
+                |purpose|::PURPOSE_BUILD,
+                handle,
+                handle,
+                handle,
+                record.units - 2
+            );
+            let handoff: |checked|::HandoffBuildResult = |checked|::custody_build_handoff(custody, profile == record.profile, profile as u64);
+            let spec: |supplied|::SuppliedLibrarySpec = |supplied|::SuppliedLibrarySpec {
+                root_role: |purpose|::BUILD_DECL_PACKAGE,
+                purpose: |purpose|::PURPOSE_BUILD,
+                root_package: owner,
+                closure_digest: owner,
+                all_closure_sources_captured: custody.has_package_subject,
+                has_handoff: handoff.status == |checked|::CUSTODY_OK,
+                handoff_package: handoff.root_package,
+                handoff_purpose: handoff.purpose,
+                handoff_closure_digest: handoff.closure_digest,
+                handoff_target_profile: handoff.target_profile,
+                has_handoff_exec_profile: handoff.has_build_execution_profile,
+                handoff_exec_profile: handoff.build_execution_profile,
+                max_reach_mask: 0
+            };
+            transition {
+                |checked|::custody_require_owner(custody, owner) != |checked|::CUSTODY_OK -> Selection::Refused,
+                |supplied|::validate_supplied_build_library(spec, name) != |supplied|::SUPPLIED_OK -> Selection::Refused,
+                |supplied|::supplied_library_require_execution_profile(spec, profile as u64) != |supplied|::SUPPLIED_OK -> Selection::Refused,
+                _ ->
+                    Selection::Supplied {
+                        value: Library {
+                            record: record,
+                            alias: alias,
+                            alias_digest: |hashes|::content_identity(name),
+                            custody: custody,
+                            handoff: handoff
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine select(
+    record: |leaf|::Record,
+    slot: u64,
+    host: @|requests|::Host,
+    batch: @|children|::Workspace,
+    plan: @|planner|::ValidatedBuildPlan,
+    profile: u8,
+    entry: |entered|::Evidence,
+    seed: |consumed|::Seed,
+    digest: [u8; 32],
+    bytes: @[u8],
+    inventory: @[|member|::Entry]
+) -> Selection {
+    let used: u64 = plan.normalized_pool_len;
+    transition {
+        plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> Selection::Refused,
+        batch.pending != plan.dependency_count || batch.pending != host.registrations.count || slot >= batch.pending -> Selection::Refused,
+        slot >= host.issued.length || slot >= host.dependencies.length || slot >= batch.bindings.length || slot >= plan.resolved_dependencies.length ->
+            Selection::Refused,
+        !|leaf|::current(record, slot, batch, profile, entry, seed) || !issued(record, host) -> Selection::Refused,
+        used > plan.normalized_pool.length || batch.used > batch.names.length || host.used > host.text.length || record.directory >= inventory.length ->
+            Selection::Refused,
+        _ -> {
+            let request: |requests|::Dependency = host.dependencies[slot];
+            let row: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[slot];
+            let alias: |planner|::ManifestTextSpan = row.alias;
+            let locator: |planner|::ManifestTextSpan = row.normalized_locator;
+            let pool: @[u8] = @plan.normalized_pool[..used];
+            let original: |views|::FieldSpan = batch.bindings[slot].name;
+            transition {
+                !batch.bindings[slot].supply_library || !batch.bindings[slot].retain_input || batch.bindings[slot].prepared_index != slot -> Selection::Refused,
+                !(request.source in |requests|::Source::Bundled) || row.source_kind != |planner|::DEP_SOURCE_BUNDLED || row.purpose != |purpose|::PURPOSE_PRODUCT ->
+                    Selection::Refused,
+                request.service_count != 0 || request.deferred_count != 0 || row.service_count != 0 -> Selection::Pending,
+                alias.offset > pool.length || alias.length > pool.length - alias.offset -> Selection::Refused,
+                locator.offset > pool.length || locator.length > pool.length - locator.offset -> Selection::Refused,
+                _ -> {
+                    let name: @[u8] = @pool[alias.offset..alias.offset + alias.length];
+                    let source: @[u8] = @pool[locator.offset..locator.offset + locator.length];
+                    let matched: bool = match batch.bindings[slot].explicit {
+                        true -> |views|::view_bytes_equal(@host.text[..host.used], original, name),
+                        false -> |views|::view_bytes_equal(@batch.names[..batch.used], original, name)
+                    };
+                    transition {
+                        !matched || !|views|::view_bytes_equal(@host.text[..host.used], request.locator, source) -> Selection::Refused,
+                        !|identity|::matches(@record.key, digest, inventory[record.directory], bytes, |project|::PRODUCT_VARIANT_PACKAGE, source) ->
+                            Selection::Refused,
+                        _ -> supply(record, host.issued[slot].marker.opaque_identity, alias, name, profile)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine same_alias(
+    value: Library,
+    name: @[u8]
+) -> bool {
+    let digest: [u8; 32] = |hashes|::content_identity(name);
+    |views|::view_bytes_equal(@value.alias_digest[..], |views|::FieldSpan { offset: 0, length: 32 }, @digest[..])
+}
+
+// The original host is retired before the successor starts. Reopen
+// its registration through the retained batch and never through the
+// successor's table, which can use the same ordinal for a new request.
+public machine current(
+    value: Library,
+    issuer: u64,
+    batch: @|children|::Workspace,
+    plan: @|planner|::ValidatedBuildPlan,
+    profile: u8,
+    entry: |entered|::Evidence,
+    seed: |consumed|::Seed,
+    digest: [u8; 32],
+    bytes: @[u8],
+    inventory: @[|member|::Entry]
+) -> bool {
+    let record: |leaf|::Record = value.record;
+    let slot: u64 = record.slot;
+    let used: u64 = plan.normalized_pool_len;
+    let found: |handles|::DecodedSlot = |handles|::decode_activation_slot(
+        |handles|::ActivationHandles { activation_id: issuer },
+        |handles|::HANDLE_KIND_REGISTRATION,
+        record.marker.opaque_identity
+    );
+    transition {
+        !found.found || found.slot != slot || plan.status != |planner|::PLAN_OK || plan.dependency_count != batch.pending -> false,
+        slot >= plan.dependency_count || slot >= plan.resolved_dependencies.length || record.directory >= inventory.length || used > plan.normalized_pool.length ->
+            false,
+        !|leaf|::current(record, slot, batch, profile, entry, seed) -> false,
+        _ -> {
+            let row: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[slot];
+            let pool: @[u8] = @plan.normalized_pool[..used];
+            let start: u64 = row.normalized_locator.offset;
+            let size: u64 = row.normalized_locator.length;
+            let first: u64 = row.alias.offset;
+            let length: u64 = row.alias.length;
+            transition {
+                first != value.alias.offset || length != value.alias.length -> false,
+                first > pool.length || length > pool.length - first -> false,
+                !same_alias(value, @pool[first..first + length]) -> false,
+                start > pool.length || size > pool.length - start -> false,
+                _ ->
+                    |identity|::matches(@record.key, digest, inventory[record.directory], bytes, |project|::PRODUCT_VARIANT_PACKAGE, @pool[start..start + size])
+            }
+        }
+    }
+}

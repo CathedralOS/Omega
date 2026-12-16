@@ -1,0 +1,219 @@
+// The preparing stage's Product request becomes a Build library for the
+// successor. Its alias and locator still belong to the preparing plan.
+// The caller revalidates the original issuer, captured member and entry
+// before lending this library and the final Application declaration.
+use host/supplied_leaf.omg as supplied;
+use {backend_target}/target_profile.omg as profiles;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {build_evaluation_activation}/source_join.omg as join;
+use {build_host_requests}/activation_handles.omg as handles;
+use {build_inputs}/dependency_graph.omg as graph;
+use {build_inputs}/build_handoffs.omg as bundles;
+use {build_inputs_build_execution_inputs}/prelude_sources.omg as prelude;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use {build_inputs_product_queries}/checked_sources.omg as checked;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {pm_dependency_declarations_edit}/identity.omg;
+use {source_acquisition_selection}/selection.omg;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {wire}/hashes/fnv1a.omg as fnv;
+
+public machine validate(
+    root: @[u8],
+    name: @[u8],
+    target: u8,
+    profile: u8,
+    plan: @|planner|::ValidatedBuildPlan,
+    incoming: @|supplied|::Library
+) -> bool {
+    let used: u64 = plan.normalized_pool_len;
+    transition {
+        !|profiles|::profile_is_valid(target) || !|profiles|::profile_is_valid(profile) || plan.selected_target_profile != target -> false,
+        root.length == 0 || root[0] != 47 || !|bytes|::valid_utf8(root) -> false,
+        !|selection|::canonical_filesystem_metadata_path_is_canonical(@root[1..], true) || !|declarations|::project_name_is_valid(name) -> false,
+        plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> false,
+        plan.dependency_count != 1 || plan.bundled_dependency_count != 1 || plan.path_dependency_count != 0 || plan.service_count != 0 -> false,
+        used > plan.normalized_pool.length || incoming.record.slot != 0 || !sealed(incoming, profile) -> false,
+        _ -> {
+            let row: |planner|::ResolvedDependencyPlan = plan.resolved_dependencies[0];
+            let alias: |planner|::ManifestTextSpan = row.alias;
+            let locator: |planner|::ManifestTextSpan = row.normalized_locator;
+            let pool: @[u8] = @plan.normalized_pool[..used];
+            transition {
+                row.source_kind != |planner|::DEP_SOURCE_BUNDLED || row.purpose != |graph|::PURPOSE_PRODUCT || row.service_count != 0 -> false,
+                alias.offset != incoming.alias.offset || alias.length != incoming.alias.length -> false,
+                alias.offset > pool.length || alias.length > pool.length - alias.offset || locator.offset > pool.length || locator.length > pool.length - locator.offset ->
+                    false,
+                _ -> {
+                    let binding: @[u8] = @pool[alias.offset..alias.offset + alias.length];
+                    let source: @[u8] = @pool[locator.offset..locator.offset + locator.length];
+                    transition {
+                        !|declarations|::project_name_is_valid(binding) || !|declarations|::project_name_is_valid(source) -> false,
+                        _ -> {
+                            let app: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest {
+                                bytes: |identity|::package_key_identity_local_project(name, root)
+                            };
+                            let child: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: incoming.record.key };
+                            let order: i8 = |graph|::digest_cmp(@app, @child);
+                            let packages: [|graph|::PackageKeyDigest; 2] = match order < 0i8 {
+                                true -> [app, child],
+                                false -> [child, app]
+                            };
+                            let edge: |graph|::PackageDependencyEdge = |graph|::PackageDependencyEdge {
+                                requester: app,
+                                target: child,
+                                purpose: |graph|::PURPOSE_BUILD,
+                                alias_offset: alias.offset,
+                                alias_len: alias.length
+                            };
+                            order != 0i8 && singleton(app, |graph|::DECL_APPLICATION) && sources(name, binding, source, @packages[..], edge, incoming)
+                                && handoff(@packages[..], edge, incoming, target, profile)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A library has exactly one retained record. Its issued marker resolves
+// the custody references only while that record remains in the batch.
+machine sealed(
+    incoming: @|supplied|::Library,
+    profile: u8
+) -> bool {
+    let marker: u64 = incoming.record.marker.opaque_identity;
+    let custody: |checked|::CheckedSourceCustody = incoming.custody;
+    let saved: |checked|::HandoffBuildResult = incoming.handoff;
+    let expected: |checked|::HandoffBuildResult = |checked|::custody_build_handoff(custody, true, profile as u64);
+    marker != 0 && incoming.record.marker.status == |handles|::HANDLE_OK && incoming.record.marker.structural_type != 0 && incoming.record.profile == profile
+        && incoming.record.units == |prelude|::LOCAL_BASE + 1 && custody.build.source_file_count == incoming.record.units && custody.toolchain_source_count == |prelude|::PRELUDE_UNIT_COUNT
+        && |checked|::custody_require_owner(custody, marker) == |checked|::CUSTODY_OK && expected.status == |checked|::CUSTODY_OK && saved.status == expected.status
+        && expected.purpose == |graph|::PURPOSE_BUILD && saved.purpose == expected.purpose && expected.root_package == marker && saved.root_package == expected.root_package
+        && expected.closure_digest == marker && saved.closure_digest == expected.closure_digest && expected.consumption_commitment_digest == marker
+        && saved.consumption_commitment_digest == expected.consumption_commitment_digest && saved.target_profile == expected.target_profile && expected.has_build_execution_profile
+        && saved.has_build_execution_profile && saved.build_execution_profile == expected.build_execution_profile
+}
+
+// Product reachability excludes Build edges. The two Product closures
+// are singletons, even though the application requires a Build handoff.
+machine singleton(
+    key: |graph|::PackageKeyDigest,
+    role: u8
+) -> bool {
+    let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: key.bytes };
+    let packages: [|graph|::PackageKeyDigest; 1] = [key];
+    mutable edges: [|graph|::PackageDependencyEdge; 1];
+    mutable offsets: [u64; 2];
+    mutable targets: [u64; 1];
+    mutable inbound: [u64; 1];
+    mutable visited: [bool; 1];
+    mutable stack: [u64; 1];
+    |provenance|::package_key_is_valid(owner) && |graph|::validate_canonical_closure(
+        @key,
+        role,
+        @packages[..],
+        @edges[..0],
+        "",
+        @mutable offsets[..],
+        @mutable targets[..],
+        @mutable inbound[..],
+        @mutable visited[..],
+        @mutable stack[..]
+    ) == |graph|::CLOSURE_OK
+}
+
+machine handoff(
+    packages: @[|graph|::PackageKeyDigest],
+    edge: |graph|::PackageDependencyEdge,
+    incoming: @|supplied|::Library,
+    target: u8,
+    profile: u8
+) -> bool {
+    let edges: [|graph|::PackageDependencyEdge; 1] = [edge];
+    mutable required: |bundles|::RequiredInstanceTable;
+    |bundles|::collect_required_handoff_instances(edge.requester, |graph|::PURPOSE_PRODUCT, @edges[..], @mutable required);
+    let child: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: incoming.record.key };
+    let saved: |checked|::HandoffBuildResult = incoming.handoff;
+    let rows: [|bundles|::HandoffBundleRow; 1] = [|bundles|::HandoffBundleRow { package_digest: child, purpose: saved.purpose, target_profile: saved.target_profile, has_execution_profile: saved.has_build_execution_profile, execution_profile: saved.build_execution_profile, closure_matches: |graph|::digest_eq(@edge.target, @child) && singleton(child, |graph|::DECL_PACKAGE) }];
+    let checked_bundle: |bundles|::BundleValidationResult = |bundles|::validate_dependency_handoff_bundle(@edge.requester, packages, @required, @rows[..]);
+    let checked_target: |bundles|::BundleValidationResult = |bundles|::validate_handoff_target_and_profile(@rows[..], true, target as u64, true, profile as u64);
+    checked_bundle.status == |bundles|::BUNDLE_OK && checked_target.status == |bundles|::BUNDLE_OK
+}
+
+machine name_hash(
+    text: @[u8]
+) -> u64 {
+    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes_framed(@mutable hash, text);
+    |fnv|::fnv1a_finish(hash)
+}
+
+// The scalar join API indexes this exact two-key table. Its request
+// summary describes the normalized Build request, including a resolved
+// alias even when the original Product request used the package default.
+// Source equality and issuer checks precede this projection.
+machine sources(
+    name: @[u8],
+    binding: @[u8],
+    source: @[u8],
+    packages: @[|graph|::PackageKeyDigest],
+    edge: |graph|::PackageDependencyEdge,
+    incoming: @|supplied|::Library
+) -> bool {
+    let root: u64 = |graph|::binary_search_package(packages, @edge.requester);
+    let target: u64 = |graph|::binary_search_package(packages, @edge.target);
+    let retained: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: incoming.record.key };
+    let selected: u64 = |graph|::binary_search_package(packages, @retained);
+    let alias: u64 = name_hash(binding);
+    let purpose: u8 = incoming.handoff.purpose;
+    mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_byte(@mutable hash, purpose);
+    |fnv|::fnv1a_byte(@mutable hash, |planner|::DEP_SOURCE_BUNDLED);
+    |fnv|::fnv1a_bytes_framed(@mutable hash, source);
+    |fnv|::fnv1a_bytes_framed(@mutable hash, binding);
+    |fnv|::fnv1a_u64(@mutable hash, 0);
+    let request: |join|::DependencyRequestSummary = |join|::DependencyRequestSummary {
+        is_dependency_request: true,
+        purpose: purpose,
+        alias_hash: alias,
+        has_explicit_alias: true,
+        max_reach_mask: 0,
+        request_digest: |fnv|::fnv1a_finish(hash)
+    };
+    let requests: [|join|::DependencyRequestSummary; 1] = [request];
+    let owners: [|join|::PackageEntry; 2] = [
+        |join|::PackageEntry { package_identity: root, name_hash: name_hash(name) },
+        |join|::PackageEntry { package_identity: target, name_hash: name_hash(source) }
+    ];
+    let direct: [|join|::DirectDependencyEdge; 1] = [|join|::DirectDependencyEdge { purpose: edge.purpose, alias_hash: alias, target_package_identity: target, max_reach_mask: 0 }];
+    let choices: [|join|::BuildDependencySelection; 1] = [|join|::BuildDependencySelection { purpose: purpose, request_ordinal: incoming.record.slot, package_identity: selected }];
+    let acquisitions: [|join|::AcquiredDependencyRecord; 1] = [|join|::AcquiredDependencyRecord { purpose: purpose, request_ordinal: incoming.record.slot, package_identity: selected, request_digest: request.request_digest }];
+    let summary: |join|::SourceJoinGraphSummary = |join|::SourceJoinGraphSummary {
+        root_role: |join|::BUILD_DECLARATION_APPLICATION,
+        root_name_hash: owners[0].name_hash,
+        direct_product_dependency_count: 0,
+        direct_build_dependency_count: direct.length
+    };
+    mutable product_packages: [u64; 1];
+    mutable build_packages: [u64; 1];
+    root < packages.length && target < packages.length && selected < packages.length && root != target && |join|::validate_dependency_sources(
+        |join|::BUILD_DECLARATION_APPLICATION,
+        name_hash(name),
+        @requests[..],
+        requests.length,
+        @choices[..0],
+        0,
+        summary,
+        @owners[..],
+        owners.length,
+        @direct[..],
+        direct.length,
+        @choices[..],
+        choices.length,
+        @acquisitions[..],
+        acquisitions.length,
+        @mutable product_packages[..],
+        @mutable build_packages[..]
+    ) == |join|::SOURCE_JOIN_OK
+}
