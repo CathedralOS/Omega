@@ -1,6 +1,7 @@
 use call_abi_input_site_and_owned.omg as ci;
 use call_abi.omg as cabi;
 use normalized_foreign.omg as nf;
+use borrowed_argument.omg as ba;
 
 public trait CallAbiInputSiteAndOwnedTests {
     machine run()
@@ -550,4 +551,193 @@ public machine test_normalized_foreign_keys_ordinals_and_validation()
     // Negative control 4: duplicate callback placement_index rejected.
     let dup_cbs: [|nf|::CallbackEntry; 3] = [callbacks[0u64], callbacks[1u64], callbacks[0u64]];
     assert_true(|nf|::validate_normalized_foreign_call(hdr_ok, @dup_cbs[..], @scalars[..], @structurals[..], @mutable priv_ords[..]) == |nf|::NF_ERR_CALLBACK_INVALID);
+}
+
+public machine test_borrowed_argument_shapes_loans_and_validation()
+    satisfies CallAbiInputSiteAndOwnedTests::run
+    crashes? Trap
+{
+    // access_admits_referent rules.
+    assert_true(|ba|::access_admits_referent(|nf|::ACCESS_SHARED_BORROW, |nf|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|ba|::access_admits_referent(|nf|::ACCESS_MUTABLE_BORROW, |nf|::ACCESS_SHARED_BORROW));
+    assert_true(|ba|::access_admits_referent(|nf|::ACCESS_MUTABLE_BORROW, |nf|::ACCESS_OWNED));
+    assert_true(!|ba|::access_admits_referent(|nf|::ACCESS_SHARED_BORROW, |nf|::ACCESS_WRITE_ONLY_BORROW));
+
+    // Structural argument index counting & claim transfer exclusion.
+    let args: [|ba|::CallArgRow; 3] = [
+        |ba|::CallArgRow {
+            kind: |ba|::ARG_KIND_SCALAR,
+            scalar_shape_matches_placement: true
+        },
+        |ba|::CallArgRow {
+            kind: |ba|::ARG_KIND_STRUCTURAL,
+            scalar_shape_matches_placement: true
+        },
+        |ba|::CallArgRow {
+            kind: |ba|::ARG_KIND_STRUCTURAL,
+            scalar_shape_matches_placement: true
+        }
+    ];
+    assert_true(|ba|::count_prior_structural_args(@args[..], 2u64) == 1u64);
+    let transfers: [u64; 1] = [1u64];
+    let no_transfers: [u64; 0] = [];
+    assert_true(|ba|::has_claim_transfer_for_structural_arg(@transfers[..], 1u64));
+    assert_true(!|ba|::has_claim_transfer_for_structural_arg(@transfers[..], 0u64));
+
+    let ref_shape: |nf|::AbiValueShape = |nf|::abi_shape_borrowed_ref(16u32, 8u16);
+    let int_shape: |nf|::AbiValueShape = |nf|::abi_shape_integer(8u32, 8u16);
+    let plan_shapes: [|nf|::AbiValueShape; 3] = [int_shape, ref_shape, ref_shape];
+
+    // Projected loan shape: whole-borrow forwarding vs opaque rejection.
+    let proj_whole: |ba|::ProjectedLoanSpec = |ba|::ProjectedLoanSpec {
+        has_arrival_parameter: true,
+        root_access: |nf|::ACCESS_MUTABLE_BORROW,
+        root_type: 10u64,
+        semantic_access: |nf|::ACCESS_SHARED_BORROW,
+        path_empty: true,
+        target_type: 10u64,
+        target_root_type: 10u64,
+        descriptor_reborrow_matches: false,
+        source_kind: |ba|::BSRC_PLACEMENT,
+        has_incoming_param: true,
+        incoming_matches_root: true,
+        indices_empty: true,
+        target_indices_empty: true,
+        source_byte_offset: 0u64,
+        param_shape: ref_shape,
+        incoming_shape: ref_shape,
+        placement_matches_incoming: true,
+        has_opaque_borrow_transport: false,
+        runtime_proj_ok: false,
+        proj_referent_type: 0u64,
+        proj_offset: 0u64,
+        proj_indices_match: false,
+        proj_borrow_shape: |nf|::AbiValueShape { .. }
+    };
+    let pw_res: |ba|::OptAbiShape = |ba|::compute_projected_loan_shape(proj_whole);
+    assert_true(pw_res.found && |nf|::abi_shape_eq(pw_res.shape, ref_shape));
+
+    let proj_empty: |ba|::ProjectedLoanSpec = |ba|::ProjectedLoanSpec { .. };
+    assert_true(!|ba|::compute_projected_loan_shape(proj_empty).found);
+
+    // Valid storage loan borrowed argument from StructuralHome at argument_index 2 (structural index 1).
+    let base_spec: |ba|::BorrowedArgSpec = |ba|::BorrowedArgSpec {
+        use_cut_found: true,
+        has_structural_signature: true,
+        path_has_referent: false,
+        reference_input_present: false,
+        reference_producer_before_cut: false,
+        dest_matches_stored: true,
+        call_param_counts_and_shapes_ok: true,
+        semantic_place: 42u64,
+        semantic_access: |nf|::ACCESS_MUTABLE_BORROW,
+        path_empty: false,
+        indices_empty: true,
+        target_place: 42u64,
+        target_access: |nf|::ACCESS_MUTABLE_BORROW,
+        target_path_matches: true,
+        target_root_type: 10u64,
+        target_type: 11u64,
+        target_source_byte_offset: 8u64,
+        target_shape: ref_shape,
+        target_has_fixed_array_length: false,
+        target_fixed_array_length: 0u64,
+        target_has_element_stride: false,
+        target_element_stride: 0u64,
+        source_kind: |ba|::BSRC_STRUCTURAL_HOME,
+        source_op: 99u64,
+        source_block: 0u64,
+        source_place: 0u64,
+        has_byte_field: false,
+        byte_field_offset: 0u64,
+        has_address_join: false,
+        join_owner_block: 0u64,
+        join_place: 0u64,
+        join_access: 0u8,
+        join_type: 0u64,
+        join_proj_ok: false,
+        join_proj_referent_matches: false,
+        join_proj_offset: 0u64,
+        join_proj_indices_match: false,
+        join_proj_shape: |nf|::AbiValueShape { .. },
+        has_storage_loan: true,
+        storage_loan_shape: ref_shape,
+        block_forward_eligible: false,
+        has_aggregate_block_home: false,
+        agg_block_owner: 0u64,
+        agg_block_place: 0u64,
+        agg_block_descriptor_access_ok: false,
+        has_byte_view: false,
+        byte_view_offset: 0u64,
+        byte_view_length: 0u64,
+        has_byte_owner: false,
+        byte_owner_offset: 0u64,
+        byte_owner_capacity: 0u64,
+        has_element_view: false,
+        element_view_offset: 0u64,
+        element_view_length: 0u64,
+        element_view_stride: 0u64,
+        has_established_view_loan: false,
+        established_view_loan_shape: |nf|::AbiValueShape { .. },
+        has_primitive_local: false,
+        local_producer: 0u64,
+        local_type: 0u64,
+        local_borrow_shape: |nf|::AbiValueShape { .. },
+        has_internal_borrow_shape: true,
+        internal_target_borrow_shape: ref_shape,
+        target_is_primitive_scalar: false,
+        attachment_valid: true,
+        unit_graph_accepted: true,
+        has_aggregate_home: true,
+        agg_producer: 99u64,
+        has_local_loan: false,
+        has_view_access: false,
+        view_access_kind: 0u8,
+        completed_descriptor_matches_producer: false,
+        producer_before_cut: true,
+        has_sig_param: false,
+        sig_param_type: 0u64,
+        placement_matches_sig_param: false,
+        accepts_at_ok: false,
+        accepts_view_loan_ok: false,
+        stored_plan_placements_valid: true,
+        uses_direct_only_inputs: true,
+        target_is_machine: true
+    };
+    assert_true(|ba|::validate_borrowed_argument(base_spec, proj_empty, @args[..], @no_transfers[..], @plan_shapes[..], 2u64) == |ba|::BA_OK);
+
+    // Negative control 1: claim transfer on structural index 1 rejects borrowed argument.
+    assert_true(|ba|::validate_borrowed_argument(base_spec, proj_empty, @args[..], @transfers[..], @plan_shapes[..], 2u64) == |ba|::BA_ERR_CLAIM_TRANSFER);
+
+    // Negative control 2: direct-only inputs on non-machine target rejected in stored_argument_placement.
+    mutable bad_direct: |ba|::BorrowedArgSpec = base_spec;
+    bad_direct.target_is_machine = false;
+    assert_true(|ba|::validate_borrowed_argument(bad_direct, proj_empty, @args[..], @no_transfers[..], @plan_shapes[..], 2u64) == |ba|::BA_ERR_STORED_PLACEMENT);
+
+    // Negative control 3: producer not before cut rejected in source check.
+    mutable bad_cut: |ba|::BorrowedArgSpec = base_spec;
+    bad_cut.producer_before_cut = false;
+    assert_true(|ba|::validate_borrowed_argument(bad_cut, proj_empty, @args[..], @no_transfers[..], @plan_shapes[..], 2u64) == |ba|::BA_ERR_SOURCE);
+
+    // Byte owner shape resolution: capacity 24 -> borrowed_ref(32, 8); overflow capacity fails closed.
+    mutable bo_spec: |ba|::BorrowedArgSpec = base_spec;
+    bo_spec.has_storage_loan = false;
+    bo_spec.has_byte_owner = true;
+    bo_spec.byte_owner_offset = 8u64;
+    bo_spec.byte_owner_capacity = 24u64;
+    let bo_shape: |ba|::OptAbiShape = |ba|::resolve_borrowed_argument_shape(bo_spec, |ba|::OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } });
+    assert_true(bo_shape.found && bo_shape.shape.byte_size == 32u32 && bo_shape.shape.alignment == 8u16);
+
+    bo_spec.byte_owner_capacity = 4294967290u64;
+    let bo_ov: |ba|::OptAbiShape = |ba|::resolve_borrowed_argument_shape(bo_spec, |ba|::OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } });
+    assert_true(!bo_ov.found);
+
+    // Reference argument fast path: passes with cut ok, fails when producer_before_cut is false.
+    mutable ref_spec: |ba|::BorrowedArgSpec = base_spec;
+    ref_spec.path_has_referent = true;
+    ref_spec.reference_input_present = true;
+    ref_spec.reference_producer_before_cut = true;
+    assert_true(|ba|::validate_borrowed_argument(ref_spec, proj_empty, @args[..], @no_transfers[..], @plan_shapes[..], 2u64) == |ba|::BA_OK);
+    ref_spec.reference_producer_before_cut = false;
+    assert_true(|ba|::validate_borrowed_argument(ref_spec, proj_empty, @args[..], @no_transfers[..], @plan_shapes[..], 2u64) == |ba|::BA_ERR_REFERENCE_ARG);
 }
