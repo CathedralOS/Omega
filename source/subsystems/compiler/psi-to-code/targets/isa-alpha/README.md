@@ -60,7 +60,8 @@ on standard integer widths up to 64 bits. Unsupported operations such as
 saturating arithmetic, records, service calls and Abort exits fail emission.
 
 The hosted register pipeline currently admits up to eight functions, eight
-register arguments per call, 64 parameter and argument references in each
-program-wide table, and 512 operations after expansion. The [bootstrap
+register arguments per call, and 512 operations after expansion. The source
+bridge has separate tables for 1,024 parameters and 1,024 argument references
+across the entire program. The [bootstrap
 roadmap](../../../../../../TASKS_BOOTSTRAP.md) tracks the package and runtime
 support needed to build the compiler itself.
