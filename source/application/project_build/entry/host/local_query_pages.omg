@@ -91,8 +91,8 @@ machine append(
             transition {
                 start > pool.length || source.len > pool.length - start -> Pages::Refused,
                 !|codec|::write_bytes(pool, used, @inputs[path.start..path.start + path.len]).ok -> Pages::Refused,
-                !|codec|::write_bytes(pool, start, @inputs[source.start..source.start + source.len]).ok -> Pages::Refused,
                 _ -> {
+                    let written: |codec|::WriteResult = |codec|::write_bytes(pool, start, @inputs[source.start..source.start + source.len]);
                     mutable build: |custody|::SourceFile = author;
                     mutable member: |custody|::SourceFile = page;
                     build.path.start = used;
@@ -103,7 +103,10 @@ machine append(
                     build.package_identity = owner;
                     member.has_package_identity = true;
                     member.package_identity = owner;
-                    Pages::Joined { build: build, member: member, used: start + source.len }
+                    match written.ok {
+                        true -> Pages::Joined { build: build, member: member, used: written.next_pos },
+                        false -> Pages::Refused
+                    }
                 }
             }
         }
