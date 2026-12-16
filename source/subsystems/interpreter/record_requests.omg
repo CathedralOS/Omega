@@ -5,6 +5,7 @@ use {wire}/hashes/digest_encoder.omg as digest;
 use boundaries.omg as bounds;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
@@ -100,7 +101,7 @@ machine supplies_services(
 }
 
 // Arguments occupy the first scalar_count and structural_count entries in
-// the current VM's argument buffers. The result place remains uninitialized.
+// the current VM's argument buffers. The destination stays unbound until resume.
 public data Pending [copy] {
     available: bool;
     serial: u64;
@@ -108,6 +109,8 @@ public data Pending [copy] {
     site: Site;
     scalar_count: u64;
     structural_count: u64;
+    result_tag: u8;
+    result_scalar: u64;
     result_place: u64;
     result_type: u64;
 }
@@ -128,6 +131,26 @@ public data Reply [copy] {
     serial: u64;
     result_type: u64;
     identity: u64;
+}
+
+// A scalar ticket may be zero. It cannot stand in for an opaque identity,
+// and a unit acknowledgement never creates a destination.
+public data Response [copy] {
+    case Opaque(reply: Reply);
+    case Unsigned(serial: u64, value: u64);
+    case Unit(serial: u64);
+}
+
+machine answers(
+    call: Pending,
+    response: Response
+) -> bool {
+    match response {
+        Response::Opaque { reply } ->
+            call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && reply.serial == call.serial && reply.identity != 0 && call.result_type != 0 && reply.result_type == call.result_type,
+        Response::Unsigned { serial, value as _ } -> call.result_tag == |tags|::CALL_RESULT_SCALAR && serial == call.serial,
+        Response::Unit { serial } -> call.result_tag == |tags|::CALL_RESULT_UNIT && serial == call.serial
+    }
 }
 
 // Bind the supplied bytes and ordered source identities together. Neither
@@ -203,27 +226,46 @@ machine zero_count(
     count.status == |codec|::CODEC_OK && count.value == 0
 }
 
-// Registration returns one unrestricted marker without domains or
-// references. Refuse a substituted carrier or a different completion mode.
+machine is_unsigned_word(
+    ty: |places|::ScalarTypeWire
+) -> bool {
+    ty.tag == |places|::SCALAR_INTEGER && ty.sub_tag == |places|::INT_WIRE_UNSIGNED && ty.width_bits == 64 && ty.contract_id == 0
+}
+
+// Match the service declaration to the operation before exposing arguments.
+// Only plain u64, unit and unrestricted markers can be answered by this host.
 machine accepts_result(
     semantic: @[u8],
     row: |calling|::BoundaryMachineRow,
+    result_tag: u8,
     type_id: u64
 ) -> bool {
     transition {
         row.has_declaration || row.has_numeric_intrinsic || row.has_attachment || row.has_result_lifetimes -> false,
         row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT -> false,
         row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.unconditional_termination -> false,
-        !row.has_owning_service || row.owning_service == 0 || row.result_tag != |tags|::CALL_RESULT_STRUCTURAL -> false,
+        !row.has_owning_service || row.owning_service == 0 || row.result_tag != result_tag -> false,
         row.result_start < row.start || row.result_start >= row.end || row.end > semantic.length -> false,
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
             let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
-            let ty: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
-            let mult: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
-            tag.status == |codec|::CODEC_OK && tag.value == row.result_tag && ty.status == |codec|::CODEC_OK && ty.value == type_id && mult.status == |codec|::CODEC_OK
-                && mult.value == |tags|::MULTIPLICITY_UNRESTRICTED && zero_count(@mutable reader, semantic) && zero_count(@mutable reader, semantic)
-                && reader.offset <= row.end
+            transition {
+                tag.status != |codec|::CODEC_OK || tag.value != result_tag -> false,
+                result_tag == |tags|::CALL_RESULT_UNIT -> reader.offset <= row.end,
+                result_tag == |tags|::CALL_RESULT_SCALAR -> {
+                    let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, semantic);
+                    let qualifications: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, semantic);
+                    scalar.status == |codec|::CODEC_OK && is_unsigned_word(scalar.value) && qualifications.status == |codec|::CODEC_OK && qualifications.value == 0
+                        && reader.offset <= row.end
+                },
+                result_tag == |tags|::CALL_RESULT_STRUCTURAL -> {
+                    let ty: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+                    let mult: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
+                    ty.status == |codec|::CODEC_OK && ty.value == type_id && mult.status == |codec|::CODEC_OK && mult.value == |tags|::MULTIPLICITY_UNRESTRICTED
+                        && zero_count(@mutable reader, semantic) && zero_count(@mutable reader, semantic) && reader.offset <= row.end
+                },
+                _ -> false
+            }
         }
     }
 }
