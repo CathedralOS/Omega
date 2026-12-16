@@ -670,6 +670,8 @@ public machine test_interleaved_structural_and_scalar_parameters(
     require_ok(bufs.workspace.input.structural_params[0].position == 0 && bufs.workspace.input.structural_params[1].position == 1);
     require_ok(bufs.workspace.input.structural_params[1].access == |declaration|::ACCESS_MUTABLE_BORROW);
     require_ok(bufs.workspace.input.structural_type_count == 2 && bufs.workspace.input.structural_params[1].structural_type == bufs.workspace.input.structural_types[1].target_type);
+    require_ok(bufs.workspace.input.structural_types[0].descriptor_cleanup && bufs.workspace.input.structural_types[1].descriptor_cleanup);
+    require_ok(bufs.workspace.input.structural_types[0].no_code_affine_cleanup && bufs.workspace.input.structural_types[1].no_code_affine_cleanup);
     require_ok(bufs.workspace.val_remap[4] == 2 && bufs.workspace.value_places[3].id == bufs.workspace.input.structural_params[1].place_id);
     require_ok(bufs.workspace.input.struct_ops[0].id_a == bufs.workspace.input.structural_params[0].place_id);
     program.insts[0].arg_a = receiver;

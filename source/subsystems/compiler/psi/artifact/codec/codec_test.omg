@@ -828,6 +828,30 @@ public machine test_public_contracts(
     }
 }
 
+public machine test_scalar_storage_cleanup(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let word: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    require_ok(|canon|::scalar_storage_type(@mutable bufs.input, word, true, 16) == 2);
+    require_ok(bufs.input.structural_types[0].no_code_affine_cleanup && bufs.input.structural_types[0].descriptor_cleanup);
+    require_ok(bufs.input.structural_types[1].no_code_affine_cleanup && bufs.input.structural_types[1].descriptor_cleanup);
+    // Reuse a declaration with restricted facts. A populated array cannot
+    // confer additional authority. An empty array has no child to retire.
+    bufs.input.structural_types[0].descriptor_cleanup = false;
+    require_ok(|canon|::scalar_storage_type(@mutable bufs.input, word, true, 8) == 3);
+    require_ok(bufs.input.structural_types[2].no_code_affine_cleanup && !bufs.input.structural_types[2].descriptor_cleanup);
+    bufs.input.structural_types[0].no_code_affine_cleanup = false;
+    require_ok(|canon|::scalar_storage_type(@mutable bufs.input, word, true, 0) == 4);
+    require_ok(bufs.input.structural_types[3].no_code_affine_cleanup && bufs.input.structural_types[3].descriptor_cleanup);
+    bufs.input.structural_types[0].id = 2;
+    require_ok(|canon|::scalar_storage_type(@mutable bufs.input, word, true, 7) == 0);
+    require_ok(bufs.input.structural_type_count == 4);
+}
+
 public machine test_publish_fixed_scalar_array(
     bufs: @mutable PublishTestBufs
 )
