@@ -165,6 +165,16 @@ pub struct SideTableImportRoots {
     pub named_packages: Vec<(String, PathBuf)>,
 }
 
+fn read_package_product_name(pkg_dir: &Path) -> Option<String> {
+    let manifest_text = std::fs::read_to_string(pkg_dir.join("build.omg")).ok()?;
+    let after_pkg = manifest_text.split_once("BuildProduct::Package")?.1;
+    let after_name = after_pkg.split_once("name:")?.1.trim_start();
+    let after_quote = after_name.strip_prefix('"')?;
+    let end_quote = after_quote.find('"')?;
+    let name = &after_quote[..end_quote];
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 impl SideTableImportRoots {
     pub fn with_library_root(library_root: impl Into<PathBuf>) -> Self {
         Self {
@@ -175,7 +185,7 @@ impl SideTableImportRoots {
 
     /// Scans an optional sibling `build.omg` in `entry_dir` for local
     /// `Source::Path { location: "..." }` package roots and registers each
-    /// resolved directory by its directory stem.
+    /// resolved directory by its directory stem and declared `BuildProduct::Package` name.
     pub fn register_build_manifest_paths(&mut self, entry_dir: &Path) {
         let manifest_path = entry_dir.join("build.omg");
         let Ok(manifest_text) = std::fs::read_to_string(&manifest_path) else {
@@ -216,6 +226,14 @@ impl SideTableImportRoots {
             {
                 self.named_packages
                     .push((pkg_name.to_owned(), resolved.clone()));
+            }
+            if let Some(declared_name) = read_package_product_name(&resolved)
+                && !self
+                    .named_packages
+                    .iter()
+                    .any(|(existing, _)| existing == &declared_name)
+            {
+                self.named_packages.push((declared_name, resolved.clone()));
             }
         }
         let mut alias_cursor = manifest_text.as_str();

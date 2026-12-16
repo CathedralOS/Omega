@@ -1576,6 +1576,82 @@ fn full_samples_standalone_side_table_sweep() {
     }
 }
 
+#[test]
+fn gui_samples_stage02_resolution_is_clean() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    let gui_entries = [
+        "samples/programs/gui/dungeon_crawler/main.omg",
+        "samples/programs/gui/dungeon_crawler_models/main.omg",
+        "samples/programs/gui/dungeon_crawler_smoke/main.omg",
+        "samples/programs/gui/image_viewer/main.omg",
+        "samples/programs/gui/window_app/main.omg",
+        "samples/programs/gui/window_demo/main.omg",
+    ];
+    let mut failures = Vec::new();
+    for rel in gui_entries {
+        let entry_path = root.join(rel);
+        let mut import_roots = super::SideTableImportRoots::with_library_root(&library_root);
+        if let Some(entry_dir) = entry_path.parent() {
+            import_roots.register_build_manifest_paths(entry_dir);
+        }
+        let mut timings = crate::CompileTimings::default();
+        let request = match super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry_path,
+            &import_roots,
+            &mut timings,
+        ) {
+            Ok(req) => req,
+            Err(diags) => {
+                failures.push(format!(
+                    "{rel}: import load failed: {:?}",
+                    diags.first().map(|d| &d.message)
+                ));
+                continue;
+            }
+        };
+        let resolved =
+            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+        if !resolved.side_table.resolve_refusals.is_empty() {
+            for r in resolved.side_table.resolve_refusals.iter().take(5) {
+                failures.push(format!("{rel}: Stage 02 refusal: {r:?}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "GUI samples had Stage 02 resolution refusals:\n{}",
+        failures.join("\n")
+    );
+
+    // Fail-closed negative twin: a nonexistent package root must not be registered by
+    // `register_build_manifest_paths`, and an unknown type must still fail closed with
+    // `ResolveRefusalKind::UndeclaredType`.
+    let mut neg_roots = super::SideTableImportRoots::with_library_root(&library_root);
+    neg_roots.register_build_manifest_paths(&root.join("samples/programs/gui/dungeon_crawler"));
+    assert!(
+        super::read_package_product_name(&root.join("samples/programs/gui/dungeon_crawler/engine"))
+            .as_deref()
+            == Some("dungeon_core"),
+        "engine/build.omg must declare BuildProduct::Package name `dungeon_core`"
+    );
+    assert!(
+        super::read_package_product_name(&root.join("samples/programs/gui/window_app")).is_none(),
+        "Application manifest must not be misread as BuildProduct::Package"
+    );
+    let (neg_syntax, neg_sources) = parse_fixture_raw("machine main(x: MissingGuiType) {}");
+    let mut neg_request = super::SideTablePipelineRequest::from_syntax_trees(neg_syntax);
+    neg_request.resolution.sources = Some(std::sync::Arc::new(neg_sources));
+    let neg_resolved =
+        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(neg_request.resolution);
+    assert!(
+        neg_resolved.side_table.resolve_refusals.iter().any(
+            |r| r.kind == symbol_resolved_trees::side_table::ResolveRefusalKind::UndeclaredType
+        ),
+        "unknown type must still fail closed with UndeclaredType"
+    );
+}
+
 #[derive(Debug, PartialEq)]
 enum SealedPsiExecutionOutcome {
     Executed(terminal_interpreter::TerminalExecutionStatus),
