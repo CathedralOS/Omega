@@ -530,6 +530,30 @@ public machine test_binding_occurrences_are_target_specific()
     require_true(plan.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED && plan.binding_count == 0);
 }
 
+public machine test_standalone_test_build_keeps_the_product()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    |planner|::manifest_init(@mutable manifest);
+    request.run_tests = true;
+    |planner|::plan_build_manifest(@manifest, "app.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_MISSING_MAIN);
+    manifest.free_main_machine_count = 1;
+    |planner|::plan_build_manifest(@manifest, "app.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.default_main_slot.exists && plan.test_group_count == 0);
+    request.compare_tests = true;
+    |planner|::plan_build_manifest(@manifest, "app.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_APPLICATION);
+    require_true(plan.default_main_slot.exists && !plan.stage_selection.has_build_root && plan.test_group_count == 0);
+    // A test group requires a registration by the selected Build.
+    manifest.test_group_count = 1;
+    |planner|::plan_build_manifest(@manifest, "app.omg", "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_SYNTAX_OR_MALFORMED);
+}
+
 public machine test_product_source_contract_handoff()
     satisfies ManifestPlannerTests::run
     crashes? Trap
