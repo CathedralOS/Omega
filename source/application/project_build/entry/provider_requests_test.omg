@@ -1,0 +1,138 @@
+use provider_requests.omg as adapter;
+use receiver_inputs_test.omg as fixtures;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {checked_program_to_psi}/production/provider_bindings.omg as providers;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {omega_interpreter}/record_requests.omg as requests;
+use {omega_interpreter}/instructions/values.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {psi_declaration_encoding}/tags.omg;
+
+public trait ProviderRequestTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine stage(
+    vm: @mutable |storage|::InterpreterState
+) -> |providers|::Binding {
+    vm.next_root_id = 5;
+    vm.case_count = 0;
+    vm.waiting.serial = 3;
+    vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 3,
+        receiver_root: 2,
+        site: |requests|::Site { machine_id: 1, operation_id: 9, boundary_id: 4 },
+        scalar_count: 1,
+        structural_count: 1,
+        ..
+    };
+    vm.tmp_scalars[0] = |values|::u64_val(0);
+    vm.tmp_places[0] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        access: |tags|::ACCESS_OWNED,
+        type_id: 8,
+        root_id: 5,
+        ..
+    };
+    mutable row: |providers|::Binding;
+    row.prepare = |roots|::Site { machine_id: 1, operation_id: 8, boundary_id: 3 };
+    row.select = |roots|::Site { machine_id: 1, operation_id: 9, boundary_id: 4 };
+    row.option.storage = 8;
+    row.option.target = true;
+    row.option.cases[1] = 47;
+    row
+}
+
+public machine test_provider_option_uses_the_owned_active_case_at_the_published_site(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ProviderRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    let row: |providers|::Binding = stage(@mutable buffers.vm);
+    let invalid: bool = |adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid;
+    check(invalid);
+    check(|storage|::case_set(@mutable buffers.vm, 5, |storage|::empty_path(), 1));
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    check(|storage|::case_set(@mutable buffers.vm, 5, |storage|::empty_path(), 47));
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 4, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 7 };
+    |tickets|::begin(@mutable host, owner, original);
+    check(|adapter|::install(@mutable host, 0, @row));
+    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 8, boundary_id: 3 };
+    let select: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 9, boundary_id: 4 };
+    check(|tickets|::dispatch(@mutable host, owner, prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
+    let args: |tickets|::Arguments = |adapter|::arguments(@row, @buffers.vm);
+    check(|tickets|::dispatch(@mutable host, owner, select, args) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    check(host.provider_count == 1 && host.providers[0].target == 1 && host.providers[0].mode == 0);
+    buffers.vm.waiting.call.serial = 2;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.waiting.call.serial = 3;
+    buffers.vm.waiting.call.site.operation_id = 8;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.waiting.call.site.operation_id = 9;
+    buffers.vm.tmp_places[0].access = |tags|::ACCESS_SHARED_BORROW;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.tmp_places[0].access = |tags|::ACCESS_OWNED;
+    buffers.vm.tmp_places[0].type_id = 9;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.tmp_places[0].type_id = 8;
+    buffers.vm.tmp_places[0].path.len = 1;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.tmp_places[0].path.len = 0;
+    buffers.vm.tmp_scalars[0] = |values|::i64_val(0, false);
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+}
+
+public machine test_provider_target_and_mode_use_distinct_argument_shapes(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ProviderRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable row: |providers|::Binding = stage(@mutable buffers.vm);
+    check(|storage|::case_set(@mutable buffers.vm, 5, |storage|::empty_path(), 47));
+    row.option.target = false;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Mode);
+    row.targeted = true;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.waiting.call.scalar_count = 2;
+    buffers.vm.tmp_scalars[1] = |values|::u8_val(4);
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.tmp_scalars[1] = |values|::u64_val(4);
+    match |adapter|::arguments(@row, @buffers.vm) {
+        |tickets|::Arguments::TargetedMode { ticket, code, mode } -> check(ticket == 0 && code == 4 && mode == 1),
+        _ -> check(false)
+    };
+    row.option.target = true;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    row.targeted = false;
+    row.option.target = false;
+    row.option.storage = 0;
+    buffers.vm.waiting.call.scalar_count = 1;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Invalid);
+    buffers.vm.waiting.call.structural_count = 0;
+    check(|adapter|::arguments(@row, @buffers.vm) in |tickets|::Arguments::Unsigned);
+}
