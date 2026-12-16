@@ -383,3 +383,111 @@ public machine test_order_preserving_expanded_member_dedup()
     require_true(!members[4u64].symbol_valid);
     require_true(members[5u64].symbol_valid && members[5u64].symbol_index == 1u32 && members[5u64].carrier_index == 3u32);
 }
+
+public machine test_undeclared_domain_owner_diagnosis_and_deferral()
+    satisfies DomainConstraintsAndAliasesTests::run
+    crashes? Trap
+{
+    // 1. Single visible domain with undeclared plain owner (`domain Other::Storage` applied to `Workspace`)
+    //    diagnoses MISMATCH_UNDECLARED_OWNER with the undeclared owner name ID.
+    let undeclared_owner_cand: [|dcq|::ClosedCarrierCandidate; 1] = [|dcq|::ClosedCarrierCandidate { symbol: 10u32, arity_matches: true, index_args_closed: true, target_owner_resolved: false, target_owner_undeclared: true, undeclared_owner_name: 777u32 }];
+    let diag_undecl: |dcq|::WrittenDomainMismatchDiagnosis = |dcq|::diagnose_written_domain_mismatch(true, true, @undeclared_owner_cand[..]);
+    require_true(diag_undecl.kind == |dcq|::MISMATCH_UNDECLARED_OWNER);
+    require_true(diag_undecl.domain_symbol == 10u32 && diag_undecl.undeclared_owner_name == 777u32);
+
+    // 2. Single visible domain with declared wrong owner diagnoses MISMATCH_CARRIER_INCOMPATIBLE.
+    let wrong_declared_cand: [|dcq|::ClosedCarrierCandidate; 1] = [|dcq|::ClosedCarrierCandidate { symbol: 11u32, arity_matches: true, index_args_closed: true, target_owner_resolved: true, target_owner_undeclared: false, undeclared_owner_name: 0u32 }];
+    let diag_wrong: |dcq|::WrittenDomainMismatchDiagnosis = |dcq|::diagnose_written_domain_mismatch(true, true, @wrong_declared_cand[..]);
+    require_true(diag_wrong.kind == |dcq|::MISMATCH_CARRIER_INCOMPATIBLE && diag_wrong.undeclared_owner_name == 0u32);
+
+    // 3. Unresolved generic carrier, open index args, missing source span, or unresolved non-undeclared target defers.
+    require_true(|dcq|::diagnose_written_domain_mismatch(true, false, @undeclared_owner_cand[..]).kind == |dcq|::MISMATCH_DEFER);
+    require_true(|dcq|::diagnose_written_domain_mismatch(false, true, @undeclared_owner_cand[..]).kind == |dcq|::MISMATCH_DEFER);
+    let open_target: [|dcq|::ClosedCarrierCandidate; 1] = [|dcq|::ClosedCarrierCandidate { symbol: 12u32, arity_matches: true, index_args_closed: true, target_owner_resolved: false, target_owner_undeclared: false, undeclared_owner_name: 0u32 }];
+    require_true(|dcq|::diagnose_written_domain_mismatch(true, true, @open_target[..]).kind == |dcq|::MISMATCH_DEFER);
+
+    // 4. Two closed visible candidates (one undeclared, one declared) diagnose MISMATCH_CARRIER_INCOMPATIBLE (no single owner).
+    let two_closed: [|dcq|::ClosedCarrierCandidate; 2] = [undeclared_owner_cand[0u64], wrong_declared_cand[0u64]];
+    let diag_two: |dcq|::WrittenDomainMismatchDiagnosis = |dcq|::diagnose_written_domain_mismatch(true, true, @two_closed[..]);
+    require_true(diag_two.kind == |dcq|::MISMATCH_CARRIER_INCOMPATIBLE && diag_two.undeclared_owner_name == 0u32);
+
+    // 5. Cohort deferral includes SymbolKind::Domain as a valid declaration owner and handles unused domains.
+    //    Symbol 0: module (OTHER), Symbol 1: domain (DOMAIN, sym=500), Symbol 2: param under machine (OTHER -> parent 3),
+    //    Symbol 3: machine (MACHINE, sym=600), Symbol 4: cyclic OTHER node (4 -> 4).
+    let syms: [|dcq|::SymbolRow; 5] = [
+        |dcq|::SymbolRow {
+            symbol: 1u32,
+            kind: |dcq|::SYM_KIND_OTHER,
+            has_parent: false,
+            parent_index: 0u32
+        },
+        |dcq|::SymbolRow {
+            symbol: 500u32,
+            kind: |dcq|::SYM_KIND_DOMAIN,
+            has_parent: true,
+            parent_index: 0u32
+        },
+        |dcq|::SymbolRow {
+            symbol: 601u32,
+            kind: |dcq|::SYM_KIND_OTHER,
+            has_parent: true,
+            parent_index: 3u32
+        },
+        |dcq|::SymbolRow {
+            symbol: 600u32,
+            kind: |dcq|::SYM_KIND_MACHINE,
+            has_parent: true,
+            parent_index: 0u32
+        },
+        |dcq|::SymbolRow {
+            symbol: 700u32,
+            kind: |dcq|::SYM_KIND_OTHER,
+            has_parent: true,
+            parent_index: 4u32
+        }
+    ];
+    require_true(|dcq|::enclosing_declaration_symbol(@syms[..], 1u32) == 500u32);
+    require_true(|dcq|::enclosing_declaration_symbol(@syms[..], 2u32) == 600u32);
+    require_true(|dcq|::enclosing_declaration_symbol(@syms[..], 0u32) == 0u32);
+    require_true(|dcq|::enclosing_declaration_symbol(@syms[..], 4u32) == 0u32);
+
+    let refs: [|dcq|::UndeclaredTypeRefEntry; 4] = [
+        // Unused domain with undeclared owner `Other` (name 777) -> recorded against domain 500.
+        |dcq|::UndeclaredTypeRefEntry {
+            symbol_index: 1u32,
+            is_plain_unresolved: true,
+            names_any_visible_decl: false,
+            name_id: 777u32
+        },
+        // Plain unresolved name that matches a visible non-type decl -> skipped.
+        |dcq|::UndeclaredTypeRefEntry {
+            symbol_index: 1u32,
+            is_plain_unresolved: true,
+            names_any_visible_decl: true,
+            name_id: 778u32
+        },
+        // Machine parameter with undeclared type `Missing` (name 888) -> recorded against machine 600.
+        |dcq|::UndeclaredTypeRefEntry {
+            symbol_index: 2u32,
+            is_plain_unresolved: true,
+            names_any_visible_decl: false,
+            name_id: 888u32
+        },
+        // Resolved type reference -> skipped.
+        |dcq|::UndeclaredTypeRefEntry {
+            symbol_index: 2u32,
+            is_plain_unresolved: false,
+            names_any_visible_decl: false,
+            name_id: 889u32
+        }
+    ];
+    mutable out_refusals: [|dcq|::DeferredUndeclaredRefusal; 4];
+    let collected: |dcq|::CollectUndeclaredResult = |dcq|::collect_deferred_undeclared_type_refusals(@syms[..], @refs[..], @mutable out_refusals[..]);
+    require_true(collected.ok && collected.count == 2u64);
+    require_true(out_refusals[0u64].owner_symbol == 500u32 && out_refusals[0u64].name_id == 777u32);
+    require_true(out_refusals[1u64].owner_symbol == 600u32 && out_refusals[1u64].name_id == 888u32);
+
+    // Capacity overflow fails closed.
+    mutable tiny: [|dcq|::DeferredUndeclaredRefusal; 1];
+    require_true(!|dcq|::collect_deferred_undeclared_type_refusals(@syms[..], @refs[..], @mutable tiny[..]).ok);
+}

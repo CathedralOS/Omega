@@ -267,3 +267,228 @@ public machine select_written_domain_candidate(
         }
     }
 }
+
+// =========================================================================
+// Stage 03 undeclared domain owner & closed-carrier diagnosis (#18527)
+// Mirrors `domain_constraints.rs::{closed_domain_carriers, written_domain_candidates}`
+// and `undeclared_type_names.rs::{undeclared_type_name, declaration_of, defer_undeclared_type_names_in_cohort}`.
+// =========================================================================
+
+public const MISMATCH_DEFER: u8 = 0u8;
+public const MISMATCH_CARRIER_INCOMPATIBLE: u8 = 1u8;
+public const MISMATCH_UNDECLARED_OWNER: u8 = 2u8;
+
+public const SYM_KIND_OTHER: u8 = 0u8;
+public const SYM_KIND_STATE: u8 = 1u8;
+public const SYM_KIND_MACHINE: u8 = 2u8;
+public const SYM_KIND_DATA: u8 = 3u8;
+public const SYM_KIND_DOMAIN: u8 = 4u8;
+
+public data ClosedCarrierCandidate [copy] {
+    symbol: u32;
+    arity_matches: bool;
+    index_args_closed: bool;
+    target_owner_resolved: bool;
+    target_owner_undeclared: bool;
+    undeclared_owner_name: u32;
+}
+
+public data WrittenDomainMismatchDiagnosis [copy] {
+    kind: u8;
+    domain_symbol: u32;
+    undeclared_owner_name: u32;
+}
+
+public data SymbolRow [copy] {
+    symbol: u32;
+    kind: u8;
+    has_parent: bool;
+    parent_index: u32;
+}
+
+public data UndeclaredTypeRefEntry [copy] {
+    symbol_index: u32;
+    is_plain_unresolved: bool;
+    names_any_visible_decl: bool;
+    name_id: u32;
+}
+
+public data DeferredUndeclaredRefusal [copy] {
+    owner_symbol: u32;
+    name_id: u32;
+}
+
+public data CollectUndeclaredResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+// Mirrors `domain_constraints.rs::closed_domain_carriers`:
+// A closed application can be diagnosed as a carrier mismatch when its carrier
+// has a resolved owner, arity and substituted index arguments are closed, and
+// the declaration target either has a resolved owner or names an undeclared
+// plain type.
+public machine domain_candidate_is_closed(
+    carrier_owner_resolved: bool,
+    candidate: ClosedCarrierCandidate
+) -> bool
+    reaches none
+{
+    carrier_owner_resolved && candidate.arity_matches && candidate.index_args_closed && (candidate.target_owner_resolved || candidate.target_owner_undeclared)
+}
+
+machine all_candidates_closed(
+    carrier_owner_resolved: bool,
+    visible: @[ClosedCarrierCandidate],
+    idx: u64
+) -> bool
+    requires idx <= visible.length
+    terminates by visible.length - idx
+    reaches none
+{
+    match idx >= visible.length {
+        true -> true,
+        false ->
+            match !domain_candidate_is_closed(carrier_owner_resolved, visible[idx]) {
+                true -> false,
+                false -> all_candidates_closed(carrier_owner_resolved, visible, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `domain_constraints.rs::written_domain_candidates` mismatch branch:
+// Diagnoses immediately in Stage 03 only when every visible candidate is closed
+// against the carrier; reports the undeclared owner name specifically when a
+// single visible domain family targets an undeclared plain type.
+public machine diagnose_written_domain_mismatch(
+    has_source_span: bool,
+    carrier_owner_resolved: bool,
+    visible: @[ClosedCarrierCandidate]
+) -> WrittenDomainMismatchDiagnosis
+    reaches none
+{
+    match !has_source_span || visible.length == 0u64 || !all_candidates_closed(carrier_owner_resolved, visible, 0u64) {
+        true -> WrittenDomainMismatchDiagnosis {
+                kind: MISMATCH_DEFER,
+                domain_symbol: 0u32,
+                undeclared_owner_name: 0u32
+            },
+        false ->
+            match visible.length == 1u64 && visible[0u64].target_owner_undeclared {
+                true ->
+                    WrittenDomainMismatchDiagnosis {
+                        kind: MISMATCH_UNDECLARED_OWNER,
+                        domain_symbol: visible[0u64].symbol,
+                        undeclared_owner_name: visible[0u64].undeclared_owner_name
+                    },
+                false ->
+                    WrittenDomainMismatchDiagnosis {
+                        kind: MISMATCH_CARRIER_INCOMPATIBLE,
+                        domain_symbol: visible[0u64].symbol,
+                        undeclared_owner_name: 0u32
+                    }
+            }
+    }
+}
+
+// Mirrors `undeclared_type_names.rs::undeclared_type_name`.
+public machine is_undeclared_plain_type_name(
+    is_plain_unresolved: bool,
+    names_any_visible_decl: bool
+) -> bool
+    reaches none
+{
+    is_plain_unresolved && !names_any_visible_decl
+}
+
+machine is_declaration_owner_kind(
+    kind: u8
+) -> bool
+    reaches none
+{
+    kind == SYM_KIND_STATE || kind == SYM_KIND_MACHINE || kind == SYM_KIND_DATA || kind == SYM_KIND_DOMAIN
+}
+
+// Mirrors `undeclared_type_names.rs::declaration_of` (including `SymbolKind::Domain`):
+// Returns the nearest enclosing state, machine, data, or domain symbol, or 0 if none.
+public machine enclosing_declaration_symbol(
+    symbols: @[SymbolRow],
+    start_index: u32
+) -> u32
+    reaches none
+{
+    walk(symbols, start_index as u64, symbols.length)
+
+    machine walk(
+        syms: @[SymbolRow],
+        cur: u64,
+        fuel: u64
+    ) -> u32
+        terminates by fuel
+        reaches none
+    {
+        match fuel == 0u64 || cur >= syms.length {
+            true -> 0u32,
+            false -> {
+                let row: SymbolRow = syms[cur];
+                match is_declaration_owner_kind(row.kind) {
+                    true -> row.symbol,
+                    false ->
+                        match row.has_parent {
+                            false -> 0u32,
+                            true -> walk(syms, row.parent_index as u64, fuel - 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `undeclared_type_names.rs::defer_undeclared_type_names_in_cohort`:
+// Collects deferred undeclared-type-name refusals across parameters, locals, fields,
+// and domain target types whose enclosing owner is a valid State/Machine/Data/Domain.
+public machine collect_deferred_undeclared_type_refusals(
+    symbols: @[SymbolRow],
+    entries: @[UndeclaredTypeRefEntry],
+    out: @mutable [DeferredUndeclaredRefusal]
+) -> CollectUndeclaredResult
+    reaches none
+{
+    walk(symbols, entries, 0u64, out, 0u64)
+
+    machine walk(
+        syms: @[SymbolRow],
+        items: @[UndeclaredTypeRefEntry],
+        idx: u64,
+        buf: @mutable [DeferredUndeclaredRefusal],
+        written: u64
+    ) -> CollectUndeclaredResult
+        requires idx <= items.length && written <= buf.length
+        terminates by items.length - idx
+        reaches none
+    {
+        match idx >= items.length {
+            true -> CollectUndeclaredResult { ok: true, count: written },
+            false -> {
+                let entry: UndeclaredTypeRefEntry = items[idx];
+                match !is_undeclared_plain_type_name(entry.is_plain_unresolved, entry.names_any_visible_decl) {
+                    true -> walk(syms, items, idx + 1u64, buf, written),
+                    false -> {
+                        let owner: u32 = enclosing_declaration_symbol(syms, entry.symbol_index);
+                        match owner == 0u32 {
+                            true -> walk(syms, items, idx + 1u64, buf, written),
+                            false ->
+                                match written >= buf.length {
+                                    true -> CollectUndeclaredResult { ok: false, count: 0u64 },
+                                    false -> {
+                                        buf[written] = DeferredUndeclaredRefusal { owner_symbol: owner, name_id: entry.name_id };
+                                        walk(syms, items, idx + 1u64, buf, written + 1u64)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
