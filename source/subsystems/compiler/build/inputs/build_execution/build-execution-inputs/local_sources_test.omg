@@ -106,3 +106,111 @@ public machine test_only_current_product_pages_can_satisfy_an_import()
     check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
     check(rows.import_count == 0 && rows.file_count == 0);
 }
+
+machine token(
+    start: u64,
+    end: u64
+) -> |ids|::Identifier {
+    |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
+}
+
+machine entry(
+    files: @mutable [|custody|::SourceFile],
+    pool: @mutable [u8]
+)
+    requires files.length > 0 && pool.length >= 8
+{
+    files[0] = file(0, 8);
+    copy_name(pool, "main.omg", 0)
+
+    machine copy_name(
+        bytes: @mutable [u8],
+        name: @[u8],
+        i: u64
+    )
+        requires i <= name.length
+        terminates by name.length - i
+    {
+        transition i < name.length && i < bytes.length {
+            true -> {
+                bytes[i] = name[i];
+                copy_name(bytes, name, i + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_product_core_aliases_share_a_page_and_retain_nested_imports()
+    satisfies LocalSourceTests::run
+    crashes? Trap
+{
+    mutable input: |authored|::EntryImports;
+    let root: |ids|::Identifier = token(5, 10);
+    let leaf: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 36)];
+    let streams: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 33), token(34, 41)];
+    check(|local_sources|::request("use {omega}/language/core/types/drop.omg as first;", 0, 1, root, @leaf[..], 1, @mutable input));
+    check(|local_sources|::request("use {omega}/language/core/types/drop.omg as second;", 0, 1, root, @leaf[..], 3, @mutable input));
+    check(|local_sources|::request("use {omega}/language/core/sandbox/streams.omg as io;", 0, 1, root, @streams[..], 4, @mutable input));
+    check(input.count == 3 && input.local_count == 0);
+
+    mutable files: [|custody|::SourceFile; 4];
+    mutable bytes: [u8; 4096];
+    entry(@mutable files[..], @mutable bytes[..]);
+    mutable rows: |prelude|::PreparedSources;
+    check(|local_sources|::assemble(@input, @mutable files[..], 1, @mutable bytes[..], 8, @mutable rows));
+    check(rows.file_count == 4 && rows.import_count == 4 && rows.byte_count > 8 && rows.byte_count <= bytes.length);
+    check(rows.units.count == 0 && rows.roots.shared_count == 0 && rows.roots.namespace_count == 0);
+    let first: u64 = rows.imports[0].declaration_source_id;
+    let io: u64 = rows.imports[2].declaration_source_id;
+    let authority: u64 = rows.imports[3].declaration_source_id;
+    check(rows.imports[0].importer_source_id == 0 && rows.imports[0].import_ordinal == 1);
+    check(rows.imports[1].importer_source_id == 0 && rows.imports[1].import_ordinal == 3 && rows.imports[1].declaration_source_id == first);
+    check(rows.imports[2].importer_source_id == 0 && rows.imports[2].import_ordinal == 4);
+    check(rows.imports[3].importer_source_id == io && rows.imports[3].import_ordinal == 0);
+    check(first < files.length && io < files.length && authority < files.length);
+    installed(files[first], @bytes[..rows.byte_count], first, "language/core/types/drop.omg");
+    installed(files[io], @bytes[..rows.byte_count], io, "language/core/sandbox/streams.omg");
+    installed(files[authority], @bytes[..rows.byte_count], authority, "language/core/authority/process_authority.omg");
+
+    // The missing nested page must invalidate even the earlier alias rows.
+    check(!|local_sources|::assemble(@input, @mutable files[..3], 1, @mutable bytes[..], 8, @mutable rows));
+    check(rows.import_count == 0 && rows.file_count == 0 && rows.byte_count == 0);
+
+    machine installed(
+        page: |custody|::SourceFile,
+        pool: @[u8],
+        id: u64,
+        path: @[u8]
+    )
+        crashes? Trap
+    {
+        check(id > 0 && page.source_id.index == id && page.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
+        check(page.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT && page.resolution_stratum == |custody|::STRATUM_BASE && !page.has_package_identity);
+        check(page.source.len > 0 && page.source.start <= pool.length && page.source.len <= pool.length - page.source.start);
+        check(|custody|::text_span_eq(page.path, pool, |custody|::TextSpan { start: 0, len: path.length }, path));
+    }
+}
+
+public machine test_product_rejects_unavailable_and_build_only_imports()
+    satisfies LocalSourceTests::run
+    crashes? Trap
+{
+    mutable input: |authored|::EntryImports;
+    let root: |ids|::Identifier = token(5, 10);
+    let leaf: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 36)];
+    let build: [|ids|::Identifier; 2] = [token(12, 17), token(18, 28)];
+    check(!|local_sources|::request("use {other}/language/core/types/drop.omg;", 0, 1, root, @leaf[..], 0, @mutable input));
+    check(!|local_sources|::request("use {omega}/language/core/types/drip.omg;", 0, 1, root, @leaf[..], 0, @mutable input));
+    check(!|local_sources|::request("use {omega}/build/dependency.omg;", 0, 1, root, @build[..], 0, @mutable input));
+    check(input.count == 0 && input.local_count == 0);
+
+    // A valid Build request must not become a Product grant during assembly.
+    check(|authored|::request("use {omega}/build/dependency.omg;", 0, 1, root, @build[..], 0, @mutable input));
+    mutable files: [|custody|::SourceFile; 4];
+    mutable bytes: [u8; 4096];
+    entry(@mutable files[..], @mutable bytes[..]);
+    mutable rows: |prelude|::PreparedSources;
+    check(!|local_sources|::assemble(@input, @mutable files[..], 1, @mutable bytes[..], 8, @mutable rows));
+    check(rows.import_count == 0 && rows.file_count == 0 && rows.byte_count == 0);
+}
