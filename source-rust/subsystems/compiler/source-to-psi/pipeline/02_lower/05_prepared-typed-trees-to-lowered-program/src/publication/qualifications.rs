@@ -1933,12 +1933,133 @@ impl Qualifications {
         });
         Ok(id)
     }
+
+    /// Mirrors arithmetic-policy scalar domains (`Wrapping`, `Saturating`, `Trapping`) onto
+    /// policy-qualified `PrimitiveScalar` storage records so scalar array element checks
+    /// (`primitive_scalar_memberships`) find the exact structural domain corresponding to the
+    /// element's scalar policy qualification.
+    pub(crate) fn mirror_policy_primitive_domains(
+        &mut self,
+        machine: MachineId,
+        records: &arena::IdTable<StructuralTypeId, crate::RecordType>,
+    ) -> Checked<()> {
+        for (carrier_id, record) in records.iter() {
+            let crate::StorageShape::PrimitiveScalar {
+                scalar_type,
+                qualification,
+            } = record.shape
+            else {
+                continue;
+            };
+            let Some(policy) = qualification.policy else {
+                continue;
+            };
+            let Some(&(_, _, scalar_id)) = self
+                .policies
+                .iter()
+                .find(|&&(ty, declared, _)| ty == scalar_type && declared == policy)
+            else {
+                continue;
+            };
+            let Some(scalar_row) = self.scalar_domain_row(scalar_id) else {
+                continue;
+            };
+            let semantic_domain = scalar_row.semantic_domain;
+            let identity = scalar_row.identity;
+            if self.structural.iter().any(|existing| {
+                existing.carrier == carrier_id && existing.semantic_domain == semantic_domain
+            }) {
+                continue;
+            }
+            let struct_id =
+                StructuralDomainId::new(self.structural.len() as u64 + 1).ok_or_else(|| {
+                    crate::publication::identity(
+                        machine,
+                        "primitive policy domain identity overflow",
+                    )
+                })?;
+            let subject = crate::body::self_place().ok_or_else(|| {
+                crate::publication::identity(machine, "primitive policy domain subject identity")
+            })?;
+            let subject_identity = self.identities.intern(&record.identity);
+            self.structural.push(StructuralDomainDeclaration {
+                subject_identity,
+                access_policy: None,
+                required_memberships: Some(Vec::new()),
+                complete_predicate_theory: true,
+                predicate: Some(StructuralDomainPredicate {
+                    subject,
+                    proposition: semantic_vocabulary::Proposition::Truth,
+                }),
+                id: struct_id,
+                semantic_domain,
+                identity,
+                carrier: carrier_id,
+                content_projection: None,
+                byte_predicate: None,
+                establishment_routes: None,
+            });
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use terminal_check_tables::RefusalReason;
+
+    #[test]
+    fn mirror_policy_primitive_domains_mirrors_matching_policy_and_skips_unqualified() {
+        let mut qualifications = Qualifications::default();
+        let machine = MachineId::new(1).unwrap();
+        let i32_scalar = ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 32)
+                .unwrap(),
+        );
+        let wrapping = Qualification::of_policy(Policy::Wrapping);
+        let _set = qualifications
+            .scalar(machine, i32_scalar, wrapping)
+            .expect("wrapping scalar policy registers cleanly");
+
+        let mut records = arena::IdTable::<StructuralTypeId, crate::RecordType>::default();
+        let wrapped_id = records.push(crate::RecordType {
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            cleanup: None,
+            identity: "i32_wrapping".to_owned(),
+            shape: crate::StorageShape::PrimitiveScalar {
+                scalar_type: i32_scalar,
+                qualification: wrapping,
+            },
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        });
+        let plain_id = records.push(crate::RecordType {
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            cleanup: None,
+            identity: "i32_plain".to_owned(),
+            shape: crate::StorageShape::PrimitiveScalar {
+                scalar_type: i32_scalar,
+                qualification: Qualification::NONE,
+            },
+            requires: Vec::new(),
+            authored_layout: None,
+            has_erased_lifetimes: false,
+            erased: Vec::new(),
+        });
+
+        qualifications
+            .mirror_policy_primitive_domains(machine, &records)
+            .expect("mirroring policy primitive domains succeeds");
+        assert_eq!(qualifications.structural.len(), 1);
+        let mirrored = &qualifications.structural[0];
+        assert_eq!(mirrored.carrier, wrapped_id);
+        assert!(mirrored.complete_predicate_theory);
+        assert!(mirrored.predicate.is_some());
+        assert_ne!(mirrored.carrier, plain_id);
+    }
 
     #[test]
     fn missing_sets_and_mismatched_policy_carriers_refuse_as_foreign_identity() {

@@ -1153,6 +1153,7 @@ pub(super) fn lower_program_with_parallel<'source>(
         module.scalars.scalar_applications.proof_scope = proof_scope;
         module.scalars.scalar_applications.conditions = conditions;
     }
+    qualifications.mirror_policy_primitive_domains(diagnostic, records)?;
     module.identities = std::mem::take(&mut qualifications.identities).build();
     module.types.scalar_qualifications = qualifications.catalog.clone();
     boundaries.publish(
