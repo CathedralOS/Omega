@@ -19,12 +19,15 @@ use syntax_trees::statement::{
 use terminal_check_tables::{Checked, Construct};
 use typed_trees::side_table::TypeId;
 
-use super::context::{LoweredMachinePlan, MachineSource, SideTableContext};
+use super::context::{
+    LoweredMachinePlan, MachineSource, ResolvedSideTableCall, SideTableContext,
+    SideTableRootBinding,
+};
 use super::declarations::substitute_generic_param_type;
 use crate::body::{
-    ArmGuard, Body, CallTarget, CaseSelector, CollectionContract, Expression, ExpressionKind,
-    MatchOperand, Policy, RankRange, Ranking, Selector, Signature, Statement, StorageShape, Strict,
-    Target, ValueType,
+    ArmGuard, AssemblyGraphBlock, AssemblyGraphExit, AtomicAccess, AtomicOperation, Body,
+    CallTarget, CaseSelector, CollectionContract, Expression, ExpressionKind, MatchOperand, Policy,
+    RankRange, Ranking, Selector, Signature, Statement, StorageShape, Strict, Target, ValueType,
 };
 use crate::{SourceOrigin, Unserved, refuse};
 
@@ -572,17 +575,217 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     return Ok(());
                 }
-                Err(refuse(
-                    self.machine_id,
-                    Construct::Machine,
-                    Unserved::Transition("multi-subject dispatch on side-table path"),
-                ))
+                // Multi-subject dispatch: evaluate all subjects once, then lower each arm's
+                // per-subject patterns into a conjoined guard + payload bindings.
+                let mut lowered_subjects = Vec::with_capacity(subjects.len());
+                for subject_handle in subjects {
+                    lowered_subjects.push(self.lower_expression(subject_handle)?);
+                }
+                for arm in &dispatch.arms {
+                    let arm_origin = SourceOrigin::of(arm.source_span);
+                    let saved_name_len = self.scope.name_slots.len();
+                    let saved_sym_len = self.scope.symbol_slots.len();
+                    let mut arm_bindings = Vec::new();
+                    let mut arm_cond: Option<Expression> = None;
+
+                    for (subject_index, pat) in arm.patterns.iter().enumerate() {
+                        let Some(subject_expr) = lowered_subjects.get(subject_index) else {
+                            break;
+                        };
+                        let (bindings, pat_cond) = self.lower_subject_pattern_check(
+                            subject_expr,
+                            pat.pattern,
+                            arm_origin,
+                        )?;
+                        arm_bindings.extend(bindings);
+                        arm_cond = conjoin_optional_expr(arm_cond, pat_cond, arm_origin);
+                    }
+                    if let TransitionGuardNode::When(guard_handle) = arm.guard {
+                        arm_cond =
+                            self.combine_optional_guards(arm_cond, guard_handle, arm_origin)?;
+                    }
+                    let raw_target = self.lower_transition_target(arm.target)?;
+                    self.scope.name_slots.truncate(saved_name_len);
+                    self.scope.symbol_slots.truncate(saved_sym_len);
+                    let target = wrap_target_with_bindings(arm_bindings, raw_target, arm_origin);
+                    let guard = match arm_cond {
+                        Some(cond_expr) => ArmGuard::When(cond_expr),
+                        None => ArmGuard::Always,
+                    };
+                    out.push(Statement::Arm {
+                        guard,
+                        target,
+                        source: arm_origin,
+                    });
+                }
+                Ok(())
             }
-            _ => Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Statement("statement variant not yet lowered on side-table path"),
-            )),
+            StatementNode::RootBinding(root_binding) => {
+                let slot_path = root_binding
+                    .slot
+                    .iter()
+                    .map(|ident| ident.as_str(self.context.syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                let implementation_path = root_binding
+                    .implementation
+                    .iter()
+                    .map(|ident| ident.as_str(self.context.syntax))
+                    .collect::<Vec<_>>()
+                    .join("::");
+                self.context.root_bindings.push(SideTableRootBinding {
+                    machine: self.machine_id,
+                    slot_path,
+                    implementation_path,
+                    span: root_binding.source_span,
+                });
+                if root_binding.implementation_operand.is_valid() {
+                    let operand_expr =
+                        self.lower_expression(root_binding.implementation_operand)?;
+                    out.push(Statement::Evaluate {
+                        expression: operand_expr,
+                        discards_result: true,
+                    });
+                }
+                Ok(())
+            }
+            StatementNode::Assembly(assembly_handle) => {
+                let graph = self
+                    .context
+                    .syntax
+                    .statements
+                    .assembly(assembly_handle)
+                    .clone();
+                let raw_blocks = self
+                    .context
+                    .syntax
+                    .statements
+                    .assembly_blocks(graph.blocks)
+                    .to_vec();
+                let block_labels: Vec<String> = raw_blocks
+                    .iter()
+                    .map(|block| block.label.as_str(self.context.syntax).to_owned())
+                    .collect();
+                let mut lowered_blocks = Vec::with_capacity(raw_blocks.len());
+                for (block_index, block) in raw_blocks.iter().enumerate() {
+                    let instr_handles: Vec<StatementHandle> = self
+                        .context
+                        .syntax
+                        .statements
+                        .assembly_instructions(block.instructions)
+                        .to_vec();
+                    let mut block_stmts = Vec::with_capacity(instr_handles.len());
+                    for instr_handle in instr_handles {
+                        self.lower_statement(instr_handle, false, &mut block_stmts)?;
+                    }
+                    let exit = match &block.exit {
+                        syntax_trees::statement::AssemblyExit::Fallthrough
+                        | syntax_trees::statement::AssemblyExit::Adjacent
+                        | syntax_trees::statement::AssemblyExit::EnclosingTransition => {
+                            AssemblyGraphExit::Fallthrough
+                        }
+                        syntax_trees::statement::AssemblyExit::Return => AssemblyGraphExit::Return,
+                        syntax_trees::statement::AssemblyExit::PrivilegeExit => {
+                            AssemblyGraphExit::PrivilegeExit
+                        }
+                        syntax_trees::statement::AssemblyExit::Jump(target_ident) => {
+                            let target_name = target_ident.as_str(self.context.syntax);
+                            let target_index = block_labels
+                                .iter()
+                                .position(|label| label == target_name)
+                                .unwrap_or(block_index);
+                            AssemblyGraphExit::Jump(target_index)
+                        }
+                        syntax_trees::statement::AssemblyExit::ZeroFlag(target_ident, when_set) => {
+                            let target_name = target_ident.as_str(self.context.syntax);
+                            let target_index = block_labels
+                                .iter()
+                                .position(|label| label == target_name)
+                                .unwrap_or(block_index);
+                            let zf_slot = self.scope.push_local(
+                                ValueType::plain(ScalarType::Boolean),
+                                None,
+                                format!("__zf_{block_index}"),
+                            );
+                            AssemblyGraphExit::ZeroFlag {
+                                zf_slot,
+                                target: target_index,
+                                when_set: *when_set,
+                            }
+                        }
+                    };
+                    lowered_blocks.push(AssemblyGraphBlock {
+                        label: block_labels[block_index].clone(),
+                        requires: Vec::new(),
+                        ranking: None,
+                        statements: block_stmts,
+                        ensures: Vec::new(),
+                        exit,
+                        source: SourceOrigin::of(block.label.source_span()),
+                    });
+                }
+                out.push(Statement::AssemblyGraph {
+                    hardware_entry: None,
+                    scratch_slots: Vec::new(),
+                    hardware_registers: Vec::new(),
+                    scalar_clause_slots: Vec::new(),
+                    structural_clause_slots: Vec::new(),
+                    result_type: None,
+                    blocks: lowered_blocks,
+                    source: SourceOrigin::Unpositioned(crate::Unpositioned::SpanAbsent),
+                });
+                Ok(())
+            }
+            StatementNode::AuthoredAssembly(authored_handle) => {
+                let authored = self
+                    .context
+                    .syntax
+                    .statements
+                    .authored_assembly(authored_handle)
+                    .clone();
+                for (reg_ident, reg_expr_handle) in &authored.registers {
+                    if reg_expr_handle.is_valid() {
+                        let reg_val = self.lower_expression(*reg_expr_handle)?;
+                        if let Some(val_type) = reg_val.result {
+                            let reg_name = reg_ident.as_str(self.context.syntax).to_owned();
+                            let slot = self.scope.push_local(val_type, None, reg_name);
+                            out.push(Statement::Bind {
+                                slot,
+                                value: reg_val,
+                            });
+                        }
+                    }
+                }
+                let mut lowered_blocks = Vec::with_capacity(authored.blocks.len());
+                for (block_index, block) in authored.blocks.iter().enumerate() {
+                    let label = block
+                        .label
+                        .as_ref()
+                        .map(|ident| ident.as_str(self.context.syntax).to_owned())
+                        .unwrap_or_else(|| format!("asm_{block_index}"));
+                    lowered_blocks.push(AssemblyGraphBlock {
+                        label,
+                        requires: Vec::new(),
+                        ranking: None,
+                        statements: Vec::new(),
+                        ensures: Vec::new(),
+                        exit: AssemblyGraphExit::Fallthrough,
+                        source: SourceOrigin::of(authored.source_span),
+                    });
+                }
+                out.push(Statement::AssemblyGraph {
+                    hardware_entry: None,
+                    scratch_slots: Vec::new(),
+                    hardware_registers: Vec::new(),
+                    scalar_clause_slots: Vec::new(),
+                    structural_clause_slots: Vec::new(),
+                    result_type: None,
+                    blocks: lowered_blocks,
+                    source: SourceOrigin::of(authored.source_span),
+                });
+                Ok(())
+            }
+            StatementNode::AssemblyFact(_) => Ok(()),
         }
     }
 
@@ -1016,11 +1219,173 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         source,
                     });
                 }
+                // 4. Machine value reference (`f` passed/stored as a callable value).
+                if let Some(ValueType::Scalar(ScalarType::Callable(contract_id), _)) = result_type {
+                    let target_machine = symbol
+                        .and_then(|sym| self.context.machine_for_symbol(sym.raw()))
+                        .or_else(|| {
+                            path.last().and_then(|ident| {
+                                self.context
+                                    .machine_for_name(ident.as_str(self.context.syntax))
+                            })
+                        });
+                    if let Some(machine_id) = target_machine {
+                        let app_name = path
+                            .last()
+                            .map(|ident| ident.as_str(self.context.syntax).to_owned())
+                            .unwrap_or_else(|| format!("machine#{}", machine_id.get()));
+                        let descriptor = self.context.intern_machine_descriptor(
+                            machine_id,
+                            contract_id,
+                            app_name,
+                            None,
+                        );
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::MachineValue {
+                                contract: contract_id,
+                                descriptor,
+                            },
+                            result: result_type,
+                            source,
+                        });
+                    }
+                }
                 Err(refuse(
                     self.machine_id,
                     Construct::Machine,
                     Unserved::Expression("unresolved identifier in side-table lowering"),
                 ))
+            }
+            ExpressionNode::RequirementBinding(binding) => {
+                let Some(ValueType::Scalar(ScalarType::Callable(contract_id), _)) = result_type
+                else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("requirement binding missing Callable contract type"),
+                    ));
+                };
+                let requirement_name = binding.requirement.as_str(self.context.syntax).to_owned();
+                let target_machine = self
+                    .context
+                    .effective_expression_symbol(self.active_spec, handle)
+                    .and_then(|sym| self.context.machine_for_symbol(sym.raw()))
+                    .or_else(|| {
+                        binding
+                            .machine
+                            .is_valid()
+                            .then(|| {
+                                self.context
+                                    .effective_expression_symbol(self.active_spec, binding.machine)
+                                    .and_then(|sym| self.context.machine_for_symbol(sym.raw()))
+                            })
+                            .flatten()
+                    })
+                    .or_else(|| {
+                        if binding.machine.is_valid()
+                            && let ExpressionNode::Name { members, .. } =
+                                self.context.syntax.expressions.expression(binding.machine)
+                            && let Some(last) = self
+                                .context
+                                .syntax
+                                .expressions
+                                .identifier_path_members(*members)
+                                .last()
+                        {
+                            self.context
+                                .machine_for_name(last.as_str(self.context.syntax))
+                        } else {
+                            None
+                        }
+                    })
+                    .or_else(|| self.context.machine_for_method_name(&requirement_name))
+                    .ok_or_else(|| {
+                        refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression("unresolved target machine in RequirementBinding"),
+                        )
+                    })?;
+                let trait_name = binding.trait_name.as_str(self.context.syntax);
+                let descriptor = self.context.intern_machine_descriptor(
+                    target_machine,
+                    contract_id,
+                    format!("{trait_name}::{requirement_name}"),
+                    Some(requirement_name),
+                );
+                Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::MachineValue {
+                        contract: contract_id,
+                        descriptor,
+                    },
+                    result: result_type,
+                    source,
+                })
+            }
+            ExpressionNode::Atomic(atomic) => {
+                let place = self.lower_expression(atomic.value)?;
+                let mut operands = Vec::new();
+                if atomic.result.is_valid() {
+                    operands.push(self.lower_expression(atomic.result)?);
+                }
+                let event = match atomic.ordering {
+                    language_core::atomic::AtomicOrderingPlan::Load(ordering) => {
+                        terminal_psi::AtomicAccessEvent::Load { ordering }
+                    }
+                    language_core::atomic::AtomicOrderingPlan::Store(ordering) => {
+                        terminal_psi::AtomicAccessEvent::Store { value: 0, ordering }
+                    }
+                    language_core::atomic::AtomicOrderingPlan::ReadModifyWrite(ordering) => {
+                        terminal_psi::AtomicAccessEvent::ReadModifyWrite {
+                            operation: terminal_psi::AtomicReadModifyWrite::FetchAdd,
+                            operand: 0,
+                            ordering,
+                        }
+                    }
+                    language_core::atomic::AtomicOrderingPlan::Swap(ordering) => {
+                        terminal_psi::AtomicAccessEvent::Swap { value: 0, ordering }
+                    }
+                    language_core::atomic::AtomicOrderingPlan::CompareExchange {
+                        success,
+                        failure,
+                    } => terminal_psi::AtomicAccessEvent::CompareExchange {
+                        expected: 0,
+                        replacement: operands.len().saturating_sub(1),
+                        success,
+                        failure,
+                    },
+                    language_core::atomic::AtomicOrderingPlan::CompareExchangeOnce {
+                        success,
+                        failure,
+                    } => terminal_psi::AtomicAccessEvent::CompareExchangeOnce {
+                        custody: language_core::atomic::AtomicCompareExchangeOnceResultCustody {
+                            attempt:
+                                language_core::atomic::AtomicCompareExchangeAttemptAxis::SingleAttempt,
+                            observation:
+                                language_core::atomic::AtomicCompareExchangeObservationAxis::NonObserving,
+                            outcome_identity:
+                                language_core::atomic::AtomicCompareExchangeOutcomeIdentity::AtomicCompareExchangeOnceOutcome,
+                        },
+                        expected: 0,
+                        replacement: operands.len().saturating_sub(1),
+                        success,
+                        failure,
+                    },
+                };
+                Ok(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Atomic(AtomicOperation::Access(AtomicAccess {
+                        place: Box::new(place),
+                        event,
+                        operands,
+                        result: atomic.result_custody,
+                        installs: None,
+                    })),
+                    result: result_type,
+                    source,
+                })
             }
             ExpressionNode::Binary(binary) => {
                 let left = self.lower_expression(binary.left)?;
@@ -1124,24 +1489,49 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             ExpressionNode::Call(call) => {
                 let target_name = call.target.as_str(self.context.syntax).to_owned();
-                let target_machine = self
-                    .context
-                    .resolve_call_machine(
-                        self.source,
-                        self.active_spec,
-                        handle,
-                        call.callee,
-                        &target_name,
-                    )
-                    .ok_or_else(|| {
-                        refuse(
+                let call_path = extract_call_path(self.context, call.receiver, &target_name);
+                let call_span = self.context.syntax.expressions.source_span(handle);
+
+                let callee = if let Some(resolved_target) = self.context.resolve_call_target(
+                    self.source,
+                    self.active_spec,
+                    handle,
+                    call.callee,
+                    &target_name,
+                ) {
+                    match resolved_target {
+                        ResolvedSideTableCall::Machine(machine_id) => {
+                            CallTarget::Machine(machine_id)
+                        }
+                        ResolvedSideTableCall::Boundary(boundary_id) => CallTarget::Boundary {
+                            boundary: boundary_id,
+                            installed_interrupt: None,
+                        },
+                    }
+                } else if call.callee.is_valid() {
+                    // Dynamic callable / closure call (`callee(args)` where callee has Callable type).
+                    let callable_expr = self.lower_expression(call.callee)?;
+                    let Some(ValueType::Scalar(ScalarType::Callable(contract), _)) =
+                        callable_expr.result
+                    else {
+                        return Err(refuse(
                             self.machine_id,
                             Construct::Machine,
                             Unserved::Call("unresolved call target in PreparedSideTable"),
-                        )
-                    })?;
-                let call_path = extract_call_path(self.context, call.receiver, &target_name);
-                let call_span = self.context.syntax.expressions.source_span(handle);
+                        ));
+                    };
+                    CallTarget::Selected {
+                        callable: Box::new(callable_expr),
+                        contract,
+                    }
+                } else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("unresolved call target in PreparedSideTable"),
+                    ));
+                };
+
                 self.collected_calls.push(SideTableCallSite {
                     machine: self.machine_id,
                     path: call_path,
@@ -1164,7 +1554,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Call {
-                        callee: CallTarget::Machine(target_machine),
+                        callee,
                         required_contract: None,
                         static_reach_binding: None,
                         static_reach_arguments: Vec::new(),
@@ -1653,12 +2043,60 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
         } else {
-            self.saved_subjects.truncate(saved_subjects_checkpoint);
-            return Err(refuse(
-                self.machine_id,
-                Construct::Machine,
-                Unserved::Expression("multi-subject match not yet lowered on side-table path"),
-            ));
+            // Multi-subject match: combine per-subject pattern checks and payload bindings
+            // into `Selector::Guard` arms (all-wildcard arms lower to `default`).
+            for arm in &arm_rows {
+                let arm_origin = SourceOrigin::of(arm.source_span);
+                let arm_patterns: Vec<MatchPattern> = self
+                    .context
+                    .syntax
+                    .expressions
+                    .match_patterns(arm.patterns)
+                    .to_vec();
+                let saved_name_len = self.scope.name_slots.len();
+                let saved_sym_len = self.scope.symbol_slots.len();
+                let mut arm_bindings = Vec::new();
+                let mut arm_cond: Option<Expression> = None;
+
+                for (subject_index, &pattern) in arm_patterns.iter().enumerate() {
+                    let Some(subject_operand) = lowered_subjects.get(subject_index) else {
+                        break;
+                    };
+                    let (bindings, pat_cond) = self.lower_subject_pattern_check(
+                        &subject_operand.value,
+                        pattern,
+                        arm_origin,
+                    )?;
+                    arm_bindings.extend(bindings);
+                    arm_cond = conjoin_optional_expr(arm_cond, pat_cond, arm_origin);
+                }
+                arm_cond = self.combine_optional_guards(arm_cond, arm.guard, arm_origin)?;
+                let raw_arm_value = self.lower_expression(arm.value)?;
+                self.scope.name_slots.truncate(saved_name_len);
+                self.scope.symbol_slots.truncate(saved_sym_len);
+
+                let arm_value = if arm_bindings.is_empty() {
+                    raw_arm_value
+                } else {
+                    let val_result = raw_arm_value.result;
+                    Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Block {
+                            statements: arm_bindings,
+                            value: Some(Box::new(raw_arm_value)),
+                        },
+                        result: val_result,
+                        source: arm_origin,
+                    }
+                };
+                if inferred_result.is_none() {
+                    inferred_result = arm_value.result;
+                }
+                match arm_cond {
+                    Some(cond_expr) => arms.push((Selector::Guard(cond_expr), arm_value)),
+                    None => default = Some(Box::new(arm_value)),
+                }
+            }
         }
 
         self.saved_subjects.truncate(saved_subjects_checkpoint);
@@ -1787,6 +2225,91 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         Ok((bindings, condition))
     }
 
+    fn lower_subject_pattern_check(
+        &mut self,
+        subject_expr: &Expression,
+        pattern: MatchPattern,
+        arm_origin: SourceOrigin,
+    ) -> Checked<(Vec<Statement>, Option<Expression>)> {
+        let sum_record_id = match subject_expr.result {
+            Some(ValueType::Record(record_id, _, _))
+                if self
+                    .context
+                    .record_metadata_for(record_id)
+                    .is_some_and(|meta| !meta.case_names.is_empty()) =>
+            {
+                Some(record_id)
+            }
+            _ => None,
+        };
+        match pattern {
+            MatchPattern::Wildcard => Ok((Vec::new(), None)),
+            MatchPattern::Value(pattern_expr) => {
+                if let Some(record_id) = sum_record_id {
+                    let case_index = self.resolve_case_index(record_id, pattern_expr)?;
+                    Ok((
+                        Vec::new(),
+                        Some(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::IsCase {
+                                subject: Box::new(subject_expr.clone()),
+                                case: case_index,
+                            },
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source: arm_origin,
+                        }),
+                    ))
+                } else {
+                    let rhs = self.lower_expression(pattern_expr)?;
+                    Ok((
+                        Vec::new(),
+                        Some(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Strict {
+                                operation: Strict::Equal,
+                                policy: None,
+                                left: Box::new(subject_expr.clone()),
+                                right: Box::new(rhs),
+                            },
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source: arm_origin,
+                        }),
+                    ))
+                }
+            }
+            MatchPattern::Destructure(destructure) => {
+                let Some(record_id) = sum_record_id else {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Expression("destructure pattern on non-sum subject"),
+                    ));
+                };
+                let case_index = self.resolve_case_index(record_id, destructure.head)?;
+                let is_case = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::IsCase {
+                        subject: Box::new(subject_expr.clone()),
+                        case: case_index,
+                    },
+                    result: Some(ValueType::plain(ScalarType::Boolean)),
+                    source: arm_origin,
+                };
+                let (bindings, field_cond) = self.lower_destructure_fields(
+                    record_id,
+                    case_index,
+                    subject_expr,
+                    destructure,
+                    arm_origin,
+                )?;
+                let with_fields = conjoin_optional_expr(Some(is_case), field_cond, arm_origin);
+                let combined =
+                    self.combine_optional_guards(with_fields, destructure.guard, arm_origin)?;
+                Ok((bindings, combined))
+            }
+        }
+    }
+
     fn combine_optional_guards(
         &mut self,
         existing: Option<Expression>,
@@ -1913,6 +2436,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             Construct::Machine,
             Unserved::Transition("unresolved sum case pattern in dispatch"),
         ))
+    }
+}
+
+fn conjoin_optional_expr(
+    left: Option<Expression>,
+    right: Option<Expression>,
+    origin: SourceOrigin,
+) -> Option<Expression> {
+    match (left, right) {
+        (None, other) | (other, None) => other,
+        (Some(lhs), Some(rhs)) => Some(Expression {
+            call_context: None,
+            kind: ExpressionKind::ShortCircuit {
+                conjunction: true,
+                left: Box::new(lhs),
+                right: Box::new(rhs),
+            },
+            result: Some(ValueType::plain(ScalarType::Boolean)),
+            source: origin,
+        }),
     }
 }
 

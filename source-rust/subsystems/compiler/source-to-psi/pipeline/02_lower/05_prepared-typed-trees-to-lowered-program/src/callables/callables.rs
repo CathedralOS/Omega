@@ -283,9 +283,8 @@ impl CallableNamespace {
                 qualifications,
             )?;
             let mut proof = header.proof;
-            proof.result_lifetimes = Some(
-                declarations
-                    .ok_or_else(|| foreign("callable result lifetimes have no prepared source"))?
+            proof.result_lifetimes = Some(if let Some(reader) = declarations {
+                reader
                     .declared_result_lifetimes(
                         context,
                         &contract.signature,
@@ -294,8 +293,12 @@ impl CallableNamespace {
                     .map_err(refuse)?
                     .ok_or_else(|| {
                         refuse("callable result lifetimes have an unresolved frontier")
-                    })?,
-            );
+                    })?
+            } else if contract.lifetimes.is_empty() {
+                Vec::new()
+            } else {
+                return Err(foreign("callable result lifetimes have no prepared source"));
+            });
             proof.id = machine_count
                 .checked_add(id.get())
                 .and_then(ContractId::new)

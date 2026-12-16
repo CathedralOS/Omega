@@ -22,6 +22,7 @@ pub use forms::{
 pub(crate) use program::lower_generic;
 #[cfg(test)]
 pub(crate) use program::lower_program;
+pub(crate) use program::lower_side_table_program;
 pub(crate) use program::prepare_call_components;
 #[cfg(any(test, feature = "test-support"))]
 pub use program::{lower_bodies, lower_generic};

@@ -1879,3 +1879,648 @@ fn lowers_generic_data_instance_and_tuple() {
 
     assert_eq!(elaboration.module.machines.len(), 1);
 }
+
+#[test]
+fn lowers_multi_subject_match_and_dispatch() {
+    use syntax_trees::expression::{MatchPattern, TableMatchArm, TableMatchExpression};
+    use syntax_trees::statement::{DispatchArm, DispatchPattern, TableDispatch};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_a = make_named_type(&mut syntax, "u64");
+    let u64_b = make_named_type(&mut syntax, "u64");
+    let u64_ret = make_named_type(&mut syntax, "u64");
+
+    let param_a = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("first", 1),
+            type_reference: u64_a,
+            ..Default::default()
+        });
+    let param_b = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("second", 10),
+            type_reference: u64_b,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param_a, param_b]);
+
+    // Multi-subject match expression over `(first, second)`
+    let sub_a = make_name_expr(&mut syntax, &["first"]);
+    let sub_b = make_name_expr(&mut syntax, &["second"]);
+    let cap_a = syntax.expressions.insert_match_subject(sub_a);
+    let cap_b = syntax.expressions.insert_match_subject(sub_b);
+    let captures = syntax.expressions.insert_match_captures([cap_a, cap_b]);
+
+    let lit_1 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let lit_2 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
+    let lit_10 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(10)));
+    let lit_0 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+
+    let arm1_pats = syntax
+        .expressions
+        .insert_match_patterns([MatchPattern::Value(lit_1), MatchPattern::Value(lit_2)]);
+    let arm2_pats = syntax
+        .expressions
+        .insert_match_patterns([MatchPattern::Wildcard, MatchPattern::Wildcard]);
+    let match_arms = syntax.expressions.insert_match_arms([
+        TableMatchArm {
+            patterns: arm1_pats,
+            guard: ExpressionHandle::invalid(),
+            value: lit_10,
+            source_span: dummy_span(20, 35),
+        },
+        TableMatchArm {
+            patterns: arm2_pats,
+            guard: ExpressionHandle::invalid(),
+            value: lit_0,
+            source_span: dummy_span(36, 50),
+        },
+    ]);
+    let match_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Match(TableMatchExpression {
+            subjects: captures,
+            arms: match_arms,
+        }));
+
+    // Multi-subject dispatch statement over `(first, second)`
+    let disp_a = make_name_expr(&mut syntax, &["first"]);
+    let disp_b = make_name_expr(&mut syntax, &["second"]);
+    let disp_subjects = syntax
+        .statements
+        .insert_expression_handles([disp_a, disp_b]);
+    let target_match = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(match_expr));
+    let lit_99 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(99)));
+    let target_99 = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(lit_99));
+    let lit_3 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
+    let lit_4 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(4)));
+    let dispatch_handle = syntax.statements.insert_dispatch(TableDispatch {
+        subjects: disp_subjects,
+        subjects_span: Some(dummy_span(52, 65)),
+        arms: vec![
+            DispatchArm {
+                patterns: vec![
+                    DispatchPattern {
+                        pattern: MatchPattern::Value(lit_3),
+                        ..Default::default()
+                    },
+                    DispatchPattern {
+                        pattern: MatchPattern::Value(lit_4),
+                        ..Default::default()
+                    },
+                ]
+                .into(),
+                guard: TransitionGuardNode::Always,
+                target: target_99,
+                source_span: dummy_span(55, 70),
+            },
+            DispatchArm {
+                patterns: vec![
+                    DispatchPattern {
+                        pattern: MatchPattern::Wildcard,
+                        ..Default::default()
+                    },
+                    DispatchPattern {
+                        pattern: MatchPattern::Wildcard,
+                        ..Default::default()
+                    },
+                ]
+                .into(),
+                guard: TransitionGuardNode::Always,
+                target: target_match,
+                source_span: dummy_span(71, 90),
+            },
+        ]
+        .into(),
+        source_span: dummy_span(52, 95),
+    });
+    let dispatch_stmt = syntax
+        .statements
+        .insert(StatementNode::Dispatch(dispatch_handle));
+    let stmts = push_statements(&mut syntax, &[dispatch_stmt]);
+
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("pair_dispatch", 1),
+        parameters: params,
+        return_type: u64_ret,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("pair_dispatch", 1),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let machine_sym = SymbolId::new(2).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+
+    for ty_ref in [u64_a, u64_b, u64_ret] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    for expr in [
+        sub_a, sub_b, lit_1, lit_2, lit_10, lit_0, match_expr, disp_a, disp_b, lit_99, lit_3, lit_4,
+    ] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+    }
+
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("multi-subject match and dispatch lowering should succeed");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
+}
+
+#[test]
+fn lowers_dynamic_callable_value_and_selected_call() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // Target machine `double(x: u64) -> u64 { x }`
+    let target_param_ty = make_named_type(&mut syntax, "u64");
+    let target_ret_ty = make_named_type(&mut syntax, "u64");
+    let target_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("value", 1),
+            type_reference: target_param_ty,
+            ..Default::default()
+        });
+    let target_params = push_params(&mut syntax, &[target_param]);
+    let target_body_expr = make_name_expr(&mut syntax, &["value"]);
+    let target_tail = syntax
+        .statements
+        .insert(StatementNode::Expression(target_body_expr));
+    let target_stmts = push_statements(&mut syntax, &[target_tail]);
+    let target_state = syntax.items.insert_state(&State {
+        name: make_ident("identity", 1),
+        parameters: target_params,
+        return_type: target_ret_ty,
+        statements: target_stmts,
+        ..Default::default()
+    });
+    let target_states = push_states(&mut syntax, &[target_state]);
+    let target_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("identity", 1),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states: target_states,
+        ..Default::default()
+    }));
+
+    // Caller: `apply(arg: u64) -> u64 { let func: fn(u64) -> u64 = identity; func(arg) }`
+    let caller_param_ty = make_named_type(&mut syntax, "u64");
+    let caller_ret_ty = make_named_type(&mut syntax, "u64");
+    let local_fn_ty = make_named_type(&mut syntax, "FnU64");
+    let caller_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("arg", 20),
+            type_reference: caller_param_ty,
+            ..Default::default()
+        });
+    let caller_params = push_params(&mut syntax, &[caller_param]);
+
+    let fn_value_expr = make_name_expr(&mut syntax, &["identity"]);
+    let local_fn_stmt = syntax
+        .statements
+        .insert(StatementNode::LocalData(TableLocalData {
+            name: make_ident("func", 30),
+            type_reference: local_fn_ty,
+            initial_value: fn_value_expr,
+            ..Default::default()
+        }));
+    let callee_expr = make_name_expr(&mut syntax, &["func"]);
+    let arg_expr = make_name_expr(&mut syntax, &["arg"]);
+    let call_args = syntax.expressions.insert_expression_handles([arg_expr]);
+    let dynamic_call =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: callee_expr,
+                receiver: ExpressionHandle::invalid(),
+                target: make_ident("func", 45),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: call_args,
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let caller_tail = syntax
+        .statements
+        .insert(StatementNode::Expression(dynamic_call));
+    let caller_stmts = push_statements(&mut syntax, &[local_fn_stmt, caller_tail]);
+    let caller_state = syntax.items.insert_state(&State {
+        name: make_ident("apply", 20),
+        parameters: caller_params,
+        return_type: caller_ret_ty,
+        statements: caller_stmts,
+        ..Default::default()
+    });
+    let caller_states = push_states(&mut syntax, &[caller_state]);
+    let caller_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("apply", 20),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states: caller_states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
+    let target_sym = SymbolId::new(2).unwrap();
+    let caller_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, target_item, target_sym);
+    resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
+
+    let fn_type = typed.type_pool.intern_machine(&[TypeId::U64], TypeId::U64);
+    for ty_ref in [
+        target_param_ty,
+        target_ret_ty,
+        caller_param_ty,
+        caller_ret_ty,
+    ] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(local_fn_ty).unwrap(),
+        fn_type,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(target_body_expr).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(fn_value_expr).unwrap(), fn_type);
+    typed.bind_expression_type(dense_index.expression_slot(callee_expr).unwrap(), fn_type);
+    typed.bind_expression_type(dense_index.expression_slot(arg_expr).unwrap(), TypeId::U64);
+    typed.bind_expression_type(
+        dense_index.expression_slot(dynamic_call).unwrap(),
+        TypeId::U64,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("dynamic callable value and CallTarget::Selected lowering should succeed");
+
+    assert_eq!(elaboration.module.machines.len(), 2);
+    assert!(
+        !elaboration.module.execution.callables.contracts.is_empty(),
+        "dynamic callable must register a TerminalCallableContract"
+    );
+    assert!(
+        !elaboration
+            .module
+            .execution
+            .callables
+            .descriptors
+            .is_empty(),
+        "machine value must register a TerminalMachineDescriptor"
+    );
+}
+
+#[test]
+fn lowers_boundary_declaration_and_boundary_call() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // Boundary declaration: `boundary machine host_read(input: u64) -> u64;`
+    let bnd_param_ty = make_named_type(&mut syntax, "u64");
+    let bnd_ret_ty = make_named_type(&mut syntax, "u64");
+    let bnd_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("input", 1),
+            type_reference: bnd_param_ty,
+            ..Default::default()
+        });
+    let bnd_params = push_params(&mut syntax, &[bnd_param]);
+    let bnd_state = syntax.items.insert_state(&State {
+        name: make_ident("host_read", 1),
+        parameters: bnd_params,
+        return_type: bnd_ret_ty,
+        statements: HandleSpan::empty(),
+        ..Default::default()
+    });
+    let bnd_states = push_states(&mut syntax, &[bnd_state]);
+    let bnd_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("host_read", 1),
+        is_public: true,
+        bodyless: true,
+        boundary: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states: bnd_states,
+        ..Default::default()
+    }));
+
+    // Caller invoking boundary `host_read(arg)`
+    let caller_param_ty = make_named_type(&mut syntax, "u64");
+    let caller_ret_ty = make_named_type(&mut syntax, "u64");
+    let caller_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("arg", 20),
+            type_reference: caller_param_ty,
+            ..Default::default()
+        });
+    let caller_params = push_params(&mut syntax, &[caller_param]);
+    let bnd_callee = make_name_expr(&mut syntax, &["host_read"]);
+    let arg_expr = make_name_expr(&mut syntax, &["arg"]);
+    let call_args = syntax.expressions.insert_expression_handles([arg_expr]);
+    let bnd_call = syntax
+        .expressions
+        .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+            callee: bnd_callee,
+            receiver: ExpressionHandle::invalid(),
+            target: make_ident("host_read", 35),
+            target_is_static: false,
+            lifetime_arguments: Box::new([]),
+            machine_arguments: Box::new([]),
+            arguments: call_args,
+            evidence_arguments: HandleSpan::empty(),
+            operational_acknowledgement: Default::default(),
+        })));
+    let caller_tail = syntax
+        .statements
+        .insert(StatementNode::Expression(bnd_call));
+    let caller_stmts = push_statements(&mut syntax, &[caller_tail]);
+    let caller_state = syntax.items.insert_state(&State {
+        name: make_ident("call_host", 20),
+        parameters: caller_params,
+        return_type: caller_ret_ty,
+        statements: caller_stmts,
+        ..Default::default()
+    });
+    let caller_states = push_states(&mut syntax, &[caller_state]);
+    let caller_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("call_host", 20),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states: caller_states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
+    let bnd_sym = SymbolId::new(2).unwrap();
+    let caller_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, bnd_item, bnd_sym);
+    resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
+    resolved.bind_expression_symbol(&dense_index, bnd_call, bnd_sym);
+
+    for ty_ref in [bnd_param_ty, bnd_ret_ty, caller_param_ty, caller_ret_ty] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    for expr in [arg_expr, bnd_call] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+    }
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("boundary declaration and boundary call lowering should succeed");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
+    assert_eq!(elaboration.module.interfaces.boundary_machines.len(), 1);
+    assert_ne!(
+        elaboration.module.machines[0]
+            .declaration
+            .as_ref()
+            .expect("machine declaration present")
+            .contract,
+        [0; 32],
+        "CheckedMachineDeclaration.contract must be non-zero for Stage 07 publication"
+    );
+}
+
+#[test]
+fn lowers_requirement_binding_assembly_and_root_binding() {
+    use syntax_trees::expression::TableRequirementBinding;
+    use syntax_trees::statement::{
+        AssemblyBlock, AssemblyControlFlow, AssemblyExit, AuthoredAssembly, AuthoredAssemblyBlock,
+        RootBinding,
+    };
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // Helper machine bound via RequirementBinding
+    let helper_param_ty = make_named_type(&mut syntax, "u64");
+    let helper_ret_ty = make_named_type(&mut syntax, "u64");
+    let helper_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("item", 1),
+            type_reference: helper_param_ty,
+            ..Default::default()
+        });
+    let helper_params = push_params(&mut syntax, &[helper_param]);
+    let helper_ref = make_name_expr(&mut syntax, &["item"]);
+    let helper_tail = syntax
+        .statements
+        .insert(StatementNode::Expression(helper_ref));
+    let helper_stmts = push_statements(&mut syntax, &[helper_tail]);
+    let helper_state = syntax.items.insert_state(&State {
+        name: make_ident("step_fn", 1),
+        parameters: helper_params,
+        return_type: helper_ret_ty,
+        statements: helper_stmts,
+        ..Default::default()
+    });
+    let helper_states = push_states(&mut syntax, &[helper_state]);
+    let helper_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("step_fn", 1),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states: helper_states,
+        ..Default::default()
+    }));
+
+    // Caller exercising RootBinding, Assembly, AuthoredAssembly, and RequirementBinding
+    let caller_ret_ty = make_named_type(&mut syntax, "u64");
+    let root_stmt = syntax
+        .statements
+        .insert(StatementNode::RootBinding(RootBinding {
+            receiver: ExpressionHandle::invalid(),
+            slot: Box::new([make_ident("Clock", 10)]),
+            implementation: Box::new([make_ident("SystemClock", 16)]),
+            implementation_operand: ExpressionHandle::invalid(),
+            source_span: dummy_span(10, 28),
+        }));
+    let asm_blocks = syntax.statements.insert_assembly_blocks([AssemblyBlock {
+        label: make_ident("asm_entry", 30),
+        requires: HandleSpan::empty(),
+        ensures: HandleSpan::empty(),
+        ranking: HandleSpan::empty(),
+        instructions: HandleSpan::empty(),
+        exit: AssemblyExit::Fallthrough,
+    }]);
+    let asm_graph = syntax.statements.insert_assembly(AssemblyControlFlow {
+        blocks: asm_blocks,
+        ..Default::default()
+    });
+    let asm_stmt = syntax.statements.insert(StatementNode::Assembly(asm_graph));
+    let authored_asm = syntax
+        .statements
+        .insert_authored_assembly(AuthoredAssembly {
+            source_span: dummy_span(40, 50),
+            requires: Box::new([]),
+            ensures: Box::new([]),
+            registers: Box::new([]),
+            blocks: Box::new([AuthoredAssemblyBlock {
+                parent: None,
+                adjacent: None,
+                label: Some(make_ident("authored_entry", 42)),
+                requires: Box::new([]),
+                ensures: Box::new([]),
+                ranking: None,
+                instructions: Box::new([]),
+            }]),
+        });
+    let authored_stmt = syntax
+        .statements
+        .insert(StatementNode::AuthoredAssembly(authored_asm));
+
+    let req_machine = make_name_expr(&mut syntax, &["step_fn"]);
+    let req_binding = syntax
+        .expressions
+        .insert(ExpressionNode::RequirementBinding(Box::new(
+            TableRequirementBinding {
+                machine: req_machine,
+                trait_name: make_ident("Stepper", 55),
+                trait_lifetime_arguments: Vec::new(),
+                trait_arguments: HandleSpan::empty(),
+                requirement: make_ident("step", 65),
+            },
+        )));
+    let local_req_ty = make_named_type(&mut syntax, "StepFn");
+    let req_local = syntax
+        .statements
+        .insert(StatementNode::LocalData(TableLocalData {
+            name: make_ident("bound_step", 55),
+            type_reference: local_req_ty,
+            initial_value: req_binding,
+            ..Default::default()
+        }));
+    let zero_ret = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let tail_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(zero_ret));
+    let caller_stmts = push_statements(
+        &mut syntax,
+        &[root_stmt, asm_stmt, authored_stmt, req_local, tail_stmt],
+    );
+    let caller_state = syntax.items.insert_state(&State {
+        name: make_ident("driver", 10),
+        parameters: HandleSpan::empty(),
+        return_type: caller_ret_ty,
+        statements: caller_stmts,
+        ..Default::default()
+    });
+    let caller_states = push_states(&mut syntax, &[caller_state]);
+    let caller_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("driver", 10),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states: caller_states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
+    let helper_sym = SymbolId::new(2).unwrap();
+    let caller_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
+    resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
+
+    let fn_type = typed.type_pool.intern_machine(&[TypeId::U64], TypeId::U64);
+    for ty_ref in [helper_param_ty, helper_ret_ty, caller_ret_ty] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(local_req_ty).unwrap(),
+        fn_type,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(helper_ref).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(req_binding).unwrap(), fn_type);
+    typed.bind_expression_type(dense_index.expression_slot(zero_ret).unwrap(), TypeId::U64);
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("RequirementBinding, Assembly, AuthoredAssembly, and RootBinding should lower");
+
+    assert_eq!(elaboration.module.machines.len(), 2);
+}
