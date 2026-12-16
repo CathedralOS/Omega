@@ -497,7 +497,6 @@ pub(crate) fn package_policies(
     module: &TerminalModule,
 ) -> Result<Vec<semantic_vocabulary::MachineId>, String> {
     review_inventory(module)?;
-    let mut roots = Vec::new();
     // An entryless inventory can contain pending provider or raw-access
     // declarations even without callback registrations. A policy needs
     // separate review exactly when ordinary publication cannot cover it.
@@ -508,21 +507,49 @@ pub(crate) fn package_policies(
     if module.interfaces.calling_policy_requests.is_empty()
         || first_unreviewed_publication_row(module, root).is_none()
     {
-        return Ok(roots);
+        return Ok(Vec::new());
     }
-    for request in &module.interfaces.calling_policy_requests {
-        for instance in request.instances.iter().flatten() {
-            if let Ok(TargetMachineCallable::Machine(id)) = instance.policy
-                && instance.policy_declaration.is_ok()
-            {
-                roots.push(id);
-            }
-        }
-    }
+    let mut roots: Vec<_> = declared_policies(module).collect();
     roots.sort_unstable();
     roots.dedup();
+    review_policy_bodies(module, &roots)?;
+    Ok(roots)
+}
+
+fn declared_policies(
+    module: &TerminalModule,
+) -> impl Iterator<Item = semantic_vocabulary::MachineId> + '_ {
+    module
+        .interfaces
+        .calling_policy_requests
+        .iter()
+        .flat_map(|request| request.instances.iter().flatten())
+        .filter_map(|instance| match instance.policy {
+            Ok(TargetMachineCallable::Machine(id)) if instance.policy_declaration.is_ok() => {
+                Some(id)
+            }
+            _ => None,
+        })
+}
+
+// A program may still have local provider choices when the compiler
+// computes an ABI plan. No such choice is available to the policy itself.
+pub(crate) fn admits_published_policy(
+    module: &TerminalModule,
+    entry: semantic_vocabulary::MachineId,
+) -> bool {
+    module.entry.is_some()
+        && declared_policies(module).any(|id| id == entry)
+        && admit_psi_publication(module).is_ok()
+        && review_policy_bodies(module, &[entry]).is_ok()
+}
+
+fn review_policy_bodies(
+    module: &TerminalModule,
+    roots: &[semantic_vocabulary::MachineId],
+) -> Result<(), String> {
     let mut seen = vec![false; module.machines.len()];
-    let mut pending = roots.clone();
+    let mut pending = roots.to_vec();
     while let Some(id) = pending.pop() {
         // Index the actual roster, even when machine IDs are sparse.
         let index = module
@@ -583,7 +610,7 @@ pub(crate) fn package_policies(
             }
         }
     }
-    Ok(roots)
+    Ok(())
 }
 
 // A positive list keeps new opcodes out of the policy evaluator even
@@ -1196,6 +1223,26 @@ mod tests {
                 signatures: Ok(vec![]),
             }]),
         }];
+        // Only a declared root may run in the published program. Sharing
+        // the same direct-call closure does not grant its helper an entry.
+        let mut published = module.clone();
+        published.entry = Some(TargetMachineCallable::Machine(registrar));
+        published.interfaces.callback_applications.clear();
+        published.interfaces.calling_abi_signatures.clear();
+        published.machines[0].blocks[0].operations.clear();
+        assert!(admits_published_policy(&published, root));
+        assert!(!admits_published_policy(&published, leaf));
+        assert!(!admits_published_policy(&published, registrar));
+        assert!(!admits_published_policy(&module, root));
+        let mut operation = module.machines[2].blocks[0].operations[0].clone();
+        operation.kind = OperationKind::RegisterAccess {
+            service: None,
+            event: terminal_psi::RegisterAccessEvent::CpuPause,
+        };
+        published.machines[3].blocks[0].operations = vec![operation];
+        assert!(admit_psi_publication(&published).is_ok());
+        assert!(!admits_published_policy(&published, root));
+
         // Raw access can be a pending declaration even without a callback.
         // Only the disjoint policy closure may run during package review.
         let mut raw = module.clone();

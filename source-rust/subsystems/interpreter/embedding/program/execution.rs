@@ -647,7 +647,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         }
     }
 
-    // Compile-time review can admit a package policy or a local Build
+    // Compile-time review can admit a calling policy or a local Build
     // with its installed dependency waits. Neither decision transfers to
     // runtime execution or a different entry.
     pub(in crate::embedding) fn check_synchronization_rows(
@@ -670,13 +670,16 @@ impl<'artifact> TerminalProgram<'artifact> {
         let root = Some(terminal_psi::TargetMachineCallable::Machine(entry));
         let unreviewed = match float_evaluation {
             crate::float_result_policy::FloatEvaluation::CompileTime => {
-                if self.closed_module().is_ok_and(|closed| {
-                    closed.admits_package_policy(entry)
-                        || closed.admits_build_waits(entry, installed_wait)
+                let closed = self.closed_module().ok();
+                if closed.is_some_and(|program| {
+                    program.admits_package_policy(entry)
+                        || program.admits_build_waits(entry, installed_wait)
                 }) {
                     None
                 } else {
-                    terminal_codec::first_unreviewed_publication_row(self.module(), root)
+                    terminal_codec::first_unreviewed_publication_row(self.module(), root).filter(
+                        |_| !closed.is_some_and(|program| program.admits_published_policy(entry)),
+                    )
                 }
             }
             crate::float_result_policy::FloatEvaluation::Runtime => {

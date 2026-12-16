@@ -176,6 +176,13 @@ impl ClosedTerminalModule {
             .is_some_and(|roots| roots.binary_search(&entry).is_ok())
     }
 
+    /// Before selecting providers, a locally admitted program may compute
+    /// an ABI plan only with a declared, independently checked policy.
+    pub fn admits_published_policy(&self, entry: semantic_vocabulary::MachineId) -> bool {
+        !self.requires_host_trust()
+            && crate::synchronization::admits_published_policy(self.module(), entry)
+    }
+
     /// Record the exact preparation requests in emitted order for this local
     /// invocation only. The host still has to install the corresponding imports.
     pub fn review_build_waits(&mut self, waits: &[BuildCallSite]) -> Result<(), String> {
