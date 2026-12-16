@@ -58,6 +58,7 @@ public const MIX_STATUS_BAD_PACKED_ZERO_FORM: u8 = 15u8;
 public const MIX_STATUS_MISSING_VECTOR_RESULT: u8 = 16u8;
 public const MIX_STATUS_SCALAR_VECTOR_ALIAS: u8 = 17u8;
 public const MIX_STATUS_CAPACITY_EXCEEDED: u8 = 18u8;
+public const MIX_STATUS_INVALID_ARITY: u8 = 19u8;
 
 public data MixedCostResult [copy] {
     supported: bool;
@@ -142,11 +143,28 @@ machine op_is_scalar_clobber(
         || op_kind == MIX_OP_SHL_IMM
 }
 
-machine op_is_allowed_scalar_row(
+machine scalar_row_arity(
     op_kind: u8
-) -> bool {
-    op_is_scalar_clobber(op_kind) || op_kind == MIX_OP_COPY_I64 || op_kind == MIX_OP_ZERO_EXTEND_U32 || op_kind == MIX_OP_MADD || op_kind == MIX_OP_MATERIALIZE_I64
-        || op_kind == MIX_OP_EXACT_ADD_IMM || op_kind == MIX_OP_EXACT_SUB_IMM || op_kind == MIX_OP_EXACT_ADD || op_kind == MIX_OP_ADD_SHIFTED_LEFT
+) -> u8 {
+    let unary: bool = op_kind == MIX_OP_COPY_I64 || op_kind == MIX_OP_ZERO_EXTEND_U32 || op_kind == MIX_OP_EXACT_ADD_IMM || op_kind == MIX_OP_EXACT_SUB_IMM
+        || op_kind == MIX_OP_MUL_IMM || op_kind == MIX_OP_AND_MASK || op_kind == MIX_OP_SHR_U_IMM || op_kind == MIX_OP_SHL_IMM;
+    let binary: bool = op_kind == MIX_OP_MUL || op_kind == MIX_OP_EXACT_ADD || op_kind == MIX_OP_EXACT_SUB || op_kind == MIX_OP_ADD_SHIFTED_LEFT;
+    match op_kind == MIX_OP_MATERIALIZE_I64 {
+        true -> 0u8,
+        false ->
+            match unary {
+                true -> 1u8,
+                false ->
+                    match binary {
+                        true -> 2u8,
+                        false ->
+                            match op_kind == MIX_OP_MADD {
+                                true -> 3u8,
+                                false -> 255u8
+                            }
+                    }
+            }
+    }
 }
 
 machine i64_bits_abs(
@@ -609,11 +627,12 @@ machine validate_mixed_rows_loop(
         false -> {
             let row: MixedInstRow = rows[cursor];
             let is_packed: bool = row.op_kind == MIX_OP_PACKED_ZERO || row.op_kind == MIX_OP_PACKED_COPY;
-            match !is_packed && op_is_packed_family(row.op_kind) {
+            let arity: u8 = scalar_row_arity(row.op_kind);
+            match !is_packed && arity > 3u8 {
                 true -> MIX_STATUS_UNSUPPORTED,
                 false ->
-                    match !is_packed && !op_is_allowed_scalar_row(row.op_kind) {
-                        true -> MIX_STATUS_UNSUPPORTED,
+                    match !is_packed && row.read_count != arity {
+                        true -> MIX_STATUS_INVALID_ARITY,
                         false -> {
                             let expect_clobber: bool = op_is_scalar_clobber(row.op_kind) && !is_arm;
                             let clobber_ok: bool = row.clobbers_flags == expect_clobber && (!expect_clobber || row.clobber_unit == 96u32);
@@ -1381,6 +1400,22 @@ machine check_output_demands_loop(
     }
 }
 
+machine validate_mixed_streams(
+    original: @[MixedInstRow],
+    retained: @[MixedInstRow],
+    vector_bank: u16
+) -> u8 {
+    let flag_unit: u32 = match vector_bank == 2u16 {
+        true -> 97u32,
+        false -> 96u32
+    };
+    let incoming: u8 = validate_mixed_rows(original, 0u16, vector_bank, flag_unit);
+    match incoming != MIX_STATUS_OK {
+        true -> incoming,
+        false -> validate_mixed_rows(retained, 0u16, vector_bank, flag_unit)
+    }
+}
+
 public machine verify_packed_isolated(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
@@ -1396,8 +1431,12 @@ public machine verify_packed_isolated(
     // Both slices contain actual rows. Compare the ordered copy operands
     // even on the zero path, where an injected copy has no original peer.
     let identity: u8 = verify_packed_copy_identities(original, retained, false);
-    let status: u8 = match identity != MIX_STATUS_OK {
+    let rows: u8 = match identity != MIX_STATUS_OK {
         true -> identity,
+        false -> validate_mixed_streams(original, retained, vector_bank)
+    };
+    let status: u8 = match rows != MIX_STATUS_OK {
+        true -> rows,
         false ->
             match check_output_demands_loop(original, retained, demand_regs, roots, classes.length, 0u64, 0u64) {
                 true -> verify_mixed_alternatives(forms, is_arm),
