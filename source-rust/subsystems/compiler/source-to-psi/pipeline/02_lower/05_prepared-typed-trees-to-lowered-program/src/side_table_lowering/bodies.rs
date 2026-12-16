@@ -2676,46 +2676,34 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             };
                             if let Some((op_name, is_comparison)) = float_op_name {
                                 let float_ty = ValueType::plain(ScalarType::IeeeFloat(left_fmt));
-                                let boundary_opt = if matches!(
-                                    other,
-                                    BinaryOperator::Equal | BinaryOperator::NotEqual
-                                ) {
-                                    self.context.boundary_for_name_and_arg_types(
-                                        op_name,
-                                        &[float_ty, float_ty],
-                                    )
+                                let boundary_id = self.context.intern_float_binary_boundary(
+                                    op_name,
+                                    left_fmt,
+                                    is_comparison,
+                                );
+                                let call_result = if is_comparison {
+                                    Some(ValueType::plain(ScalarType::Boolean))
                                 } else {
-                                    Some(self.context.intern_float_binary_boundary(
-                                        op_name,
-                                        left_fmt,
-                                        is_comparison,
-                                    ))
+                                    Some(float_ty)
                                 };
-                                if let Some(boundary_id) = boundary_opt {
-                                    let call_result = if is_comparison {
-                                        Some(ValueType::plain(ScalarType::Boolean))
-                                    } else {
-                                        Some(float_ty)
-                                    };
-                                    return Ok(Expression {
-                                        call_context: None,
-                                        kind: ExpressionKind::Call {
-                                            callee: CallTarget::Boundary {
-                                                boundary: boundary_id,
-                                                installed_interrupt: None,
-                                            },
-                                            required_contract: None,
-                                            static_reach_binding: None,
-                                            static_reach_arguments: Vec::new(),
-                                            forwarded_binders: Vec::new(),
-                                            proof_arguments: Vec::new(),
-                                            arguments: vec![left, right],
-                                            designated: None,
+                                return Ok(Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Call {
+                                        callee: CallTarget::Boundary {
+                                            boundary: boundary_id,
+                                            installed_interrupt: None,
                                         },
-                                        result: call_result,
-                                        source,
-                                    });
-                                }
+                                        required_contract: None,
+                                        static_reach_binding: None,
+                                        static_reach_arguments: Vec::new(),
+                                        forwarded_binders: Vec::new(),
+                                        proof_arguments: Vec::new(),
+                                        arguments: vec![left, right],
+                                        designated: None,
+                                    },
+                                    result: call_result,
+                                    source,
+                                });
                             }
                         }
                         let strict_op = lower_binary_operator(other);
