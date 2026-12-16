@@ -719,7 +719,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ..
                 } = &mut expr.kind
                     && expr.result != Some(target_ty)
-                    && expr.result.map(ValueType::erased) == Some(target_ty.erased())
+                    && expr
+                        .result
+                        .and_then(|ty| ty.qualified(crate::body::Qualification::NONE))
+                        == target_ty.qualified(crate::body::Qualification::NONE)
                     && let Some(rebound) =
                         self.context.rebind_boundary_overload(*boundary, target_ty)
                 {
@@ -3952,17 +3955,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 )
                             })?
                     };
-                    let effective_result = result_type.or_else(|| {
-                        self.context
-                            .records
-                            .get(record_id)
-                            .and_then(|record| match &record.shape {
-                                StorageShape::Sum(cases) => cases.get(case_index),
-                                _ => None,
-                            })
-                            .and_then(|case_type| case_type.fields.get(field_index))
-                            .map(|field| field.value_type)
-                    });
+                    let effective_result = self
+                        .context
+                        .records
+                        .get(record_id)
+                        .and_then(|record| match &record.shape {
+                            StorageShape::Sum(cases) => cases.get(case_index),
+                            _ => None,
+                        })
+                        .and_then(|case_type| case_type.fields.get(field_index))
+                        .map(|field| field.value_type)
+                        .or(result_type);
                     return Ok(Expression {
                         call_context: None,
                         kind: ExpressionKind::Payload {

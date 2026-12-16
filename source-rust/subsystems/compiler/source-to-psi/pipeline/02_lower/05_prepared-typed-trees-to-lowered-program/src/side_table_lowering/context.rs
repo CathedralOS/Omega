@@ -702,6 +702,45 @@ impl<'a> SideTableContext<'a> {
         self.boundary_for_name(name)
     }
 
+    pub(crate) fn select_boundary_overload(
+        &self,
+        current: BoundaryMachineId,
+        expected_result: Option<ValueType>,
+    ) -> BoundaryMachineId {
+        let Some(expected) = expected_result else {
+            return current;
+        };
+        let Some(current_row) = self.boundaries.row(current) else {
+            return current;
+        };
+        if current_row.signature.result == Some(expected) {
+            return current;
+        }
+        let Some(current_name) = self
+            .name_to_boundary
+            .iter()
+            .find_map(|(entry_name, id)| (*id == current).then_some(entry_name.as_str()))
+        else {
+            return current;
+        };
+        let current_params = &current_row.signature.parameters;
+        self.name_to_boundary
+            .iter()
+            .find_map(|(entry_name, boundary_id)| {
+                if entry_name != current_name {
+                    return None;
+                }
+                self.boundaries
+                    .row(*boundary_id)
+                    .is_some_and(|row| {
+                        row.signature.parameters == *current_params
+                            && row.signature.result == Some(expected)
+                    })
+                    .then_some(*boundary_id)
+            })
+            .unwrap_or(current)
+    }
+
     pub(crate) fn rebind_boundary_overload(
         &mut self,
         current: BoundaryMachineId,
@@ -1161,7 +1200,9 @@ impl<'a> SideTableContext<'a> {
             match closed_target {
                 PreparedCallTarget::Boundary { application_id } => {
                     if let Some(boundary_id) = self.boundary_for_application(application_id) {
-                        return Some(ResolvedSideTableCall::Boundary(boundary_id));
+                        return Some(ResolvedSideTableCall::Boundary(
+                            self.select_boundary_overload(boundary_id, expected_result),
+                        ));
                     }
                 }
                 PreparedCallTarget::Selection { request_id } => {
@@ -1201,7 +1242,9 @@ impl<'a> SideTableContext<'a> {
             && let Some(target_symbol) = self.typed.call_target_for_expression(call_slot)
             && let Some(boundary_id) = self.boundary_for_symbol(target_symbol)
         {
-            return Some(ResolvedSideTableCall::Boundary(boundary_id));
+            return Some(ResolvedSideTableCall::Boundary(
+                self.select_boundary_overload(boundary_id, expected_result),
+            ));
         }
         if let Some(symbol) = self
             .effective_expression_symbol(active_spec, call_expression)
@@ -1213,7 +1256,9 @@ impl<'a> SideTableContext<'a> {
             })
             && let Some(boundary_id) = self.boundary_for_symbol(symbol.raw())
         {
-            return Some(ResolvedSideTableCall::Boundary(boundary_id));
+            return Some(ResolvedSideTableCall::Boundary(
+                self.select_boundary_overload(boundary_id, expected_result),
+            ));
         }
         if !target_name.is_empty() && target_name.contains("::") {
             let has_explicit_prepared_machine = self

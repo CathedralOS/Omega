@@ -1354,6 +1354,74 @@ machine main() -> u64 {
 }
 
 #[test]
+fn overloaded_boundary_and_sum_payload_qualification_foreign_identity_fixes() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+
+    let positive_samples = [
+        "samples/programs/basics/temperature_convert/main.omg",
+        "samples/programs/arithmetic/fibonacci_golden/main.omg",
+        "samples/programs/arithmetic/sensor_min_max/main.omg",
+        "samples/programs/interpreters/token_interpreter/main.omg",
+        "samples/programs/interpreters/stack_vm/main.omg",
+        "samples/programs/systems/event_log/main.omg",
+        "samples/programs/scientific/powder_diffraction_indexing/main.omg",
+        "samples/programs/scientific/ordinary_kriging/main.omg",
+        "samples/programs/scientific/molecular_pair_distribution/main.omg",
+        "samples/programs/scientific/laminate_stiffness_response/main.omg",
+        "samples/programs/scientific/operating_envelope/main.omg",
+        "samples/programs/scientific/layered_particle_settling/main.omg",
+        "samples/programs/rendering/bouncing_ball_2d/main.omg",
+    ];
+    for sample in positive_samples {
+        let artifact = publish_sample_entry_with_imports(&root, sample, &library_root)
+            .unwrap_or_else(|diags| {
+                let details: Vec<&str> = diags.iter().map(|d| d.message.as_str()).collect();
+                panic!(
+                    "positive sample `{sample}` must publish cleanly, got: {} ({})",
+                    classify_side_table_failure(&diags),
+                    details.join(" | ")
+                )
+            });
+        assert!(
+            artifact.semantic_bytes().starts_with(b"PSITERM\0"),
+            "{sample} must seal canonical PSITERM"
+        );
+    }
+
+    // Fail-closed negative twin: calling `I32::from_f64` with an undeclared policy
+    // (`Wrapping` instead of `Saturating`/`Trapping`) must still be refused.
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp_dir = std::env::temp_dir().join(format!("omega_foreign_id_neg_{unique}"));
+    std::fs::create_dir_all(&temp_dir).expect("create temp negative dir");
+    let invalid_source = "\
+use {omega}/language/core/float/float_operations.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+machine main() -> i32 {
+    let bad: i32 in |numeric_policy|::Wrapping = |float_operations|::I32::from_f64(3.5);
+    bad as - |numeric_policy|::Wrapping
+}
+";
+    let invalid_path = temp_dir.join("main.omg");
+    std::fs::write(&invalid_path, invalid_source).expect("write negative twin");
+    let import_roots = super::SideTableImportRoots::with_library_root(&library_root);
+    let neg_result = super::SideTablePipelineRequest::from_entry_file_with_imports(
+        &invalid_path,
+        &import_roots,
+        &mut crate::CompileTimings::default(),
+    )
+    .and_then(publish_syntax_via_side_tables);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+    assert!(
+        neg_result.is_err(),
+        "undeclared `I32::from_f64` policy overload (`Wrapping`) must fail closed"
+    );
+}
+
+#[test]
 #[ignore]
 fn full_samples_standalone_side_table_sweep() {
     let root = repo_root();
