@@ -248,3 +248,48 @@ public machine test_product_rejects_unavailable_and_build_only_imports()
     check(!|local_sources|::assemble(@input, @mutable files[..], 1, @mutable bytes[..], 8, @mutable rows));
     check(rows.import_count == 0 && rows.file_count == 0 && rows.byte_count == 0);
 }
+
+public machine test_named_product_keeps_one_owner_across_imports()
+    satisfies LocalSourceTests::run
+    crashes? Trap
+{
+    mutable input: |authored|::EntryImports;
+    check(|local_sources|::begin("main.omg", @mutable input));
+    check(request("a", 0, 1, 0, @mutable input));
+    let root: |ids|::Identifier = token(5, 10);
+    let leaf: [|ids|::Identifier; 4] = [token(12, 20), token(21, 25), token(26, 31), token(32, 36)];
+    check(|local_sources|::request("use {omega}/language/core/types/drop.omg;", 0, 1, root, @leaf[..], 1, @mutable input));
+    mutable files: [|custody|::SourceFile; 3];
+    mutable pool: [u8; 4096];
+    |authored|::copy_path(@mutable pool[..], "main.omga.omg", 0);
+    files[0] = file(0, 8);
+    files[1] = file(8, 5);
+    files[1].source_id.index = 1;
+    mutable key: |provenance|::PackageKeyIdentity;
+    key.digest[31] = 7;
+    files[0].has_package_identity = true;
+    files[0].package_identity = key;
+    files[1].has_package_identity = true;
+    files[1].package_identity = key;
+    mutable rows: |prelude|::PreparedSources;
+    check(|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    check(rows.file_count == 3 && rows.import_count == 2 && rows.byte_count > 13);
+    check(rows.imports[0].declaration_source_id == 1 && rows.imports[1].declaration_source_id == 2);
+    check(files[0].has_package_identity && |provenance|::package_key_eq(files[0].package_identity, key));
+    check(files[1].has_package_identity && |provenance|::package_key_eq(files[1].package_identity, key));
+    check(files[2].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && !files[2].has_package_identity);
+    check(!|local_sources|::assemble(@input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    files[1].package_identity.digest[31] = 8;
+    check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    check(rows.file_count == 0 && rows.import_count == 0 && rows.byte_count == 0);
+    files[1].package_identity = key;
+    files[1].has_package_identity = false;
+    check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    files[1].has_package_identity = true;
+    files[0].package_identity.digest[0] = 9;
+    check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+    key = |provenance|::package_key_zero();
+    files[0].package_identity = key;
+    files[1].package_identity = key;
+    check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
+}

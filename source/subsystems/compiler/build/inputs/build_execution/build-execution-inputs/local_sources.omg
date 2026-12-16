@@ -39,10 +39,41 @@ public machine request(
     |authored|::request_in_scope(source, source_id, generation, root, members, ordinal, imports, |routes|::SCOPE_PRODUCT)
 }
 
+data Owner [copy] {
+    case Standalone;
+    case Package(key: |provenance|::PackageKeyIdentity);
+}
+
+// The package capture supplies the expected key independently of the
+// pages. Only the installed suffix is outside that package.
+public machine assemble_package(
+    key: |provenance|::PackageKeyIdentity,
+    requests: @|authored|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    output: @mutable |prelude|::PreparedSources
+) -> bool {
+    collect(Owner::Package { key: key }, requests, files, count, bytes, used, output)
+}
+
+public machine assemble(
+    requests: @|authored|::EntryImports,
+    files: @mutable [|custody|::SourceFile],
+    count: u64,
+    bytes: @mutable [u8],
+    used: u64,
+    output: @mutable |prelude|::PreparedSources
+) -> bool {
+    collect(Owner::Standalone, requests, files, count, bytes, used, output)
+}
+
 // The caller has captured the entry and each of its ordinary local files.
 // Append the installed suffix in discovery order so source IDs never
 // replace the entry or a user page, even through aliases and cycles.
-public machine assemble(
+machine collect(
+    owner: Owner,
     requests: @|authored|::EntryImports,
     files: @mutable [|custody|::SourceFile],
     count: u64,
@@ -58,7 +89,7 @@ public machine assemble(
     transition {
         count == 0 || count > files.length || count > |sources|::SRC_MAX_FILES || used > bytes.length -> false,
         requests.local_count != count - 1 || requests.local_count > requests.local_paths.length || requests.used > requests.paths.length -> false,
-        !admitted(requests, @files[..count], @bytes[..used], 0) -> false,
+        !admitted(owner, requests, @files[..count], @bytes[..used], 0) -> false,
         !|authored|::closure(requests, @mutable chosen, true) -> false,
         chosen.additional > files.length - count || chosen.additional > |sources|::SRC_MAX_FILES - count -> false,
         chosen.count > chosen.edges.length || chosen.count > output.imports.length -> false,
@@ -161,7 +192,7 @@ public machine prepare(
         requests.used > requests.paths.length || requests.local_count > requests.local_paths.length -> false,
         files.length == 0 || files.length > |sources|::SRC_MAX_FILES || requests.local_count != files.length - 1 -> false,
         count > requests.edges.length || count > output.imports.length -> false,
-        !admitted(requests, files, bytes, 0) -> false,
+        !admitted(Owner::Standalone, requests, files, bytes, 0) -> false,
         !bind(@requests.edges[..count], @mutable output.imports[..count], requests.local_count, count, requests.entry_length > 0, @pages, 0, 0) -> false,
         _ -> {
             output.file_count = files.length;
@@ -172,7 +203,23 @@ public machine prepare(
     }
 }
 
+machine owned(
+    owner: Owner,
+    file: |custody|::SourceFile,
+    entry_length: u64
+) -> bool {
+    transition owner {
+        Owner::Standalone -> !file.has_package_identity,
+        Owner::Package { key } ->
+            entry_length != 0 && |provenance|::package_key_is_valid(key) && file.has_package_identity && |provenance|::package_key_eq(
+                file.package_identity,
+                key
+            )
+    }
+}
+
 machine admitted(
+    owner: Owner,
     requests: @|authored|::EntryImports,
     files: @[|custody|::SourceFile],
     bytes: @[u8],
@@ -186,20 +233,20 @@ machine admitted(
         false -> {
             let file: |custody|::SourceFile = files[index];
             transition {
-                file.source_id.index != index || file.origin != |custody|::SOURCE_ORIGIN_USER || file.has_package_identity -> false,
+                file.source_id.index != index || file.origin != |custody|::SOURCE_ORIGIN_USER || !owned(owner, file, requests.entry_length) -> false,
                 file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || file.resolution_stratum != |custody|::STRATUM_BASE -> false,
                 file.source.start > bytes.length || file.source.len > bytes.length - file.source.start -> false,
                 file.path.len == 0 || file.path.start > bytes.length || file.path.len > bytes.length - file.path.start -> false,
                 requests.entry_length > requests.used || requests.used > requests.paths.length -> false,
                 index == 0 && requests.entry_length > 0 && !|custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: requests.entry_length }, @requests.paths[..requests.used]) ->
                     false,
-                index == 0 -> admitted(requests, files, bytes, index + 1),
+                index == 0 -> admitted(owner, requests, files, bytes, index + 1),
                 // Entry zero already owns this logical name. It cannot
                 // acquire a second declaration scope by importing itself.
                 |custody|::text_span_eq(file.path, bytes, files[0].path, bytes) -> false,
                 index > requests.local_paths.length -> false,
                 !|custody|::text_span_eq(file.path, bytes, requests.local_paths[index - 1], @requests.paths[..requests.used]) -> false,
-                _ -> admitted(requests, files, bytes, index + 1)
+                _ -> admitted(owner, requests, files, bytes, index + 1)
             }
         }
     }
