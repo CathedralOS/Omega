@@ -136,7 +136,8 @@ impl TargetReferenceOrigin {
                 terminal_psi::ReferenceOriginProjection::Element => None,
             })
             .collect::<Vec<_>>();
-        let exact = path.len() == self.path.len();
+        let exact = self.extent == semantic_vocabulary::ReferenceOriginExtent::Projected
+            && path.len() == self.path.len();
         let indirect = self
             .path
             .contains(&terminal_psi::ReferenceOriginProjection::Exact(
@@ -660,4 +661,43 @@ pub struct TargetScalarBlockValue {
     pub block: BlockId,
     pub value: ValueId,
     pub scalar_type: ScalarType,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_envelope_marks_within_region_origin_non_exact() {
+        let root = PlaceId::new(42).expect("nonzero place id");
+        let path = vec![
+            terminal_psi::ReferenceOriginProjection::Exact(StructuralPathSegment::FixedIndex(1)),
+            terminal_psi::ReferenceOriginProjection::Exact(StructuralPathSegment::Referent),
+        ];
+        let projected = TargetReferenceOrigin {
+            base: TargetReferenceOriginBase::Storage { root },
+            path: path.clone(),
+            extent: semantic_vocabulary::ReferenceOriginExtent::Projected,
+        };
+        let within_region = TargetReferenceOrigin {
+            base: TargetReferenceOriginBase::Storage { root },
+            path,
+            extent: semantic_vocabulary::ReferenceOriginExtent::WithinRegion,
+        };
+
+        let expected_path = vec![
+            StructuralPathSegment::FixedIndex(1),
+            StructuralPathSegment::Referent,
+        ];
+        assert_eq!(
+            projected.storage_envelope(),
+            Some((root, expected_path.clone(), true, true))
+        );
+        assert_eq!(
+            within_region.storage_envelope(),
+            Some((root, expected_path, false, true))
+        );
+        assert!(projected.exact_path().is_some());
+        assert!(within_region.exact_path().is_none());
+    }
 }

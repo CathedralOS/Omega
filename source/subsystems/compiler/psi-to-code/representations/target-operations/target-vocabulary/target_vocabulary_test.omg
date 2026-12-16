@@ -1116,6 +1116,17 @@ public machine test_values_and_identity_codec()
     require_true(env1.some && env1.root == 42u64 && env1.prefix_len == 2u64 && env1.exact && env1.indirect);
     require_true(|vals|::origin_has_exact_path(exact_origin, @projs[..]));
 
+    // WithinRegion extent bounds a reference to an enclosing region, so even an all-exact path prefix is non-exact.
+    let within_region_origin: |vals|::TargetReferenceOrigin = |vals|::TargetReferenceOrigin {
+        base: storage_base,
+        path_start: 0u64,
+        path_len: 2u64,
+        extent: |vals|::EXTENT_WITHIN_REGION
+    };
+    let env_region: |vals|::StorageEnvelopeResult = |vals|::origin_storage_envelope(within_region_origin, @projs[..]);
+    require_true(env_region.some && env_region.root == 42u64 && env_region.prefix_len == 2u64 && !env_region.exact && env_region.indirect);
+    require_true(!|vals|::origin_has_exact_path(within_region_origin, @projs[..]));
+
     let env2: |vals|::StorageEnvelopeResult = |vals|::origin_storage_envelope(elem_origin, @projs[..]);
     require_true(env2.some && env2.prefix_len == 2u64 && !env2.exact && env2.indirect);
     require_true(!|vals|::origin_has_exact_path(elem_origin, @projs[..]));
