@@ -112,6 +112,28 @@ impl PreparedSideTableSource {
             )?;
         Ok(settled.len())
     }
+
+    /// Lower this prepared side-table frontier across the Stage 05 cliff and
+    /// judge it through Stage 06 without `TypedTrees` or `PreparedTypedTrees`.
+    pub fn judge(
+        self,
+        entry_specialization: Option<prepared_source::side_table::SpecId>,
+        policy: lowered_program_to_checked_program::ProofWorkPolicy,
+        timings: &mut crate::CompileTimings,
+    ) -> Result<
+        (
+            crate::driver::judge_lowered_source::SourcePublication,
+            crate::compile_time_invocations::SourceCompletionAccounting,
+        ),
+        SourcePreparationFailure,
+    > {
+        crate::driver::judge_lowered_source::SourcePublication::judge_prepared_side_table_with_timings(
+            self,
+            entry_specialization,
+            policy,
+            timings,
+        )
+    }
 }
 
 /// Settles explicit compile-time requests and unevaluated `const` helper-machine
@@ -233,6 +255,24 @@ impl SideTablePreparationRequest {
                 accounting,
             }),
         }
+    }
+
+    /// Prepare Stage 04 side-table outputs and judge the resulting lowered
+    /// program through Stage 06 in one step without `TypedTrees`.
+    pub fn prepare_and_judge(
+        self,
+        entry_specialization: Option<prepared_source::side_table::SpecId>,
+        policy: lowered_program_to_checked_program::ProofWorkPolicy,
+        timings: &mut crate::CompileTimings,
+    ) -> Result<
+        (
+            crate::driver::judge_lowered_source::SourcePublication,
+            crate::compile_time_invocations::SourceCompletionAccounting,
+        ),
+        SourcePreparationFailure,
+    > {
+        self.prepare_with_timings(timings)?
+            .judge(entry_specialization, policy, timings)
     }
 }
 
@@ -627,5 +667,55 @@ mod tests {
             "expected unevaluated constant diagnostic, got: {:?}",
             failure.diagnostics
         );
+    }
+
+    #[test]
+    fn side_table_preparation_request_prepare_and_judge_checks_without_typed_trees() {
+        let make_request = |source: &str| {
+            let request =
+                crate::driver::side_table_pipeline::SideTablePipelineRequest::from_cached_bundled_core_files(
+                    &[],
+                    &[("main.omg", source)],
+                )
+                .expect("inline source parses");
+            let resolved =
+                syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+            assert!(resolved.is_ok(), "Stage 02 resolution should succeed");
+            let typed =
+                symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+            assert!(typed.is_ok(), "Stage 03 typing should succeed");
+            super::SideTablePreparationRequest {
+                typed,
+                specialization_requests: Vec::new(),
+                compile_time_requests: Vec::new(),
+                accounting: Default::default(),
+            }
+        };
+
+        let (publication, _accounting) = make_request(
+            "machine helper(v: u64) -> u64 requires v < 100u64 { v + 1u64 }\n\
+             machine main() -> u64 reaches none { helper(41u64) }",
+        )
+        .prepare_and_judge(
+            None,
+            lowered_program_to_checked_program::ProofWorkPolicy::default(),
+            &mut crate::CompileTimings::default(),
+        )
+        .expect("valid side-table request should prepare and judge cleanly");
+        assert!(publication.side_table_stats().is_some());
+
+        // Fail-closed negative twin: unproved postcondition must be refused.
+        let refusal = match make_request(
+            "machine main(v: u64) -> u64 ensures result > 50u64 reaches none { v }",
+        )
+        .prepare_and_judge(
+            None,
+            lowered_program_to_checked_program::ProofWorkPolicy::default(),
+            &mut crate::CompileTimings::default(),
+        ) {
+            Ok(_) => panic!("unproved postcondition must fail closed"),
+            Err(failure) => failure,
+        };
+        assert!(!refusal.diagnostics.is_empty());
     }
 }

@@ -773,6 +773,110 @@ impl SourcePublication {
         }
     }
 
+    /// Lower a prepared Stage 04 side-table frontier across the Stage 05 translation
+    /// cliff, judge it through Stage 06, and seal it via Stage 07's source-free
+    /// publisher without retaining `TypedTrees` or `PreparedTypedTrees`.
+    #[allow(dead_code)]
+    pub fn judge_and_publish_prepared_side_table(
+        source: prepare_typed_source::PreparedSideTableSource,
+        entry_specialization: Option<prepared_source::side_table::SpecId>,
+        optimizations: PsiOptimizationSelections,
+        policy: ProofWorkPolicy,
+        publication_kind: terminal_codec::TerminalPublication,
+        timings: &mut CompileTimings,
+    ) -> Result<
+        (
+            production::ProducedTerminalProgram,
+            Self,
+            crate::compile_time_invocations::SourceCompletionAccounting,
+        ),
+        prepare_typed_source::SourcePreparationFailure,
+    > {
+        let prepare_typed_source::PreparedSideTableSource {
+            typed,
+            prepared,
+            accounting,
+        } = source;
+        let mut stats = crate::driver::frontend_stats::FrontendStageStats::default();
+        stats.record_syntax(&typed.ast);
+        stats.record_resolved_side_table(&typed.resolved);
+        stats.record_typed_side_table(&typed.typed);
+        stats.record_prepared_side_table(&prepared);
+
+        let lowered = timings
+            .record_result(stages::LOWER, || {
+                prepared_typed_trees_to_lowered_program::lower_from_side_tables(
+                    prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+                        syntax: &typed.ast,
+                        dense_index: &typed.dense_index,
+                        resolved: &typed.resolved,
+                        typed: &typed.typed,
+                        prepared: &prepared,
+                        entry_specialization,
+                    },
+                )
+                .map_err(|refusal| {
+                    vec![Diagnostic::error(format!(
+                        "side-table lowering refused ({:?})",
+                        refusal.reason
+                    ))]
+                })
+            })
+            .map_err(|rows| DiagnosticStage::Lowering.attribute(rows));
+
+        let elaboration = match lowered {
+            Ok(elaboration) => elaboration,
+            Err(diagnostics) => {
+                return Err(prepare_typed_source::SourcePreparationFailure {
+                    diagnostics,
+                    accounting,
+                });
+            }
+        };
+        stats.record_lowered_elaboration(&elaboration);
+
+        // Drop all frontend AST and side-table memory at the Stage 05 translation cliff.
+        drop(prepared);
+        drop(typed);
+
+        let compilation =
+            crate::driver::side_table_pipeline::SideTableLoweredCompilation::from_elaboration(
+                elaboration,
+            );
+        let checked = timings
+            .record_result(stages::CHECK, || {
+                judge_publication(compilation, optimizations, policy)
+            })
+            .map_err(|rows| DiagnosticStage::Checking.attribute(rows));
+        let (checked_program, advisories) = match checked {
+            Ok(pair) => pair,
+            Err(diagnostics) => {
+                return Err(prepare_typed_source::SourcePreparationFailure {
+                    diagnostics,
+                    accounting,
+                });
+            }
+        };
+        let produced = match production::publish_checked_program(
+            checked_program.program(),
+            publication_kind,
+            timings,
+        ) {
+            Ok(produced) => produced,
+            Err(diagnostics) => {
+                return Err(prepare_typed_source::SourcePreparationFailure {
+                    diagnostics,
+                    accounting,
+                });
+            }
+        };
+        Ok((
+            produced,
+            Self::from_side_table(advisories, stats),
+            accounting,
+        ))
+    }
+
     pub fn judge_lowered_check_only(
         program: terminal_check_tables::TerminalCompilation,
         policy: ProofWorkPolicy,
@@ -1354,5 +1458,59 @@ fn judge_prepared_side_table_checks_positive_and_refuses_invalid_without_typed_t
         &mut CompileTimings::default(),
     )
     .expect_err("unproved postcondition must fail closed in Stage 06");
+    assert!(!refusal.diagnostics.is_empty());
+}
+
+#[test]
+fn judge_and_publish_prepared_side_table_seals_valid_and_refuses_invalid() {
+    let prepare = |source: &str| {
+        let request =
+            crate::driver::side_table_pipeline::SideTablePipelineRequest::from_cached_bundled_core_files(
+                &[],
+                &[("main.omg", source)],
+            )
+            .expect("inline source parses");
+        let resolved =
+            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+        assert!(resolved.is_ok(), "Stage 02 resolution should succeed");
+        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        assert!(typed.is_ok(), "Stage 03 typing should succeed");
+        prepare_typed_source::SideTablePreparationRequest {
+            typed,
+            specialization_requests: Vec::new(),
+            compile_time_requests: Vec::new(),
+            accounting: Default::default(),
+        }
+        .prepare()
+        .expect("Stage 04 side-table preparation should succeed")
+    };
+
+    let positive = prepare("machine main() -> u64 reaches none { 42u64 }");
+    let (produced, publication, _accounting) =
+        SourcePublication::judge_and_publish_prepared_side_table(
+            positive,
+            None,
+            PsiOptimizationSelections::default(),
+            ProofWorkPolicy::default(),
+            terminal_codec::TerminalPublication::Portable,
+            &mut CompileTimings::default(),
+        )
+        .expect("valid side-table program should publish sealed Psi");
+    let sealed = produced
+        .into_portable_publication()
+        .expect("portable Psi seal");
+    assert!(sealed.semantic_bytes().starts_with(b"PSITERM\0"));
+    assert!(publication.side_table_stats().is_some());
+
+    let invalid = prepare("machine main(x: u64) -> u64 ensures result > 10 reaches none { x }");
+    let refusal = SourcePublication::judge_and_publish_prepared_side_table(
+        invalid,
+        None,
+        PsiOptimizationSelections::default(),
+        ProofWorkPolicy::default(),
+        terminal_codec::TerminalPublication::Portable,
+        &mut CompileTimings::default(),
+    )
+    .expect_err("invalid side-table program must fail closed before publication");
     assert!(!refusal.diagnostics.is_empty());
 }
