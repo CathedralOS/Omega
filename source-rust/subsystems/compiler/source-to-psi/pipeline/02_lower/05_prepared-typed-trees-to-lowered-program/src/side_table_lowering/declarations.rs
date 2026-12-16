@@ -9,6 +9,7 @@ use terminal_check_tables::{Checked, Construct};
 use typed_trees::side_table::TypeId;
 
 use super::context::{LoweredMachinePlan, LoweredRecordMetadata, MachineSource, SideTableContext};
+use super::contracts::{lower_data_requires, lower_machine_contracts};
 use crate::body::{
     Borrowed, BorrowedReferent, Ceiling, CrashCeiling, OperationalCeilings, RecordType, Regions,
     Signature, StorageShape, Termination, source_multiplicity,
@@ -90,6 +91,11 @@ pub(crate) fn lower_declarations_and_signatures(
             metadata.case_names = case_names;
             metadata.case_field_names = case_field_names;
         }
+        let data_requires =
+            lower_data_requires(context, bootstrap_machine, record_id, definition, &[])?;
+        if let Some(record_row) = context.records.get_mut(record_id) {
+            record_row.requires = data_requires;
+        }
     }
 
     // Pass 3b: Register bodyless / boundary machine declarations into `context.boundaries`.
@@ -170,10 +176,8 @@ fn index_item_tree(
             }
         }
         Item::Domain(domain_def) => {
-            if symbol_id != 0 {
-                let domain_name = domain_def.name.as_str(context.syntax).to_owned();
-                context.bind_domain_name(symbol_id, domain_name);
-            }
+            let domain_name = domain_def.name.as_str(context.syntax).to_owned();
+            context.bind_domain(symbol_id, domain_name, item_handle);
         }
         Item::Machine(machine_decl) => {
             if machine_decl.bodyless || machine_decl.boundary {
@@ -330,16 +334,6 @@ fn lower_machine_signature(
                 })?;
             let concrete_type_id =
                 substitute_generic_param_type(context, raw_type_id, &spec_type_args);
-            if let Some(access) = context.reference_access(concrete_type_id) {
-                borrowed.push(Borrowed {
-                    position,
-                    proof_fields: Vec::new(),
-                    access,
-                    referent: BorrowedReferent::Value,
-                    regions: Regions::NONE,
-                    home: None,
-                });
-            }
             let value_type = context
                 .lower_type(machine_id, concrete_type_id, &spec_type_args)?
                 .ok_or_else(|| {
@@ -349,6 +343,20 @@ fn lower_machine_signature(
                         Unserved::Parameter("unit parameter type not supported"),
                     )
                 })?;
+            if let Some(access) = context.reference_access(concrete_type_id) {
+                let home = match value_type {
+                    crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                    crate::body::ValueType::Record(..) | crate::body::ValueType::Rigid(_) => None,
+                };
+                borrowed.push(Borrowed {
+                    position,
+                    proof_fields: Vec::new(),
+                    access,
+                    referent: BorrowedReferent::Value,
+                    regions: Regions::NONE,
+                    home,
+                });
+            }
             if param.relevance == language_core::BindingRelevance::Erased {
                 erased.push(position);
             }
@@ -430,7 +438,7 @@ fn lower_machine_signature(
         must_crash: false,
     };
 
-    Ok(Signature {
+    let mut signature = Signature {
         operational,
         parameters,
         erased,
@@ -447,7 +455,16 @@ fn lower_machine_signature(
         invokes: Ceiling::Authored(Vec::new()),
         termination,
         ranking: None,
-    })
+    };
+    lower_machine_contracts(
+        context,
+        machine_id,
+        &spec_type_args,
+        machine_decl,
+        state,
+        &mut signature,
+    )?;
+    Ok(signature)
 }
 
 /// Substitutes a `TypeKind::GenericParam` row using the specialization's concrete `type_args`

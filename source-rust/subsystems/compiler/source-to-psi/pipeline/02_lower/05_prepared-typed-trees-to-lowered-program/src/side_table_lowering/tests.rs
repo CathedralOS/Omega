@@ -3038,3 +3038,186 @@ fn reuses_body_lowering_scratch_buffers_across_machines() {
     assert!(scratch_stats.peak_slot_capacity >= 1);
     assert!(scratch_stats.peak_name_slot_capacity >= 1);
 }
+
+#[test]
+fn lowers_machine_requires_and_ensures_contracts_into_signature() {
+    use syntax_trees::item::{CapabilityContract, CapabilityContractKind, ProofFact};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_a = make_named_type(&mut syntax, "u64");
+    let u64_b = make_named_type(&mut syntax, "u64");
+    let u64_ret = make_named_type(&mut syntax, "u64");
+
+    let param_a = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("a", 1),
+            type_reference: u64_a,
+            ..Default::default()
+        });
+    let param_b = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("b", 10),
+            type_reference: u64_b,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param_a, param_b]);
+
+    // `requires a <= 50 && b <= 50`
+    let req_a = make_name_expr(&mut syntax, &["a"]);
+    let lit_50_a = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(50)));
+    let cmp_a = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: req_a,
+            operator: BinaryOperator::LessOrEqual,
+            right: lit_50_a,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let req_b = make_name_expr(&mut syntax, &["b"]);
+    let lit_50_b = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(50)));
+    let cmp_b = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: req_b,
+            operator: BinaryOperator::LessOrEqual,
+            right: lit_50_b,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let req_and = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: cmp_a,
+            operator: BinaryOperator::And,
+            right: cmp_b,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+
+    // `ensures result <= 100`
+    let ens_res = make_name_expr(&mut syntax, &["result"]);
+    let lit_100 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(100)));
+    let ens_cmp = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: ens_res,
+            operator: BinaryOperator::LessOrEqual,
+            right: lit_100,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+
+    let req_fact = syntax
+        .items
+        .append_proof_fact(ProofFact::Expression(req_and));
+    let ens_fact = syntax
+        .items
+        .append_proof_fact(ProofFact::Expression(ens_cmp));
+    let req_contract = syntax.items.append_capability_contract(CapabilityContract {
+        kind: CapabilityContractKind::Requires,
+        keyword_source_span: None,
+        binding: None,
+        facts: HandleSpan::from_parts(req_fact, 1),
+    });
+    let _ens_contract = syntax.items.append_capability_contract(CapabilityContract {
+        kind: CapabilityContractKind::Ensures,
+        keyword_source_span: None,
+        binding: None,
+        facts: HandleSpan::from_parts(ens_fact, 1),
+    });
+    let contracts = HandleSpan::from_parts(req_contract, 2);
+
+    // Body: `a + b`
+    let body_a = make_name_expr(&mut syntax, &["a"]);
+    let body_b = make_name_expr(&mut syntax, &["b"]);
+    let sum_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: body_a,
+            operator: BinaryOperator::Add,
+            right: body_b,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(sum_expr));
+    let stmt = syntax
+        .statements
+        .insert(StatementNode::Transition(TableTransition {
+            target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: dummy_span(40, 50),
+            ..Default::default()
+        }));
+    let stmts = push_statements(&mut syntax, &[stmt]);
+
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("add50", 1),
+        parameters: params,
+        return_type: u64_ret,
+        contracts,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("add50", 1),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let sym = SymbolId::new(2).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine_item, sym);
+    for ty_ref in [u64_a, u64_b, u64_ret] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    for expr in [
+        req_a, lit_50_a, req_b, lit_50_b, ens_res, lit_100, body_a, body_b, sum_expr,
+    ] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+    }
+    for expr in [cmp_a, cmp_b, req_and, ens_cmp] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
+    }
+    prepared.register_monomorphic_specialization(
+        sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("machine with requires/ensures clauses should lower cleanly");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
+    let machine = &elaboration.module.machines[0];
+    assert_eq!(machine.contract.requires.len(), 2);
+    assert_eq!(machine.contract.ensures.len(), 1);
+}

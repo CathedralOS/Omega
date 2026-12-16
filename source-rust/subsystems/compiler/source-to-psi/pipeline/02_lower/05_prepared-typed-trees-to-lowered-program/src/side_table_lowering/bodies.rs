@@ -66,8 +66,8 @@ pub(crate) struct BodyLoweringScratch {
 
 impl BodyLoweringScratch {
     /// Resets every scratch vector's length to 0 while preserving heap capacities.
-    pub(crate) fn reset_for_machine(&mut self, formal_types: &[ValueType]) {
-        self.scope.reset_for_formals(formal_types);
+    pub(crate) fn reset_for_machine(&mut self, signature: &Signature) {
+        self.scope.reset_for_formals(signature);
         self.spec_type_args.clear();
         self.saved_subjects.clear();
         self.ranking_subject_handles.clear();
@@ -143,14 +143,26 @@ pub(crate) fn lower_machine_bodies(
 #[derive(Default)]
 pub(crate) struct SlotScope {
     slots: Vec<ValueType>,
+    borrowed_slots: Vec<bool>,
+    homed_slots: Vec<bool>,
     symbol_slots: Vec<(u32, usize)>,
     name_slots: Vec<(String, usize)>,
 }
 
 impl SlotScope {
-    fn reset_for_formals(&mut self, formal_types: &[ValueType]) {
+    fn reset_for_formals(&mut self, signature: &Signature) {
         self.slots.clear();
-        self.slots.extend_from_slice(formal_types);
+        self.slots.extend_from_slice(&signature.parameters);
+        self.borrowed_slots.clear();
+        self.borrowed_slots
+            .resize(signature.parameters.len(), false);
+        for borrowed in &signature.borrowed {
+            if borrowed.position < self.borrowed_slots.len() {
+                self.borrowed_slots[borrowed.position] = true;
+            }
+        }
+        self.homed_slots.clear();
+        self.homed_slots.resize(signature.parameters.len(), false);
         self.symbol_slots.clear();
         self.name_slots.clear();
     }
@@ -167,8 +179,24 @@ impl SlotScope {
     fn push_local(&mut self, value_type: ValueType, symbol_id: Option<u32>, name: String) -> usize {
         let slot = self.slots.len();
         self.slots.push(value_type);
+        self.borrowed_slots.push(false);
+        self.homed_slots.push(false);
         self.bind_formal(slot, symbol_id, name);
         slot
+    }
+
+    fn mark_homed(&mut self, slot: usize) {
+        if let Some(flag) = self.homed_slots.get_mut(slot) {
+            *flag = true;
+        }
+    }
+
+    fn is_borrowed(&self, slot: usize) -> bool {
+        self.borrowed_slots.get(slot).copied().unwrap_or(false)
+    }
+
+    fn is_homed(&self, slot: usize) -> bool {
+        self.homed_slots.get(slot).copied().unwrap_or(false)
     }
 
     fn lookup_symbol(&self, symbol_id: u32) -> Option<usize> {
@@ -199,6 +227,7 @@ struct BodyLowerer<'a, 'ctx> {
     has_result: bool,
     saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
     collected_calls: &'a mut Vec<SideTableCallSite>,
+    self_substitution: Option<Expression>,
 }
 
 fn lower_single_machine(
@@ -216,7 +245,7 @@ fn lower_single_machine(
         )
     })?;
 
-    scratch.reset_for_machine(&signature.parameters);
+    scratch.reset_for_machine(signature);
 
     let states = context.syntax.items.state_handles(machine_decl.states);
     let Some(&state_handle) = states.get(plan.state_index) else {
@@ -278,6 +307,7 @@ fn lower_single_machine(
         has_result: signature.result.is_some(),
         saved_subjects: &mut scratch.saved_subjects,
         collected_calls,
+        self_substitution: None,
     };
 
     let ranking = if !scratch.ranking_subject_handles.is_empty() {
@@ -454,6 +484,28 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         });
                     } else if is_ref && let ExpressionKind::Slot(original) = init_expr.kind {
                         out.push(Statement::CaptureReference { slot, original });
+                    } else if local.is_mutable
+                        && let ValueType::Scalar(scalar, _) = value_type
+                    {
+                        self.scope.mark_homed(slot);
+                        let home = Some(format!("{scalar:?}"));
+                        let source = SourceOrigin::of(local.name.source_span());
+                        out.push(Statement::Declare {
+                            slot,
+                            home: home.clone(),
+                            source,
+                        });
+                        out.push(Statement::Store {
+                            slot_home: home,
+                            destination: Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Slot(slot),
+                                result: Some(value_type),
+                                source,
+                            },
+                            value: init_expr,
+                            source,
+                        });
                     } else {
                         out.push(Statement::Bind {
                             slot,
@@ -462,7 +514,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 } else {
                     let home = match value_type {
-                        ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                        ValueType::Scalar(scalar, _) => {
+                            self.scope.mark_homed(slot);
+                            Some(format!("{scalar:?}"))
+                        }
                         ValueType::Record(..) | ValueType::Rigid(_) => None,
                     };
                     out.push(Statement::Declare {
@@ -477,7 +532,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let value = self.lower_expression(assignment.value)?;
                 let target_expr = self.lower_expression(assignment.target)?;
                 if let ExpressionKind::Slot(slot) = target_expr.kind {
-                    out.push(Statement::Bind { slot, value });
+                    if self.scope.is_borrowed(slot) || self.scope.is_homed(slot) {
+                        let slot_home = if self.scope.is_homed(slot)
+                            && let Some(ValueType::Scalar(scalar, _)) = target_expr.result
+                        {
+                            Some(format!("{scalar:?}"))
+                        } else {
+                            None
+                        };
+                        out.push(Statement::Store {
+                            slot_home,
+                            destination: target_expr,
+                            value,
+                            source: self.origin_for_expression(assignment.target),
+                        });
+                    } else {
+                        out.push(Statement::Bind { slot, value });
+                    }
                 } else {
                     out.push(Statement::Store {
                         slot_home: None,
@@ -1369,6 +1440,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .identifier_path_members(members);
                 if path.len() == 1 {
                     let ident_name = path[0].as_str(self.context.syntax);
+                    if ident_name == "self"
+                        && let Some(ref substituted) = self.self_substitution
+                    {
+                        return Ok(substituted.clone());
+                    }
                     if let Some(slot) = self.scope.lookup_name(ident_name) {
                         let slot_type = result_type.or_else(|| self.scope.slots.get(slot).copied());
                         return Ok(Expression {
@@ -1568,8 +1644,33 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Binary(binary) => {
-                let left = self.lower_expression(binary.left)?;
-                let right = self.lower_expression(binary.right)?;
+                let mut left = self.lower_expression(binary.left)?;
+                let mut right = self.lower_expression(binary.right)?;
+                // When expanding domain predicates (`self <= 10`), untyped integer literals
+                // inherit the peer operand's integer carrier type instead of defaulting to `u64`.
+                if let (
+                    ExpressionNode::Integer(literal),
+                    Some(peer_ty @ ValueType::Scalar(ScalarType::Integer(_), _)),
+                ) = (
+                    self.context.syntax.expressions.expression(binary.right),
+                    left.result,
+                ) && right.result != Some(peer_ty)
+                    && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
+                {
+                    right.kind = ExpressionKind::Integer(coerced);
+                    right.result = Some(peer_ty);
+                } else if let (
+                    ExpressionNode::Integer(literal),
+                    Some(peer_ty @ ValueType::Scalar(ScalarType::Integer(_), _)),
+                ) = (
+                    self.context.syntax.expressions.expression(binary.left),
+                    right.result,
+                ) && left.result != Some(peer_ty)
+                    && let Some(coerced) = integer_value_from_literal(literal, peer_ty)
+                {
+                    left.kind = ExpressionKind::Integer(coerced);
+                    left.result = Some(peer_ty);
+                }
                 match binary.operator {
                     BinaryOperator::And => Ok(Expression {
                         call_context: None,
@@ -1618,7 +1719,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 let kind = match unary.operator {
                     UnaryOperator::LogicalNot => ExpressionKind::Not(Box::new(operand)),
                     UnaryOperator::BitwiseNot => ExpressionKind::BitwiseNot(Box::new(operand)),
-                    UnaryOperator::Dereference => ExpressionKind::Referent(Box::new(operand)),
+                    UnaryOperator::Dereference => {
+                        if let ExpressionKind::Slot(slot) = operand.kind
+                            && self.scope.is_borrowed(slot)
+                        {
+                            return Ok(operand);
+                        }
+                        ExpressionKind::Referent(Box::new(operand))
+                    }
                 };
                 Ok(Expression {
                     call_context: None,
@@ -1657,6 +1765,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ExpressionKind::Requalify(Box::new(operand)),
                         qualified_result,
                     )
+                } else if !cast.target_type.is_valid() {
+                    // Domain entry/exit cast (`as +Small`, `as -Small`) preserves the carrier value.
+                    return Ok(operand);
                 } else {
                     (ExpressionKind::Cast(Box::new(operand)), target_type)
                 };
@@ -2078,6 +2189,70 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
 
                 // 2. Declared domain or arithmetic policy membership check.
+                if let Some(domain_def) = self.context.domain_definition_by_name(&last_name) {
+                    let domain_facts: Vec<syntax_trees::item::ProofFact> = self
+                        .context
+                        .syntax
+                        .items
+                        .proof_facts(domain_def.facts)
+                        .to_vec();
+                    if domain_facts.is_empty() {
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Boolean(true),
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source,
+                        });
+                    }
+                    let previous_self = self.self_substitution.replace(subject);
+                    let mut combined: Option<Expression> = None;
+                    for fact in domain_facts {
+                        let fact_expr = match fact {
+                            syntax_trees::item::ProofFact::Expression(expr_handle) => {
+                                self.lower_expression(expr_handle)
+                            }
+                            syntax_trees::item::ProofFact::Membership(inner) => {
+                                let inner_subject = self.lower_expression(inner.value);
+                                match inner_subject {
+                                    Ok(_) => Ok(Expression {
+                                        call_context: None,
+                                        kind: ExpressionKind::Boolean(true),
+                                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                                        source,
+                                    }),
+                                    Err(err) => Err(err),
+                                }
+                            }
+                        };
+                        let fact_expr = match fact_expr {
+                            Ok(expr) => expr,
+                            Err(err) => {
+                                self.self_substitution = previous_self;
+                                return Err(err);
+                            }
+                        };
+                        combined = Some(match combined {
+                            None => fact_expr,
+                            Some(prev) => Expression {
+                                call_context: None,
+                                kind: ExpressionKind::ShortCircuit {
+                                    conjunction: true,
+                                    left: Box::new(prev),
+                                    right: Box::new(fact_expr),
+                                },
+                                result: Some(ValueType::plain(ScalarType::Boolean)),
+                                source,
+                            },
+                        });
+                    }
+                    self.self_substitution = previous_self;
+                    return Ok(combined.unwrap_or(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Boolean(true),
+                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                        source,
+                    }));
+                }
                 if self.context.is_declared_domain_name(&last_name) {
                     return Ok(Expression {
                         call_context: None,
