@@ -4817,6 +4817,49 @@ public machine test_published_lengths_of_a_local_array_and_a_byte_literal(
     require_ok(!|canonical_publish|::publish_canonical_psiart_v4(@bufs.workspace.input, @mutable bufs.workspace.scratch, @mutable bufs.out_bytes[..]).ok);
 }
 
+public machine test_fixed_byte_literals_use_scalar_array_storage(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U8, |typed_table|::FixedArrayLength::Literal { value: 3 });
+    let empty: u32 = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U8, |typed_table|::FixedArrayLength::Literal { value: 0 });
+    let bytes: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0, 0);
+    let view: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, bytes, |typed_table|::REF_ACCESS_SHARED, 0);
+    let raw: [u8; 3] = [255, 0, 65];
+    require_ok(|lowered_ir|::append_bytes(@mutable program, 1, view, "head") == 4);
+    require_ok(|lowered_ir|::append_bytes(@mutable program, 1, array, @raw[..]) == 5);
+    require_ok(|lowered_ir|::append_bytes(@mutable program, 1, empty, "") == 6);
+    require_ok(|lowered_ir|::append_bytes(@mutable program, 1, view, "tail") == 7);
+
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.op_count == 10 && bufs.workspace.input.struct_id_count == 3);
+    require_ok(bufs.workspace.input.ops[4].kind == |scalar_body|::INTEGER_CONSTANT && bufs.workspace.input.ops[4].constant == 255);
+    require_ok(bufs.workspace.input.ops[5].constant == 0 && bufs.workspace.input.ops[6].constant == 65);
+    require_ok(|scalar_body|::same_type(bufs.workspace.input.ops[4].result.scalar_type, |scalar_body|::unsigned_type(8)));
+    require_ok(bufs.workspace.input.struct_ids[0] == bufs.workspace.input.ops[4].result.id);
+    require_ok(bufs.workspace.input.struct_ids[1] == bufs.workspace.input.ops[5].result.id);
+    require_ok(bufs.workspace.input.struct_ids[2] == bufs.workspace.input.ops[6].result.id);
+    require_ok(bufs.workspace.input.struct_ops[1].op_tag == |structural|::OP_ESTABLISH_SCALAR_ARRAY && bufs.workspace.input.struct_ops[1].count_a == 3);
+    require_ok(bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_ESTABLISH_SCALAR_ARRAY && bufs.workspace.input.struct_ops[2].count_a == 0);
+    require_ok(|canonical_publish|::is_byte_literal(bufs.workspace.input.structural_places[3], 1, bufs.workspace.value_places[6].storage));
+
+    program.insts[4].arg_b = 2;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[4].arg_b = 3;
+    program.insts[4].type_id = |typed_table|::intern_array(@mutable typed.pool, |typed_table|::TYPE_U16, |typed_table|::FixedArrayLength::Literal { value: 3 });
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_byte_literal_destinations_have_dense_ordinals_and_no_operation_result(
     bufs: @mutable CanonicalPsiartTestBufs
 )
