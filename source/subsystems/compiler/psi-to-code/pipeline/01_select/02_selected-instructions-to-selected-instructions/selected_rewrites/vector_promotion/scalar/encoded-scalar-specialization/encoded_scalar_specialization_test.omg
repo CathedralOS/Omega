@@ -1147,3 +1147,122 @@ public machine test_pointer_escapes_and_mutated_param_descriptors_fail_closed()
     require_true(r_ideref8.state == |ess|::LATTICE_TOP);
     require_true(|ess|::const_lattice_equal(r_idir8, c4));
 }
+
+public machine test_edge_terminator_and_structural_binding_escapes()
+    satisfies EncodedScalarSpecializationTests::run
+    crashes? Trap
+{
+    // Call-like terminators (TailCall, InvokeNoNormal, OperationInvokeNoNormal, unknown) must be flagged.
+    require_true(!|ess|::is_unknown_call_terminator(|ess|::TERM_KIND_OTHER));
+    require_true(|ess|::is_unknown_call_terminator(|ess|::TERM_KIND_TAIL_CALL));
+    require_true(|ess|::is_unknown_call_terminator(|ess|::TERM_KIND_INVOKE_NO_NORMAL));
+    require_true(|ess|::is_unknown_call_terminator(|ess|::TERM_KIND_OP_INVOKE_NO_NORMAL));
+    require_true(|ess|::is_unknown_call_terminator(99u8));
+
+    let empty_state: |ess|::PtrEscapeState = |ess|::PtrEscapeState {
+        escaped_local_mask: 0u64,
+        param_mutated: |ess|::empty_param_mutated_masks(),
+        local_pass_count: 0u64,
+        param_forward_count: 0u64
+    };
+
+    // Structural bindings: Unused ignores slots; WholeValue escapes only destination (slot 1);
+    // Address escapes destination (slot 2) AND its published local base (slot 3);
+    // ScalarReference escapes destination (slot 4) AND its published local base (slot 5).
+    // Slot 0 remains unescaped.
+    let sbindings: [|ess|::StructuralBindingEscapeRecord; 4] = [
+        |ess|::StructuralBindingEscapeRecord {
+            transport_kind: |ess|::STRUCTURAL_TRANSPORT_UNUSED,
+            destination_slot: 0u32,
+            has_local_base: true,
+            base_local_slot: 6u32
+        },
+        |ess|::StructuralBindingEscapeRecord {
+            transport_kind: |ess|::STRUCTURAL_TRANSPORT_WHOLE_VALUE,
+            destination_slot: 1u32,
+            has_local_base: true,
+            base_local_slot: 7u32
+        },
+        |ess|::StructuralBindingEscapeRecord {
+            transport_kind: |ess|::STRUCTURAL_TRANSPORT_ADDRESS,
+            destination_slot: 2u32,
+            has_local_base: true,
+            base_local_slot: 3u32
+        },
+        |ess|::StructuralBindingEscapeRecord {
+            transport_kind: |ess|::STRUCTURAL_TRANSPORT_SCALAR_REFERENCE,
+            destination_slot: 4u32,
+            has_local_base: true,
+            base_local_slot: 5u32
+        }
+    ];
+    let after_sb: |ess|::PtrEscapeState = |ess|::escape_structural_binding_locals(@sbindings[..], empty_state);
+    // Bits 1, 2, 3, 4, 5 set => 2 + 4 + 8 + 16 + 32 = 62; slots 0, 6, 7 NOT escaped.
+    require_true(after_sb.escaped_local_mask == 62u64);
+
+    // Terminator operands: non-Def escapes slot 8; Def does NOT escape slot 9.
+    let term_ops: [|ess|::TerminatorOperandEscapeRecord; 2] = [
+        |ess|::TerminatorOperandEscapeRecord {
+            is_def: false,
+            has_ptr_origin: true,
+            ptr_origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 8u32, offset: 0u32 }
+        },
+        |ess|::TerminatorOperandEscapeRecord {
+            is_def: true,
+            has_ptr_origin: true,
+            ptr_origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 9u32, offset: 0u32 }
+        }
+    ];
+
+    // Edge registers: Argument (slot 10), Case (slot 11), non-ET Structural (slot 12) escape;
+    // ET-continuation Structural (slot 13), Parameter (slot 14), CaseParameter (slot 15) do NOT escape;
+    // EntryView (id 2) on Case edge marks EntryView(2) mutated.
+    let edge_regs: [|ess|::EdgeRegisterEscapeRecord; 7] = [
+        |ess|::EdgeRegisterEscapeRecord {
+            role: |ess|::EDGE_REG_ARGUMENT,
+            is_edge_transfer_continuation: false,
+            has_ptr_origin: true,
+            ptr_origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 10u32, offset: 0u32 }
+        },
+        |ess|::EdgeRegisterEscapeRecord {
+            role: |ess|::EDGE_REG_CASE,
+            is_edge_transfer_continuation: false,
+            has_ptr_origin: true,
+            ptr_origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 11u32, offset: 0u32 }
+        },
+        |ess|::EdgeRegisterEscapeRecord {
+            role: |ess|::EDGE_REG_STRUCTURAL,
+            is_edge_transfer_continuation: false,
+            has_ptr_origin: true,
+            ptr_origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 12u32, offset: 0u32 }
+        },
+        |ess|::EdgeRegisterEscapeRecord {
+            role: |ess|::EDGE_REG_STRUCTURAL,
+            is_edge_transfer_continuation: true,
+            has_ptr_origin: true,
+            ptr_origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 13u32, offset: 0u32 }
+        },
+        |ess|::EdgeRegisterEscapeRecord {
+            role: |ess|::EDGE_REG_PARAMETER,
+            is_edge_transfer_continuation: false,
+            has_ptr_origin: true,
+            ptr_origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 14u32, offset: 0u32 }
+        },
+        |ess|::EdgeRegisterEscapeRecord {
+            role: |ess|::EDGE_REG_CASE_PARAMETER,
+            is_edge_transfer_continuation: false,
+            has_ptr_origin: true,
+            ptr_origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 15u32, offset: 0u32 }
+        },
+        |ess|::EdgeRegisterEscapeRecord {
+            role: |ess|::EDGE_REG_CASE,
+            is_edge_transfer_continuation: false,
+            has_ptr_origin: true,
+            ptr_origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_ENTRY_VIEW, id: 2u32, offset: 0u32 }
+        }
+    ];
+    let after_edges: |ess|::PtrEscapeState = |ess|::escape_terminator_and_edge_pointers(@term_ops[..], @edge_regs[..], after_sb);
+    // Added bits 8 (256), 10 (1024), 11 (2048), 12 (4096) => 62 + 7424 = 7486; EntryView bit 2 => 4.
+    require_true(after_edges.escaped_local_mask == 7486u64);
+    require_true(after_edges.param_mutated.entry_view == 4u64);
+}

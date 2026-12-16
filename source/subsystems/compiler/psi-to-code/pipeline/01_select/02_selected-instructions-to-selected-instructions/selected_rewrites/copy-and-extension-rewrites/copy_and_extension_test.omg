@@ -205,7 +205,9 @@ public machine test_copy_removal_admit_apply_and_rejections(
         has_argument: true,
         has_parameter: false,
         has_local_spill_vreg: false,
-        local_spill_vreg: |cr|::NO_ID
+        local_spill_vreg: |cr|::NO_ID,
+        has_borrowed_case_pointer: false,
+        borrowed_case_pointer_vreg: |cr|::NO_ID
     };
 
     // Intervening redefinition of input (v0) at pos=1 must reject
@@ -232,7 +234,9 @@ public machine test_copy_removal_admit_apply_and_rejections(
         has_argument: true,
         has_parameter: true,
         has_local_spill_vreg: false,
-        local_spill_vreg: |cr|::NO_ID
+        local_spill_vreg: |cr|::NO_ID,
+        has_borrowed_case_pointer: false,
+        borrowed_case_pointer_vreg: |cr|::NO_ID
     };
     let rej_same_home_binding: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
         @bufs.copy_insts[..],
@@ -253,7 +257,9 @@ public machine test_copy_removal_admit_apply_and_rejections(
         has_argument: true,
         has_parameter: false,
         has_local_spill_vreg: false,
-        local_spill_vreg: |cr|::NO_ID
+        local_spill_vreg: |cr|::NO_ID,
+        has_borrowed_case_pointer: false,
+        borrowed_case_pointer_vreg: |cr|::NO_ID
     };
 
     // Intervening redefinition of v3 tied to input v0 on an operand must reject
@@ -340,6 +346,24 @@ public machine test_copy_removal_admit_apply_and_rejections(
     bufs.copy_insts[3u64].id = 13u32;
     bufs.operands[6u64].virtual_register = 2u32;
 
+    // Borrowed structural-case dispatch pointer mentioning output v1 must reject removal
+    bufs.succ_bindings[0u64].has_borrowed_case_pointer = true;
+    bufs.succ_bindings[0u64].borrowed_case_pointer_vreg = 1u32;
+    let rej_borrowed_case: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
+        @bufs.copy_insts[..],
+        @bufs.operands[0u64..7u64],
+        @bufs.vregs[..],
+        @bufs.spill_slots[..],
+        @bufs.succ_bindings[..],
+        10u32,
+        10u64,
+        100u64,
+        @mutable bufs.uses_out[..]
+    );
+    require_true(rej_borrowed_case.status == |cr|::COPY_ERR_UNSUPPORTED_USE);
+    // Point borrowed case pointer at v3 (higher than removed v1) so admission succeeds and redensification compacts v3 -> v2
+    bufs.succ_bindings[0u64].borrowed_case_pointer_vreg = 3u32;
+
     // Valid admission + out-of-range copy operand skip must fail closed before apply succeeds
     let ok_adm: |cr|::CopyRemovalAdmission = |cr|::admit_copy_removal(
         @bufs.copy_insts[..],
@@ -363,6 +387,11 @@ public machine test_copy_removal_admit_apply_and_rejections(
     require_true(bufs.operands[5u64].virtual_register == 1u32);
     require_true(bufs.operands[2u64].virtual_register == 2u32);
     require_true(bufs.spill_slots[0u64] == 2u32 && bufs.spill_slots[1u64] == 0u32);
+    // Redensifying successor bindings compacts argument v2 -> v1 and borrowed case pointer v3 -> v2,
+    // and fails closed if a removed register is still referenced.
+    require_true(|cr|::redensify_successor_bindings(@mutable bufs.succ_bindings[..], ok_adm.output_vreg));
+    require_true(bufs.succ_bindings[0u64].argument_vreg == 1u32 && bufs.succ_bindings[0u64].borrowed_case_pointer_vreg == 2u32);
+    require_true(!|cr|::redensify_successor_bindings(@mutable bufs.succ_bindings[..], 2u32));
 }
 
 public machine test_redundant_extension_matrix_and_admission(
@@ -609,7 +638,9 @@ public machine test_copied_call_operand_roster_views_and_rewrite(
         has_argument: true,
         has_parameter: false,
         has_local_spill_vreg: false,
-        local_spill_vreg: |cr|::NO_ID
+        local_spill_vreg: |cr|::NO_ID,
+        has_borrowed_case_pointer: false,
+        borrowed_case_pointer_vreg: |cr|::NO_ID
     };
 
     // Call clobbers bit 2 (mask=4 == 1<<2) AND v0 is live after call (inst 2) -> REJECT
@@ -660,8 +691,26 @@ public machine test_copied_call_operand_roster_views_and_rewrite(
     );
     require_true(rej_views.status == |cco|::CALL_FOLD_ERR_UNSUPPORTED_USE);
 
-    // Matching fixed view (entry_fixed_view = 2) and v0 NOT live after call (only insts 0..2) -> ADMIT + REWRITE
+    // Borrowed structural-case dispatch pointer keeping source v0 live across clobbering call -> REJECT
     bufs.vregs[0u64].entry_fixed_view = 2u16;
+    bufs.succ_bindings[0u64].has_borrowed_case_pointer = true;
+    bufs.succ_bindings[0u64].borrowed_case_pointer_vreg = 0u32;
+    let rej_borrowed_case_call: |cco|::CopiedCallAdmission = |cco|::admit_copied_call_operand(
+        @bufs.call_insts[0u64..2u64],
+        @bufs.operands[0u64..4u64],
+        @bufs.vregs[0u64..3u64],
+        @bufs.succ_bindings[..],
+        30u32,
+        31u32,
+        2u64,
+        5u64,
+        100u64
+    );
+    require_true(rej_borrowed_case_call.status == |cco|::CALL_FOLD_ERR_UNSUPPORTED_USE);
+    bufs.succ_bindings[0u64].has_borrowed_case_pointer = false;
+    bufs.succ_bindings[0u64].borrowed_case_pointer_vreg = |cr|::NO_ID;
+
+    // Matching fixed view (entry_fixed_view = 2) and v0 NOT live after call (only insts 0..2) -> ADMIT + REWRITE
     let adm_ok: |cco|::CopiedCallAdmission = |cco|::admit_copied_call_operand(
         @bufs.call_insts[0u64..2u64],
         @bufs.operands[0u64..4u64],

@@ -1242,6 +1242,153 @@ public machine resolve_outgoing_ptr_passes(
     )
 }
 
+public const STRUCTURAL_TRANSPORT_UNUSED: u8 = 0u8;
+public const STRUCTURAL_TRANSPORT_WHOLE_VALUE: u8 = 1u8;
+public const STRUCTURAL_TRANSPORT_ADDRESS: u8 = 2u8;
+public const STRUCTURAL_TRANSPORT_SCALAR_REFERENCE: u8 = 3u8;
+
+public const EDGE_REG_ARGUMENT: u8 = 0u8;
+public const EDGE_REG_CASE: u8 = 1u8;
+public const EDGE_REG_STRUCTURAL: u8 = 2u8;
+public const EDGE_REG_PARAMETER: u8 = 3u8;
+public const EDGE_REG_CASE_PARAMETER: u8 = 4u8;
+
+public const TERM_KIND_OTHER: u8 = 0u8;
+public const TERM_KIND_TAIL_CALL: u8 = 1u8;
+public const TERM_KIND_INVOKE_NO_NORMAL: u8 = 2u8;
+public const TERM_KIND_OP_INVOKE_NO_NORMAL: u8 = 3u8;
+
+public data StructuralBindingEscapeRecord [copy] {
+    transport_kind: u8;
+    destination_slot: u32;
+    has_local_base: bool;
+    base_local_slot: u32;
+}
+
+public data TerminatorOperandEscapeRecord [copy] {
+    is_def: bool;
+    has_ptr_origin: bool;
+    ptr_origin: PtrOrigin;
+}
+
+public data EdgeRegisterEscapeRecord [copy] {
+    role: u8;
+    is_edge_transfer_continuation: bool;
+    has_ptr_origin: bool;
+    ptr_origin: PtrOrigin;
+}
+
+// Mirrors `analyze_function` call-like terminator check (`#18849`): TailCall,
+// InvokeNoNormal, and OperationInvokeNoNormal (and unknown tags, failing closed)
+// must be recorded in `unknown_call_sites`.
+public machine is_unknown_call_terminator(
+    term_kind: u8
+) -> bool {
+    term_kind != TERM_KIND_OTHER
+}
+
+machine escape_structural_bindings_loop(
+    bindings: @[StructuralBindingEscapeRecord],
+    idx: u64,
+    state: PtrEscapeState
+) -> PtrEscapeState
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    transition idx < bindings.length {
+        false -> state,
+        true -> {
+            let b: StructuralBindingEscapeRecord = bindings[idx];
+            let next_state: PtrEscapeState = match b.transport_kind {
+                0u8 -> state,
+                1u8 -> mark_ptr_escaped(PtrOrigin { kind: 1u8, id: b.destination_slot, offset: 0u32 }, state),
+                _ -> {
+                    // Address, ScalarReference, or unknown transport (fail-closed):
+                    // escape destination AND any published local base slot.
+                    let after_dest: PtrEscapeState = mark_ptr_escaped(PtrOrigin { kind: 1u8, id: b.destination_slot, offset: 0u32 }, state);
+                    match b.has_local_base {
+                        true -> mark_ptr_escaped(PtrOrigin { kind: 1u8, id: b.base_local_slot, offset: 0u32 }, after_dest),
+                        false -> after_dest
+                    }
+                }
+            };
+            escape_structural_bindings_loop(bindings, idx + 1u64, next_state)
+        }
+    }
+}
+
+// Mirrors `analyze_function` structural edge binding escape scan (`#18849`):
+// escapes every written destination slot and every Local base published via
+// Address or ScalarReference structural bindings.
+public machine escape_structural_binding_locals(
+    bindings: @[StructuralBindingEscapeRecord],
+    initial_state: PtrEscapeState
+) -> PtrEscapeState {
+    escape_structural_bindings_loop(bindings, 0u64, initial_state)
+}
+
+machine escape_terminator_operands_loop(
+    operands: @[TerminatorOperandEscapeRecord],
+    idx: u64,
+    state: PtrEscapeState
+) -> PtrEscapeState
+    requires idx <= operands.length
+    terminates by operands.length - idx
+{
+    transition idx < operands.length {
+        false -> state,
+        true -> {
+            let op: TerminatorOperandEscapeRecord = operands[idx];
+            let next_state: PtrEscapeState = match !op.is_def && op.has_ptr_origin {
+                true -> mark_ptr_escaped(op.ptr_origin, state),
+                false -> state
+            };
+            escape_terminator_operands_loop(operands, idx + 1u64, next_state)
+        }
+    }
+}
+
+machine escape_edge_registers_loop(
+    edges: @[EdgeRegisterEscapeRecord],
+    idx: u64,
+    state: PtrEscapeState
+) -> PtrEscapeState
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    transition idx < edges.length {
+        false -> state,
+        true -> {
+            let e: EdgeRegisterEscapeRecord = edges[idx];
+            let role_escapes: bool = match e.role {
+                0u8 -> true,
+                1u8 -> true,
+                2u8 -> !e.is_edge_transfer_continuation,
+                3u8 -> false,
+                4u8 -> false,
+                _ -> true
+            };
+            let next_state: PtrEscapeState = match role_escapes && e.has_ptr_origin {
+                true -> mark_ptr_escaped(e.ptr_origin, state),
+                false -> state
+            };
+            escape_edge_registers_loop(edges, idx + 1u64, next_state)
+        }
+    }
+}
+
+// Mirrors `analyze_function` terminator and successor-edge pointer escape scan
+// (`#18849`): escapes non-Def terminator operand pointer origins and successor
+// edge Argument, Case, and non-EdgeTransferContinuation Structural pointers.
+public machine escape_terminator_and_edge_pointers(
+    term_operands: @[TerminatorOperandEscapeRecord],
+    edge_registers: @[EdgeRegisterEscapeRecord],
+    initial_state: PtrEscapeState
+) -> PtrEscapeState {
+    let after_term: PtrEscapeState = escape_terminator_operands_loop(term_operands, 0u64, initial_state);
+    escape_edge_registers_loop(edge_registers, 0u64, after_term)
+}
+
 machine poison_param_mutated_masks_slice(
     masks: @mutable [ParamMutatedMasks],
     idx: u64

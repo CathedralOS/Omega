@@ -495,20 +495,8 @@ machine successor_mentions_vreg(
     binding_index: u64
 ) -> bool
     requires binding_index <= bindings.length
-    terminates by bindings.length - binding_index
 {
-    transition binding_index >= bindings.length {
-        true -> false,
-        _ -> {
-            let b: |cr|::SuccessorBinding = bindings[binding_index];
-            let hit: bool = (b.has_argument && b.argument_vreg == vreg) || (b.has_parameter && b.parameter_vreg == vreg) || (b.has_local_spill_vreg
-                && b.local_spill_vreg == vreg);
-            transition hit {
-                true -> true,
-                _ -> successor_mentions_vreg(bindings, vreg, binding_index + 1u64)
-            }
-        }
-    }
+    |cr|::successor_mentions(bindings[binding_index..bindings.length], vreg)
 }
 
 machine call_err(
