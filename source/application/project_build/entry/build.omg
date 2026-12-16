@@ -6,6 +6,7 @@ use activation/receiver_inputs_test.omg as receiver;
 use activation/returned_product_test.omg as product;
 use host/staged_children_test.omg as staged;
 use host/provider_requests_test.omg as providers;
+use host/service_requests_test.omg as services;
 use host/dependency_requests_test.omg as requests;
 
 machine build(
@@ -84,6 +85,7 @@ machine build(
     _ = builder.tests.group::<|deferred|::ProductImportTests::run>();
     _ = builder.tests.group::<|test|::BuildEntryTests::run>();
     _ = builder.tests.group::<|providers|::ProviderRequestTests::run, |receiver|::with_buffers>();
+    _ = builder.tests.group::<|services|::ServiceRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|receiver|::ReceiverInputTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|staged|::StagedChildrenTests::run, |staged|::with_buffers>();

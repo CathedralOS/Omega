@@ -1,0 +1,90 @@
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
+use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
+use host/service_requests.omg as adapter;
+use activation/receiver_inputs_test.omg as fixtures;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+
+public trait ServiceRequestTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine call(
+    operation: u64,
+    action: |source|::Request
+) -> |source|::Call {
+    |source|::Call {
+        machine_id: 1,
+        operation_id: operation,
+        boundary_id: match action in |source|::Request::PrepareService {
+            true -> 4,
+            false -> 8
+        },
+        request: action
+    }
+}
+
+public machine test_interleaved_service_descriptions_use_the_checked_application(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ServiceRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 1, .. };
+    let receiver: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 8 };
+    |tickets|::begin(@mutable host, owner, receiver);
+    mutable summary: |inspection|::ModuleSummary;
+    summary.identity_count = 10;
+    summary.counts.service_count = 1;
+    summary.counts.service_parent_count = 0;
+    buffers.tables.services[0] = |wire|::ServiceDeclarationRow { service_id: 3, identity: 9, .. };
+    mutable calls: [|source|::Call; 5] = [
+        call(1, |source|::Request::PrepareService { occurrence: 10, service: 3 }),
+        call(2, |source|::Request::RegisterPath),
+        call(3, |source|::Request::PrepareService { occurrence: 20, service: 3 }),
+        call(4, |source|::Request::DescribeService { occurrence: 20, service: 3 }),
+        call(5, |source|::Request::DescribeService { occurrence: 10, service: 3 })
+    ];
+    summary.identity.program_fingerprint[31] = 1;
+    check(!|adapter|::install(@mutable host, @calls[..], @summary, @buffers.tables));
+    summary.identity.program_fingerprint[31] = 0;
+    check(!|adapter|::install(@mutable host, @calls[..4], @summary, @buffers.tables));
+    check(host.count == 0 && host.catalog.count == 0);
+    calls[4].machine_id = 2;
+    check(!|adapter|::install(@mutable host, @calls[..], @summary, @buffers.tables));
+    calls[4] = call(5, |source|::Request::DescribeService { occurrence: 10, service: 9 });
+    check(!|adapter|::install(@mutable host, @calls[..], @summary, @buffers.tables));
+    calls[4] = call(5, |source|::Request::DescribeService { occurrence: 10, service: 3 });
+    calls[1] = call(2, |source|::Request::PrepareService { occurrence: 10, service: 3 });
+    check(!|adapter|::install(@mutable host, @calls[..], @summary, @buffers.tables));
+    calls[1] = call(2, |source|::Request::RegisterPath);
+    check(|adapter|::install(@mutable host, @calls[..], @summary, @buffers.tables));
+    check(host.count == 2);
+    let first: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 4 };
+    let wrong: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 4, boundary_id: 8 };
+    let matching: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: 5, boundary_id: 8 };
+    check(|tickets|::dispatch(@mutable host, owner, first, |tickets|::Arguments::Original { receiver: receiver }) in |tickets|::Result::Ticket);
+    let value: |tickets|::Arguments = |tickets|::Arguments::Describe { ticket: 0, structural_type: 11 };
+    check(|tickets|::dispatch(@mutable host, owner, wrong, value) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, matching, value) in |tickets|::Result::Service);
+    check(host.service_count == 1 && host.services[0].identity_index == 9);
+}
