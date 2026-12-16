@@ -252,6 +252,60 @@ fn original_build_bindings_retain_their_real_toolchain_requirement_calls() {
 }
 
 #[test]
+fn side_table_build_stage_retains_assembled_sources_and_entry_without_typed_trees() {
+    let root = fixture_repository::root()
+        .join("tests/fixtures/generics/run/implementation_parameter_contract/build.omg");
+    let mut catalogue = source_compiler::CompilationSources::default();
+    let mut timings = CompileTimings::default();
+    let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
+        &root,
+        None,
+        None,
+        &mut timings,
+        &mut catalogue,
+    )
+    .expect("the original program's source capture");
+    let (_, assembled) = checkpoint
+        .assemble(None, &Default::default(), &mut timings, &mut catalogue)
+        .expect("the ordinary Build source and real toolchain prelude");
+    let stage = assembled
+        .build_stage_source()
+        .expect("assembled Build stage source");
+    let primary = stage.entry.source_id;
+    let request = stage
+        .parsed
+        .into_side_table_request(primary)
+        .expect("assembled Build stage converts to side-table request without TypedTrees");
+    let sources = request
+        .resolution
+        .sources
+        .as_ref()
+        .expect("side-table request retains assembled SourceMap");
+    let primary_file = sources
+        .get(primary)
+        .expect("side-table request retains the primary Build source");
+    assert_eq!(primary_file.origin, SourceOrigin::User);
+    assert!(
+        primary_file
+            .path
+            .ends_with("tests/fixtures/generics/run/implementation_parameter_contract/build.omg"),
+        "unexpected primary Build path: {:?}",
+        primary_file.path
+    );
+    assert!(
+        sources.files().any(|file| {
+            file.origin == SourceOrigin::Toolchain
+                && source_admission::source_identity::is_build_prelude_path(&file.path)
+        }),
+        "assembled Build source map retains the toolchain build prelude"
+    );
+    assert!(
+        request.resolution.syntax.root_item_count() > 0,
+        "assembled Build syntax trees retain parsed items"
+    );
+}
+
+#[test]
 fn the_build_assembly_reports_only_the_imports_needed_to_execute_it() {
     let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
         "build-import-purposes",
