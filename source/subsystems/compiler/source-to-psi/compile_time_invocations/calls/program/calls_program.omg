@@ -384,18 +384,18 @@ public machine validate_selection_operands(
         false -> {
             mutable stack: [u64; 64];
             mutable visited: [u8; 64];
-            zero_visited(@mutable visited, 0u64, operands.length);
+            zero_visited(@mutable visited[..], 0u64, operands.length);
             stack[0u64] = root;
-            walk(operands, @mutable stack, @mutable visited, 1u64, operands.length)
+            walk(operands, @mutable stack[..], @mutable visited[..], 1u64, operands.length)
         }
     }
 
     machine zero_visited(
-        visited: @mutable [u8; 64],
+        visited: @mutable [u8],
         idx: u64,
         len: u64
     )
-        requires len <= 64u64
+        requires len <= visited.length
         requires idx <= len
         reaches none
         terminates by len - idx
@@ -410,12 +410,13 @@ public machine validate_selection_operands(
     }
 
     machine push_children(
-        stack: @mutable [u64; 64],
+        stack: @mutable [u64],
         sp: u64,
         cur: u64,
         end: u64,
         node_count: u64
     ) -> u64
+        requires 64u64 <= stack.length
         requires sp <= 64u64
         requires cur <= end
         ensures result <= 64u64
@@ -437,12 +438,14 @@ public machine validate_selection_operands(
 
     machine walk(
         table: @[StaticOperandNode],
-        stack: @mutable [u64; 64],
-        visited: @mutable [u8; 64],
+        stack: @mutable [u64],
+        visited: @mutable [u8],
         sp: u64,
         rem_unvisited: u64
     ) -> u8
         requires table.length <= 64u64
+        requires 64u64 <= stack.length
+        requires 64u64 <= visited.length
         requires sp <= 64u64
         requires rem_unvisited <= 64u64
         reaches none

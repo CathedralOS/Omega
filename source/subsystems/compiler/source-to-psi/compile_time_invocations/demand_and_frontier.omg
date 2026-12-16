@@ -50,11 +50,11 @@ machine empty_demand_outcome(
 
 machine settle_round_items(
     order: @mutable |demand_order_pkg|::DemandOrder,
-    items: @[u32; 32],
+    items: @[u32],
     item_index: u64,
     item_count: u64
 ) -> bool
-    requires item_index <= item_count && item_count <= 32u64
+    requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index
     reaches none
 {
@@ -93,7 +93,7 @@ machine run_demand_order_rounds(
                             transition round_result.len <= 32u64 {
                                 false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_CAPACITY, round_result.kind, round_result.len),
                                 true -> {
-                                    let settled_ok: bool = settle_round_items(order, @round_result.items, 0u64, round_result.len);
+                                    let settled_ok: bool = settle_round_items(order, @round_result.items[..], 0u64, round_result.len);
                                     transition settled_ok {
                                         false -> |ref|::refusal_with_detail(|ref|::CTI_ERR_DEMAND_ORDER_BUILD, 1u8, round_count),
                                         true -> run_demand_order_rounds(order, round_count + 1u64, max_rounds)
@@ -266,11 +266,11 @@ public machine orchestrate_demand_and_frontier(
 
 machine copy_initial_scope_entries(
     source_entries: @[u32],
-    destination_entries: @mutable [u32; 32],
+    destination_entries: @mutable [u32],
     entry_index: u64,
     entry_count: u64
 )
-    requires entry_index <= entry_count && entry_count <= source_entries.length && entry_count <= 32u64
+    requires entry_index <= entry_count && entry_count <= source_entries.length && entry_count <= destination_entries.length
     terminates by entry_count - entry_index
     reaches none
 {
@@ -473,7 +473,7 @@ machine orchestrate_candidates_and_reflection(
                 true -> empty_demand_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_SPECIALIZED_SCOPE_CAPACITY, 0u8, initial_scope_entries.length)),
                 false -> {
                     mutable scope_entries: [u32; 32] = zero_value::<[u32; 32]>();
-                    copy_initial_scope_entries(initial_scope_entries, @mutable scope_entries, 0u64, initial_scope_entries.length);
+                    copy_initial_scope_entries(initial_scope_entries, @mutable scope_entries[..], 0u64, initial_scope_entries.length);
                     let scope_prop: |candidates_pkg|::ScopePropOutcome = |candidates_pkg|::propagate_specialized_scope_entries(
                         specialized_entries,
                         provider_selections,

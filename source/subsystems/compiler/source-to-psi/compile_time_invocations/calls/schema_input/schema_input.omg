@@ -434,11 +434,11 @@ machine push_array_runs_loop(
     end: u64,
     has_prev: bool,
     prev_hash: u64,
-    work: @mutable [WorkEntry; 64],
+    work: @mutable [WorkEntry],
     w_len: u64,
     skipped: u64
 ) -> PushArrayResult
-    requires idx <= end && end <= items.length && w_len <= 64u64 && skipped <= 65536u64
+    requires idx <= end && end <= items.length && 64u64 <= work.length && w_len <= 64u64 && skipped <= 65536u64
     ensures result.next_w <= 64u64
     reaches none
     terminates by end - idx
@@ -492,7 +492,7 @@ machine check_fields_loop(
     values: @[SchemaValueNode],
     offset: u64,
     len: u64,
-    work: @mutable [WorkEntry; 64],
+    work: @mutable [WorkEntry],
     w_len: u64
 ) -> CheckFieldsResult
     requires f_start <= fields.length
@@ -500,6 +500,7 @@ machine check_fields_loop(
         && b_start <= bindings.length
         && len <= bindings.length - b_start
         && offset <= len
+        && 64u64 <= work.length
         && w_len <= 64u64
     ensures result.next_w <= 64u64
     reaches none
@@ -557,10 +558,10 @@ machine check_one_node(
     field_bindings: @[SchemaFieldBinding],
     ty_id: u32,
     val_idx: u32,
-    work: @mutable [WorkEntry; 64],
+    work: @mutable [WorkEntry],
     pop_w: u64
 ) -> CheckOneStep
-    requires pop_w <= 64u64
+    requires 64u64 <= work.length && pop_w <= 64u64
     ensures result.next_w <= 64u64
     reaches none
 {
@@ -968,15 +969,15 @@ machine check_worklist_loop(
     values: @[SchemaValueNode],
     array_items: @[u32],
     field_bindings: @[SchemaFieldBinding],
-    work: @mutable [WorkEntry; 64],
+    work: @mutable [WorkEntry],
     work_len: u64,
-    visited: @mutable [bool; 64],
+    visited: @mutable [bool],
     rem_unvisited: u64,
     checked_nodes: u64,
     skipped_runs: u64,
     eval_clauses: u64
 ) -> SchemaAdmitOutcome
-    requires work_len <= 64u64 && rem_unvisited <= 64u64
+    requires 64u64 <= work.length && work_len <= 64u64 && 64u64 <= visited.length && rem_unvisited <= 64u64
     reaches none
     terminates by 65u64 * rem_unvisited + work_len
 {
@@ -1149,9 +1150,9 @@ public machine admit_schema_input(
                         values,
                         array_items,
                         field_bindings,
-                        @mutable work,
+                        @mutable work[..],
                         1u64,
-                        @mutable visited,
+                        @mutable visited[..],
                         rem,
                         0u64,
                         0u64,
