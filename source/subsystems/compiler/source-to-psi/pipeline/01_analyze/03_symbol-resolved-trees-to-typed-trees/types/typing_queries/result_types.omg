@@ -438,14 +438,15 @@ machine push_generic_args(
 }
 
 machine pair_already_seen(
-    seen_formal: @[u32; 64],
-    seen_concrete: @[u32; 64],
+    seen_formal: @[u32],
+    seen_concrete: @[u32],
     seen_len: u64,
     formal: u32,
     concrete: u32,
     idx: u64
 ) -> bool
-    requires seen_len <= 64u64
+    requires seen_len <= seen_formal.length
+    requires seen_len <= seen_concrete.length
     requires idx <= seen_len
     terminates by seen_len - idx
 {
@@ -466,13 +467,15 @@ machine drain_type_arg_inference(
     param_symbols: @[u32],
     substitutions: @mutable [u32],
     stack: @mutable [TypePairWork],
-    seen_formal: @mutable [u32; 64],
-    seen_concrete: @mutable [u32; 64],
+    seen_formal: @mutable [u32],
+    seen_concrete: @mutable [u32],
     seen_len: u64,
     depth: u64
 ) -> bool
     requires param_symbols.length == substitutions.length
     requires stack.length <= 1048576u64
+    requires 64u64 <= seen_formal.length
+    requires 64u64 <= seen_concrete.length
     requires seen_len <= 64u64
     requires depth <= stack.length
     terminates by 1048577u64 * (64u64 - seen_len) + depth
@@ -612,7 +615,17 @@ public machine infer_declared_type_arguments_iterative(
             mutable seen_formal: [u32; 64];
             mutable seen_concrete: [u32; 64];
             work_stack[0u64] = TypePairWork { formal: formal_root, concrete: concrete_root };
-            drain_type_arg_inference(nodes, child_args, param_symbols, substitutions, work_stack, @mutable seen_formal, @mutable seen_concrete, 0u64, 1u64)
+            drain_type_arg_inference(
+                nodes,
+                child_args,
+                param_symbols,
+                substitutions,
+                work_stack,
+                @mutable seen_formal[..],
+                @mutable seen_concrete[..],
+                0u64,
+                1u64
+            )
         }
     }
 }

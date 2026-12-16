@@ -208,7 +208,7 @@ public machine finish(
     ) {
         mutable rows: [|inference|::LocatorParamRow; 3];
         mutable slots: [u32; 3];
-        fill(@arguments.selected[..], @mutable rows, @mutable slots, 3);
+        fill(@arguments.selected[..], @mutable rows[..], @mutable slots[..], 3);
         let zero: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
         _ = |inference|::fill_locator_inactive_const_defaults(true, @rows[..], @mutable slots[..], zero);
         arguments.selected[0] = slots[0];
@@ -218,11 +218,11 @@ public machine finish(
 
     machine fill(
         values: @[u32],
-        rows: @mutable [|inference|::LocatorParamRow; 3],
-        slots: @mutable [u32; 3],
+        rows: @mutable [|inference|::LocatorParamRow],
+        slots: @mutable [u32],
         remaining: u64
     )
-        requires remaining <= 3 && values.length >= 3
+        requires remaining <= 3 && values.length >= 3 && 3 <= rows.length && 3 <= slots.length
         terminates by remaining
     {
         transition remaining > 0 {

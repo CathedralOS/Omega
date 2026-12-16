@@ -235,7 +235,7 @@ machine guarded_read(
         false -> false,
         true -> {
             mutable rows: [Guard; |exprs|::EXPRESSION_CAPACITY];
-            collect(table, resolved, typed, read, subject, variant, @mutable rows, 0, last);
+            collect(table, resolved, typed, read, subject, variant, @mutable rows[..], 0, last);
             rows[last].guarded && !rows[last].unguarded
         }
     }
@@ -247,11 +247,11 @@ machine guarded_read(
         read: |rel|::PageHandle,
         subject: u32,
         variant: u32,
-        rows: @mutable [Guard; |exprs|::EXPRESSION_CAPACITY],
+        rows: @mutable [Guard],
         index: u64,
         last: u64
     )
-        requires index <= last && last < |exprs|::EXPRESSION_CAPACITY
+        requires index <= last && last < |exprs|::EXPRESSION_CAPACITY && last < rows.length
         terminates by last - index
     {
         let empty: Guard = Guard { .. };

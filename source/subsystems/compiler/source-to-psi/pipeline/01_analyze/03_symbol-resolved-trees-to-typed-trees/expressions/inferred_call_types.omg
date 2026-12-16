@@ -109,11 +109,11 @@ const NODE_SLOTS: u64 = |types|::MAX_TYPES + 1;
 
 machine project(
     pool: @|types|::TypePool,
-    nodes: @mutable [|results|::InferTypeNode; NODE_SLOTS],
+    nodes: @mutable [|results|::InferTypeNode],
     index: u64,
     limit: u64
 )
-    requires index <= limit && limit <= |types|::MAX_TYPES
+    requires index <= limit && limit <= |types|::MAX_TYPES && limit < nodes.length
     terminates by limit - index
 {
     transition index < limit {
@@ -158,7 +158,7 @@ machine binding(
             |results|::RESULT_ABSENT,
         _ -> {
             mutable nodes: [|results|::InferTypeNode; NODE_SLOTS];
-            project(pool, @mutable nodes, 0, count);
+            project(pool, @mutable nodes[..], 0, count);
             mutable stack: [|results|::TypePairWork; |types|::MAX_TYPE_ARGS];
             mutable names: [u32; 1];
             mutable substitutions: [u32; 1];
