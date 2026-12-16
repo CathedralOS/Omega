@@ -101,6 +101,46 @@ pub(crate) struct BuildProviderInstallation {
     pub(crate) awaited: Vec<semantic_vocabulary::BoundaryMachineId>,
 }
 
+impl BuildProviderInstallation {
+    /// Admit a boundary-free side-table Build invocation directly against the
+    /// interpreter's runtime supply and reachability checks without legacy `TypedTrees`.
+    pub(crate) fn for_summary(
+        produced: &source_compiler::publication::ProducedTerminalProgram,
+        diagnostic_output_bytes: Option<u64>,
+    ) -> Result<Self, String> {
+        let artifact = produced.view();
+        let program = terminal_interpreter::TerminalProgram::borrow(artifact)
+            .map_err(|error| error.to_string())?;
+        let supplies = program
+            .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
+                installation: None,
+                native_code_layouts: None,
+                host_imports: &[],
+                external_completions: &[],
+                entry: None,
+                x86_flags: None,
+                memory_ordering: None,
+                target_machines: None,
+                target_layouts: None,
+            })
+            .map_err(|reason| format!("side-table Build supplies: {reason:?}"))?;
+        let demand = program
+            .execution_requirements(Some(&supplies))
+            .map_err(|reason| format!("side-table Build execution closure: {reason:?}"))?;
+        if !demand.imports.is_empty() {
+            return Err("side-table Build host does not yet admit boundary imports".into());
+        }
+        Ok(Self {
+            imports: Vec::new(),
+            host_bindings: Vec::new(),
+            diagnostic_output_bytes,
+            network: Vec::new(),
+            supplies,
+            awaited: Vec::new(),
+        })
+    }
+}
+
 impl BuildProviderScope {
     pub(crate) fn for_packages(
         packages: Option<&package_compilation::PackageCompilationInputs>,
