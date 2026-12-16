@@ -1,6 +1,7 @@
 // Functional tests for `pm_staged_handoff_and_publication`.
 
 use handoff_and_publication.omg as hp;
+use {wire}/record_views.omg as views;
 
 public data HandoffTestBufs {
     settled: [|hp|::SettledSourceEntry; 16];
@@ -141,6 +142,20 @@ machine test_settled_executions_and_staged_grants(
     require_true(!|hp|::staged_grants_admits(grants, |hp|::OP_UNSCOPED_FS, 0u64));
 }
 
+machine span(
+    offset: u64,
+    length: u64
+) -> |views|::FieldSpan {
+    |views|::FieldSpan { offset: offset, length: length }
+}
+
+machine supplied(
+    offset: u64,
+    length: u64
+) -> |hp|::Alias {
+    |hp|::Alias::Explicit { name: span(offset, length) }
+}
+
 // Test 2: successor_inputs validation, alias scoping per purpose, and product-or-demanded selection.
 machine test_successor_inputs_handoff(
     bufs: @mutable HandoffTestBufs
@@ -152,17 +167,20 @@ machine test_successor_inputs_handoff(
     bufs.prepared[0] = |hp|::PreparedEntry {
         purpose: |hp|::PURPOSE_PRODUCT,
         ordinal: 0,
-        settled_identity: 10
+        settled_identity: 10,
+        package_name: span(3, 3)
     };
     bufs.prepared[1] = |hp|::PreparedEntry {
         purpose: |hp|::PURPOSE_BUILD,
         ordinal: 0,
-        settled_identity: 20
+        settled_identity: 20,
+        package_name: span(6, 3)
     };
     bufs.prepared[2] = |hp|::PreparedEntry {
         purpose: |hp|::PURPOSE_BUILD,
         ordinal: 1,
-        settled_identity: 30
+        settled_identity: 30,
+        package_name: span(0, 3)
     };
 
     bufs.demands[0] = |hp|::DemandedSource {
@@ -171,53 +189,42 @@ machine test_successor_inputs_handoff(
         package_identity: 20
     };
 
-    // Issued: same alias_id 7 across Product & Build is ALLOWED; Build#1 is forwarded so 2 libraries emitted.
+    // Product's explicit "one" and Build's default "one" are separate.
+    // Build#1 forwards "more" for another package named "one".
     bufs.issued[0] = |hp|::IssuedDepRequest {
         purpose: |hp|::PURPOSE_PRODUCT,
-        alias_id: 7,
+        alias: supplied(0, 3),
         forwarded: false
     };
-    bufs.issued[1] = |hp|::IssuedDepRequest { purpose: |hp|::PURPOSE_BUILD, alias_id: 7, forwarded: false };
-    bufs.issued[2] = |hp|::IssuedDepRequest { purpose: |hp|::PURPOSE_BUILD, alias_id: 8, forwarded: true };
+    bufs.issued[1] = |hp|::IssuedDepRequest {
+        purpose: |hp|::PURPOSE_BUILD,
+        alias: |hp|::Alias::Declared,
+        forwarded: false
+    };
+    bufs.issued[2] = |hp|::IssuedDepRequest {
+        purpose: |hp|::PURPOSE_BUILD,
+        alias: supplied(3, 4),
+        forwarded: true
+    };
 
-    let ok: |hp|::SuccessorInputsSummary = |hp|::validate_successor_inputs(
-        @bufs.demands[..],
-        1u64,
-        @bufs.prepared[..],
-        3u64,
-        @bufs.issued[..],
-        3u64,
-        @mutable bufs.bindings[..]
-    );
+    let ok: |hp|::SuccessorInputsSummary = join(bufs);
     require_true(ok.err == |hp|::STATUS_OK && ok.library_count == 2u64 && ok.input_count == 2u64);
     require_true(bufs.bindings[1].retain_input && !bufs.bindings[1].supply_library);
     require_true(!bufs.bindings[2].retain_input && bufs.bindings[2].supply_library);
 
-    // Duplicate alias within Build purpose refuses.
-    bufs.issued[2].alias_id = 7;
-    let dup: |hp|::SuccessorInputsSummary = |hp|::validate_successor_inputs(
-        @bufs.demands[..],
-        1u64,
-        @bufs.prepared[..],
-        3u64,
-        @bufs.issued[..],
-        3u64,
-        @mutable bufs.bindings[..]
-    );
-    require_true(dup.err == |hp|::ERR_DUPLICATE_STAGED_ALIAS);
+    require_true(bufs.bindings[0].explicit && bufs.bindings[0].name.offset == 0);
+    require_true(!bufs.bindings[1].explicit && bufs.bindings[1].name.offset == 6);
+    require_true(bufs.bindings[2].explicit && bufs.bindings[2].name.length == 4);
+
+    // An explicit alias at a different offset collides with a declared name.
+    bufs.issued[2].alias = supplied(7, 3);
+    let dup: |hp|::SuccessorInputsSummary = join(bufs);
+    require_true(dup.err == |hp|::ERR_DUPLICATE_STAGED_ALIAS && dup.binding_count == 0 && dup.library_count == 0 && dup.input_count == 0);
 
     // Demanded package identity mismatch refuses.
-    bufs.issued[2].alias_id = 8;
+    bufs.issued[2].alias = supplied(3, 4);
     bufs.demands[0].package_identity = 99;
-    let mismatch: |hp|::SuccessorInputsSummary = |hp|::validate_successor_inputs(
-        @bufs.demands[..],
-        1u64,
-        @bufs.prepared[..],
-        3u64,
-        @bufs.issued[..],
-        3u64,
-        @mutable bufs.bindings[..]
-    );
+    let mismatch: |hp|::SuccessorInputsSummary = join(bufs);
     require_true(mismatch.err == |hp|::ERR_DEMAND_INSTANCE_MISMATCH);
 
     // Prepared dependency without registration refuses.
@@ -229,21 +236,39 @@ machine test_successor_inputs_handoff(
         3u64,
         @bufs.issued[..],
         2u64,
+        "onemoreone",
+        "onetwoone",
         @mutable bufs.bindings[..]
     );
     require_true(extra_prep.err == |hp|::ERR_PREPARED_WITHOUT_REGISTRATION);
 
     // Unknown purpose > PURPOSE_BUILD in prepared, demands, or issued refuses.
     bufs.prepared[2].purpose = 99u8;
-    require_true(|hp|::validate_successor_inputs(@bufs.demands[..], 1u64, @bufs.prepared[..], 3u64, @bufs.issued[..], 3u64, @mutable bufs.bindings[..]).err == |hp|::ERR_INVALID_PURPOSE);
+    require_true(join(bufs).err == |hp|::ERR_INVALID_PURPOSE);
     bufs.prepared[2].purpose = |hp|::PURPOSE_BUILD;
     bufs.issued[2].purpose = 99u8;
-    require_true(|hp|::validate_successor_inputs(@bufs.demands[..], 1u64, @bufs.prepared[..], 3u64, @bufs.issued[..], 3u64, @mutable bufs.bindings[..]).err == |hp|::ERR_INVALID_PURPOSE);
+    require_true(join(bufs).err == |hp|::ERR_INVALID_PURPOSE);
     bufs.issued[2].purpose = |hp|::PURPOSE_BUILD;
 
     // Duplicate (purpose, ordinal) in prepared refuses.
     bufs.prepared[2].ordinal = 0;
-    require_true(|hp|::validate_successor_inputs(@bufs.demands[..], 1u64, @bufs.prepared[..], 3u64, @bufs.issued[..], 3u64, @mutable bufs.bindings[..]).err == |hp|::ERR_DUPLICATE_PREPARED);
+    require_true(join(bufs).err == |hp|::ERR_DUPLICATE_PREPARED);
+
+    machine join(
+        bufs: @mutable HandoffTestBufs
+    ) -> |hp|::SuccessorInputsSummary {
+        |hp|::validate_successor_inputs(
+            @bufs.demands[..],
+            1u64,
+            @bufs.prepared[..],
+            3u64,
+            @bufs.issued[..],
+            3u64,
+            "onemoreone",
+            "onetwoone",
+            @mutable bufs.bindings[..]
+        )
+    }
 }
 
 machine test_successor_joins_each_purpose_by_ordinal(
@@ -254,23 +279,34 @@ machine test_successor_joins_each_purpose_by_ordinal(
 {
     // The preparing Build issues Product#0, Build#0, Product#1. Their
     // settlement order differs, and two aliases share one package.
-    bufs.issued[0] = |hp|::IssuedDepRequest { purpose: |hp|::PURPOSE_PRODUCT, alias_id: 1, .. };
-    bufs.issued[1] = |hp|::IssuedDepRequest { purpose: |hp|::PURPOSE_BUILD, alias_id: 1, .. };
-    bufs.issued[2] = |hp|::IssuedDepRequest { purpose: |hp|::PURPOSE_PRODUCT, alias_id: 2, .. };
+    bufs.issued[0] = |hp|::IssuedDepRequest {
+        purpose: |hp|::PURPOSE_PRODUCT,
+        alias: |hp|::Alias::Declared,
+        ..
+    };
+    bufs.issued[1] = |hp|::IssuedDepRequest {
+        purpose: |hp|::PURPOSE_BUILD,
+        alias: |hp|::Alias::Declared,
+        ..
+    };
+    bufs.issued[2] = |hp|::IssuedDepRequest { purpose: |hp|::PURPOSE_PRODUCT, alias: supplied(0, 3), .. };
     bufs.prepared[0] = |hp|::PreparedEntry {
         purpose: |hp|::PURPOSE_BUILD,
         ordinal: 0,
-        settled_identity: 12
+        settled_identity: 12,
+        package_name: span(0, 3)
     };
     bufs.prepared[1] = |hp|::PreparedEntry {
         purpose: |hp|::PURPOSE_PRODUCT,
         ordinal: 1,
-        settled_identity: 7
+        settled_identity: 7,
+        package_name: span(0, 3)
     };
     bufs.prepared[2] = |hp|::PreparedEntry {
         purpose: |hp|::PURPOSE_PRODUCT,
         ordinal: 0,
-        settled_identity: 7
+        settled_identity: 7,
+        package_name: span(3, 3)
     };
 
     let ok: |hp|::SuccessorInputsSummary = join(bufs);
@@ -278,6 +314,24 @@ machine test_successor_joins_each_purpose_by_ordinal(
     require_true(bufs.bindings[0].prepared_index == 2 && bufs.bindings[0].supply_library && bufs.bindings[0].retain_input);
     require_true(bufs.bindings[1].prepared_index == 0 && !bufs.bindings[1].supply_library && !bufs.bindings[1].retain_input);
     require_true(bufs.bindings[2].prepared_index == 1 && bufs.bindings[2].supply_library && bufs.bindings[2].retain_input);
+
+    require_true(!bufs.bindings[0].explicit && bufs.bindings[0].name.offset == 3);
+
+    bufs.issued[2].alias = |hp|::Alias::Declared;
+    require_true(join(bufs).err == |hp|::ERR_DUPLICATE_STAGED_ALIAS);
+    bufs.issued[2].alias = supplied(3, 3);
+    require_true(join(bufs).err == |hp|::ERR_DUPLICATE_STAGED_ALIAS);
+    bufs.issued[2].alias = supplied(6, 4);
+    require_true(join(bufs).err == |hp|::ERR_INVALID_STAGED_NAME);
+    bufs.issued[2].alias = supplied(0, 0);
+    require_true(join(bufs).err == |hp|::ERR_INVALID_STAGED_NAME);
+    bufs.issued[2].alias = supplied(9, 2);
+    require_true(join(bufs).err == |hp|::ERR_INVALID_STAGED_NAME);
+    bufs.issued[2].alias = supplied(0, 3);
+    bufs.prepared[1].package_name = span(6, 1);
+    let invalid: |hp|::SuccessorInputsSummary = join(bufs);
+    require_true(invalid.err == |hp|::ERR_INVALID_STAGED_NAME && invalid.binding_count == 0);
+    bufs.prepared[1].package_name = span(0, 3);
 
     // Equal lengths and a matching settled identity cannot fill a gap.
     bufs.prepared[1].ordinal = 2;
@@ -296,6 +350,8 @@ machine test_successor_joins_each_purpose_by_ordinal(
         3,
         @bufs.issued[..],
         3,
+        "twoonebad_",
+        "oneone",
         @mutable bufs.bindings[..2]
     );
     require_true(short.err == |hp|::ERR_CAPACITY && short.binding_count == 0);
@@ -303,7 +359,7 @@ machine test_successor_joins_each_purpose_by_ordinal(
     machine join(
         bufs: @mutable HandoffTestBufs
     ) -> |hp|::SuccessorInputsSummary {
-        |hp|::validate_successor_inputs(@bufs.demands[..], 0, @bufs.prepared[..], 3, @bufs.issued[..], 3, @mutable bufs.bindings[..])
+        |hp|::validate_successor_inputs(@bufs.demands[..], 0, @bufs.prepared[..], 3, @bufs.issued[..], 3, "twoonebad_", "oneone", @mutable bufs.bindings[..])
     }
 }
 
@@ -317,11 +373,31 @@ machine test_successor_bindings_use_the_callers_capacity(
     mutable prepared: [|hp|::PreparedEntry; 17];
     mutable bindings: [|hp|::SuccessorBinding; 17];
     fill(@mutable issued, @mutable prepared, 0);
-    let ok: |hp|::SuccessorInputsSummary = |hp|::validate_successor_inputs(@bufs.demands[..], 0, @prepared[..], 17, @issued[..], 17, @mutable bindings[..]);
+    let ok: |hp|::SuccessorInputsSummary = |hp|::validate_successor_inputs(
+        @bufs.demands[..],
+        0,
+        @prepared[..],
+        17,
+        @issued[..],
+        17,
+        "abcdefghijklmnopqa",
+        "pkg",
+        @mutable bindings[..]
+    );
     require_true(ok.err == |hp|::STATUS_OK && ok.binding_count == 17 && ok.library_count == 17 && ok.input_count == 17);
     require_true(bindings[0].prepared_index == 16 && bindings[16].prepared_index == 0);
-    issued[16].alias_id = issued[0].alias_id;
-    let dup: |hp|::SuccessorInputsSummary = |hp|::validate_successor_inputs(@bufs.demands[..], 0, @prepared[..], 17, @issued[..], 17, @mutable bindings[..]);
+    issued[16].alias = supplied(17, 1);
+    let dup: |hp|::SuccessorInputsSummary = |hp|::validate_successor_inputs(
+        @bufs.demands[..],
+        0,
+        @prepared[..],
+        17,
+        @issued[..],
+        17,
+        "abcdefghijklmnopqa",
+        "pkg",
+        @mutable bindings[..]
+    );
     require_true(dup.err == |hp|::ERR_DUPLICATE_STAGED_ALIAS && dup.binding_count == 0);
 
     machine fill(
@@ -335,11 +411,12 @@ machine test_successor_bindings_use_the_callers_capacity(
         transition index < 17 {
             false -> {},
             true -> {
-                issued[index] = |hp|::IssuedDepRequest { purpose: |hp|::PURPOSE_PRODUCT, alias_id: index + 1, .. };
+                issued[index] = |hp|::IssuedDepRequest { purpose: |hp|::PURPOSE_PRODUCT, alias: supplied(index, 1), .. };
                 prepared[index] = |hp|::PreparedEntry {
                     purpose: |hp|::PURPOSE_PRODUCT,
                     ordinal: 16 - index,
-                    settled_identity: 17 - index
+                    settled_identity: 17 - index,
+                    package_name: span(0, 3)
                 };
                 fill(issued, prepared, index + 1)
             }
