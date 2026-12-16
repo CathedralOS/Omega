@@ -263,6 +263,11 @@ public machine field_range_holds(
 // when Stage 05 changes source, so keep the exact field declarations in
 // prepared order. An absent row is distinct from an empty record.
 public const MAX_RECORD_SYMBOLS: u64 = 4096;
+public data RecordCandidate [copy] {
+    owner: u32;
+    permits_zero: bool;
+}
+
 public data SourceRecord [copy] {
     case Absent;
     case Fields(first: u32, count: u32);
@@ -341,13 +346,17 @@ public data LoweredProgram {
     identity_count: u64;
     // Predicates outside the supported intervals and identities remain owed.
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
+    // An empty result type or a false guarantee rules out normal return.
+    // A residual guarantee alone provides no such evidence.
+    impossible_return: [bool; MAX_LOWERED_MACHINES];
     residual_ensures: [bool; MAX_LOWERED_MACHINES];
     residual_requires: [bool; MAX_LOWERED_MACHINES];
     progress: [MachineProgress; MAX_LOWERED_MACHINES];
     // The declaration page owns the default domain. Its field syntax
     // is no longer available when lowering a body from another file.
-    default_candidates: [u32; MAX_RECORD_SYMBOLS];
-    default_candidate_count: u64;
+    record_candidates: [RecordCandidate; MAX_RECORD_SYMBOLS];
+    record_candidate_count: u64;
+    empty_records: [bool; MAX_RECORD_SYMBOLS];
     zeroable_records: [bool; MAX_RECORD_SYMBOLS];
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
@@ -413,7 +422,8 @@ public machine requirement_id(
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
-    program.default_candidate_count = 0;
+    program.record_candidate_count = 0;
+    program.empty_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
     program.zeroable_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
     program.requirement_count = 0;
     program.service_closure_count = 0;
@@ -426,6 +436,7 @@ public machine init_lowered_program(
     program.identity_count = 0;
     program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
+    program.impossible_return = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.field_bound_count = 0;
     program.affine_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();

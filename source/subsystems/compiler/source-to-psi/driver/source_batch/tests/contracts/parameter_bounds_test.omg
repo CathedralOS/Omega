@@ -212,6 +212,28 @@ public machine test_field_bounds_retain_their_owners()
     check(workspace.lowered.field_bound_count == 0);
 }
 
+public machine test_uninhabited_results_follow_domains_and_required_fields()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let empty: @[u8] = "data Empty requires false {} machine f() -> Empty crashes? Trap { crash Trap; } machine g() crashes? Trap ensures false { _ = f(); }";
+    expect(empty, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(workspace.lowered.impossible_return[0]);
+    let nested: @[u8] = "data Outer { item: Inner; } data Inner { value: Empty; } data Empty requires false {} machine f() -> Outer crashes? Trap { crash Trap; }";
+    expect(nested, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(workspace.lowered.impossible_return[0]);
+    let all: @[u8] = "data Empty requires false {} data Color { case Blue(empty: Empty); case Red(x: Empty); } machine f() -> Color crashes? Trap { crash Trap; }";
+    expect(all, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(workspace.lowered.impossible_return[0]);
+    let some: @[u8] = "data Empty requires false {} data Color { case Blue(empty: Empty); case Red; } machine f() -> Color crashes? Trap { crash Trap; }";
+    expect(some, |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(!workspace.lowered.impossible_return[0]);
+    expect("data Never {} machine f() -> Never { Never {} }", |verdict|::CHECK_REFUSAL_NONE, @mutable workspace);
+    check(!workspace.lowered.impossible_return[0]);
+    expect("machine f() -> u64 ensures false { 1 }", |verdict|::CHECK_REFUSAL_POSTCONDITION, @mutable workspace);
+}
+
 public machine test_enclosing_record_predicates_at_handback()
     satisfies ParameterBoundsTests::run
     crashes? Trap
