@@ -207,6 +207,11 @@ public machine test_supplied_rejoin()
     bad_kind.plan_rows[0].binding_kind = 99;
     require_true(|seb|::prepare_source_evaluated_bindings(@bad_kind).status == |seb|::SEB_ERR_INVALID_BINDING_KIND);
 
+    // 8. Missing supplied requirement smaller than midpoint (left-branch binary search recursion) must fail with NOT_DEMANDED
+    mutable low_sup: |seb|::PrepareInput = sup_ok;
+    low_sup.supplied[0].requirement_id = 1;
+    require_true(|seb|::prepare_source_evaluated_bindings(@low_sup).status == |seb|::SEB_ERR_SUPPLIED_NOT_DEMANDED);
+
     mutable bad_undemanded_kind: |seb|::PrepareInput = make_valid_input();
     bad_undemanded_kind.plan_rows[3].binding_kind = 3;
     require_true(|seb|::prepare_source_evaluated_bindings(@bad_undemanded_kind).status == |seb|::SEB_ERR_INVALID_BINDING_KIND);

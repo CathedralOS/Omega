@@ -301,6 +301,15 @@ public machine test_queries_and_roles()
     require_true(|rc|::component_authority(@fail_ctx, 40).status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
     require_true(|rc|::exact_mechanism(@fail_ctx, 10, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_NATIVE_BINDING_NO_MECH);
 
+    // 6. Missing keys smaller than midpoint (left-branch binary search recursion) must not false-match
+    require_true(!|rc|::lookup_boundary(@ctx, 1).found);
+    require_true(!|rc|::lookup_boundary(@ctx, 15).found);
+    require_true(!|rc|::lookup_mechanism(@ctx, 1).found);
+    require_true(!|rc|::lookup_mechanism(@ctx, 15).found);
+    require_true(!|rc|::lookup_native_binding(@ctx, 1).found);
+    require_true(|rc|::exact_mechanism(@ctx, 1, |rc|::BIND_COMPILER_INTRINSIC, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
+    require_true(|rc|::exact_mechanism(@ctx, 15, |rc|::BIND_IMPORT, 0).status == |rc|::RC_ERR_NO_ADMITTED_MECHANISM);
+
     mutable bad_status_ctx: |rc|::ReviewContext = ctx;
     bad_status_ctx.status = |rc|::RC_ERR_FOREIGN_COMPETING;
     require_true(!|rc|::lookup_boundary(@bad_status_ctx, 20).found);
