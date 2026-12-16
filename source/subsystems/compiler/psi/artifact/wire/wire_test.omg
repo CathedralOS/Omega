@@ -196,7 +196,14 @@ public machine test_artifact_manifest_and_publication_sensitivity()
     let m_pub_b_direct: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable enc, m_with_inst, @pub_b[..]);
     let m_pub_b_replaced: |wire|::TerminalArtifactManifest = |wire|::artifact_manifest_with_publication(@mutable enc, m_pub_a, @pub_b[..]);
     require_true(!|wire|::bytes32_eq(m_pub_a.identity, m_pub_b_direct.identity));
-    require_true(|wire|::bytes32_eq(m_pub_b_direct.identity, m_pub_b_replaced.identity));
+    require_true(|wire|::artifact_manifest_eq(@m_pub_b_direct, @m_pub_b_replaced));
+    // Independent BLAKE3 vectors for the format-4 Rust manifest framing.
+    let raw: [u8; 32] = "\xfc\x69\x90\xd0\x78\xed\x3f\xd0\x83\x96\x28\xab\xfa\x27\x2b\x50\x37\x90\xee\xc6\xdb\x68\x6f\xdb\x3f\x8e\x6c\x4b\x3b\x89\x11\xde";
+    let installed: [u8; 32] = "\x48\x54\xc0\xa4\xf2\x1d\xc0\xa7\xdc\x62\x5b\x1f\xda\xaa\x12\x33\xd1\x94\x2c\x43\x24\xd7\x5b\x90\x00\x14\x98\x0e\xe7\x02\xc2\x38";
+    let published: [u8; 32] = "\x1a\xeb\x1c\x36\x10\x24\x29\xab\x22\x21\xc3\xfe\x80\x1c\x13\x3b\x63\x00\x88\x99\x1d\x2c\xee\xb8\x51\x5d\xa5\x66\x75\x4e\xfa\x04";
+    require_true(|wire|::bytes32_eq(m_base.identity, raw));
+    require_true(|wire|::bytes32_eq(m_with_inst.identity, installed));
+    require_true(|wire|::bytes32_eq(m_pub_b_direct.identity, published));
 }
 
 public machine test_debug_map_validation_and_package_event_tags()

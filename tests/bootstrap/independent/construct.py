@@ -982,7 +982,7 @@ CLI_DEPENDENCIES = {
         'backend_target', 'canonical_native_pipeline', 'checked_program_to_psi', 'compiler_source_to_psi',
         'compiler_foundation', 'source_admission', 'psi_application_identity',
         'syntax_trees_to_symbol_resolved_trees', 'psi_service_surface', 'symbol_table', 'psi_wire_service_schema_wire',
-        'psi_artifact_codec',
+        'psi_artifact_codec', 'psi_artifact_wire',
         'build_inputs_package_selection_and_generated', 'compiler_driver_entry_targets_and_contracts',
         'psi_verify', 'wire',
         'checked_program', 'typed_trees_type_system_indices',

@@ -263,14 +263,18 @@ public machine test_manifest_and_closed_module_custody(
     let owners_b: [u8; 16] = "different owners";
     let prog_bytes: [u8; 4] = "abcd";
 
-    let base: |env|::TerminalArtifactManifest = |env|::manifest_build(@mutable bufs.enc, sem_id, opt_id, false, empty_sl, false, empty_sl);
-    let published: |env|::TerminalArtifactManifest = |env|::manifest_with_publication(@mutable bufs.enc, base, @owners_a[..]);
-    let published_again: |env|::TerminalArtifactManifest = |env|::manifest_with_publication(@mutable bufs.enc, published, @owners_a[..]);
-    require_ok(|env|::manifest_eq(@published, @published_again));
+    let identity: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity {
+        vocabulary_marker: sem_id.vocabulary_marker,
+        program_fingerprint: sem_id.program_fingerprint
+    };
+    let base: |loading|::TerminalArtifactManifest = |loading|::artifact_manifest_build(@mutable bufs.enc, identity, opt_id, false, empty_sl, false, empty_sl);
+    let published: |loading|::TerminalArtifactManifest = |loading|::artifact_manifest_with_publication(@mutable bufs.enc, base, @owners_a[..]);
+    let again: |loading|::TerminalArtifactManifest = |loading|::artifact_manifest_with_publication(@mutable bufs.enc, published, @owners_a[..]);
+    let other: |loading|::TerminalArtifactManifest = |loading|::artifact_manifest_with_publication(@mutable bufs.enc, base, @owners_b[..]);
+    require_ok(|loading|::artifact_manifest_eq(@published, @again));
     require_ok(!|cm|::digest32_eq(@published.identity, @base.identity));
-    require_ok(|env|::manifest_validate_with_publication(@mutable bufs.enc, sem_id, opt_id, false, empty_sl, false, empty_sl, true, @owners_a[..], @published));
-    require_ok(!|env|::manifest_validate_with_publication(@mutable bufs.enc, sem_id, opt_id, false, empty_sl, false, empty_sl, true, @owners_b[..], @published));
-    require_ok(!|env|::manifest_validate_with_publication(@mutable bufs.enc, sem_id, opt_id, false, empty_sl, false, empty_sl, false, empty_sl, @published));
+    require_ok(!|loading|::artifact_manifest_eq(@published, @other));
+    require_ok(!|loading|::artifact_manifest_eq(@published, @base));
 
     // Closed module trust and containment transitions.
     let portable_scope: |cm|::InvocationCodeScope = |cm|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
