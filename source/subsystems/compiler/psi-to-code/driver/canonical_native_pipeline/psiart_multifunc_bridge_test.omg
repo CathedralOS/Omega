@@ -2693,7 +2693,7 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
     );
     require_ok(x64_res.admitted && x64_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[3].terminator_kind == 7u8); // SEL_TERM_CRASH
-    let x64_crash_off: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.block_offsets[2];
+    let x64_crash_off: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.block_offsets[2];
     match x64_crash_off <= 4090u64 {
         true -> {
             require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[x64_crash_off] == 15u8 && bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[x64_crash_off + 1u64] == 11u8);
@@ -2712,7 +2712,7 @@ public machine test_psiart_v4_conditional_crash_exit_five_stage_native(
     );
     require_ok(arm_res.admitted && arm_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[3].terminator_kind == 7u8);
-    let arm_crash_off: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.block_offsets[2];
+    let arm_crash_off: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.block_offsets[2];
     match arm_crash_off <= 4090u64 {
         true -> {
             require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[arm_crash_off] == 0u8 && bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[arm_crash_off + 1u64] == 0u8

@@ -49,12 +49,13 @@ machine copy_prefix(
     }
 }
 
-data Allocation {
+public data Allocation {
     case Ready(buffer: Buffer);
     case Failed;
 }
 
-machine allocate(
+// File reads and native output staging own the same kind of byte pages.
+public machine allocate(
     size: u64
 ) -> Allocation
     reaches |vm|::OsPageMemory

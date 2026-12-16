@@ -439,13 +439,14 @@ machine plan_targets(
     index: u64,
     failures: u64
 ) -> u64
-    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     requires failures <= index
     requires index <= rows.length
     requires rows.length <= 15
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     transition index < rows.length {
         false -> failures,
