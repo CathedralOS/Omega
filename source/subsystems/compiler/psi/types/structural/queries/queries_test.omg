@@ -14,8 +14,7 @@ machine require_true(
     reaches none
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         _ -> {
             crash Trap;
         }
@@ -414,4 +413,141 @@ machine atomic_outcomes_and_field_carriers_test()
         |f|::field_type_scalar(8u32),
         scalar_decl
     ));
+}
+
+machine fill_plain_fields_step(
+    fields: @mutable [|f|::StructuralFieldDecl],
+    idx: u64,
+    count: u64,
+    child_id: u64
+)
+    requires idx <= count
+    requires count <= fields.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            fields[idx] = struct_field(idx + 1u64, 0u32, child_id);
+            fill_plain_fields_step(fields, idx + 1u64, count, child_id)
+        }
+    }
+}
+
+machine fill_chain_records_step(
+    types: @mutable [|f|::StructuralTypeDecl],
+    fields: @mutable [|f|::StructuralFieldDecl],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count
+    requires count < 68u64
+    requires count + 1u64 <= types.length
+    requires count <= fields.length
+    terminates by count - idx
+{
+    transition idx == count {
+        true -> {},
+        false -> {
+            let cur_id: u64 = idx + 1u64;
+            let next_id: u64 = idx + 2u64;
+            fields[idx] = struct_field(1u64, 0u32, next_id);
+            types[idx] = record_decl(cur_id, idx, 1u64);
+            fill_chain_records_step(types, fields, idx + 1u64, count)
+        }
+    }
+}
+
+machine initializer_shape_and_walk_overflow_test()
+    satisfies PsiTypesStructuralQueriesTests::run
+    crashes? Trap
+{
+    // 1. structural_initializer_target shape/case parity twins.
+    mutable init_fields: [|f|::StructuralFieldDecl; 2];
+    init_fields[0u64] = |f|::StructuralFieldDecl {
+        id: 2u64,
+        identity: 101u32,
+        erased: false,
+        field_type: |f|::field_type_scalar(1u32),
+        has_storage_override: false
+    };
+    init_fields[1u64] = |f|::StructuralFieldDecl {
+        id: 4u64,
+        identity: 103u32,
+        erased: false,
+        field_type: |f|::field_type_scalar(2u32),
+        has_storage_override: false
+    };
+    mutable init_cases: [|f|::StructuralCaseDecl; 1];
+    init_cases[0u64] = |f|::StructuralCaseDecl {
+        id: 50u64,
+        identity: 500u32,
+        fields_start: 1u64,
+        fields_len: 1u64
+    };
+
+    mutable rec: |f|::StructuralTypeDecl = record_decl(10u64, 0u64, 1u64);
+    rec.cases_start = 0u64;
+    rec.cases_len = 1u64;
+    // Positive twin: Record with no selected case succeeds.
+    let rec_ok: |q|::InitializerTarget = |q|::structural_initializer_target(rec, @init_cases[..], @init_fields[..], false, 0u64, 0u64, 2u64);
+    // Negative twins: Record with selected case fails for both direct and payload ordinals.
+    let rec_bad_direct: |q|::InitializerTarget = |q|::structural_initializer_target(rec, @init_cases[..], @init_fields[..], true, 50u64, 0u64, 2u64);
+    let rec_bad_payload: |q|::InitializerTarget = |q|::structural_initializer_target(rec, @init_cases[..], @init_fields[..], true, 50u64, 1u64, 4u64);
+
+    mutable mixed: |f|::StructuralTypeDecl = empty_decl(11u64, |f|::SHAPE_MIXED);
+    mixed.fields_start = 0u64;
+    mixed.fields_len = 1u64;
+    mixed.cases_start = 0u64;
+    mixed.cases_len = 1u64;
+    // Positive twin: Mixed with existing case succeeds for direct field ordinal 0.
+    let mixed_ok: |q|::InitializerTarget = |q|::structural_initializer_target(mixed, @init_cases[..], @init_fields[..], true, 50u64, 0u64, 2u64);
+    // Negative twins: Mixed with no selected case or unknown selected case fails even for direct field ordinal 0.
+    let mixed_no_case: |q|::InitializerTarget = |q|::structural_initializer_target(mixed, @init_cases[..], @init_fields[..], false, 0u64, 0u64, 2u64);
+    let mixed_bad_case: |q|::InitializerTarget = |q|::structural_initializer_target(mixed, @init_cases[..], @init_fields[..], true, 999u64, 0u64, 2u64);
+
+    require_true(rec_ok.valid && !rec_ok.has_case && rec_ok.field_identity == 101u32 && !rec_bad_direct.valid && !rec_bad_payload.valid && mixed_ok.valid
+        && !mixed_no_case.valid && !mixed_bad_case.valid);
+
+    // 2. WalkScratch pending-stack capacity boundary: 64 fields fit (false), 65 fields overflow (fail closed -> true).
+    mutable wide_types: [|f|::StructuralTypeDecl; 3];
+    mutable wide_fields: [|f|::StructuralFieldDecl; 65];
+    wide_types[0u64] = empty_decl(1u64, |f|::SHAPE_PRIMITIVE_SCALAR);
+    fill_plain_fields_step(@mutable wide_fields[..], 0u64, 65u64, 1u64);
+    wide_types[1u64] = record_decl(2u64, 0u64, 64u64);
+    wide_types[2u64] = record_decl(3u64, 0u64, 65u64);
+    require_true(!|q|::structural_type_contains_reference(@wide_types[..], 3u64, @init_cases[..], @wide_fields[..], 2u64) && !|q|::structural_type_has_borrowed_storage(
+        @wide_types[..],
+        3u64,
+        @init_cases[..],
+        @wide_fields[..],
+        2u64
+    ) && |q|::structural_type_contains_reference(@wide_types[..], 3u64, @init_cases[..], @wide_fields[..], 3u64) && |q|::structural_type_contains_concrete_reference(
+        @wide_types[..],
+        3u64,
+        @init_cases[..],
+        @wide_fields[..],
+        3u64
+    ) && |q|::structural_type_has_borrowed_storage(@wide_types[..], 3u64, @init_cases[..], @wide_fields[..], 3u64));
+
+    // 3. WalkScratch visited-table capacity boundary: 64 distinct nodes fit (false), 65 distinct nodes overflow (fail closed -> true).
+    mutable chain_types: [|f|::StructuralTypeDecl; 66];
+    mutable chain_fields: [|f|::StructuralFieldDecl; 65];
+    fill_chain_records_step(@mutable chain_types[..], @mutable chain_fields[..], 0u64, 64u64);
+    chain_types[64u64] = empty_decl(65u64, |f|::SHAPE_PRIMITIVE_SCALAR);
+    // Starting from id 2 walks 64 distinct nodes (2..=65) -> fits cleanly, no reference.
+    // Starting from id 1 walks 65 distinct nodes (1..=65) -> overflows visited[64], fails closed (true).
+    require_true(!|q|::structural_type_contains_reference(@chain_types[..], 65u64, @init_cases[..], @chain_fields[..], 2u64) && !|q|::structural_type_has_borrowed_storage(
+        @chain_types[..],
+        65u64,
+        @init_cases[..],
+        @chain_fields[..],
+        2u64
+    ) && |q|::structural_type_contains_reference(@chain_types[..], 65u64, @init_cases[..], @chain_fields[..], 1u64) && |q|::structural_type_contains_concrete_reference(
+        @chain_types[..],
+        65u64,
+        @init_cases[..],
+        @chain_fields[..],
+        1u64
+    ) && |q|::structural_type_has_borrowed_storage(@chain_types[..], 65u64, @init_cases[..], @chain_fields[..], 1u64));
 }
