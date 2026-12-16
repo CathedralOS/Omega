@@ -62,6 +62,7 @@ pub const fn check_packed_primitive_for_aarch64(
 }
 
 /// Checks whether a `TargetProfile`'s guaranteed baseline features satisfy `primitive`.
+#[cfg(test)]
 pub const fn check_packed_primitive_for_profile_baseline(
     profile: TargetProfile,
     primitive: PackedIntegerPrimitive,

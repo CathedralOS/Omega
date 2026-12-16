@@ -40,8 +40,8 @@ pub use boundary::{
     NativeBindingStack, NearestIeeeFloatArithmeticRealization, NormalizedForeignCallBinding,
     NormalizedForeignCallMechanism, NormalizedForeignExecution, NormalizedForeignScalarArgument,
     NormalizedForeignStructuralArgument, NormalizedSystemCallBinding, ProviderExecutionBinding,
-    ProviderPlanReportIdentity, TableBindingSource, conventional_atomic_once_layout,
-    conventional_atomic_once_layout_closed, conventional_float_class_layout,
+    ProviderPlanReportIdentity, TableBindingSource, conventional_atomic_once_layout_closed,
+    conventional_float_class_layout,
 };
 pub use calling::fixed_activation::{
     FixedActivationAction, FixedActivationBinding, FixedActivationCall, FixedCallFrame, FixedCase,

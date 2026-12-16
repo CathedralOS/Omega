@@ -484,6 +484,7 @@ pub struct PublicationTraceEvent<'a> {
 ///   successful atomic RMWs (of any ordering, including `NoOrdering`) on the
 ///   same location starting at `publisher`. A separate plain `NoOrdering` store
 ///   does not extend the sequence and breaks synchronization with `publisher`.
+#[cfg(test)]
 pub fn publication_synchronizes_with(
     trace: &[PublicationTraceEvent<'_>],
     publisher: OperationId,

@@ -91,15 +91,6 @@ pub fn conventional_float_class_layout(
     Some(layout)
 }
 
-pub fn conventional_atomic_once_layout(
-    declaration: &StructuralTypeDeclaration,
-    integer: semantic_vocabulary::IntegerType,
-    custody: language_core::atomic::AtomicCompareExchangeOnceResultCustody,
-) -> Option<ConventionalSumLayout> {
-    let integer = semantic_vocabulary::ClosedIntegerType::try_from(integer).ok()?;
-    conventional_atomic_once_layout_closed(declaration, integer, custody)
-}
-
 pub fn conventional_atomic_once_layout_closed(
     declaration: &StructuralTypeDeclaration,
     integer: semantic_vocabulary::ClosedIntegerType,

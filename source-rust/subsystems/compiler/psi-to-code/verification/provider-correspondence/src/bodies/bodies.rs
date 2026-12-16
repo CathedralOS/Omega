@@ -16,9 +16,7 @@ the selected realization.
 
 mod callback_roots;
 
-pub use callback_roots::{
-    CallbackProviderDeclarations, SelectedCallbackRow, select_callback_declarations,
-};
+pub use callback_roots::CallbackProviderDeclarations;
 
 use crate::external_providers::reconcile_numeric_meaning;
 use build_providers::plans::{ProviderBinding, ProviderPlan};

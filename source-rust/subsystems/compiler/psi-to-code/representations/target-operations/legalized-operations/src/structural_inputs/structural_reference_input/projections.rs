@@ -203,19 +203,6 @@ pub(super) fn collection_shape<'types>(
     }
 }
 
-pub fn runtime_projection_elements(
-    root: StructuralTypeId,
-    path: &[StructuralPathSegment],
-    declarations: &NativeGeometry<'_>,
-) -> Option<Vec<RuntimeElement>> {
-    let regions = storage_projection_regions(root, path, declarations)?;
-    let (_, _, leaf_elements) =
-        runtime_storage_projection(regions.root, &path[regions.segment_start..], declarations)?;
-    let mut elements = regions.elements;
-    elements.extend(leaf_elements);
-    Some(elements)
-}
-
 fn project_inner(
     root: StructuralTypeId,
     path: impl Iterator<Item = Projection>,

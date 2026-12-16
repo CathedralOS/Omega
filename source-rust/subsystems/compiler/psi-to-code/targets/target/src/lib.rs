@@ -78,8 +78,7 @@ pub use foreign_locator::{
 };
 pub use machine_model::MachineModel;
 pub use simd_features::{
-    TargetBaselineFeatures, check_packed_primitive_for_aarch64,
-    check_packed_primitive_for_profile_baseline, check_packed_primitive_for_x86,
+    TargetBaselineFeatures, check_packed_primitive_for_aarch64, check_packed_primitive_for_x86,
     target_profile_baseline_features,
 };
 pub use target_profile::{

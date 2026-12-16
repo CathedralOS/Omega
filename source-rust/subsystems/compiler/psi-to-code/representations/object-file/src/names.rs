@@ -156,6 +156,7 @@ pub fn entry_symbol_name(target: NativeTarget) -> String {
     object_target_policy(target).entry_symbol_name.to_owned()
 }
 
+#[cfg(test)]
 pub fn section_name(target: NativeTarget, kind: SectionKind) -> String {
     let policy = object_target_policy(target);
     match kind {

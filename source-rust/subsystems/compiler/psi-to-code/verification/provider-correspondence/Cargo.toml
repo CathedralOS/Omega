@@ -8,7 +8,6 @@ version.workspace = true
 native-binding-admission = { path = "../native-bindings" }
 build-providers = { path = "../../../build/providers" }
 native-intrinsics = { path = "../../targets/intrinsics" }
-target-provider-admission = { path = "../target-providers" }
 numerics = { path = "../../../foundation/numerics" }
 language-core = { path = "../../../foundation/language-core" }
 calling-conventions = { path = "../../targets/calling-conventions" }

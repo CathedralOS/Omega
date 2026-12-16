@@ -1,7 +1,6 @@
 //! Encode and read the canonical OMGCMPD component carrier.
 use crate::records::*;
 use semantic_vocabulary::ServiceId;
-use terminal_psi::TerminalPsiIdentity;
 const DESCRIPTION_MAGIC: &[u8; 8] = b"OMGCMPD\0";
 
 use ::wire::cursor::{Cursor, Truncated};
@@ -219,6 +218,7 @@ pub fn encode_component_description(description: &ComponentDescription) -> Vec<u
     out
 }
 
+#[cfg(test)]
 pub fn decode_component_description(
     bytes: &[u8],
 ) -> Result<ComponentDescription, DescriptionDecodeRejection> {
@@ -510,16 +510,6 @@ pub fn decode_component_description_with_artifact(
         },
         artifact,
     ))
-}
-
-pub fn description_subject(
-    description: &ComponentDescription,
-) -> Result<TerminalPsiIdentity, DescribeError> {
-    let artifact =
-        terminal_codec::CanonicalTerminalArtifact::from_bytes(&description.artifact_bytes)
-            .map_err(DescribeError::ArtifactFormat)?;
-    let module = artifact.semantic_module();
-    terminal_codec::terminal_psi_identity(module).map_err(DescribeError::ArtifactIdentity)
 }
 
 #[cfg(test)]

@@ -10,10 +10,7 @@ mod installation_reach;
 pub mod intrinsic_selection;
 pub use installation_reach::{InstallationReachRow, resolve_installation_reach};
 
-pub use bodies::{
-    CallbackProviderDeclarations, SelectedCallbackRow, select_callback_declarations,
-    selected_external_execution,
-};
+pub use bodies::{CallbackProviderDeclarations, selected_external_execution};
 
 pub use boundary::{CompilerIntrinsicPlanProvenance, select_boundary_applications};
 

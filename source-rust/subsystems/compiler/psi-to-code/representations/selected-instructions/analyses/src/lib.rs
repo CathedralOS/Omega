@@ -65,8 +65,7 @@ pub use fixed_precolored_split_requirements::{
     analyze_fixed_precolored_split_requirements,
 };
 pub use handoff::{
-    prepare_allocation_legality, prepare_allocation_legality_for_recovery, publish_legality,
-    publish_live_ranges,
+    prepare_allocation_legality_for_recovery, publish_legality, publish_live_ranges,
 };
 pub use legality::{
     AllocatorAvailabilityRequirement, OptimizedAllocationLegalityCustodyError,

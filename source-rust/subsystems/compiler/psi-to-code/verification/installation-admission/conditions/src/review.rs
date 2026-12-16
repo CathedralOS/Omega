@@ -117,6 +117,7 @@ fn read_digest<Context>(input: &mut RecordReader<'_, Context>) -> Result<[u8; 32
     Ok(input.take(32)?.try_into().expect("32-byte digest"))
 }
 
+#[cfg(test)]
 pub fn encode_installation_assumptions(
     rows: &[InstallationEnvironmentAssumption],
 ) -> Result<Vec<u8>, String> {

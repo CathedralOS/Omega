@@ -15,7 +15,7 @@
 //! - `+0x28..`   : spilled frame payload (`MINIMUM_STATE_BUFFER_BYTES = 40`)
 
 use semantic_vocabulary::{MachineId, ScalarType};
-use target_vocabulary::{FixedActivationAction, FixedActivationCall, FixedField};
+use target_vocabulary::{FixedActivationAction, FixedActivationCall};
 
 use crate::wasm::codec::{BlockType, Instruction, MemArg};
 use crate::wasm::lower::storage::{
@@ -534,71 +534,6 @@ pub fn emit_load_uint_to_i64(ptr_loc: u32, offset: u64, bytes: u32, out: &mut Ve
     }
 }
 
-/// Writes an integer constant `tag_val` into `tag_field` bytes at `[sret_ptr + tag_field.offset]`.
-pub fn emit_store_fixed_tag(
-    sret_ptr_loc: u32,
-    tag_field: FixedField,
-    tag_val: u64,
-    out: &mut Vec<Instruction>,
-) {
-    let mut off = 0u32;
-    while off < tag_field.bytes {
-        let rem = tag_field.bytes - off;
-        let width = if rem >= 8 {
-            8u32
-        } else if rem >= 4 {
-            4u32
-        } else if rem >= 2 {
-            2u32
-        } else {
-            1u32
-        };
-        let chunk = if off >= 8 {
-            0u64
-        } else {
-            let mask = if width == 8 {
-                u64::MAX
-            } else {
-                (1u64 << (width * 8)) - 1
-            };
-            (tag_val >> (off * 8)) & mask
-        };
-        let addr_off = u64::from(tag_field.offset) + u64::from(off);
-        out.push(Instruction::LocalGet(sret_ptr_loc));
-        match width {
-            8 => {
-                out.push(Instruction::I64Const(chunk as i64));
-                out.push(Instruction::I64Store(MemArg {
-                    align: 0,
-                    offset: addr_off,
-                }));
-            }
-            4 => {
-                out.push(Instruction::I32Const(chunk as i32));
-                out.push(Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: addr_off,
-                }));
-            }
-            2 => {
-                out.push(Instruction::I32Const(chunk as i32));
-                out.push(Instruction::I32Store16(MemArg {
-                    align: 0,
-                    offset: addr_off,
-                }));
-            }
-            _ => {
-                out.push(Instruction::I32Const(chunk as i32));
-                out.push(Instruction::I32Store8(MemArg {
-                    align: 0,
-                    offset: addr_off,
-                }));
-            }
-        }
-        off += width;
-    }
-}
-
 /// Emits `[sret_ptr + dst_offset] = addr_val` (4 or 8 bytes depending on target address width).
 pub fn emit_store_addr_field(
     sret_ptr_loc: u32,
@@ -775,66 +710,5 @@ mod tests {
         assert!(ops64.contains(&Instruction::I64ShrU));
         assert!(!ops64.contains(&Instruction::I64Mul));
         assert!(!ops64.contains(&Instruction::I64DivU));
-    }
-
-    #[test]
-    fn emit_store_fixed_tag_handles_multi_width_and_wide_fields_without_overflow() {
-        // 5-byte tag at offset 16 splits into 4-byte + 1-byte little-endian stores.
-        let mut ops5 = Vec::new();
-        emit_store_fixed_tag(
-            0,
-            FixedField {
-                offset: 16,
-                bytes: 5,
-            },
-            0x01_0203_0405,
-            &mut ops5,
-        );
-        assert_eq!(
-            ops5,
-            vec![
-                Instruction::LocalGet(0),
-                Instruction::I32Const(0x0203_0405),
-                Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: 16,
-                }),
-                Instruction::LocalGet(0),
-                Instruction::I32Const(0x01),
-                Instruction::I32Store8(MemArg {
-                    align: 0,
-                    offset: 20,
-                }),
-            ]
-        );
-
-        // 12-byte tag field zero-extends upper 4 bytes without shift-overflow panic.
-        let mut ops12 = Vec::new();
-        emit_store_fixed_tag(
-            0,
-            FixedField {
-                offset: 8,
-                bytes: 12,
-            },
-            0x1122_3344_5566_7788,
-            &mut ops12,
-        );
-        assert_eq!(
-            ops12,
-            vec![
-                Instruction::LocalGet(0),
-                Instruction::I64Const(0x1122_3344_5566_7788),
-                Instruction::I64Store(MemArg {
-                    align: 0,
-                    offset: 8,
-                }),
-                Instruction::LocalGet(0),
-                Instruction::I32Const(0),
-                Instruction::I32Store(MemArg {
-                    align: 0,
-                    offset: 16,
-                }),
-            ]
-        );
     }
 }

@@ -534,6 +534,7 @@ pub struct WasmModule {
 }
 
 impl WasmModule {
+    #[cfg(test)]
     pub fn intern_type(&mut self, sig: FuncType) -> u32 {
         if let Some(idx) = self.types.iter().position(|existing| existing == &sig) {
             return idx as u32;

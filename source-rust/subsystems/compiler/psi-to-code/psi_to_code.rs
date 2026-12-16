@@ -21,7 +21,7 @@ pub use driver::inputs::components::ComponentSourcePublication;
 pub use driver::inputs::published_application::{
     SavedProgramTarget, SourceNativeTarget, prepare_contained_saved_program, prepare_saved_program,
     prepare_saved_program_with_timings, prepare_source_cohort_program_with_timings,
-    prepare_source_program, prepare_source_program_with_timings, review_source_providers,
+    prepare_source_program_with_timings, review_source_providers,
 };
 pub use host_provider_inputs::{InstalledPackageProviders, TargetProviderInstallation};
 pub use native_artifact::AdmittedRuntimeProgram;
@@ -76,14 +76,6 @@ impl NativeProgram {
         self
     }
 
-    /// Supply an explicit receiving permission policy for deployment admission.
-    pub fn with_terminal_authority_permission_policy(
-        mut self,
-        policy: provider_admission::TerminalAuthorityPermissionPolicy,
-    ) -> Self {
-        self.terminal_authority_permission_policy = Some(policy);
-        self
-    }
     pub fn check_target(&self) -> Result<(), Vec<Diagnostic>> {
         driver::inputs::check_target_inputs(&self.terminal, &mut Vec::new()).map(|_| ())
     }

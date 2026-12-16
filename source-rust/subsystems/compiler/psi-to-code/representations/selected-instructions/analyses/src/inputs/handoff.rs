@@ -6,7 +6,6 @@ use crate::{
     StagedOptimizedLiveRanges, StagedOptimizedLiveness, ValidatedAllocationLegality,
     ValidatedAllocatorAvailability, ValidatedLiveRanges, ValidatedLiveness,
     legality::stage_optimized_allocation_legality_for_recovery,
-    stage_optimized_allocation_legality,
 };
 use selected_analysis_facts::{
     AllocationLegalityFacts, LiveRangeFacts, LivenessFacts, SelectedFacts, SelectedFactsParts,
@@ -86,33 +85,10 @@ fn decompose_facts(
 }
 
 /// Allocation chooses the availability policy. Reuse issued legality only when
-/// it names that policy; otherwise derive it from the issued live ranges.
-pub fn prepare_allocation_legality(
-    facts: SelectedFacts,
-    required: Option<AllocatorAvailabilityRequirement>,
-) -> Result<StagedOptimizedAllocationLegality, OptimizedAllocationLegalityCustodyError> {
-    let (ranges, legality, required) = decompose_facts(facts, required);
-    match legality {
-        None => stage_optimized_allocation_legality(ranges, required),
-        Some(legality) => StagedOptimizedAllocationLegality::from_published(
-            ranges,
-            ValidatedAllocatorAvailability {
-                plan: legality.availability,
-                receipt: legality.availability_receipt,
-            },
-            ValidatedAllocationLegality {
-                plan: legality.plan,
-                receipt: legality.receipt,
-                function_counts: legality.function_counts,
-            },
-        )
-        .for_availability(required),
-    }
-}
-
-/// Like [`prepare_allocation_legality`], but returns live ranges and allocator
-/// availability when allocation legality fails only because a live range has
-/// `NoCandidateViews`, allowing Stage 07 runtime recovery to spill or split it.
+/// it names that policy; otherwise derive it from the issued live ranges,
+/// returning live ranges and allocator availability when allocation legality
+/// fails only because a live range has `NoCandidateViews`, allowing Stage 07
+/// runtime recovery to spill or split it.
 pub fn prepare_allocation_legality_for_recovery(
     facts: SelectedFacts,
     required: Option<AllocatorAvailabilityRequirement>,

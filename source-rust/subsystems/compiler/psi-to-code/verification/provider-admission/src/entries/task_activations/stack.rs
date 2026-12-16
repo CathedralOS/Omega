@@ -39,51 +39,6 @@ pub struct ActivationDemandReport {
     pub conservative_whole_frame_retained: bool,
 }
 
-/// One simultaneously resident execution chain on shared execution backing:
-/// a worker's running segment plus any nested resident segments (reentry,
-/// child stepping, nested adapters, or blocking native calls).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResidentExecutionChain {
-    pub resident_segments: Vec<u64>,
-}
-
-/// Size shared execution backing by resident execution, not by worker count.
-/// Each concurrent worker may hold its own active chain of nested resident
-/// segments; a budget sized only for `worker_count * max_activation_execution`
-/// rejects whenever any nested resident segment is permitted.
-pub fn validate_shared_execution_capacity(
-    provisioned_bytes: u64,
-    worker_count: u64,
-    chains: &[ResidentExecutionChain],
-) -> Result<u64, String> {
-    if worker_count == 0 {
-        if chains.is_empty() {
-            return Ok(0);
-        }
-        return Err(
-            "shared execution backing has resident chains without any worker slot".to_owned(),
-        );
-    }
-    let mut deepest_chain = 0u64;
-    for chain in chains {
-        let chain_bytes = chain
-            .resident_segments
-            .iter()
-            .try_fold(0u64, |acc, &bytes| acc.checked_add(bytes))
-            .ok_or_else(|| "resident execution demand addition overflowed".to_owned())?;
-        deepest_chain = deepest_chain.max(chain_bytes);
-    }
-    let required = worker_count
-        .checked_mul(deepest_chain)
-        .ok_or_else(|| "shared execution backing demand overflowed".to_owned())?;
-    if provisioned_bytes < required {
-        return Err(format!(
-            "shared execution backing ({provisioned_bytes} bytes) is below resident execution demand ({required} bytes across {worker_count} worker(s), deepest resident chain {deepest_chain} bytes); sizing by worker count alone omits nested resident segments"
-        ));
-    }
-    Ok(required)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ValidatedTaskStackFrameSummary(TaskStackFrameSummary);
 

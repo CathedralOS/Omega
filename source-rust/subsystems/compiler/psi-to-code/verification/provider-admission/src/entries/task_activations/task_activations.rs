@@ -12,9 +12,7 @@ use terminal_psi::{TerminalIdentityIndex, TerminalIdentityTable, TerminalTaskAct
 use wire::fnv1a::Fnv1a;
 
 use arguments::TaskArgumentLayout;
-pub use stack::{
-    ActivationDemandReport, ResidentExecutionChain, validate_shared_execution_capacity,
-};
+pub use stack::ActivationDemandReport;
 use stack::{compose_task_stack_demand, project_wcsu_stack_plan};
 use storage::TaskStorage;
 

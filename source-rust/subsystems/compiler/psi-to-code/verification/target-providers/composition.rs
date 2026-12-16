@@ -28,17 +28,6 @@ pub struct IndependentProviderModule<'a> {
     pub outgoing_requirements: Vec<String>,
 }
 
-/// Derive a checked provider candidate's realization inventory from its
-/// synchronous call closure: every reached `ProgramToProvider` slot and every
-/// published synchronous entry reachable within the module.
-pub fn derive_provider_realization_inventory(
-    module: &terminal_psi::TerminalModule,
-    calls: &terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>,
-    candidate: semantic_vocabulary::MachineId,
-) -> Result<ProviderRealizationInventory, String> {
-    derive_provider_realization_inventory_with_index(module, calls, candidate, None)
-}
-
 fn derive_provider_realization_inventory_with_index(
     module: &terminal_psi::TerminalModule,
     calls: &terminal_semantics::synchronous_calls::SynchronousCallGraph<'_>,
@@ -272,6 +261,7 @@ fn service_entry_identity(
 /// Validate complete-graph acyclicity and reachable `invokes` entry-ceiling
 /// coverage across every selected provider (both fused and independently
 /// compiled component providers).
+#[cfg(test)]
 pub fn validate_provider_composition(
     module: &terminal_psi::TerminalModule,
     selected: &build_providers::selections::SelectedProviderPlanFacts,

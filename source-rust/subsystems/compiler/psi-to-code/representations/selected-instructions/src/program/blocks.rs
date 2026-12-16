@@ -1226,6 +1226,7 @@ impl SelectedBlocks {
         self.0.truncate(length);
     }
 
+    #[cfg(test)]
     pub fn shares_block_storage(&self, other: &Self, index: usize) -> bool {
         self.0
             .get(index)

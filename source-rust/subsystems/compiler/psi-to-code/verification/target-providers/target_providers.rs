@@ -13,10 +13,11 @@ mod tests;
 
 use build_providers::plans::ProviderPlan;
 
+#[cfg(test)]
+pub use composition::validate_provider_composition;
 use composition::validate_synchronous_calls_with_analyses;
 pub use composition::{
-    IndependentProviderModule, ProviderRealizationInventory, derive_provider_realization_inventory,
-    matching_folded_constant_dependencies, validate_provider_composition,
+    IndependentProviderModule, ProviderRealizationInventory, matching_folded_constant_dependencies,
     validate_provider_composition_with_analyses, validate_selected_service_schemas,
 };
 pub use selections::{

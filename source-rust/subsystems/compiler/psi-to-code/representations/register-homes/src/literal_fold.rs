@@ -38,6 +38,7 @@ impl LiteralFoldPolicy {
     const SATURATING_ADD_UPPER_BOUND_BIT: u32 = 1 << 20;
     const WRAPPING_REMAINDER_MINUS_ONE_BIT: u32 = 1 << 21;
     const SATURATING_SUBTRACT_UPPER_BOUND_BIT: u32 = 1 << 22;
+    #[cfg(test)]
     const KNOWN_BITS: u32 = Self::EXACT_ADD_BIT
         | Self::EXACT_SUBTRACT_BIT
         | Self::COMPARE_BIT
@@ -150,6 +151,7 @@ impl LiteralFoldPolicy {
         self.enabled_rules
     }
 
+    #[cfg(test)]
     pub const fn from_canonical_bits(bits: u32) -> Option<Self> {
         if bits == 0 || bits & !Self::KNOWN_BITS != 0 {
             None

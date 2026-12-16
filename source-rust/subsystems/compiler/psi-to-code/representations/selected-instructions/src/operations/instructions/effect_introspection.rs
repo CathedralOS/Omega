@@ -1128,6 +1128,7 @@ impl SelectedInstructionKind {
     }
 
     /// Whether this instruction reads or clobbers architectural condition flags.
+    #[cfg(test)]
     pub const fn clobbers_flags(&self) -> bool {
         self.effect().touches_flags
     }

@@ -55,12 +55,6 @@ pub enum PostAllocationInvariantError {
         second_view: RegisterViewId,
         shared_unit: Option<RegisterUnitId>,
     },
-    OverlappingSpillSlot {
-        machine: MachineId,
-        first: VirtualRegisterId,
-        second: VirtualRegisterId,
-        slot: LocalStorageSlotId,
-    },
     ClobberedSpillReload {
         machine: MachineId,
         slot: LocalStorageSlotId,
@@ -209,6 +203,7 @@ pub fn verify_post_allocation_invariants(
 
 /// Verifies physical register home completeness and non-overlap for one function
 /// in O(|V| + |E|) linear time.
+#[cfg(test)]
 pub fn verify_function_register_homes(
     function: &SelectedFunction,
     ranges: &FunctionLiveRanges,
@@ -307,45 +302,6 @@ fn verify_function_register_homes_with_scratch(
                 first_view,
                 second_view,
                 shared_unit,
-            });
-        }
-    }
-
-    Ok(())
-}
-
-/// Verifies in O(|V| + |E|) linear time that no two interfering virtual registers
-/// are assigned the same stack spill slot.
-pub fn verify_spill_slot_disjointness(
-    ranges: &FunctionLiveRanges,
-    spill_slots: &[(VirtualRegisterId, LocalStorageSlotId)],
-) -> Result<(), PostAllocationInvariantError> {
-    if spill_slots.len() < 2 || ranges.interference.is_empty() {
-        return Ok(());
-    }
-    let max_vreg = spill_slots
-        .iter()
-        .map(|(v, _)| v.0 as usize)
-        .max()
-        .map_or(0, |m| m + 1);
-    let mut slot_of: Vec<Option<LocalStorageSlotId>> = vec![None; max_vreg];
-    for &(vreg, slot) in spill_slots {
-        slot_of[vreg.0 as usize] = Some(slot);
-    }
-
-    for edge in ranges.interference.iter() {
-        let Some(first_slot) = slot_of.get(edge.lower.0 as usize).copied().flatten() else {
-            continue;
-        };
-        let Some(second_slot) = slot_of.get(edge.higher.0 as usize).copied().flatten() else {
-            continue;
-        };
-        if first_slot == second_slot {
-            return Err(PostAllocationInvariantError::OverlappingSpillSlot {
-                machine: ranges.machine,
-                first: edge.lower,
-                second: edge.higher,
-                slot: first_slot,
             });
         }
     }
@@ -985,44 +941,10 @@ mod tests {
     }
 
     #[test]
-    fn catches_overlapping_spill_slot_assignment_and_clobbered_reload() {
-        let env = test_environment();
-        let x0 = env.physical().model().view_named("x0").expect("x0");
+    fn catches_clobbered_spill_reload() {
         let spill_slot = LocalStorageSlotId::Spill {
             register: VirtualRegisterId(0),
         };
-        let other_spill = LocalStorageSlotId::Spill {
-            register: VirtualRegisterId(1),
-        };
-        let function = make_two_vreg_function(x0.class, spill_slot, true);
-        let (_selected, ranges) = make_plan_and_ranges(function, x0.class, true);
-
-        // Disjoint spill slots pass; shared spill slot on interfering vregs fails.
-        assert_eq!(
-            verify_spill_slot_disjointness(
-                &ranges.functions[0],
-                &[
-                    (VirtualRegisterId(0), spill_slot),
-                    (VirtualRegisterId(1), other_spill),
-                ],
-            ),
-            Ok(())
-        );
-        assert_eq!(
-            verify_spill_slot_disjointness(
-                &ranges.functions[0],
-                &[
-                    (VirtualRegisterId(0), spill_slot),
-                    (VirtualRegisterId(1), spill_slot),
-                ],
-            ),
-            Err(PostAllocationInvariantError::OverlappingSpillSlot {
-                machine: test_machine(),
-                first: VirtualRegisterId(0),
-                second: VirtualRegisterId(1),
-                slot: spill_slot,
-            })
-        );
 
         // #10455 scenario: victim stores to `spill_slot` at inst 0, another value
         // overwrites `spill_slot` at inst 1, then victim reloads at inst 2.
