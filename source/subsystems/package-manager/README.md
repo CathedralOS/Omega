@@ -6,6 +6,9 @@ reports results from [driver.omg](driver/driver.omg). Start there for
 `check_source_audit_request`. For a build invocation, start at
 [staged entry](driver/staged_entry.omg).
 
+For dependency requests, Git pins and compiler visibility, follow the
+[resolution guide](dependencies/README.md).
+
 | Task | First decision | Next step |
 | --- | --- | --- |
 | Prepare a project | [Workspace paths](dependencies/workspace-path-and-acceptance) | [Build resolution](dependencies/compiler-input-and-build-resolution) |

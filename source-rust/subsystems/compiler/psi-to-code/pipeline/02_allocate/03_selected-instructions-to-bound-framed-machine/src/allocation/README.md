@@ -1,5 +1,8 @@
 # Register allocation
 
+The [Omega allocator](../../../../../../../../../source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocation/README.md) traces placement from the hosted
+driver and groups its recovery procedures by the constraint they address.
+
 This stage assigns each value in the selected-instruction program a physical register view and handles register pressure as permitted by the build. Start at [stage_register_allocation](../../allocate_registers.rs); [mod.rs](mod.rs) groups the helper procedures. Stage 06 owns rewrites and reusable control-flow analyses and is never rerun here. See the [optimization overview](../../../../../README.md#optimization-phases) for stage order.
 
 ## Private allocation entrance

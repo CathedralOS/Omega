@@ -10,7 +10,7 @@ is the driver entry for a saved program.
 | --- | --- | --- |
 | [Admit](pipeline/00_admit) | Check the program and its providers | [Abstract operations](representations/abstract-operations) |
 | [Select](pipeline/01_select/01_abstract-operations-to-selected-instructions) | Lower target operations and select instructions | [Rewrite selected instructions](pipeline/01_select/02_selected-instructions-to-selected-instructions/selected_rewrites.omg) |
-| [Allocate](pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine) | Assign homes, spills and frames | [Bound machine](representations/bound-framed-machine) |
+| [Allocate](pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/README.md) | Assign homes, spills and frames | [Bound machine](representations/bound-framed-machine) |
 | [Emit](pipeline/03_emit/04_bound-framed-machine-to-image) | [Encode and place functions](pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/resolve_layout.omg) | [Emit the image](pipeline/03_emit/04_bound-framed-machine-to-image/image-emission/image_emission.omg) |
 
 [Representations](representations) holds the records crossing stages.

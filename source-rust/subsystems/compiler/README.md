@@ -2,6 +2,9 @@
 
 [`compile(request)`](compiler.rs) compiles one program. The request names the requested output, and source and generated files arrive together for that run.
 
+For identities, language operations and records shared by the stages, see the
+[compiler foundations](foundation/README.md).
+
 | Requested artifact | Input | Work |
 | --- | --- | --- |
 | Psi | Stage source | Check the source and return published Psi. |
