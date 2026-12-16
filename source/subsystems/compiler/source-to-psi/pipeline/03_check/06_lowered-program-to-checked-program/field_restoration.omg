@@ -22,6 +22,105 @@ public machine finish(
     }
 }
 
+// A constructor has no earlier resident to restore. Prove its owner's
+// obligations against its ordered arguments before the result can escape.
+public machine establishes(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    inst: |ir|::LoweredInst,
+    id: u32,
+    verdict: @|checks|::CheckedProgramVerdict
+) -> bool {
+    let owner: u32 = |types|::type_data_a(pool, inst.type_id);
+    transition {
+        program.field_bound_count == 0 -> true,
+        program.field_bound_count > program.field_bounds.length -> false,
+        _ -> satisfies_all(program, pool, inst, id, owner, verdict, program.field_bound_count)
+    }
+
+    machine satisfies_all(
+        program: @|ir|::LoweredProgram,
+        pool: @|types|::TypePool,
+        inst: |ir|::LoweredInst,
+        id: u32,
+        owner: u32,
+        verdict: @|checks|::CheckedProgramVerdict,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            remaining > program.field_bounds.length -> false,
+            _ -> {
+                let bound: |ir|::FieldBound = program.field_bounds[remaining - 1];
+                transition bound.owner == owner && !establishes_path(program, pool, inst, id, bound, bound.depth, verdict) {
+                    true -> false,
+                    false -> satisfies_all(program, pool, inst, id, owner, verdict, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+// Lowering orders constructor arguments by declaration. FieldBound
+// stores offsets in reverse, so start with the outermost argument.
+machine establishes_path(
+    program: @|ir|::LoweredProgram,
+    pool: @|types|::TypePool,
+    inst: |ir|::LoweredInst,
+    id: u32,
+    bound: |ir|::FieldBound,
+    depth: u64,
+    verdict: @|checks|::CheckedProgramVerdict
+) -> bool
+    terminates by depth
+{
+    let kind: u8 = |types|::type_kind(pool, inst.type_id);
+    let owner: u32 = |types|::type_data_a(pool, inst.type_id);
+    transition {
+        depth == 0 || depth > bound.offsets.length || (!bound.lower && !bound.upper) -> false,
+        inst.op != |ir|::OP_STRUCT_INIT || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) -> false,
+        _ -> {
+            let value: u32 = argument(program, owner, inst, bound.offsets[depth - 1] as u64);
+            let operand: u64 = value as u64;
+            transition {
+                operand == 0 || operand > program.insts.length || value >= id -> false,
+                depth == 1 -> proves(bound, operand, verdict),
+                _ -> establishes_path(program, pool, program.insts[operand - 1], value, bound, depth - 1, verdict)
+            }
+        }
+    }
+
+    machine argument(
+        program: @|ir|::LoweredProgram,
+        owner: u32,
+        inst: |ir|::LoweredInst,
+        offset: u64
+    ) -> u32 {
+        match |ir|::record_for(program, owner) {
+            |ir|::SourceRecord::Fields { first, count } -> {
+                let at: u64 = (inst.arg_a as u64) +| offset;
+                let field: u64 = (first as u64) +| offset;
+                transition {
+                    inst.arg_b != count || offset >= (count as u64) || at >= program.arg_count || at >= program.args.length -> 0,
+                    field >= program.field_count || field >= program.fields.length -> 0,
+                    _ -> {
+                        let value: u32 = program.args[at];
+                        let slot: u64 = (value as u64) -| 1;
+                        transition {
+                            value == 0 || slot >= program.insts.length -> 0,
+                            program.insts[slot].type_id != program.fields[field].type_id -> 0,
+                            _ -> value
+                        }
+                    }
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
 public machine write(
     program: @|ir|::LoweredProgram,
     typed: @|types|::TypedSyntaxSideTable,

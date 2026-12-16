@@ -2873,6 +2873,10 @@ machine check_instruction(
         },
         op == |lpir|::OP_STRUCT_INIT -> {
             check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
+            match |cverdict|::is_ok(verdict) && !|field_restoration|::establishes(program, @typed.pool, inst, inst_id, verdict) {
+                true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION, machine_idx, block_idx, inst_id, inst.type_id),
+                false -> {}
+            };
         },
         op == |lpir|::OP_CONST_BYTES -> {
             match valid_literal(program, typed, inst) {

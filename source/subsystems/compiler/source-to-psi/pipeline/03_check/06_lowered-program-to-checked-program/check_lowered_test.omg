@@ -69,6 +69,73 @@ machine require_ok(
     }
 }
 
+public machine test_record_construction_proves_each_declared_field_bound()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let inner: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 2, 0, 0);
+    let outer: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 3, 0, 0);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    program.records[1] = |lpir|::SourceRecord::Fields { first: 0, count: 1 };
+    program.records[2] = |lpir|::SourceRecord::Fields { first: 1, count: 2 };
+    program.fields[0] = |lpir|::SourceField { symbol: 4, type_id: |tside|::TYPE_U64, .. };
+    program.fields[1] = |lpir|::SourceField { symbol: 5, type_id: |tside|::TYPE_U64, .. };
+    program.fields[2] = |lpir|::SourceField { symbol: 6, type_id: inner, .. };
+    program.field_count = 3;
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let value: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 11);
+    let tag: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 99);
+    require_ok(|lpir|::append_arg(@mutable program, value));
+    let child: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_STRUCT_INIT, inner, 0, 1, 0);
+    require_ok(|lpir|::append_arg(@mutable program, tag));
+    require_ok(|lpir|::append_arg(@mutable program, child));
+    let parent: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_STRUCT_INIT, outer, 1, 2, 0);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, parent, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        return_type: outer,
+        entry_block: block,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    // Inner.value > 10 and Outer.inner.value <= 12. The tag has
+    // the same type as the constrained field, with a different range.
+    program.field_bounds[0] = |lpir|::FieldBound {
+        owner: 2,
+        depth: 1,
+        lower: true,
+        strict: true,
+        endpoint: 10,
+        ..
+    };
+    program.field_bounds[1] = |lpir|::FieldBound { owner: 3, depth: 2, upper: true, endpoint: 12, .. };
+    program.field_bounds[1].offsets[1] = 1;
+    program.field_bound_count = 2;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.insts[0].imm_u64 = 10;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == child);
+    program.insts[0].imm_u64 = 13;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == parent);
+    program.insts[0].imm_u64 = 12;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.field_bounds[1].depth = 0;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == parent);
+    program.field_bounds[1].owner = 4;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
+
 public machine test_admits_valid_div_and_discharges_bounds()
     satisfies CheckLoweredTests::run
     crashes? Trap
