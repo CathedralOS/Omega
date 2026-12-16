@@ -182,7 +182,7 @@ public machine test_component_export_symbol_and_prepare_plan()
         0u8,
         0u8
     ];
-    |cos|::component_export_symbol(@commit, @mutable sym);
+    |cos|::component_export_symbol(@commit, @mutable sym[..]);
     // Prefix "__omega_slot_" + byte 0 = 0x0a ("0a"), byte 1 = 0xff ("ff"), byte 31 = 0xab ("ab").
     require_true(sym[0u64] == 95u8 && sym[1u64] == 95u8 && sym[2u64] == 111u8 && sym[12u64] == 95u8);
     require_true(sym[13u64] == 48u8 && sym[14u64] == 97u8);

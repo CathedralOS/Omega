@@ -4802,18 +4802,18 @@ machine check_shift_series(
     let start: u64 = image.text_file_offset;
     let end: u64 = start + image.text_byte_length;
     require_ok(end <= 65536u64 && end >= 20u64);
-    require_ok(matches_series(@bufs.image_output, first_word, count, start));
+    require_ok(matches_series(@bufs.image_output[..], first_word, count, start));
     // Flip a high bit of the encoding in the last shifted word while leaving scratch intact.
-    mutate_last_word(@mutable bufs.image_output, end - 18u64);
-    require_ok(!matches_series(@bufs.image_output, first_word, count, start));
+    mutate_last_word(@mutable bufs.image_output[..], end - 18u64);
+    require_ok(!matches_series(@bufs.image_output[..], first_word, count, start));
 
     machine mutate_last_word(
-        bytes: @mutable [u8; 65536],
+        bytes: @mutable [u8],
         index: u64
     )
         crashes? Trap
     {
-        transition index < 65536u64 {
+        transition index < bytes.length {
             false -> {
                 crash Trap;
             },
@@ -4851,7 +4851,7 @@ machine check_shift_series(
     }
 
     machine matches_series(
-        bytes: @[u8; 65536],
+        bytes: @[u8],
         expected: u32,
         remaining: u64,
         offset: u64
@@ -4860,7 +4860,7 @@ machine check_shift_series(
     {
         transition {
             remaining == 0u64 -> true,
-            offset > 65532u64 -> false,
+            bytes.length < 4u64 || offset > bytes.length - 4u64 -> false,
             _ -> {
                 let word: u32 = (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32);
                 transition word == expected {

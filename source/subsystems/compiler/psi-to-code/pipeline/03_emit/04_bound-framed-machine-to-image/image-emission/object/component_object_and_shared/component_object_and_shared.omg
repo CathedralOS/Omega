@@ -75,8 +75,10 @@ machine hex_nibble(
 // `"__omega_slot_"` (13 bytes) + 64 lowercase hex characters = 77 bytes.
 public machine component_export_symbol(
     commitment: @[u8; 32],
-    out_bytes: @mutable [u8; 77]
-) {
+    out_bytes: @mutable [u8]
+)
+    requires out_bytes.length >= 77u64
+{
     // "__omega_slot_"
     out_bytes[0u64] = 95u8;
     out_bytes[1u64] = 95u8;
@@ -95,10 +97,10 @@ public machine component_export_symbol(
 
     machine write_hex(
         commitment: @[u8; 32],
-        out_bytes: @mutable [u8; 77],
+        out_bytes: @mutable [u8],
         byte_index: u64
     )
-        requires byte_index <= 32u64
+        requires byte_index <= 32u64 && out_bytes.length >= 77u64
         terminates by 32u64 - byte_index
     {
         transition byte_index < 32u64 {
