@@ -21,6 +21,20 @@ public machine retain(
     }
 }
 
+public machine retain_param_field(
+    program: @mutable |ir|::LoweredProgram,
+    bound: |ir|::ParameterFieldBound
+) {
+    let index: u64 = program.param_field_bound_count;
+    transition index < program.param_field_bounds.length {
+        true -> {
+            program.param_field_bounds[index] = bound;
+            program.param_field_bound_count = index + 1;
+        },
+        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, bound.param_local)
+    }
+}
+
 // If self has this exact case, the membership holds without evaluating
 // the other side of a short-circuit disjunction. Keep the obligation for
 // arbitrary values, including subsequent stores.
@@ -205,6 +219,99 @@ machine append(
             bound.offsets[depth] = |pside|::get_sym_field_offset(prepared, field);
             bound.depth = depth + 1;
             true
+        }
+    }
+}
+
+public machine param_projection(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    slot: u64,
+    machine_row: |ir|::LoweredMachine,
+    program: @|ir|::LoweredProgram,
+    bound: @mutable |ir|::ParameterFieldBound
+) -> bool
+    terminates by slot
+{
+    transition {
+        slot >= tables.expressions.nodes.length || slot >= (tables.expressions.count as u64) || slot >= resolved.expr_syms.length || slot >= typed.member_fields.length ->
+            false,
+        _ -> {
+            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+            transition node {
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let sym: u32 = resolved.expr_syms[slot];
+                    let start: u64 = machine_row.param_start as u64;
+                    let count: u64 = machine_row.param_count as u64;
+                    let local_id: u32 = match start <= |ir|::MAX_LOWERED_LOCALS && count <= |ir|::MAX_LOWERED_LOCALS - start {
+                        true -> find_param_local(program, start, start + count, sym),
+                        false -> 0u32
+                    };
+                    transition local_id != 0u32 && bound.depth > 0u64 {
+                        true -> {
+                            bound.param_local = local_id;
+                            true
+                        },
+                        false -> false
+                    }
+                },
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let receiver: u64 = value.receiver.arena_index as u64;
+                    transition receiver > 0u64 && receiver <= slot && value.receiver.generation == tables.text.sources[0].generation && append_param_offset(
+                            resolved,
+                            prepared,
+                            typed.member_fields[slot],
+                            bound
+                        ) {
+                        true -> param_projection(tables, resolved, typed, prepared, receiver - 1u64, machine_row, program, bound),
+                        false -> false
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+
+    machine append_param_offset(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        field: u32,
+        bound: @mutable |ir|::ParameterFieldBound
+    ) -> bool {
+        let depth: u64 = bound.depth;
+        let field_slot: u64 = (field as u64) -| 1u64;
+        transition {
+            field == 0u32 || field > resolved.symbol_count || field_slot >= resolved.symbol_kind.length || field_slot >= prepared.sym_field_offset.length || depth >= bound.offsets.length ->
+                false,
+            resolved.symbol_kind[field_slot] != |rside|::KIND_FIELD -> false,
+            _ -> {
+                bound.offsets[depth] = |pside|::get_sym_field_offset(prepared, field);
+                bound.depth = depth + 1u64;
+                true
+            }
+        }
+    }
+
+    machine find_param_local(
+        program: @|ir|::LoweredProgram,
+        index: u64,
+        limit: u64,
+        sym: u32
+    ) -> u32
+        requires index <= limit && limit <= |ir|::MAX_LOWERED_LOCALS
+        terminates by limit - index
+    {
+        transition sym == 0u32 || index >= limit {
+            true -> 0u32,
+            false -> {
+                let id: u32 = (index + 1u64) as u32;
+                transition program.locals[index].is_param && program.locals[index].sym_id == sym {
+                    true -> id,
+                    false -> find_param_local(program, index + 1u64, limit, sym)
+                }
+            }
         }
     }
 }

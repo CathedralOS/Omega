@@ -296,6 +296,20 @@ public data FieldBound [copy] {
     endpoint: u64;
 }
 
+// Machine `requires` bound on a nested record-field projection of a parameter.
+// Checked at every call site (`check_preconditions`) and assumed inside the callee.
+public const MAX_PARAMETER_FIELD_BOUNDS: u64 = 128;
+public data ParameterFieldBound [copy] {
+    owner: u64;
+    param_local: u32;
+    offsets: [u32; 16];
+    depth: u64;
+    lower: bool;
+    upper: bool;
+    strict: bool;
+    endpoint: u64;
+}
+
 // Establishing a field and restoring it after a write must agree at
 // both endpoints, including strict comparisons against zero.
 public machine field_range_holds(
@@ -407,6 +421,8 @@ public data LoweredProgram {
     field_count: u64;
     field_bounds: [FieldBound; MAX_FIELD_BOUNDS];
     field_bound_count: u64;
+    param_field_bounds: [ParameterFieldBound; MAX_PARAMETER_FIELD_BOUNDS];
+    param_field_bound_count: u64;
     literal_bytes: [u8; MAX_LITERAL_BYTES];
     literal_count: u64;
     crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
@@ -539,6 +555,7 @@ public machine init_lowered_program(
     program.impossible_return = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.field_bound_count = 0;
+    program.param_field_bound_count = 0;
     program.affine_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
     program.records = zero_value::<[SourceRecord; MAX_RECORD_SYMBOLS]>();
     program.field_count = 0;

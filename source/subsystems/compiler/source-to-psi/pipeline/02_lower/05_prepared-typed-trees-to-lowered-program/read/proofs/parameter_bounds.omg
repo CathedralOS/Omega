@@ -1615,41 +1615,74 @@ machine compare(
                                     narrowed
                                 },
                                 false -> {
-                                    transition !scalar_ne && postcondition && receiver == 0 && machine_index < (program.machine_count as u64)
+                                    transition !scalar_ne && !postcondition && receiver == 0 && machine_index < (program.machine_count as u64)
                                             && machine_index < program.machines.length && prepared.expr_const[constant].kind == |pside|::CONST_UINT
                                             && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member {
-                                        false -> false,
                                         true -> {
                                             let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
-                                            transition |tside|::type_kind(@typed.pool, machine_row.return_type) == |tside|::TY_KIND_DATA {
+                                            mutable param_bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+                                                owner: machine_index,
+                                                lower: lower,
+                                                upper: upper,
+                                                strict: strict,
+                                                endpoint: prepared.expr_const[constant].u64_val,
+                                                ..
+                                            };
+                                            transition |data_bounds|::param_projection(
+                                                    tables,
+                                                    resolved,
+                                                    typed,
+                                                    prepared,
+                                                    variable,
+                                                    machine_row,
+                                                    program,
+                                                    @mutable param_bound
+                                                ) {
+                                                true -> {
+                                                    |data_bounds|::retain_param_field(program, param_bound);
+                                                    true
+                                                },
+                                                false -> false
+                                            }
+                                        },
+                                        false -> {
+                                            transition !scalar_ne && postcondition && receiver == 0 && machine_index < (program.machine_count as u64)
+                                                    && machine_index < program.machines.length && prepared.expr_const[constant].kind == |pside|::CONST_UINT
+                                                    && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member {
                                                 false -> false,
                                                 true -> {
-                                                    let owner_sym: u32 = |tside|::type_data_a(@typed.pool, machine_row.return_type);
-                                                    mutable probe: |ir|::FieldBound = |ir|::FieldBound {
-                                                        owner: owner_sym,
-                                                        sufficient_case: 0u32,
-                                                        lower: lower,
-                                                        upper: upper,
-                                                        strict: strict,
-                                                        endpoint: prepared.expr_const[constant].u64_val,
-                                                        ..
-                                                    };
-                                                    let entailed: bool = |data_bounds|::result_projection(
-                                                        tables,
-                                                        resolved,
-                                                        typed,
-                                                        prepared,
-                                                        variable,
-                                                        machine_row.sym_id,
-                                                        @mutable probe
-                                                    ) && record_entails_field_bound(program, probe);
-                                                    match entailed && machine_index < program.guarantees.length {
+                                                    let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+                                                    transition |tside|::type_kind(@typed.pool, machine_row.return_type) == |tside|::TY_KIND_DATA {
+                                                        false -> false,
                                                         true -> {
-                                                            program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    entailed
+                                                            let owner_sym: u32 = |tside|::type_data_a(@typed.pool, machine_row.return_type);
+                                                            mutable probe: |ir|::FieldBound = |ir|::FieldBound {
+                                                                owner: owner_sym,
+                                                                sufficient_case: 0u32,
+                                                                lower: lower,
+                                                                upper: upper,
+                                                                strict: strict,
+                                                                endpoint: prepared.expr_const[constant].u64_val,
+                                                                ..
+                                                            };
+                                                            let entailed: bool = |data_bounds|::result_projection(
+                                                                tables,
+                                                                resolved,
+                                                                typed,
+                                                                prepared,
+                                                                variable,
+                                                                machine_row.sym_id,
+                                                                @mutable probe
+                                                            ) && record_entails_field_bound(program, probe);
+                                                            match entailed && machine_index < program.guarantees.length {
+                                                                true -> {
+                                                                    program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                                                                },
+                                                                false -> {}
+                                                            };
+                                                            entailed
+                                                        }
+                                                    }
                                                 }
                                             }
                                         }
