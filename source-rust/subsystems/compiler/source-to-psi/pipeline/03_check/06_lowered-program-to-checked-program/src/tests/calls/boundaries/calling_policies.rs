@@ -1253,6 +1253,93 @@ reaches Service { Selected::apply() }
     );
 }
 
+fn selected_kernel_provider(source: &str) -> terminal_psi::TerminalModule {
+    let accepted = crate::tests::provider_supplies::checked_provider_closure(
+        source,
+        "entry",
+        Some(("Kernel", "NativeKernel")),
+    );
+    accepted.publish().expect("stage 06 publication");
+    let mut module = accepted.elaboration.module;
+    let [candidate] = module.interfaces.provider_candidates.as_slice() else {
+        panic!("expected one published checked provider candidate");
+    };
+    let [schema] = module.interfaces.service_schemas.as_slice() else {
+        panic!("expected one published service schema");
+    };
+    let package = crate::tests::build_purpose::package();
+    module
+        .interfaces
+        .provider_selections
+        .push(terminal_psi::TerminalProviderSelection {
+            target: "linux_x86_64".to_owned(),
+            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
+            schema_declaration: schema.declaration,
+            schema_application: schema.application,
+            provider_declaration: candidate.provider_declaration.identity(),
+            provider_identity: candidate.provider_identity,
+            provider_application: None,
+            provider_package: Some(package),
+            provider_custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(
+                package,
+            ),
+        });
+
+    module
+}
+
+#[test]
+fn selected_provider_consumes_a_linear_argument_without_losing_its_write_frame() {
+    use terminal_semantics::descriptor_results::{ProviderWriteEffect, boundary_call_write_effect};
+    let mut module = selected_kernel_provider(
+        r"
+public data Ticket [linear] { number: u64; }
+public boundary trait Kernel {
+    machine release(ticket: Ticket) reaches none;
+}
+public NativeKernel satisfies Kernel {
+    machine release(ticket: Ticket) reaches none {
+        let { number } = ticket;
+        let _unused: u64 = number;
+    }
+}
+machine entry(ticket: Ticket) reaches Kernel {
+    Kernel::release(ticket);
+}
+",
+    );
+    let effect = |module: &terminal_psi::TerminalModule| {
+        let (caller, release) =
+            module
+                .machines
+                .iter()
+                .find_map(|machine| {
+                    machine.operations().find(|operation| matches!(
+                &operation.kind,
+                terminal_psi::OperationKind::BoundaryCall { completion_receipts, .. }
+                    if !completion_receipts.is_empty()
+            )).map(|operation| (machine, operation))
+                })
+                .expect("the release must consume the ticket with a receipt");
+        boundary_call_write_effect(module, caller, release)
+    };
+    let provider = module.interfaces.provider_candidates[0].candidate;
+    assert_eq!(
+        effect(&module),
+        ProviderWriteEffect::CheckedProvider(provider)
+    );
+    let bytes = terminal_codec::encode_module(&module).unwrap();
+    let received = terminal_codec::decode_module(&bytes).unwrap();
+    assert_eq!(
+        effect(&received),
+        ProviderWriteEffect::CheckedProvider(provider)
+    );
+
+    // An unselected implementation is no evidence of the caller's effects.
+    module.interfaces.provider_selections.clear();
+    assert_eq!(effect(&module), ProviderWriteEffect::Opaque);
+}
+
 #[test]
 fn blocking_selected_checked_provider_write_frame_round_trips_on_wire() {
     let source = r"
@@ -1276,38 +1363,9 @@ machine entry() -> u64 reaches Kernel blocks? {
     blocks? poll(@mutable target, 7)
 }
 ";
-    let accepted = crate::tests::provider_supplies::checked_provider_closure(
-        source,
-        "entry",
-        Some(("Kernel", "NativeKernel")),
-    );
-    accepted.publish().expect("stage 06 publication");
-    let mut module = accepted.elaboration.module.clone();
-    let [candidate] = module.interfaces.provider_candidates.as_slice() else {
-        panic!("expected one published checked provider candidate");
-    };
-    let [schema] = module.interfaces.service_schemas.as_slice() else {
-        panic!("expected one published service schema");
-    };
+    let module = selected_kernel_provider(source);
+    let candidate = &module.interfaces.provider_candidates[0];
     let candidate_machine = candidate.candidate;
-    let package = crate::tests::build_purpose::package();
-    module
-        .interfaces
-        .provider_selections
-        .push(terminal_psi::TerminalProviderSelection {
-            target: "linux_x86_64".to_owned(),
-            composition_mode: semantic_vocabulary::source_selections::CompositionMode::Fused,
-            schema_declaration: schema.declaration,
-            schema_application: schema.application,
-            provider_declaration: candidate.provider_declaration.identity(),
-            provider_identity: candidate.provider_identity,
-            provider_application: None,
-            provider_package: Some(package),
-            provider_custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(
-                package,
-            ),
-        });
-
     // Post-discharge analysis still resolves the uniquely selected checked
     // provider body for descriptor replay.
     let (available_machine, wait_op) = module

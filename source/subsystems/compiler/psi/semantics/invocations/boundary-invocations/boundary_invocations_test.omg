@@ -21,6 +21,46 @@ machine assert_true(
     }
 }
 
+machine owned_receipt_write_effect_test()
+    satisfies PsiSemanticsBoundaryInvocationsTests::run
+    crashes? Trap
+{
+    assert_true(effect(true, true, true, true) == |bnd|::EFFECT_CHECKED_PROVIDER);
+    assert_true(effect(false, true, true, true) == |bnd|::EFFECT_OPAQUE);
+    assert_true(effect(true, false, true, true) == |bnd|::EFFECT_OPAQUE);
+    assert_true(effect(true, true, false, true) == |bnd|::EFFECT_OPAQUE);
+    assert_true(effect(true, true, true, false) == |bnd|::EFFECT_OPAQUE);
+
+    machine effect(
+        owned: bool,
+        allow_selection: bool,
+        selected: bool,
+        closed: bool
+    ) -> u8 {
+        |bnd|::classify_boundary_write_effect(
+            true,
+            true,
+            false,
+            true,
+            owned,
+            false,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false,
+            |bnd|::ACCESSOR_NONE,
+            false,
+            false,
+            false,
+            allow_selection,
+            selected,
+            closed
+        )
+    }
+}
+
 machine boundary_write_effect_classification_test()
     satisfies PsiSemanticsBoundaryInvocationsTests::run
     crashes? Trap
@@ -44,6 +84,7 @@ machine boundary_write_effect_classification_test()
         false,
         false,
         true,
+        false,
         false
     ) == |bnd|::EFFECT_NONE);
 
@@ -66,7 +107,8 @@ machine boundary_write_effect_classification_test()
         false,
         true,
         true,
-        true
+        true,
+        false
     ) == |bnd|::EFFECT_OPAQUE);
 
     // AccessView write accessor with plain value -> EFFECT_ACCESS_VIEW_WRITE.
@@ -88,6 +130,7 @@ machine boundary_write_effect_classification_test()
         true,
         false,
         true,
+        false,
         false
     ) == |bnd|::EFFECT_ACCESS_VIEW_WRITE);
 
@@ -110,7 +153,8 @@ machine boundary_write_effect_classification_test()
         false,
         false,
         true,
-        true
+        true,
+        false
     ) == |bnd|::EFFECT_CHECKED_PROVIDER);
 
     // Disallowing checked provider (write-frame row) falls back to EFFECT_OPAQUE.
@@ -132,7 +176,8 @@ machine boundary_write_effect_classification_test()
         false,
         false,
         false,
-        true
+        true,
+        false
     ) == |bnd|::EFFECT_OPAQUE);
 }
 
@@ -230,7 +275,8 @@ machine boundary_invocations_fail_closed_tags_and_flags_test()
         false,
         true,
         true,
-        true
+        true,
+        false
     ) == |bnd|::EFFECT_OPAQUE);
 
     // Unknown access tag (>= 3) fails boundary_completion_preserves_storage even when actual == param.

@@ -307,6 +307,25 @@ pub(crate) fn boundary_call_write_effect_for_row(
         return ProviderWriteEffect::None;
     }
     if !completion_receipts.is_empty() {
+        // A receipt accounts for consumed custody. For a closed call taking
+        // only owned arguments, use the selected body's actual write effects
+        // once provider selection is available. Frame publication and its
+        // independent validation must still use the pre-selection ceiling.
+        if allow_checked_provider
+            && has_closed_service_reach(declaration)
+            && !declaration.service_reach_is_installation_bound
+            && !structural_arguments.is_empty()
+            && structural_arguments
+                .iter()
+                .zip(&declaration.structural_parameters)
+                .all(|(actual, formal)| {
+                    actual.access == StructuralAccess::Owned
+                        && formal.access == StructuralAccess::Owned
+                })
+            && let Some(callee) = selected_checked_provider_body(module, declaration)
+        {
+            return ProviderWriteEffect::CheckedProvider(callee);
+        }
         return ProviderWriteEffect::Opaque;
     }
     let reach = declaration.published_service_ceiling.as_slice();

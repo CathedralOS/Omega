@@ -167,6 +167,8 @@ public data CallableVerificationBundle [copy] {
     invocation_plain_read_only_ok: bool;
     invocation_allow_checked_provider: bool;
     invocation_has_checked_provider: bool;
+    // No service reach, synchronous entries, attachment or installation-bound reach.
+    invocation_closed_provider: bool;
     invocation_completion_args: [|boundary_invocations|::CompletionArgRow; 2];
     invocation_completion_arg_count: u64;
     invocation_provider_choices: [|boundary_invocations|::ProviderChoiceRow; 2];
@@ -542,7 +544,8 @@ machine verify_boundary_gates(
                                 false,
                                 bundle.invocation_plain_read_only_ok,
                                 bundle.invocation_allow_checked_provider,
-                                bundle.invocation_has_checked_provider
+                                bundle.invocation_has_checked_provider,
+                                bundle.invocation_closed_provider && bundle.invocation_completion_arg_count > 0u64
                             );
                             transition write_effect == |boundary_invocations|::EFFECT_OPAQUE {
                                 true -> |refusals|::cluster_refused(|refusals|::REFUSAL_BOUNDARY_WRITE_EFFECT_DENIED, write_effect as u64),
