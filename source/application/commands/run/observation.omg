@@ -1,0 +1,135 @@
+// Single-run observation, matching source-rust/application/src/execution/observation.rs.
+// Only a completed interpreter observation owns streams. Publish termination
+// last so a failed write cannot leave a record claiming the run completed.
+use project_build/build_lease.omg as files;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega_source}/source.omg as src;
+use {system}/arguments.omg as argv;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/stderr.omg as err;
+use {cli_execution}/run.omg as policy;
+
+public machine work_exhausted(
+    output: @mutable [u8],
+    used: u64,
+    remaining: u64,
+    required: u64,
+    schedule: u64
+) -> u64
+    ensures result <= output.length
+{
+    let start: u64 = |src|::append_bytes(output, 0, "Work budget exhausted: ");
+    let count: u64 = |src|::append_u64_decimal(output, start, used);
+    let units: u64 = |src|::append_bytes(
+        output,
+        count,
+        match used == 1 {
+            true -> " unit used, ",
+            false -> " units used, "
+        }
+    );
+    let left: u64 = |src|::append_u64_decimal(output, units, remaining);
+    let charge: u64 = |src|::append_bytes(output, left, " remaining; next charge requires ");
+    let cost: u64 = |src|::append_u64_decimal(output, charge, required);
+    let marker: u64 = |src|::append_bytes(output, cost, " (schedule ");
+    let end: u64 = |src|::append_u64_decimal(output, marker, schedule);
+    |src|::append_bytes(output, end, ")")
+}
+
+public machine write(
+    directory_index: u64,
+    stdout: @[u8],
+    stderr: @[u8],
+    record: @[u8],
+    complete: bool
+) -> i32
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    mutable buffer: [u8; 4096];
+    transition |argv|::ProcessArgumentReader::read_argument(directory_index, @mutable buffer[..]) {
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length > 0 && length <= buffer.length {
+                false -> failed("", "invalid output directory"),
+                true -> {
+                    let directory: @[u8] = @buffer[..length];
+                    transition |bytes|::no_nul(directory) {
+                        false -> failed(directory, "invalid output directory"),
+                        true -> blocks? publish(directory, stdout, stderr, record, complete)
+                    }
+                }
+            }
+        },
+        _ -> failed("", "cannot read output directory")
+    }
+}
+
+machine publish(
+    directory: @[u8],
+    stdout: @[u8],
+    stderr: @[u8],
+    record: @[u8],
+    complete: bool
+) -> i32
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(directory)
+{
+    transition blocks? |fs|::Filesystem::create_dir(directory as + |paths|::Path) {
+        |fs|::UnitResult::Error { kind } ->
+            failed(
+                directory,
+                match kind {
+                    |fs|::ErrorKind::AlreadyExists -> "File exists (os error 17)",
+                    |fs|::ErrorKind::NotFound -> "No such file or directory (os error 2)",
+                    |fs|::ErrorKind::PermissionDenied -> "Permission denied (os error 13)",
+                    _ -> "cannot create directory"
+                }
+            ),
+        |fs|::UnitResult::Ok -> {
+            transition {
+                !(blocks? write_file(directory, "/stdout", stdout)) -> failed(directory, "cannot write stdout"),
+                !(blocks? write_file(directory, "/stderr", stderr)) -> failed(directory, "cannot write stderr"),
+                !(blocks? write_file(directory, "/termination.tsv", record)) -> failed(directory, "cannot write termination record"),
+                complete -> |policy|::RUN_OK_EXIT,
+                _ -> |policy|::RUN_FAILURE_EXIT
+            }
+        }
+    }
+}
+
+machine write_file(
+    directory: @[u8],
+    suffix: @[u8],
+    contents: @[u8]
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    mutable path: [u8; 4128];
+    let start: u64 = |src|::append_bytes(@mutable path[..], 0, directory);
+    let end: u64 = |src|::append_bytes(@mutable path[..], start, suffix);
+    transition start == directory.length && end >= start && end - start == suffix.length {
+        true -> blocks? |files|::write_new(@path[..end], contents),
+        false -> false
+    }
+}
+
+machine failed(
+    directory: @[u8],
+    reason: @[u8]
+) -> i32
+    reaches |process|::StandardError
+{
+    |err|::ErrorConsole::write("cannot write execution observation in ");
+    |err|::ErrorConsole::write(directory);
+    |err|::ErrorConsole::write(": ");
+    |err|::ErrorConsole::write_line(reason);
+    |policy|::RUN_FAILURE_EXIT
+}
