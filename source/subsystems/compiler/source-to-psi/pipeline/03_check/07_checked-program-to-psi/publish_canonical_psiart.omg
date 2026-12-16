@@ -357,15 +357,15 @@ machine is_local_integer(
 }
 
 machine reset_value_remap(
-    places: @mutable [|projection|::Place; |lowered_ir|::MAX_LOWERED_INSTS],
-    remap: @mutable [u64; |lowered_ir|::MAX_LOWERED_INSTS],
-    value_types: @mutable [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS],
+    places: @mutable [|projection|::Place],
+    remap: @mutable [u64],
+    value_types: @mutable [|scalar_body|::ScalarType],
     index: u64
 )
-    requires index <= |lowered_ir|::MAX_LOWERED_INSTS
-    terminates by |lowered_ir|::MAX_LOWERED_INSTS - index
+    requires places.length == remap.length && places.length == value_types.length && index <= places.length
+    terminates by places.length - index
 {
-    transition index < |lowered_ir|::MAX_LOWERED_INSTS {
+    transition index < places.length {
         true -> {
             places[index] = |projection|::Place { .. };
             remap[index] = 0u64;
@@ -377,15 +377,15 @@ machine reset_value_remap(
 }
 
 machine reset_local_bindings(
-    places: @mutable [|projection|::Place; |lowered_ir|::MAX_LOWERED_LOCALS],
-    local_values: @mutable [u64; |lowered_ir|::MAX_LOWERED_LOCALS],
-    local_types: @mutable [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_LOCALS],
+    places: @mutable [|projection|::Place],
+    local_values: @mutable [u64],
+    local_types: @mutable [|scalar_body|::ScalarType],
     index: u64
 )
-    requires index <= |lowered_ir|::MAX_LOWERED_LOCALS
-    terminates by |lowered_ir|::MAX_LOWERED_LOCALS - index
+    requires places.length == local_values.length && places.length == local_types.length && index <= places.length
+    terminates by places.length - index
 {
-    transition index < |lowered_ir|::MAX_LOWERED_LOCALS {
+    transition index < places.length {
         true -> {
             places[index] = |projection|::Place { .. };
             local_values[index] = 0u64;
@@ -397,14 +397,14 @@ machine reset_local_bindings(
 }
 
 machine lookup_remapped_value(
-    remap: @[u64; |lowered_ir|::MAX_LOWERED_INSTS],
+    remap: @[u64],
     value_id: u32
 ) -> u64 {
     transition value_id == |lowered_ir|::VALUE_NONE {
         true -> 0u64,
         false -> {
             let slot: u64 = (value_id - 1u32) as u64;
-            transition slot < |lowered_ir|::MAX_LOWERED_INSTS {
+            transition slot < remap.length {
                 true -> remap[slot],
                 false -> 0u64
             }
@@ -413,14 +413,14 @@ machine lookup_remapped_value(
 }
 
 machine lookup_remapped_type(
-    value_types: @[|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS],
+    value_types: @[|scalar_body|::ScalarType],
     value_id: u32
 ) -> |scalar_body|::ScalarType {
     transition value_id == |lowered_ir|::VALUE_NONE {
         true -> |scalar_body|::unknown_type(),
         false -> {
             let slot: u64 = (value_id - 1u32) as u64;
-            transition slot < |lowered_ir|::MAX_LOWERED_INSTS {
+            transition slot < value_types.length {
                 true -> value_types[slot],
                 false -> |scalar_body|::unknown_type()
             }
@@ -547,10 +547,10 @@ machine emit_integer_site(
     let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
     let target: u64 = workspace.input.op_count;
     let index: u64 = workspace.input.struct_op_count;
-    let left: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_a);
-    let right: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_b);
-    let value: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_a);
-    let rhs: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
+    let left: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_a);
+    let right: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
+    let value: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
+    let rhs: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
     let shift: bool = instruction.op == |lowered_ir|::OP_SHL || instruction.op == |lowered_ir|::OP_SHR;
     let ty: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
     let lhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_a, left, @workspace.input, state.first_op);
@@ -842,7 +842,7 @@ machine emit_array_elements(
         _ -> {
             let source: u64 = program.args[first] as u64;
             let value: u64 = match {
-                storage == 0 -> lookup_remapped_value(@workspace.val_remap, program.args[first]),
+                storage == 0 -> lookup_remapped_value(@workspace.val_remap[..], program.args[first]),
                 source == 0 || source > program.insts.length || source > workspace.value_places.length || program.insts[source - 1].type_id != element -> 0,
                 _ -> {
                     let place: |projection|::Place = workspace.value_places[source - 1];
@@ -1132,7 +1132,7 @@ machine emit_projection(
             let place: u64 = |projection|::whole(workspace.value_places[root]);
             let source: u32 = program.insts[root].type_id;
             let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
-            let stored: u64 = lookup_remapped_value(@workspace.val_remap, inst.arg_b);
+            let stored: u64 = lookup_remapped_value(@workspace.val_remap[..], inst.arg_b);
             let target: u64 = workspace.input.op_count;
             let index: u64 = workspace.input.struct_op_count;
             let first: u64 = workspace.input.path_seg_count;
@@ -1158,7 +1158,7 @@ machine emit_projection(
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) && !writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
                 aggregate -> emit_replacement(program, slot, place, @path, state, workspace),
-                write && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types, inst.arg_b))) ->
+                write && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types[..], inst.arg_b))) ->
                     invalid,
                 count > 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first ->
                     block_state_error(CANONICAL_PUB_CAPACITY),
@@ -2141,7 +2141,7 @@ machine translate_program(
         !proved_arithmetic(program, verdict, 0) -> CANONICAL_PUB_UNSUPPORTED_OP,
         _ -> {
             workspace.storage_types = zero_value::<|storage|::TypeMap>();
-            reset_value_remap(@mutable workspace.value_places, @mutable workspace.val_remap, @mutable workspace.val_types, 0);
+            reset_value_remap(@mutable workspace.value_places[..], @mutable workspace.val_remap[..], @mutable workspace.val_types[..], 0);
             workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
             mark_value_uses(program, @mutable workspace.needs_value[..], 0);
             translate_machines(resolved, typed, verdict, program, custody, 0, count, workspace)
@@ -2195,7 +2195,12 @@ machine translate_program(
                                     false -> CANONICAL_PUB_INVALID_OPERAND
                                 },
                             false -> {
-                                reset_local_bindings(@mutable workspace.local_places, @mutable workspace.local_val, @mutable workspace.local_types, 0u64);
+                                reset_local_bindings(
+                                    @mutable workspace.local_places[..],
+                                    @mutable workspace.local_val[..],
+                                    @mutable workspace.local_types[..],
+                                    0u64
+                                );
 
                                 let first_param: u64 = workspace.input.param_count;
                                 let first_place: u64 = workspace.input.structural_place_count;
@@ -2536,8 +2541,8 @@ machine translate_program(
                                         let edge_id: u64 = ops_state.next_edge_id;
                                         let source: u32 = lowered_block.term_val_a;
                                         let unit: bool = is_unit_scalar(shape.carrier);
-                                        let value: u64 = lookup_remapped_value(@workspace.val_remap, source);
-                                        let ty: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, source);
+                                        let value: u64 = lookup_remapped_value(@workspace.val_remap[..], source);
+                                        let ty: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], source);
                                         let valid: bool = match {
                                             shape.storage != 0 ->
                                                 (shape.referent == 0 || emitted_op_count == 0) && |machine_results|::return_place(
@@ -2610,11 +2615,11 @@ machine translate_program(
                                                 );
                                                 let has_jump_arg: bool = supplied && !structural;
                                                 let jump_value: u64 = match has_jump_arg {
-                                                    true -> lookup_remapped_value(@workspace.val_remap, lowered_block.term_val_a),
+                                                    true -> lookup_remapped_value(@workspace.val_remap[..], lowered_block.term_val_a),
                                                     false -> 0u64
                                                 };
                                                 let jump_type: |scalar_body|::ScalarType = match has_jump_arg {
-                                                    true -> lookup_remapped_type(@workspace.val_types, lowered_block.term_val_a),
+                                                    true -> lookup_remapped_type(@workspace.val_types[..], lowered_block.term_val_a),
                                                     false -> |scalar_body|::unknown_type()
                                                 };
                                                 transition has_jump_arg && (jump_value == 0u64 || !is_value_scalar(jump_type)) {
@@ -2681,8 +2686,8 @@ machine translate_program(
                                         }
                                     },
                                     term_kind == |lowered_ir|::TERM_BRANCH -> {
-                                        let condition_value: u64 = lookup_remapped_value(@workspace.val_remap, lowered_block.term_val_a);
-                                        let condition_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, lowered_block.term_val_a);
+                                        let condition_value: u64 = lookup_remapped_value(@workspace.val_remap[..], lowered_block.term_val_a);
+                                        let condition_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], lowered_block.term_val_a);
                                         let true_target: u64 = resolve_machine_local_block_id(block_start, block_count, lowered_block.term_target_true);
                                         let false_target: u64 = resolve_machine_local_block_id(block_start, block_count, lowered_block.term_target_false);
                                         transition condition_value == 0u64 || !|scalar_body|::is_boolean(condition_type) {
@@ -2998,8 +3003,8 @@ machine translate_program(
                                 transition local_slot < local_start || (local_slot - local_start) >= local_count {
                                     true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                                     false -> {
-                                        let stored_value: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_b);
-                                        let stored_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
+                                        let stored_value: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
+                                        let stored_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
                                         transition stored_value == 0u64 || !is_local_scalar(stored_type) || (stored_type.width == 128u16 && !|scalar_body|::same_type(
                                                 stored_type,
                                                 |storage|::scalar_type_for_type_id(typed, program.locals[local_slot].type_id)
@@ -3157,8 +3162,8 @@ machine translate_program(
                         }
                     },
                     opcode == |lowered_ir|::OP_CAST -> {
-                        let source_value: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_a);
-                        let source_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_a);
+                        let source_value: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_a);
+                        let source_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
                         let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
                         transition source_value == 0u64 || !is_value_scalar(source_type) {
                             true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
@@ -3280,10 +3285,10 @@ machine translate_program(
                         transition target_slot >= |canonical_publish|::CANONICAL_MAX_OPS - 1u64 {
                             true -> block_state_error(CANONICAL_PUB_CAPACITY),
                             false -> {
-                                let left_value: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_a);
-                                let right_value: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_b);
-                                let left_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_a);
-                                let right_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
+                                let left_value: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_a);
+                                let right_value: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
+                                let left_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
+                                let right_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
                                 let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
                                 let operands_bool: bool = |scalar_body|::is_boolean(left_type) && |scalar_body|::is_boolean(right_type);
                                 let operands_int: bool = is_fixed_integer_scalar(left_type) && is_fixed_integer_scalar(right_type);
@@ -3349,10 +3354,10 @@ machine translate_program(
                         transition target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {
                             true -> block_state_error(CANONICAL_PUB_CAPACITY),
                             false -> {
-                                let raw_left_value: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_a);
-                                let raw_right_value: u64 = lookup_remapped_value(@workspace.val_remap, instruction.arg_b);
-                                let raw_left_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_a);
-                                let raw_right_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types, instruction.arg_b);
+                                let raw_left_value: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_a);
+                                let raw_right_value: u64 = lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
+                                let raw_left_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
+                                let raw_right_type: |scalar_body|::ScalarType = lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
                                 let scalar_kind: u8 = map_scalar_op_kind(opcode, instruction.imm_u64, |scalar_body|::is_boolean(raw_left_type));
                                 transition scalar_kind == 0u8 {
                                     true -> block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
