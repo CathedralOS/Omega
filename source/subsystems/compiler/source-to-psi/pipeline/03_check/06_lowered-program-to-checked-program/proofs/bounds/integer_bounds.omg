@@ -221,6 +221,79 @@ public machine shift_image(
     }
 }
 
+public machine policy_shift_image(
+    op: u8,
+    policy: u64,
+    first: |checks|::Interval,
+    count: |checks|::Interval,
+    width: u32,
+    signed: bool
+) -> |checks|::Interval {
+    let carrier: |proof|::IntegerCarrierSpec = match signed {
+        true -> |proof|::carrier_signed(width as u64),
+        false -> |proof|::carrier_unsigned(width as u64)
+    };
+    let left: |proof|::ExactInterval = lift(first);
+    let right: |proof|::ExactInterval = lift(count);
+    transition width > 0 && width <= 64 && (policy == 1u64 || policy == 2u64) && |proof|::carrier_admits_interval(carrier, left) && right.valid {
+        false -> |checks|::Interval { .. },
+        true -> {
+            let image: |proof|::ExactInterval = match {
+                op == |ir|::OP_SHL && policy == 1u64 -> |proof|::image_wrapping_shift_left(left, right, carrier),
+                op == |ir|::OP_SHL && policy == 2u64 -> |proof|::image_saturating_shift_left(left, right, carrier),
+                op == |ir|::OP_SHR -> |proof|::image_shift_right(left, right, carrier),
+                _ -> |proof|::interval_empty()
+            };
+            transition image.valid && image.lower.high_word == 0 && image.upper.high_word == 0 {
+                true -> |checks|::Interval {
+                        known: true,
+                        minimum: value_of(image.lower),
+                        maximum: value_of(image.upper)
+                    },
+                false -> |checks|::Interval { .. }
+            }
+        }
+    }
+}
+
+// On the normal continuation of a covered trapping arithmetic operation, the
+// value did not trap and therefore lies within `exact_image ∩ carrier`.
+public machine trapping_normal_arithmetic(
+    op: u8,
+    first: |checks|::Interval,
+    second: |checks|::Interval,
+    order: |branch_bounds|::Order,
+    width: u32,
+    signed: bool
+) -> |checks|::Interval {
+    let carrier: |proof|::IntegerCarrierSpec = match signed {
+        true -> |proof|::carrier_signed(width as u64),
+        false -> |proof|::carrier_unsigned(width as u64)
+    };
+    let left: |proof|::ExactInterval = lift(first);
+    let right: |proof|::ExactInterval = lift(second);
+    transition width > 0 && width <= 64 && |proof|::carrier_admits_interval(carrier, left) && |proof|::carrier_admits_interval(carrier, right) {
+        false -> |checks|::Interval { .. },
+        true -> {
+            let exact_image: |proof|::ExactInterval = match {
+                op == |ir|::OP_SUB -> difference(left, right, order),
+                op == |ir|::OP_ADD -> |proof|::image_exact_add(left, right),
+                op == |ir|::OP_MUL -> |proof|::image_exact_mul(left, right),
+                _ -> |proof|::interval_empty()
+            };
+            let clipped: |proof|::ExactInterval = |proof|::interval_intersect(exact_image, |proof|::carrier_interval(carrier));
+            transition clipped.valid && clipped.lower.high_word == 0 && clipped.upper.high_word == 0 {
+                true -> |checks|::Interval {
+                        known: true,
+                        minimum: value_of(clipped.lower),
+                        maximum: value_of(clipped.upper)
+                    },
+                false -> |checks|::Interval { .. }
+            }
+        }
+    }
+}
+
 // For nonnegative operands the quotient increases with the dividend and
 // decreases with the divisor. With a fixed quotient the remainder has the
 // same monotonicity. Otherwise it can wrap back to zero.

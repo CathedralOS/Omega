@@ -3579,8 +3579,8 @@ machine check_instruction(
                             };
                         },
                         false -> {
-                            match |cverdict|::is_ok(verdict) && (inst.imm_u64 == 1u64 || inst.imm_u64 == 2u64) && inst.arg_a > 0u32 && inst.arg_b > 0u32
-                                    && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
+                            match |cverdict|::is_ok(verdict) && (inst.imm_u64 == 1u64 || inst.imm_u64 == 2u64 || (trapping && covered)) && inst.arg_a > 0u32
+                                    && inst.arg_b > 0u32 && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
                                 true -> {
                                     let lhs_slot: u64 = (inst.arg_a - 1u32) as u64;
                                     let rhs_slot: u64 = (inst.arg_b - 1u32) as u64;
@@ -3596,15 +3596,10 @@ machine check_instruction(
                                             |branch_bounds|::relative(@workspace.branches[..], @dominators.positive, @dominators.negative, left, right)
                                         }
                                     };
-                                    let policy_result: |cverdict|::Interval = |integer_bounds|::policy_arithmetic(
-                                        op,
-                                        inst.imm_u64,
-                                        a,
-                                        b,
-                                        relation,
-                                        effective_width,
-                                        is_signed
-                                    );
+                                    let policy_result: |cverdict|::Interval = match inst.imm_u64 == 3u64 {
+                                        true -> |integer_bounds|::trapping_normal_arithmetic(op, a, b, relation, effective_width, is_signed),
+                                        false -> |integer_bounds|::policy_arithmetic(op, inst.imm_u64, a, b, relation, effective_width, is_signed)
+                                    };
                                     match policy_result.known {
                                         true -> {
                                             |cverdict|::set_value_range(verdict, inst_id, policy_result);
@@ -3804,12 +3799,16 @@ machine check_instruction(
                                             };
                                         },
                                         false -> {
-                                            match rhs_ok && shifted_range.known {
+                                            let policy_shifted: |cverdict|::Interval = match rhs_ok {
+                                                true -> |integer_bounds|::policy_shift_image(op, inst.imm_u64, left_range, count, bit_width, is_signed),
+                                                false -> |cverdict|::Interval { .. }
+                                            };
+                                            match rhs_ok && policy_shifted.known {
                                                 true -> {
-                                                    |cverdict|::set_value_range(verdict, inst_id, shifted_range);
-                                                    match shifted_range.minimum == shifted_range.maximum {
+                                                    |cverdict|::set_value_range(verdict, inst_id, policy_shifted);
+                                                    match policy_shifted.minimum == policy_shifted.maximum {
                                                         true -> {
-                                                            let word: u64 = |integer_bounds|::low_word(shifted_range.minimum);
+                                                            let word: u64 = |integer_bounds|::low_word(policy_shifted.minimum);
                                                             let known: |s6_kb|::KnownBits = |s6_kb|::kb_constant(effective_width, word);
                                                             store_value_kb(workspace, verdict, inst_id, known, false, is_signed);
                                                         },
@@ -3864,6 +3863,14 @@ machine check_instruction(
                                     match source > 0 && source <= workspace.collection_lengths.length {
                                         true -> {
                                             workspace.collection_lengths[inst_slot] = workspace.collection_lengths[source - 1];
+                                        },
+                                        false -> {}
+                                    };
+                                    match source > 0 && source <= program.insts.length && source <= verdict.ranges.length && program.insts[source - 1].type_id == inst.type_id
+                                            && verdict.ranges[source - 1].known {
+                                        true -> {
+                                            let copied: |cverdict|::Interval = verdict.ranges[source - 1];
+                                            |cverdict|::set_value_range(verdict, inst_id, copied);
                                         },
                                         false -> {}
                                     }
