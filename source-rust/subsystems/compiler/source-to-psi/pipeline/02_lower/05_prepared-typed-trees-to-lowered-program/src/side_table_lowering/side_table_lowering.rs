@@ -23,7 +23,7 @@ mod declarations;
 mod tests;
 
 use prepared_source::side_table::{PreparedSideTable, SpecId};
-use semantic_vocabulary::MachineId;
+use semantic_vocabulary::{IntegerType, MachineId};
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use terminal_check_tables::program::Elaboration;
@@ -108,94 +108,66 @@ fn ensure_side_table_structural_scalar(
 }
 
 fn ensure_side_table_extent_structural_type(
-    module: &mut terminal_psi::TerminalModule,
+    types: &mut Vec<terminal_psi::StructuralTypeDeclaration>,
+    layouts: &mut terminal_psi::NativeLayoutCatalog,
     identities: &mut terminal_psi::TerminalIdentityTableBuilder,
+    address_type: IntegerType,
 ) -> semantic_vocabulary::StructuralTypeId {
-    if let Some(existing) = module.types.structural_types.iter().find(|row| {
-        matches!(
-            &row.shape,
-            terminal_psi::StructuralTypeShape::Record { fields, .. }
-                if fields.len() == 2
-                    && fields.iter().all(|field| {
-                        field.field_type
-                            == terminal_psi::StructuralFieldType::Scalar(
-                                semantic_vocabulary::ScalarType::Integer(
-                                    semantic_vocabulary::IntegerType::new(
-                                        semantic_vocabulary::IntegerSign::Unsigned,
-                                        64,
-                                    )
-                                    .expect("u64"),
-                                ),
-                            )
-                    })
-        )
+    use semantic_vocabulary::{IntegerSign, ScalarType, StructuralFieldId, StructuralTypeId};
+    use terminal_psi::{
+        StructuralFieldDeclaration, StructuralFieldType, StructuralMultiplicity,
+        StructuralTypeShape, TerminalIdentityIndex,
+    };
+
+    // ProgramStorageEntry consumes two core.memory.Extent values. Only the base
+    // follows the target address model. The byte length is always a u64.
+    let identity = identities.intern("Extent");
+    let fields = [
+        (identities.intern("base"), address_type),
+        (
+            identities.intern("length"),
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+        ),
+    ];
+    if let Some(existing) = types.iter().find(|row| {
+        row.identity == identity && row.multiplicity == StructuralMultiplicity::Linear &&
+        matches!(&row.shape, StructuralTypeShape::Record {fields: actual, ..}
+            if actual.len() == fields.len() && actual.iter().zip(fields).all(|(field, (name, ty))|
+                field.identity == name && field.field_type == StructuralFieldType::Scalar(ScalarType::Integer(ty))))
     }) {
         return existing.id;
     }
-    let next_id = semantic_vocabulary::StructuralTypeId::new(
-        (module.types.structural_types.len() as u64) + 1,
-    )
-    .expect("nonzero structural type id");
-    let identity = identities.intern("Extent");
-    let base_identity = identities.intern("base");
-    let length_identity = identities.intern("length");
-    module
-        .types
-        .structural_types
-        .push(terminal_psi::StructuralTypeDeclaration {
-            declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
-            quotient_carrier: None,
-            id: next_id,
+
+    let id = StructuralTypeId::new(types.len() as u64 + 1).expect("nonzero structural type id");
+    let fields = fields
+        .into_iter()
+        .enumerate()
+        .map(|(index, (identity, ty))| StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::ABSENT,
+            inline_carrier: None,
+            id: StructuralFieldId::new(index as u64 + 1).expect("nonzero field"),
             identity,
-            owns_linear_claim: false,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: true,
-            descriptor_cleanup: true,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            shape: terminal_psi::StructuralTypeShape::Record {
-                fields: vec![
-                    terminal_psi::StructuralFieldDeclaration {
-                        declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
-                        inline_carrier: None,
-                        id: semantic_vocabulary::StructuralFieldId::new(1).expect("field 1"),
-                        identity: base_identity,
-                        relevance: language_core::BindingRelevance::Relevant,
-                        field_type: terminal_psi::StructuralFieldType::Scalar(
-                            semantic_vocabulary::ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Unsigned,
-                                    64,
-                                )
-                                .expect("u64"),
-                            ),
-                        ),
-                        storage: None,
-                    },
-                    terminal_psi::StructuralFieldDeclaration {
-                        declaration_identity: terminal_psi::TerminalIdentityIndex::ABSENT,
-                        inline_carrier: None,
-                        id: semantic_vocabulary::StructuralFieldId::new(2).expect("field 2"),
-                        identity: length_identity,
-                        relevance: language_core::BindingRelevance::Relevant,
-                        field_type: terminal_psi::StructuralFieldType::Scalar(
-                            semantic_vocabulary::ScalarType::Integer(
-                                semantic_vocabulary::IntegerType::new(
-                                    semantic_vocabulary::IntegerSign::Unsigned,
-                                    64,
-                                )
-                                .expect("u64"),
-                            ),
-                        ),
-                        storage: None,
-                    },
-                ],
-                storage: terminal_psi::StructuralRecordStorage::Packed,
-            },
-            scalar_restriction: None,
-            requires: Vec::new(),
-        });
-    next_id
+            relevance: language_core::BindingRelevance::Relevant,
+            field_type: StructuralFieldType::Scalar(ScalarType::Integer(ty)),
+            storage: None,
+        })
+        .collect();
+    types.push(terminal_psi::StructuralTypeDeclaration {
+        declaration_identity: TerminalIdentityIndex::ABSENT,
+        quotient_carrier: None,
+        id,
+        identity,
+        owns_linear_claim: true,
+        multiplicity: StructuralMultiplicity::Linear,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: crate::lower::places::natural_record(layouts, id, fields),
+        scalar_restriction: None,
+        requires: Vec::new(),
+    });
+    id
 }
 
 fn populate_side_table_proof_scope(
@@ -361,6 +333,7 @@ fn populate_side_table_proof_scope(
 pub fn attach_side_table_program_entry_contracts(
     elaboration: &mut Elaboration,
     entries: &[SideTableEntryContractInput<'_>],
+    address_type: IntegerType,
 ) {
     let Some(terminal_psi::TargetMachineCallable::Machine(entry_machine)) =
         elaboration.module.entry
@@ -510,20 +483,22 @@ pub fn attach_side_table_program_entry_contracts(
                 }
                 let declaring_application_id = identities.intern(declaring_owner);
                 let mut storage_type = |name: &str| {
-                    if name == "Extent" {
-                        return ensure_side_table_extent_structural_type(
-                            &mut elaboration.module,
-                            &mut identities,
-                        );
-                    }
-                    let (sign, bits) = match name {
-                        "i32" => (semantic_vocabulary::IntegerSign::Signed, 32),
-                        "u64" | "address" => (semantic_vocabulary::IntegerSign::Unsigned, 64),
-                        _ => (semantic_vocabulary::IntegerSign::Unsigned, 32),
+                    use semantic_vocabulary::{IntegerSign, ScalarType};
+                    let integer = match name {
+                        "Extent" => {
+                            return ensure_side_table_extent_structural_type(
+                                &mut elaboration.module.types.structural_types,
+                                &mut elaboration.module.layouts.native_layouts,
+                                &mut identities,
+                                address_type,
+                            );
+                        }
+                        "address" => address_type,
+                        "i32" => IntegerType::new(IntegerSign::Signed, 32).expect("i32"),
+                        "u64" => IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+                        _ => IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
                     };
-                    let scalar = semantic_vocabulary::ScalarType::Integer(
-                        semantic_vocabulary::IntegerType::new(sign, bits).expect("integer type"),
-                    );
+                    let scalar = ScalarType::Integer(integer);
                     ensure_side_table_structural_scalar(
                         &mut elaboration.module,
                         &mut identities,
@@ -611,9 +586,11 @@ pub fn attach_side_table_program_entry_contracts(
 pub fn lower_from_side_tables_with_extra_roots(
     input: SideTableLoweringInput<'_>,
     extra_root_symbols: &[u32],
+    address_type: IntegerType,
 ) -> Checked<(Elaboration, Vec<(u32, MachineId)>)> {
     let (elaboration, _, _, extra_roots) = lower_from_side_tables_internal(
         input,
+        address_type,
         extra_root_symbols,
         terminal_codec::TerminalPublication::Portable,
     )?;
@@ -668,12 +645,18 @@ pub fn lower_from_side_tables_with_metrics_and_publication(
     input: SideTableLoweringInput<'_>,
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
-    let (elaboration, calls, stats, _) = lower_from_side_tables_internal(input, &[], publication)?;
+    let (elaboration, calls, stats, _) = lower_from_side_tables_internal(
+        input,
+        IntegerType::supported_address_representation(),
+        &[],
+        publication,
+    )?;
     Ok((elaboration, calls, stats))
 }
 
 fn lower_from_side_tables_internal(
     input: SideTableLoweringInput<'_>,
+    address_type: IntegerType,
     extra_root_symbols: &[u32],
     publication: terminal_codec::TerminalPublication,
 ) -> Checked<(
@@ -752,6 +735,7 @@ fn lower_from_side_tables_internal(
         input.typed,
         input.prepared,
     );
+    context.address_type = address_type;
 
     let mut signatures = lower_declarations_and_signatures(
         &mut context,

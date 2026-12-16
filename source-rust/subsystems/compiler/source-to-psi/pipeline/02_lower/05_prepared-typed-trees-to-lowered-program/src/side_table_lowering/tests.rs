@@ -154,6 +154,80 @@ fn build_side_tables(
     (dense_index, resolved, typed, prepared)
 }
 
+#[test]
+fn target_addresses_and_entry_extents_share_the_carrier_but_counts_stay_u64() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+    use terminal_psi::{StructuralFieldType, StructuralMultiplicity, StructuralTypeShape};
+    let syntax = SyntaxTrees::new(SourceId(1));
+    let (dense, resolved, typed, prepared) = build_side_tables(&syntax, 0);
+    let mut context = super::SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+    let count = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    for bits in [32, 64] {
+        let base = IntegerType::address(bits).unwrap();
+        context.address_type = base;
+        assert_eq!(context.integer_type(TypeId::ADDRESS), Some(base));
+        assert_eq!(context.integer_type(TypeId::U64), Some(count));
+        assert_ne!(base, count);
+
+        let mut types = Vec::new();
+        let mut layouts = terminal_psi::NativeLayoutCatalog::default();
+        let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
+        let id = super::ensure_side_table_extent_structural_type(
+            &mut types,
+            &mut layouts,
+            &mut identities,
+            base,
+        );
+        let extent = &types[0];
+        assert_eq!(extent.multiplicity, StructuralMultiplicity::Linear);
+        assert!(extent.owns_linear_claim);
+        let StructuralTypeShape::Record { fields, .. } = &extent.shape else {
+            panic!("expected an Extent record");
+        };
+        assert_eq!(fields.len(), 2);
+        for (field, (name, ty)) in fields.iter().zip([("base", base), ("length", count)]) {
+            assert_eq!(identities.text(field.identity), Some(name));
+            assert_eq!(
+                field.field_type,
+                StructuralFieldType::Scalar(ScalarType::Integer(ty))
+            );
+        }
+        assert_eq!(
+            super::ensure_side_table_extent_structural_type(
+                &mut types,
+                &mut layouts,
+                &mut identities,
+                base
+            ),
+            id
+        );
+        let layout = layouts.record(id).expect("entry layout");
+        assert_eq!(layouts.records().count(), 1);
+        assert!(layouts.realizations(layout).unwrap().is_empty());
+        let StructuralTypeShape::Record { fields, .. } = &types[0].shape else {
+            unreachable!()
+        };
+        assert!(
+            layouts
+                .fields(layout)
+                .unwrap()
+                .iter()
+                .map(|row| row.field)
+                .eq(fields.iter().map(|field| field.id))
+        );
+        types[0].identity = identities.intern("Other");
+        assert_ne!(
+            super::ensure_side_table_extent_structural_type(
+                &mut types,
+                &mut layouts,
+                &mut identities,
+                base
+            ),
+            id
+        );
+    }
+}
+
 fn lowered_addition() -> super::Elaboration {
     let mut syntax = SyntaxTrees::new(SourceId(1));
     let u64_a = make_named_type(&mut syntax, "u64");
@@ -267,6 +341,7 @@ fn entry_signatures_keep_complete_structural_backing() {
             policy_machine: Some(entry),
             custody: DeclarationCustody::Toolchain,
         }],
+        semantic_vocabulary::IntegerType::supported_address_representation(),
     );
 
     let signatures = &elaboration.module.interfaces.calling_abi_signatures;
@@ -275,6 +350,24 @@ fn entry_signatures_keep_complete_structural_backing() {
     for signature in signatures {
         let storage = signature.storage.as_ref().unwrap();
         arities.push(storage.parameters.len());
+        if storage.parameters.len() == 3 {
+            let base = elaboration
+                .module
+                .structural_type(storage.parameters[1].structural_type)
+                .unwrap();
+            assert_eq!(
+                base.shape,
+                terminal_psi::StructuralTypeShape::PrimitiveScalar(
+                    semantic_vocabulary::ScalarType::Integer(
+                        semantic_vocabulary::IntegerType::address(64).unwrap()
+                    )
+                )
+            );
+            assert_ne!(
+                storage.parameters[0].structural_type,
+                storage.parameters[1].structural_type
+            );
+        }
         assert_eq!(storage.telescope.parameters.len(), storage.parameters.len());
         for param in &storage.parameters {
             assert_eq!(param.callback_backing, Some(param.structural_type));
@@ -323,6 +416,7 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
                 custody: DeclarationCustody::Toolchain,
             },
         ],
+        semantic_vocabulary::IntegerType::supported_address_representation(),
     );
 
     let signatures = &elaboration.module.interfaces.calling_abi_signatures;
@@ -1809,13 +1903,40 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
 
 #[test]
 fn lowers_domain_policy_integer_and_membership() {
-    use syntax_trees::item::DomainDefinition;
+    let elaboration = lower_policy_membership(true)
+        .expect("domain policy integer and membership lowering should succeed");
+    assert_eq!(elaboration.module.machines.len(), 1);
+}
+
+#[test]
+fn refuses_membership_without_carrier_facts() {
+    let refusal = lower_policy_membership(false)
+        .expect_err("an absent predicate cannot establish executable membership");
+    assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::Unsupported
+    );
+}
+
+fn lower_policy_membership(with_predicate: bool) -> super::Checked<super::Elaboration> {
+    use syntax_trees::item::{DomainDefinition, ProofFact};
 
     let mut syntax = SyntaxTrees::new(SourceId(1));
-    let domain_item = syntax.push_root_item(Item::Domain(DomainDefinition {
+    let carrier = make_named_type(&mut syntax, "u64");
+    let mut domain = DomainDefinition {
         name: make_ident("Wrapping", 1),
+        target_type: carrier,
         ..Default::default()
-    }));
+    };
+    // An explicit requires true supplies a fact. Omitting the clause does not.
+    let predicate = with_predicate.then(|| {
+        let expr = syntax.expressions.insert(ExpressionNode::Boolean(true));
+        let fact = syntax.items.append_proof_fact(ProofFact::Expression(expr));
+        domain.predicate_presence = language_core::DomainPredicatePresence::Present;
+        domain.facts = HandleSpan::from_parts(fact, 1);
+        expr
+    });
+    let domain_item = syntax.push_root_item(Item::Domain(domain));
 
     let param_ty = make_named_type(&mut syntax, "u64");
     let ret_ty = make_named_type(&mut syntax, "bool");
@@ -1866,6 +1987,13 @@ fn lowers_domain_policy_integer_and_membership() {
     resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
     resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
 
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(carrier).unwrap(),
+        TypeId::U64,
+    );
+    if let Some(expr) = predicate {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
+    }
     let policy_u64 = typed.type_pool.intern(
         TypeKind::PolicyInteger,
         TypeId::U64.raw(),
@@ -1897,7 +2025,7 @@ fn lowers_domain_policy_integer_and_membership() {
         dense_index.expressions.len() as u32,
     );
 
-    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+    lower_from_side_tables(SideTableLoweringInput {
         syntax: &syntax,
         dense_index: &dense_index,
         resolved: &resolved,
@@ -1905,9 +2033,6 @@ fn lowers_domain_policy_integer_and_membership() {
         prepared: &prepared,
         entry_specialization: None,
     })
-    .expect("domain policy integer and membership lowering should succeed");
-
-    assert_eq!(elaboration.module.machines.len(), 1);
 }
 
 #[test]

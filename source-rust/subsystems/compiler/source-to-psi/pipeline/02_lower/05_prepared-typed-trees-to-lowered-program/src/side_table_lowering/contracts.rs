@@ -3468,36 +3468,14 @@ fn lookup_record_or_sum_field(
 fn scalar_type_from_type_id(context: &SideTableContext<'_>, type_id: TypeId) -> Option<ScalarType> {
     match type_id {
         TypeId::BOOL => Some(ScalarType::Boolean),
-        TypeId::I8 => Some(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Signed, 8).ok()?,
-        )),
-        TypeId::I16 => Some(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Signed, 16).ok()?,
-        )),
-        TypeId::I32 => Some(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Signed, 32).ok()?,
-        )),
-        TypeId::I64 => Some(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Signed, 64).ok()?,
-        )),
-        TypeId::U8 => Some(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 8).ok()?,
-        )),
-        TypeId::U16 => Some(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 16).ok()?,
-        )),
-        TypeId::U32 => Some(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 32).ok()?,
-        )),
-        TypeId::U64 => Some(ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 64).ok()?,
-        )),
         TypeId::F32 => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32)),
         TypeId::F64 => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
-        TypeId::ADDRESS => Some(ScalarType::Integer(IntegerType::address(64).ok()?)),
         _ => {
             let row = context.typed.type_pool.row(type_id)?;
             match row.kind {
+                typed_trees::side_table::TypeKind::Int => {
+                    context.integer_type(type_id).map(ScalarType::Integer)
+                }
                 typed_trees::side_table::TypeKind::Float => {
                     let format = if row.data_first == 32 {
                         IeeeFloatFormat::Binary32

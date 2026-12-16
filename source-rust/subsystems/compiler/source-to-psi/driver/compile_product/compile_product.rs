@@ -790,6 +790,12 @@ pub fn compile_product_via_side_tables(
         });
     }
 
+    let address_type = judge_product_roster::lowering_targets(&source.product)?
+        .address_model
+        .map_or_else(
+            semantic_vocabulary::IntegerType::supported_address_representation,
+            |model| model.carrier.as_checking(),
+        );
     let (mut elaboration, extra_root_machines) = timings.record_result(stages::LOWER, || {
         prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots(
             prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
@@ -801,6 +807,7 @@ pub fn compile_product_via_side_tables(
                 entry_specialization,
             },
             &extra_root_symbols,
+            address_type,
         )
         .map_err(|refusal| {
             vec![Diagnostic::error(format!(
@@ -847,6 +854,7 @@ pub fn compile_product_via_side_tables(
     prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
         &mut elaboration,
         &entry_contract_inputs,
+        address_type,
     );
     let entry_selection_declarations: Vec<
         semantic_vocabulary::source_selections::SelectionDeclaration,
