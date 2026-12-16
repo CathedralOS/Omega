@@ -191,6 +191,40 @@ machine accumulate_block_exits_loop(
     }
 }
 
+// Allocation appends edges in source order. Verify that once, then consume
+// each block's suffix in reverse block order without rescanning other edges.
+machine source_ordered(
+    edges: @[LivenessEdge],
+    end: u64
+) -> bool
+    requires end <= edges.length
+    terminates by end
+{
+    transition end >= 2 {
+        false -> true,
+        true ->
+            match edges[end - 2].source_block <= edges[end - 1].source_block {
+                true -> source_ordered(edges, end - 1),
+                false -> false
+            }
+    }
+}
+
+machine edge_start(
+    edges: @[LivenessEdge],
+    end: u64,
+    block: u64
+) -> u64
+    requires end <= edges.length
+    ensures result <= end
+    terminates by end
+{
+    transition end > 0 && edges[end - 1].source_block == block {
+        true -> edge_start(edges, end - 1, block),
+        false -> end
+    }
+}
+
 machine fixpoint_sweep_blocks_loop(
     transfers: @[BlockTransferSummary],
     block_count: u64,
@@ -199,6 +233,7 @@ machine fixpoint_sweep_blocks_loop(
     subs: @[EdgeSubPair],
     idx: u64,
     changed: bool,
+    ordered: bool,
     states: @mutable [BlockLiveState]
 ) -> bool
     requires block_count <= transfers.length && block_count <= states.length && edge_count <= edges.length && idx <= block_count
@@ -208,7 +243,15 @@ machine fixpoint_sweep_blocks_loop(
         true -> changed,
         false -> {
             let b: u64 = idx - 1u64;
-            let exits: BlockLiveState = accumulate_block_exits_loop(b, block_count, edges, edge_count, subs, states, 0u64, 0u64, 0u64);
+            let first: u64 = match ordered {
+                true -> edge_start(edges, edge_count, b),
+                false -> 0
+            };
+            let remaining: u64 = match ordered {
+                true -> first,
+                false -> edge_count
+            };
+            let exits: BlockLiveState = accumulate_block_exits_loop(b, block_count, edges, edge_count, subs, states, first, 0u64, 0u64);
             let tr_b: BlockTransferSummary = transfers[b];
             let new_v_in: u64 = (exits.virtual_exit & (~tr_b.virtual_kills_mask)) | tr_b.virtual_uses_mask;
             let new_u_in: u64 = (exits.unit_exit & (~tr_b.unit_kills_mask)) | tr_b.unit_uses_mask;
@@ -220,7 +263,7 @@ machine fixpoint_sweep_blocks_loop(
                 unit_entry: new_u_in,
                 unit_exit: exits.unit_exit
             };
-            fixpoint_sweep_blocks_loop(transfers, block_count, edges, edge_count, subs, b, changed || diff, states)
+            fixpoint_sweep_blocks_loop(transfers, block_count, edges, remaining, subs, b, changed || diff, ordered, states)
         }
     }
 }
@@ -266,19 +309,20 @@ machine run_fixpoint_loop(
     edges: @[LivenessEdge],
     edge_count: u64,
     subs: @[EdgeSubPair],
+    ordered: bool,
     rem_unset_bits: u64,
     states: @mutable [BlockLiveState]
 ) -> bool
     requires block_count <= transfers.length && block_count <= states.length && block_count <= MAX_LIVENESS_BLOCKS && edge_count <= edges.length
     terminates by rem_unset_bits
 {
-    let changed: bool = fixpoint_sweep_blocks_loop(transfers, block_count, edges, edge_count, subs, block_count, false, states);
+    let changed: bool = fixpoint_sweep_blocks_loop(transfers, block_count, edges, edge_count, subs, block_count, false, ordered, states);
     transition (!changed) {
         true -> true,
         false -> {
             let next_unset: u64 = total_unset_bits_loop(@states[..], block_count, 0u64, 0u64);
             transition (next_unset < rem_unset_bits) {
-                true -> run_fixpoint_loop(transfers, block_count, edges, edge_count, subs, next_unset, states),
+                true -> run_fixpoint_loop(transfers, block_count, edges, edge_count, subs, ordered, next_unset, states),
                 false -> false
             }
         }
@@ -307,26 +351,8 @@ machine init_live_states_loop(
     }
 }
 
-machine block_has_predecessor_loop(
-    edges: @[LivenessEdge],
-    edge_count: u64,
-    target_block: u64,
-    idx: u64
-) -> bool
-    requires edge_count <= edges.length && idx <= edge_count
-    terminates by edge_count - idx
-{
-    transition (idx >= edge_count) {
-        true -> false,
-        false -> {
-            transition (edges[idx].target_block == target_block) {
-                true -> true,
-                false -> block_has_predecessor_loop(edges, edge_count, target_block, idx + 1u64)
-            }
-        }
-    }
-}
-
+// Only blocks with predecessors constrain live-in registers. Visiting edge
+// targets directly also leaves isolated entries unconstrained.
 machine validate_live_in_registers_loop(
     states: @[BlockLiveState],
     block_count: u64,
@@ -335,17 +361,16 @@ machine validate_live_in_registers_loop(
     valid_register_mask: u64,
     idx: u64
 ) -> u32
-    requires block_count <= states.length && edge_count <= edges.length && idx <= block_count
-    terminates by block_count - idx
+    requires block_count <= states.length && edge_count <= edges.length && idx <= edge_count
+    terminates by edge_count - idx
 {
-    transition (idx >= block_count) {
-        true -> LIVE_OK,
-        false -> {
-            let has_pred: bool = block_has_predecessor_loop(edges, edge_count, idx, 0u64);
-            let bad: bool = has_pred && (states[idx].virtual_entry & (~valid_register_mask)) != 0u64;
-            transition (bad) {
-                true -> LIVE_ERR_FUNCTION_MISMATCH,
-                false -> validate_live_in_registers_loop(states, block_count, edges, edge_count, valid_register_mask, idx + 1u64)
+    transition idx < edge_count {
+        false -> LIVE_OK,
+        true -> {
+            let target: u64 = edges[idx].target_block;
+            transition target < block_count && target < states.length && (states[target].virtual_entry & (~valid_register_mask)) == 0 {
+                false -> LIVE_ERR_FUNCTION_MISMATCH,
+                true -> validate_live_in_registers_loop(states, block_count, edges, edge_count, valid_register_mask, idx + 1)
             }
         }
     }
@@ -370,7 +395,16 @@ public machine compute_liveness_flow(
                 false -> {
                     init_live_states_loop(out_states, block_count, 0u64);
                     let init_unset: u64 = total_unset_bits_loop(@out_states[..], block_count, 0u64, 0u64);
-                    let converged: bool = run_fixpoint_loop(transfers, block_count, edges, edge_count, subs, init_unset, out_states);
+                    let converged: bool = run_fixpoint_loop(
+                        transfers,
+                        block_count,
+                        edges,
+                        edge_count,
+                        subs,
+                        source_ordered(edges, edge_count),
+                        init_unset,
+                        out_states
+                    );
                     transition (!converged) {
                         true -> LIVE_ERR_FUNCTION_MISMATCH,
                         false -> {

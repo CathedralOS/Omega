@@ -122,6 +122,8 @@ public data EmitPipelineWorkspace {
     instruction_scratch: [u8; 64];
     sha_state: |sha256|::Sha256;
     signature_scratch: [u8; 1024];
+    block_base: u64;
+    dense_prefix: bool;
     block_ids: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
     block_offsets: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
     patch_text_offsets: [u64; MAX_BRANCH_PATCHES];
@@ -270,7 +272,20 @@ machine find_block_text_offset(
 ) -> u64
     requires block_count <= |bound_ir|::MAX_BOUND_BLOCKS
 {
-    scan(workspace, 0u64, block_count, target_block_id)
+    // Offsets are function-relative. A forward edge beyond the emitted
+    // prefix must remain pending even if a previous function filled that row.
+    let base: u64 = workspace.block_base;
+    transition {
+        !workspace.dense_prefix -> scan(workspace, 0u64, block_count, target_block_id),
+        target_block_id <= base -> MAX_TEXT_BYTES + 1u64,
+        _ -> {
+            let slot: u64 = target_block_id - base - 1;
+            transition slot < block_count && slot < workspace.block_offsets.length {
+                true -> workspace.block_offsets[slot],
+                false -> MAX_TEXT_BYTES + 1u64
+            }
+        }
+    }
 
     machine scan(
         ws: @EmitPipelineWorkspace,
@@ -6236,7 +6251,12 @@ machine encode_terminator(
                                     );
                                     match mv.ok && mv.next_len <= 64u64 {
                                         true ->
-                                            append_text_slice(@workspace.instruction_scratch[..], mv.next_len, cursor.text_len, @mutable workspace.text_bytes[..]),
+                                            append_text_slice(
+                                                @workspace.instruction_scratch[..],
+                                                mv.next_len,
+                                                cursor.text_len,
+                                                @mutable workspace.text_bytes[..]
+                                            ),
                                         false -> MAX_TEXT_BYTES + 1u64
                                     }
                                 },
@@ -6628,6 +6648,8 @@ public machine emit_bound_program_to_image(
                         ws.function_ids[fn_index] = func.machine_id;
                         ws.function_offsets[fn_index] = cursor.text_len;
                         ws.patch_count = 0u64;
+                        ws.block_base = bstart;
+                        ws.dense_prefix = true;
                         let is_entry_fn: bool = func.machine_id == prog.entry_machine_id;
                         let spill_slots: u64 = func.spill_slot_count;
                         transition spill_slots > 510u64 {
@@ -6739,6 +6761,7 @@ public machine emit_bound_program_to_image(
             false -> {
                 let bslot: u64 = bstart + boffset;
                 let blk: |bound_ir|::BoundBlockEntry = prog.blocks[bslot];
+                ws.dense_prefix = ws.dense_prefix && blk.block_id == bslot + 1;
                 ws.block_ids[boffset] = blk.block_id;
                 ws.block_offsets[boffset] = cursor.text_len;
                 let istart: u64 = blk.instructions_start;

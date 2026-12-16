@@ -990,3 +990,26 @@ public machine test_machine_effects_catalog_calls_operands_and_transparency(
     );
     require_true(r_unsorted_decl.status == |me|::ME_ERR_AMBIGUOUS_DECLARATION);
 }
+
+public machine test_liveness_edge_order_and_predecessor_mask(
+    bufs: @mutable DataflowTestBufs
+)
+    satisfies DataflowTests::run
+    crashes? Trap
+{
+    bufs.lf_transfers[0] = |lf|::BlockTransferSummary { virtual_uses_mask: 8, .. };
+    bufs.lf_transfers[1] = |lf|::BlockTransferSummary { virtual_uses_mask: 1, .. };
+    bufs.lf_transfers[2] = |lf|::BlockTransferSummary { virtual_uses_mask: 2, .. };
+    let first: |lf|::LivenessEdge = |lf|::LivenessEdge { source_block: 0, target_block: 1, .. };
+    let last: |lf|::LivenessEdge = |lf|::LivenessEdge { source_block: 1, target_block: 2, .. };
+    bufs.lf_edges[0] = first;
+    bufs.lf_edges[1] = |lf|::LivenessEdge { source_block: 0, target_block: 2, .. };
+    bufs.lf_edges[2] = last;
+    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 3, @bufs.lf_edges[..], 3, @bufs.lf_subs[..], 3, @mutable bufs.lf_states[..]) == |lf|::LIVE_OK);
+    require_true(bufs.lf_states[0].virtual_entry == 11 && bufs.lf_states[1].virtual_exit == 2);
+    bufs.lf_edges[0] = last;
+    bufs.lf_edges[2] = first;
+    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 3, @bufs.lf_edges[..], 3, @bufs.lf_subs[..], 3, @mutable bufs.lf_states[..]) == |lf|::LIVE_OK);
+    require_true(bufs.lf_states[0].virtual_entry == 11 && bufs.lf_states[1].virtual_exit == 2);
+    require_true(|lf|::compute_liveness_flow(@bufs.lf_transfers[..], 3, @bufs.lf_edges[..], 3, @bufs.lf_subs[..], 1, @mutable bufs.lf_states[..]) == |lf|::LIVE_ERR_FUNCTION_MISMATCH);
+}

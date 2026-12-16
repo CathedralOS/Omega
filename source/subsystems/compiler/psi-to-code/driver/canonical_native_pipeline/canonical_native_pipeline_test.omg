@@ -159,28 +159,43 @@ machine seed_constant_add_input(
     };
 }
 
+// Keep separately named sizes so OMEGA_TEST_TIMINGS exposes scaling.
+public machine test_block_span_64(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    check_span(bufs, 64u64);
+}
+
+public machine test_block_span_128(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    check_span(bufs, 128u64);
+}
+
+public machine test_block_span_256(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap
+{
+    check_span(bufs, 256u64);
+}
+
 public machine test_full_block_span_and_capacity_refusal(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
     crashes? Trap
 {
-    // Keep the entry sum live through a full page of forward edges. The
-    // last target must survive selection, allocation and branch patching.
-    seed_constant_add_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
-    require_ok(count > 32u64);
-    bufs.input_program.block_count = count;
-    bufs.input_program.functions[0].blocks_len = count;
-    link(@mutable bufs.input_program.blocks[..], 0u64);
-    let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
-        @bufs.input_program,
-        |target_profile_mod|::PROFILE_LINUX_X64,
-        @mutable bufs.workspace,
-        @mutable bufs.image_output[..]
-    );
-    require_ok(full.admitted && full.image_byte_length > 0u64);
-    require_ok(bufs.workspace.bound_program.block_count == count);
+    require_ok(count >= 512u64);
+    check_span(bufs, count);
     bufs.input_program.block_count = count + 1u64;
     let over: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
         @bufs.input_program,
@@ -190,7 +205,28 @@ public machine test_full_block_span_and_capacity_refusal(
     );
     require_ok(!over.admitted && over.failed_stage == |driver|::STAGE_ADMIT);
     require_ok(over.status_code == |abstract_ir|::ADMIT_REFUSAL_CAPACITY && over.image_byte_length == 0u64);
-
+}
+machine check_span(
+    bufs: @mutable CanonicalNativeTestBufs,
+    count: u64
+)
+    requires count > 0 && count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    crashes? Trap
+{
+    // Keep the entry sum live through a full page of forward edges. The
+    // last target must survive selection, allocation and branch patching.
+    seed_constant_add_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.input_program.block_count = count;
+    bufs.input_program.functions[0].blocks_len = count;
+    link(@mutable bufs.input_program.blocks[..count], 0u64);
+    let full: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.input_program,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(full.admitted && full.image_byte_length > 0u64);
+    require_ok(bufs.workspace.bound_program.block_count == count);
     machine link(
         blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
         index: u64

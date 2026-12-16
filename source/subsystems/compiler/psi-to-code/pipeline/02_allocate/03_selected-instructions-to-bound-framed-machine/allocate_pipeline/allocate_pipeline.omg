@@ -716,6 +716,7 @@ machine prefer_return_register(
 // Solve the two words of the function-local interference graph independently.
 // Selection has already materialized the edge moves.
 data ControlFlow {
+    dense: bool;
     edges: [|flow|::LivenessEdge; MAX_FLOW_EDGES];
     edge_count: u64;
     transfers: [|flow|::BlockTransferSummary; |selected_ir|::MAX_SELECTED_BLOCKS];
@@ -726,7 +727,43 @@ data ControlFlow {
     entry: u64;
 }
 
+// Public stage callers can also supply selected IR directly. Verify the
+// complete span once before bypassing first-match and duplicate checks.
+machine dense_span(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    slot: u64,
+    end: u64
+) -> bool
+    requires slot <= end && end <= |selected_ir|::MAX_SELECTED_BLOCKS
+    terminates by end - slot
+{
+    transition slot < end {
+        false -> true,
+        true ->
+            match program.blocks[slot].block_id == slot + 1 {
+                true -> dense_span(program, slot + 1, end),
+                false -> false
+            }
+    }
+}
+
 machine block_index(
+    program: @|selected_ir|::SelectedInstructionProgram,
+    start: u64,
+    count: u64,
+    wanted: u64,
+    dense: bool
+) -> u64
+    requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start
+{
+    transition {
+        !dense -> scan_block(program, start, count, wanted, 0),
+        wanted > start && wanted <= start + count -> wanted - start - 1,
+        _ -> count
+    }
+}
+
+machine scan_block(
     program: @|selected_ir|::SelectedInstructionProgram,
     start: u64,
     count: u64,
@@ -741,7 +778,7 @@ machine block_index(
         true ->
             match program.blocks[start + index].block_id == wanted {
                 true -> index,
-                false -> block_index(program, start, count, wanted, index + 1u64)
+                false -> scan_block(program, start, count, wanted, index + 1u64)
             }
     }
 }
@@ -756,7 +793,7 @@ machine add_successor(
 ) -> bool
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start
 {
-    let successor: u64 = block_index(program, start, count, target, 0u64);
+    let successor: u64 = block_index(program, start, count, target, graph.dense);
     let edge: u64 = graph.edge_count;
     transition successor < count && edge < MAX_FLOW_EDGES {
         false -> false,
@@ -784,7 +821,7 @@ machine add_terminator(
 {
     let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[start + source];
     let kind: u8 = term.terminator_kind;
-    transition block_index(program, start, count, program.blocks[start + source].block_id, 0u64) == source {
+    transition graph.dense || scan_block(program, start, count, program.blocks[start + source].block_id, 0u64) == source {
         false -> false,
         true ->
             match {
@@ -1810,6 +1847,7 @@ public machine allocate_selected_instructions(
                         },
                     false -> {
                         init_vreg_state(selected_abi, state);
+                        state.graph.dense = dense_span(src, func.blocks_start, func.blocks_start + func.blocks_len);
                         let p_ok: bool = prebind_parameters(selected_abi, func.parameter_count, 0u64, state);
                         transition !p_ok {
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: func_index },
@@ -1825,7 +1863,7 @@ public machine allocate_selected_instructions(
                                 transition live_res.status != |bound_ir|::ALLOC_OK {
                                     true -> live_res,
                                     false -> {
-                                        state.graph.entry = block_index(src, func.blocks_start, func.blocks_len, func.entry_block_id, 0u64);
+                                        state.graph.entry = block_index(src, func.blocks_start, func.blocks_len, func.entry_block_id, state.graph.dense);
                                         let valid: bool = state.problem.domain_count <= 128u64 && solve_word(
                                             src,
                                             state,

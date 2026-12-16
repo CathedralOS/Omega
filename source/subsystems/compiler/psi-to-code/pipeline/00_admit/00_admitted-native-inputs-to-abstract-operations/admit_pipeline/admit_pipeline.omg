@@ -71,22 +71,79 @@ machine record_refusal(
     refusal_code
 }
 
-machine find_input_block_index(
+// Source IDs are function-local and may be sparse. Store one-based absolute
+// slots so zero is empty even for source ID zero. Only dense IDs cross into
+// the native pipeline. Check the original key on every collision.
+// The first page directly indexes consecutive IDs. Each occupied slot
+// owns two child links in the other pages. A collision descends one bit
+// of the original ID, bounding the path even for adversarial sparse IDs.
+const PAGE: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
+const INDEX_SIZE: u64 = 3u64 * PAGE;
+data BlockIndex {
+    slots: [u64; INDEX_SIZE];
+}
+
+machine probe(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
-    target_block_id: u64,
-    block_index: u64,
-    block_limit: u64
+    index: @BlockIndex,
+    id: u64,
+    pos: u64,
+    left: u64
 ) -> u64
-    requires block_index <= block_limit && block_limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-    terminates by block_limit - block_index
+    terminates by left
 {
-    transition block_index < block_limit {
-        true ->
-            match input.blocks[block_index].block_id == target_block_id {
-                true -> block_index,
-                false -> find_input_block_index(input, target_block_id, block_index + 1u64, block_limit)
-            },
-        false -> block_limit
+    transition {
+        pos >= INDEX_SIZE -> INDEX_SIZE,
+        _ -> {
+            let slot: u64 = index.slots[pos];
+            transition {
+                slot == 0 -> pos,
+                slot > input.blocks.length -> INDEX_SIZE,
+                input.blocks[slot - 1].block_id == id -> pos,
+                left == 0 || left > 64 || slot > PAGE -> INDEX_SIZE,
+                _ -> {
+                    let bit: u64 = (id >>(left - 1)) & 1;
+                    probe(input, index, id, PAGE + (slot - 1) * 2 + bit, left - 1)
+                }
+            }
+        }
+    }
+}
+
+machine index_blocks(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    index: @mutable BlockIndex,
+    cursor: u64,
+    limit: u64
+) -> bool
+    requires cursor <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    terminates by limit - cursor
+{
+    transition cursor < limit {
+        false -> true,
+        true -> {
+            let id: u64 = input.blocks[cursor].block_id;
+            let pos: u64 = probe(input, index, id, id % PAGE, 64);
+            transition pos < INDEX_SIZE && index.slots[pos] == 0 {
+                false -> false,
+                true -> {
+                    index.slots[pos] = cursor + 1;
+                    index_blocks(input, index, cursor + 1, limit)
+                }
+            }
+        }
+    }
+}
+
+machine dense_id(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    index: @BlockIndex,
+    id: u64
+) -> u64 {
+    let pos: u64 = probe(input, index, id, id % PAGE, 64);
+    transition pos < INDEX_SIZE {
+        true -> index.slots[pos],
+        false -> 0
     }
 }
 
@@ -306,53 +363,6 @@ machine lower_block_operations_loop(
     }
 }
 
-machine has_duplicate_block_id(
-    input: @|abstract_ir|::AdmittedNativeInputProgram,
-    start_index: u64,
-    end_index: u64
-) -> bool
-    requires start_index <= end_index && end_index <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-{
-    outer_loop(input, start_index, end_index)
-
-    machine inner_loop(
-        input: @|abstract_ir|::AdmittedNativeInputProgram,
-        target_id: u64,
-        scan_index: u64,
-        end_index: u64
-    ) -> bool
-        requires scan_index <= end_index && end_index <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        terminates by end_index - scan_index
-    {
-        transition scan_index < end_index {
-            false -> false,
-            true ->
-                match input.blocks[scan_index].block_id == target_id {
-                    true -> true,
-                    false -> inner_loop(input, target_id, scan_index + 1u64, end_index)
-                }
-        }
-    }
-
-    machine outer_loop(
-        input: @|abstract_ir|::AdmittedNativeInputProgram,
-        cursor: u64,
-        end_index: u64
-    ) -> bool
-        requires cursor <= end_index && end_index <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-        terminates by end_index - cursor
-    {
-        transition cursor < end_index {
-            false -> false,
-            true ->
-                match inner_loop(input, input.blocks[cursor].block_id, cursor + 1u64, end_index) {
-                    true -> true,
-                    false -> outer_loop(input, cursor + 1u64, end_index)
-                }
-        }
-    }
-}
-
 machine has_duplicate_machine_id(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_limit: u64
@@ -403,11 +413,9 @@ machine check_terminator_valid(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_result_kind: u8,
     block_input: |abstract_ir|::AdmittedBlockInput,
-    fn_blocks_start: u64,
-    fn_blocks_end: u64
-) -> bool
-    requires fn_blocks_start <= fn_blocks_end && fn_blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
-{
+    taken: u64,
+    other: u64
+) -> bool {
     let term_kind: u8 = block_input.terminator_kind;
     match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
         true ->
@@ -425,14 +433,13 @@ machine check_terminator_valid(
                 false ->
                     match term_kind == |abstract_ir|::ADMIT_TERM_JUMP {
                         true -> {
-                            let target_idx: u64 = find_input_block_index(input, block_input.true_target_block, fn_blocks_start, fn_blocks_end);
-                            transition target_idx < fn_blocks_end {
+                            transition taken > 0 && taken <= input.blocks.length {
                                 true ->
                                     |scalar_lower|::check_successor_edge_arity(
                                         true,
-                                        input.blocks[target_idx].scalar_param_count,
+                                        input.blocks[taken - 1].scalar_param_count,
                                         block_input.edge_scalar_arg_count,
-                                        input.blocks[target_idx].structural_param_count,
+                                        input.blocks[taken - 1].structural_param_count,
                                         block_input.edge_structural_arg_count
                                     ) == |scalar_lower|::TERMINATOR_OK,
                                 false -> false
@@ -441,22 +448,20 @@ machine check_terminator_valid(
                         false ->
                             match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH {
                                 true -> {
-                                    let true_idx: u64 = find_input_block_index(input, block_input.true_target_block, fn_blocks_start, fn_blocks_end);
-                                    let false_idx: u64 = find_input_block_index(input, block_input.false_target_block, fn_blocks_start, fn_blocks_end);
-                                    transition true_idx < fn_blocks_end && false_idx < fn_blocks_end {
+                                    transition taken > 0 && taken <= input.blocks.length && other > 0 && other <= input.blocks.length {
                                         true -> {
                                             let true_ok: bool = |scalar_lower|::check_successor_edge_arity(
                                                 true,
-                                                input.blocks[true_idx].scalar_param_count,
+                                                input.blocks[taken - 1].scalar_param_count,
                                                 block_input.edge_scalar_arg_count,
-                                                input.blocks[true_idx].structural_param_count,
+                                                input.blocks[taken - 1].structural_param_count,
                                                 block_input.edge_structural_arg_count
                                             ) == |scalar_lower|::TERMINATOR_OK;
                                             let false_ok: bool = |scalar_lower|::check_successor_edge_arity(
                                                 true,
-                                                input.blocks[false_idx].scalar_param_count,
+                                                input.blocks[other - 1].scalar_param_count,
                                                 block_input.edge_scalar_arg_count,
-                                                input.blocks[false_idx].structural_param_count,
+                                                input.blocks[other - 1].structural_param_count,
                                                 block_input.edge_structural_arg_count
                                             ) == |scalar_lower|::TERMINATOR_OK;
                                             true_ok && false_ok
@@ -478,6 +483,7 @@ machine check_terminator_valid(
 }
 
 machine validate_and_lower_terminator(
+    index: @BlockIndex,
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_result_kind: u8,
     block_index: u64,
@@ -488,7 +494,16 @@ machine validate_and_lower_terminator(
     requires fn_blocks_start <= block_index && block_index < fn_blocks_end && fn_blocks_end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
 {
     let block_input: |abstract_ir|::AdmittedBlockInput = input.blocks[block_index];
-    let verdict_ok: bool = check_terminator_valid(input, function_result_kind, block_input, fn_blocks_start, fn_blocks_end);
+    let kind: u8 = block_input.terminator_kind;
+    let taken: u64 = match kind == |abstract_ir|::ADMIT_TERM_JUMP || kind == |abstract_ir|::ADMIT_TERM_BRANCH {
+        true -> dense_id(input, index, block_input.true_target_block),
+        false -> 0
+    };
+    let other: u64 = match kind == |abstract_ir|::ADMIT_TERM_BRANCH {
+        true -> dense_id(input, index, block_input.false_target_block),
+        false -> 0
+    };
+    let verdict_ok: bool = check_terminator_valid(input, function_result_kind, block_input, taken, other);
     match verdict_ok {
         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TERMINATOR, block_index),
         true -> {
@@ -496,8 +511,8 @@ machine validate_and_lower_terminator(
                 terminator_kind: block_input.terminator_kind,
                 value_id: block_input.terminator_value_id,
                 return_kind: block_input.terminator_return_kind,
-                true_target_block: block_input.true_target_block,
-                false_target_block: block_input.false_target_block,
+                true_target_block: taken,
+                false_target_block: other,
                 edge_scalar_arg_count: block_input.edge_scalar_arg_count,
                 edge_structural_arg_count: block_input.edge_structural_arg_count
             };
@@ -507,6 +522,7 @@ machine validate_and_lower_terminator(
 }
 
 machine lower_function_blocks_loop(
+    index: @BlockIndex,
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_result_kind: u8,
     fn_blocks_start: u64,
@@ -537,7 +553,7 @@ machine lower_function_blocks_loop(
                         false -> {
                             out_program.blocks[block_cursor] = |abstract_ir|::AbstractBlockEntry {
                                 row: |abstract_cf|::AbstractBlockRow {
-                                    block_id: block_input.block_id,
+                                    block_id: block_cursor + 1,
                                     struct_params_start: 0u64,
                                     struct_params_len: block_input.structural_param_count,
                                     op_count: ops_len
@@ -548,6 +564,7 @@ machine lower_function_blocks_loop(
                                 structural_param_count: block_input.structural_param_count
                             };
                             let term_status: u32 = validate_and_lower_terminator(
+                                index,
                                 input,
                                 function_result_kind,
                                 block_cursor,
@@ -559,6 +576,7 @@ machine lower_function_blocks_loop(
                                 true -> term_status,
                                 false ->
                                     lower_function_blocks_loop(
+                                        index,
                                         input,
                                         function_result_kind,
                                         fn_blocks_start,
@@ -605,14 +623,16 @@ machine lower_functions_loop(
                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
                         true -> {
                             let blocks_end: u64 = blocks_start + blocks_len;
-                            transition has_duplicate_block_id(input, blocks_start, blocks_end) {
+                            mutable index: BlockIndex = zero_value::<BlockIndex>();
+                            transition !index_blocks(input, @mutable index, blocks_start, blocks_end) {
                                 true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
                                 false -> {
-                                    let entry_idx: u64 = find_input_block_index(input, function_input.entry_block_id, blocks_start, blocks_end);
-                                    transition entry_idx >= blocks_end {
+                                    let entry_id: u64 = dense_id(input, @index, function_input.entry_block_id);
+                                    transition entry_id == 0 {
                                         true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, function_cursor),
                                         false -> {
                                             let block_status: u32 = lower_function_blocks_loop(
+                                                @index,
                                                 input,
                                                 function_input.result_kind,
                                                 blocks_start,
@@ -628,7 +648,7 @@ machine lower_functions_loop(
                                                     out_program.functions[function_cursor] = |abstract_ir|::AbstractFunctionEntry {
                                                         row: |abstract_cf|::AbstractFunctionRow {
                                                             machine_id: function_input.machine_id,
-                                                            entry_block_id: function_input.entry_block_id,
+                                                            entry_block_id: entry_id,
                                                             struct_params_start: 0u64,
                                                             struct_params_len: 0u64,
                                                             blocks_start: blocks_start,
