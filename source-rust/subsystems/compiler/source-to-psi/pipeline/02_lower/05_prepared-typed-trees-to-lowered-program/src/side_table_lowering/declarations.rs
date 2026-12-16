@@ -944,7 +944,7 @@ fn lower_machine_signature(
                 qualification.policy = Some(policy);
             }
             let position = parameters.len();
-            let (syntax_ref_access, is_slice_ref) = match context
+            let syntax_ref_info = match context
                 .syntax
                 .type_references
                 .type_reference(param.type_reference)
@@ -952,31 +952,38 @@ fn lower_machine_signature(
                 syntax_trees::types::TypeReferenceNode::Reference {
                     access, referee, ..
                 } => {
-                    let is_slice = matches!(
+                    let referent = if matches!(
                         context.syntax.type_references.type_reference(*referee),
                         syntax_trees::types::TypeReferenceNode::Slice { .. }
-                    );
-                    if !is_slice || *access != language_core::ReferenceAccess::Shared {
-                        (Some(*access), is_slice)
+                    ) {
+                        BorrowedReferent::Slice
                     } else {
-                        (None, false)
-                    }
+                        BorrowedReferent::Value
+                    };
+                    Some((*access, referent))
                 }
-                _ => (None, false),
+                _ => None,
             };
-            if let Some(access) =
-                syntax_ref_access.or_else(|| context.reference_access(concrete_type_id))
-            {
-                let (referent, home) = if is_slice_ref {
-                    (BorrowedReferent::Slice, None)
+            let ref_info = syntax_ref_info.or_else(|| {
+                context
+                    .reference_access(concrete_type_id)
+                    .map(|access| (access, BorrowedReferent::Value))
+                    .or_else(|| {
+                        context
+                            .slice_reference_access(concrete_type_id)
+                            .map(|access| (access, BorrowedReferent::Slice))
+                    })
+            });
+            if let Some((access, referent)) = ref_info {
+                let home = if referent == BorrowedReferent::Slice {
+                    None
                 } else {
-                    let home = match value_type {
+                    match value_type {
                         crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
                         crate::body::ValueType::Record(..) | crate::body::ValueType::Rigid(_) => {
                             None
                         }
-                    };
-                    (BorrowedReferent::Value, home)
+                    }
                 };
                 borrowed.push(Borrowed {
                     position,
@@ -2967,5 +2974,156 @@ mod decl_tests {
             build_ctx.boundary_for_name("Build::service").is_some(),
             "Build::service must be registered when BuildRequestOperations is present"
         );
+    }
+
+    #[test]
+    fn borrowed_slice_parameters_record_slice_referent_and_exclude_owned_arrays() {
+        use prepared_source::side_table::PreparedSideTable;
+        use source_text::SourceId;
+        use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+        use syntax_trees::SyntaxTrees;
+        use syntax_trees::identifier::Identifier;
+        use syntax_trees::item::{Item, Machine, State, StateParameterNode};
+        use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
+        use typed_trees::side_table::{
+            REFERENCE_ACCESS_MUTABLE, REFERENCE_ACCESS_SHARED, TypeId, TypedSideTable,
+            TypedSideTableCounts,
+        };
+
+        use super::super::context::SideTableContext;
+        use super::lower_declarations_and_signatures;
+        use crate::body::BorrowedReferent;
+
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+
+        let elem_ref = syntax
+            .type_references
+            .insert_named(Identifier::generated("u64"));
+        let slice_ref = syntax.type_references.insert(TypeReferenceNode::Slice {
+            element_type: elem_ref,
+        });
+        let shared_slice_ref = syntax.type_references.insert(TypeReferenceNode::Reference {
+            access: language_core::ReferenceAccess::Shared,
+            referee: slice_ref,
+            lifetime: None,
+        });
+        let mutable_slice_ref = syntax.type_references.insert(TypeReferenceNode::Reference {
+            access: language_core::ReferenceAccess::Mutable,
+            referee: slice_ref,
+            lifetime: None,
+        });
+        let owned_array_ref = syntax
+            .type_references
+            .insert(TypeReferenceNode::FixedArray {
+                element_type: elem_ref,
+                length: FixedArrayLength::Literal(2),
+            });
+
+        let p0 = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: Identifier::generated("records"),
+                type_reference: shared_slice_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            });
+        let p1 = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: Identifier::generated("scratch"),
+                type_reference: mutable_slice_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            });
+        let p2 = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: Identifier::generated("owned"),
+                type_reference: owned_array_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            });
+        let p0_list = syntax.items.append_state_parameter_handle(p0);
+        let _ = syntax.items.append_state_parameter_handle(p1);
+        let _ = syntax.items.append_state_parameter_handle(p2);
+        let state = syntax.items.insert_state(&State {
+            name: Identifier::generated("bound"),
+            parameters: arena::HandleSpan::from_parts(p0_list, 3),
+            ..Default::default()
+        });
+        let state_h = syntax.items.append_state_handle(state);
+        let machine_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("bound"),
+            states: arena::HandleSpan::from_parts(state_h, 1),
+            ..Default::default()
+        }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_bound = SymbolId::from_zero_based(1);
+        resolved.bind_item_symbol(&dense, machine_item, sym_bound);
+
+        let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
+            item_count: dense.items.len(),
+            expression_count: dense.expressions.len(),
+            statement_count: dense.statements.len(),
+            type_reference_count: dense.type_references.len(),
+            symbol_count: 4,
+        });
+        let slice_ty = typed.type_pool.intern_slice(TypeId::U64);
+        let shared_slice_ty = typed
+            .type_pool
+            .intern_reference(slice_ty, REFERENCE_ACCESS_SHARED);
+        let mutable_slice_ty = typed
+            .type_pool
+            .intern_reference(slice_ty, REFERENCE_ACCESS_MUTABLE);
+        let owned_array_ty = typed
+            .type_pool
+            .intern_array(TypeId::U64, typed_trees::FixedArrayExtent::Literal(2))
+            .expect("intern fixed array");
+        typed.bind_type_reference_type(
+            dense.type_reference_slot(shared_slice_ref).unwrap(),
+            shared_slice_ty,
+        );
+        typed.bind_type_reference_type(
+            dense.type_reference_slot(mutable_slice_ref).unwrap(),
+            mutable_slice_ty,
+        );
+        typed.bind_type_reference_type(
+            dense.type_reference_slot(owned_array_ref).unwrap(),
+            owned_array_ty,
+        );
+
+        let mut prepared = PreparedSideTable::new();
+        let spec_id = prepared
+            .register_monomorphic_specialization(sym_bound.raw(), 0, false, 0, 0)
+            .expect("register specialization");
+
+        let mut context = SideTableContext::new(&syntax, &dense, &resolved, &typed, &prepared);
+        let signatures = lower_declarations_and_signatures(&mut context, Some(spec_id), &[])
+            .expect("borrowed slice signature must lower cleanly");
+
+        let (_, sig) = signatures.iter().next().expect("lowered bound signature");
+        assert_eq!(sig.parameters.len(), 3);
+        assert_eq!(
+            sig.borrowed.len(),
+            2,
+            "shared and mutable slice formals must be borrowed while owned fixed arrays are not"
+        );
+        assert_eq!(sig.borrowed[0].position, 0);
+        assert_eq!(
+            sig.borrowed[0].access,
+            language_core::ReferenceAccess::Shared
+        );
+        assert_eq!(sig.borrowed[0].referent, BorrowedReferent::Slice);
+        assert_eq!(sig.borrowed[1].position, 1);
+        assert_eq!(
+            sig.borrowed[1].access,
+            language_core::ReferenceAccess::Mutable
+        );
+        assert_eq!(sig.borrowed[1].referent, BorrowedReferent::Slice);
     }
 }
