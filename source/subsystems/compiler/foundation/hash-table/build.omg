@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use fnv_table_test.omg as fnvtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_hash_table" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation/wire" }));
+    _ = builder.tests.group::<|fnvtest|::FnvTableTests::run, |fnvtest|::with_fnv_table_bufs>();
+}

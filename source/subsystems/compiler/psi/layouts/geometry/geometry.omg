@@ -23,6 +23,23 @@ public const TAG_ERR_UNKNOWN_CASE: u8 = 2u8;
 
 public const U64_MAX: u64 = 18446744073709551615u64;
 
+// Precomputed layout property bit flags (Mark 3 #7 / M13) for O(1) recast and
+// byte-view safety checks without recursive type traversal.
+public const TYF_NONE: u8 = 0u8;
+public const TYF_NO_PADDING: u8 = 64u8;
+public const TYF_ALL_BITS_VALID: u8 = 128u8;
+public const TYF_POD_BYTES: u8 = 192u8;
+
+public data LayoutPropertySummary [copy] {
+    geometry: StorageGeometry;
+    flags: u8;
+}
+
+public data LayoutPropertyResult [copy] {
+    error: u8;
+    summary: LayoutPropertySummary;
+}
+
 public data StorageGeometry [copy] {
     byte_size: u64;
     byte_alignment: u64;
@@ -64,6 +81,167 @@ public machine storage_geometry(
     byte_alignment: u64
 ) -> StorageGeometry {
     StorageGeometry { byte_size: byte_size, byte_alignment: byte_alignment }
+}
+
+public machine layout_property_summary(
+    byte_size: u64,
+    byte_alignment: u64,
+    flags: u8
+) -> LayoutPropertySummary {
+    LayoutPropertySummary {
+        geometry: storage_geometry(byte_size, byte_alignment),
+        flags: flags & TYF_POD_BYTES
+    }
+}
+
+public machine layout_property_flags_no_padding(
+    flags: u8
+) -> bool {
+    (flags & TYF_NO_PADDING) != 0u8
+}
+
+public machine layout_property_flags_all_bits_valid(
+    flags: u8
+) -> bool {
+    (flags & TYF_ALL_BITS_VALID) != 0u8
+}
+
+public machine layout_property_flags_pod_bytes(
+    flags: u8
+) -> bool {
+    (flags & TYF_POD_BYTES) == TYF_POD_BYTES
+}
+
+// Bottom-up array `[T; N]` layout property derivation:
+// zero-length arrays have no padding and all bit patterns trivially valid;
+// non-empty arrays inherit `TYF_NO_PADDING | TYF_ALL_BITS_VALID` from `element`.
+public machine derive_array_layout_properties(
+    element: LayoutPropertySummary,
+    element_count: u64
+) -> LayoutPropertyResult {
+    match element.geometry.byte_alignment == 0u64 {
+        true -> LayoutPropertyResult {
+                error: AGG_ERR_ZERO_ALIGNMENT,
+                summary: layout_property_summary(0u64, 1u64, TYF_NONE)
+            },
+        false -> {
+            let total: CheckedU64 = checked_mul_u64(element.geometry.byte_size, element_count);
+            match total.ok {
+                false -> LayoutPropertyResult {
+                        error: AGG_ERR_SIZE_OVERFLOW,
+                        summary: layout_property_summary(0u64, 1u64, TYF_NONE)
+                    },
+                true -> {
+                    let flags: u8 = match element_count == 0u64 {
+                        true -> TYF_POD_BYTES,
+                        false -> element.flags & TYF_POD_BYTES
+                    };
+                    LayoutPropertyResult {
+                        error: AGG_ERR_NONE,
+                        summary: layout_property_summary(total.value, element.geometry.byte_alignment, flags)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Bottom-up record layout property derivation:
+// - `TYF_NO_PADDING` holds iff `sum(field.byte_size) == record_geometry.byte_size`,
+//   every field has `TYF_NO_PADDING`, and `has_bit_gaps == false`.
+// - `TYF_ALL_BITS_VALID` holds iff `TYF_NO_PADDING` holds, every field has
+//   `TYF_ALL_BITS_VALID`, and `has_data_invariant == false`.
+public machine derive_record_layout_properties(
+    record_geometry: StorageGeometry,
+    fields: @[LayoutPropertySummary],
+    has_data_invariant: bool,
+    has_bit_gaps: bool
+) -> u8 {
+    scan_fields(fields, 0u64, 0u64, !has_bit_gaps, !has_data_invariant, record_geometry.byte_size)
+
+    machine scan_fields(
+        items: @[LayoutPropertySummary],
+        field_index: u64,
+        sum_bytes: u64,
+        no_pad: bool,
+        all_valid: bool,
+        record_size: u64
+    ) -> u8
+        requires field_index <= items.length
+        terminates by items.length - field_index
+    {
+        transition field_index < items.length {
+            false -> {
+                let final_no_pad: bool = no_pad && sum_bytes == record_size;
+                let final_all_valid: bool = final_no_pad && all_valid;
+                let pad_bit: u8 = match final_no_pad {
+                    true -> TYF_NO_PADDING,
+                    false -> TYF_NONE
+                };
+                let valid_bit: u8 = match final_all_valid {
+                    true -> TYF_ALL_BITS_VALID,
+                    false -> TYF_NONE
+                };
+                pad_bit | valid_bit
+            },
+            true -> {
+                let field: LayoutPropertySummary = items[field_index];
+                let added: CheckedU64 = checked_add_u64(sum_bytes, field.geometry.byte_size);
+                match added.ok {
+                    false -> TYF_NONE,
+                    true -> {
+                        let next_no_pad: bool = no_pad && layout_property_flags_no_padding(field.flags);
+                        let next_all_valid: bool = all_valid && layout_property_flags_all_bits_valid(field.flags);
+                        scan_fields(items, field_index + 1u64, added.value, next_no_pad, next_all_valid, record_size)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Sums fail closed on both `TYF_NO_PADDING` and `TYF_ALL_BITS_VALID`.
+public machine derive_sum_layout_properties(
+) -> u8 {
+    TYF_NONE
+}
+
+// O(1) bitmask checks for shared/mutable recasts and byte views.
+public machine recast_shared_flags_ok(
+    source_flags: u8,
+    target_flags: u8,
+    same_type: bool
+) -> bool {
+    same_type || (layout_property_flags_no_padding(source_flags) && layout_property_flags_all_bits_valid(target_flags))
+}
+
+public machine recast_mutable_flags_ok(
+    source_flags: u8,
+    target_flags: u8,
+    has_domain_predicates: bool
+) -> bool {
+    !has_domain_predicates && layout_property_flags_pod_bytes(source_flags) && layout_property_flags_pod_bytes(target_flags)
+}
+
+public machine byte_view_shared_flags_ok(
+    source_flags: u8
+) -> bool {
+    layout_property_flags_no_padding(source_flags)
+}
+
+public machine byte_view_mutable_flags_ok(
+    source_flags: u8,
+    has_domain_predicates: bool
+) -> bool {
+    !has_domain_predicates && layout_property_flags_pod_bytes(source_flags)
+}
+
+public machine whole_representation_view_ok(
+    source: LayoutPropertySummary,
+    target: LayoutPropertySummary
+) -> bool {
+    layout_property_flags_pod_bytes(source.flags) && layout_property_flags_pod_bytes(target.flags) && target.geometry.byte_size > 0u64 && (source.geometry.byte_size % target.geometry.byte_size) == 0u64
+        && target.geometry.byte_alignment > 0u64 && target.geometry.byte_alignment <= source.geometry.byte_alignment
 }
 
 public machine slice_range(
