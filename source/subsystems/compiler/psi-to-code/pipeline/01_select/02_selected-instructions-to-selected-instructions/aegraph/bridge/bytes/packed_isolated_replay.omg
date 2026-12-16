@@ -1938,30 +1938,31 @@ machine check_selected_classes(
     }
 }
 
-// This isolated domain admits intact transport only. A changed subject or
-// eliminated occurrence requires a separate discharge witness.
+// A discharged occurrence may be absent. An ID collision or a changed
+// subject must still fail, even if the original cannot overflow.
 machine unique_exact_peer(
     rows: @[MixedInstRow],
     subject: MixedInstRow,
     cursor: u64,
-    found: bool
+    found: bool,
+    allow_absent: bool
 ) -> bool
     requires cursor <= rows.length
     terminates by rows.length - cursor
 {
     transition cursor >= rows.length {
-        true -> found,
+        true -> found || allow_absent,
         false -> {
             let peer: MixedInstRow = rows[cursor];
             match peer.instruction_id != subject.instruction_id {
-                true -> unique_exact_peer(rows, subject, cursor + 1u64, found),
+                true -> unique_exact_peer(rows, subject, cursor + 1u64, found, allow_absent),
                 false -> {
                     let same_token: bool = peer.proof.present && peer.proof.obligation_id == subject.proof.obligation_id && peer.proof.digest0 == subject.proof.digest0
                         && peer.proof.digest1 == subject.proof.digest1 && peer.proof.digest2 == subject.proof.digest2 && peer.proof.digest3 == subject.proof.digest3;
                     let same_subject: bool = peer.op_kind == subject.op_kind && peer.result_class == subject.result_class && peer.read0 == subject.read0
                         && (subject.read_count < 2u8 || peer.read1 == subject.read1) && peer.imm_bits == subject.imm_bits && peer.imm_is_signed == subject.imm_is_signed;
                     match !found && same_token && same_subject {
-                        true -> unique_exact_peer(rows, subject, cursor + 1u64, true),
+                        true -> unique_exact_peer(rows, subject, cursor + 1u64, true, false),
                         false -> false
                     }
                 }
@@ -1973,7 +1974,8 @@ machine unique_exact_peer(
 machine exact_occurrences_match(
     rows: @[MixedInstRow],
     peers: @[MixedInstRow],
-    cursor: u64
+    cursor: u64,
+    original: bool
 ) -> bool
     requires cursor <= rows.length
     terminates by rows.length - cursor
@@ -1983,8 +1985,13 @@ machine exact_occurrences_match(
         false -> {
             let row: MixedInstRow = rows[cursor];
             let exact: bool = row.op_kind == MIX_OP_EXACT_ADD || row.op_kind == MIX_OP_EXACT_SUB || row.op_kind == MIX_OP_EXACT_ADD_IMM || row.op_kind == MIX_OP_EXACT_SUB_IMM;
-            match row.proof.present == exact && (!exact || unique_exact_peer(peers, row, 0u64, false)) {
-                true -> exact_occurrences_match(rows, peers, cursor + 1u64),
+            // Demand checking has already reconciled uses with all internal
+            // reads and live outputs. Adding or subtracting zero cannot
+            // overflow in either signed or unsigned arithmetic.
+            let discharge: bool = original && row.uses == 0u32 && !row.clobbers_flags && row.imm_bits == 0u64 && (row.op_kind == MIX_OP_EXACT_ADD_IMM
+                || row.op_kind == MIX_OP_EXACT_SUB_IMM) && unique_exact_peer(rows, row, 0u64, false, false);
+            match row.proof.present == exact && (!exact || unique_exact_peer(peers, row, 0u64, false, discharge)) {
+                true -> exact_occurrences_match(rows, peers, cursor + 1u64, original),
                 false -> false
             }
         }
@@ -2100,7 +2107,7 @@ public machine verify_packed_isolated(
                             0u64
                         ) {
                         true ->
-                            match exact_occurrences_match(original, retained, 0u64) && exact_occurrences_match(retained, original, 0u64) {
+                            match exact_occurrences_match(original, retained, 0u64, true) && exact_occurrences_match(retained, original, 0u64, false) {
                                 true -> MIX_STATUS_OK,
                                 false -> MIX_STATUS_EXACT_MISMATCH
                             },

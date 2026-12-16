@@ -3236,6 +3236,115 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
     let arm_picks: [u32; 5] = [1u32, 0u32, 0u32, 0u32, |pir|::MIX_PICK_NONE];
     let arm_roots: [u32; 3] = [0u32, 1u32, 2u32];
     let arm_demands: [u32; 3] = [34u32, 35u32, 36u32];
+    // Dropping a dead result cannot by itself discharge overflow.
+    mutable erased: [|pir|::MixedInstRow; 3] = arm_orig;
+    erased[0u64].uses = 0u32;
+    let copies_only: [u32; 5] = [
+        |pir|::MIX_PICK_NONE,
+        0u32,
+        0u32,
+        |pir|::MIX_PICK_NONE,
+        |pir|::MIX_PICK_NONE
+    ];
+    mutable erased_forms: [|pir|::MixedGraphForm; 6] = arm_forms;
+    require_true(|pir|::verify_packed_isolated(
+        @erased[..],
+        @arm_ret[1u64..],
+        @arm_demands[1u64..],
+        @arm_classes[..],
+        @erased_forms[..],
+        @copies_only[..],
+        @arm_roots[1u64..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
+    erased[0u64].imm_bits = 0u64;
+    erased_forms[1u64].imm_bits = 0u64;
+    erased_forms[5u64].imm_bits = 0u64;
+    require_true(|pir|::verify_packed_isolated(
+        @erased[..],
+        @arm_ret[1u64..],
+        @arm_demands[1u64..],
+        @arm_classes[..],
+        @erased_forms[..],
+        @copies_only[..],
+        @arm_roots[1u64..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_OK);
+    erased[0u64].uses = 1u32;
+    require_true(|pir|::verify_packed_isolated(
+        @erased[..],
+        @arm_ret[1u64..],
+        @arm_demands[1u64..],
+        @arm_classes[..],
+        @erased_forms[..],
+        @copies_only[..],
+        @arm_roots[1u64..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_PACKED_ROOT_MISMATCH);
+    erased[0u64].uses = 0u32;
+    mutable duplicate_erasure: [|pir|::MixedInstRow; 4] = [erased[0u64], erased[0u64], erased[1u64], erased[2u64]];
+    duplicate_erasure[1u64].destination = 37u32;
+    require_true(|pir|::verify_packed_isolated(
+        @duplicate_erasure[..],
+        @arm_ret[1u64..],
+        @arm_demands[1u64..],
+        @arm_classes[..],
+        @erased_forms[..],
+        @copies_only[..],
+        @arm_roots[1u64..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
+    erased[0u64].proof.present = false;
+    require_true(|pir|::verify_packed_isolated(
+        @erased[..],
+        @arm_ret[1u64..],
+        @arm_demands[1u64..],
+        @arm_classes[..],
+        @erased_forms[..],
+        @copies_only[..],
+        @arm_roots[1u64..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
+    erased[0u64].proof.present = true;
+    erased[0u64].instruction_id = 74u32;
+    require_true(|pir|::verify_packed_isolated(
+        @erased[..],
+        @arm_ret[1u64..],
+        @arm_demands[1u64..],
+        @arm_classes[..],
+        @erased_forms[..],
+        @copies_only[..],
+        @arm_roots[1u64..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_EXACT_MISMATCH);
+    // A single subtraction form needs no literal alternative.
+    erased[0u64].instruction_id = 73u32;
+    erased[0u64].op_kind = |pir|::MIX_OP_EXACT_SUB_IMM;
+    erased_forms[1u64].op_kind = |pir|::MIX_OP_SUB_IMM;
+    mutable subtract_classes: [|pir|::MixedGraphClass; 5] = arm_classes;
+    subtract_classes[0u64].forms_len = 1u32;
+    subtract_classes[1u64].forms_start = 1u32;
+    subtract_classes[2u64].forms_start = 2u32;
+    subtract_classes[3u64].forms_start = 3u32;
+    subtract_classes[4u64].forms_start = 4u32;
+    require_true(|pir|::verify_packed_isolated(
+        @erased[..],
+        @arm_ret[1u64..],
+        @arm_demands[1u64..],
+        @subtract_classes[..],
+        @erased_forms[1u64..],
+        @copies_only[..],
+        @arm_roots[1u64..],
+        2u16,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_OK);
+
     mutable changed_exact: [|pir|::MixedInstRow; 3] = arm_ret;
     changed_exact[0u64].op_kind = |pir|::MIX_OP_ADD_IMM;
     require_true(|pir|::verify_packed_isolated(
