@@ -117,9 +117,10 @@ machine emit(
                         true -> {
                             let slot: u64 = (symbol - 1) as u64;
                             let carrier: u32 = typed.sym_types[slot];
+                            let carrier_kind: u8 = |tside|::type_kind(@typed.pool, carrier);
                             let predicate: |tside|::DomainPredicate = typed.domain_predicates[slot];
-                            match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && predicate.indices.count == 0 && declaration.requires_facts.count > 0
-                                    && predicate.subject != 0 {
+                            match (carrier_kind == |tside|::TY_KIND_INT || carrier_kind == |tside|::TY_KIND_DATA || carrier_kind == |tside|::TY_KIND_GENERIC_INSTANCE)
+                                    && predicate.indices.count == 0 && declaration.requires_facts.count > 0 && predicate.subject != 0 {
                                 true -> {
                                     program.domain_bounds[slot] = |lpir|::DomainBounds { carrier: carrier, complete: true, .. };
                                     |parameter_bounds|::lower(

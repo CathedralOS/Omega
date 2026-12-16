@@ -2749,7 +2749,7 @@ public machine test_tarjan_scc_csr_over_64_nodes_and_dirty_multi_machine_reset()
     };
 
     let blk1: u32 = |lpir|::append_block(@mutable program);
-    // Machine 1 attempts to reference machine 0's SSA value `c10` — must be rejected
+    // Machine 1 attempts to reference machine 0's SSA value `c10` â€” must be rejected
     // cleanly after O(dirty) reset cleared `val_def_block[0..3]`.
     let bad_div: u32 = |lpir|::append_inst(@mutable program, blk1, |lpir|::OP_DIV, |tside|::TYPE_U64, c10, c2, 0u64);
     |lpir|::set_block_terminator(@mutable program, blk1, |lpir|::TERM_RETURN, bad_div, 0u32, 0u32, 0u32);
@@ -5075,6 +5075,151 @@ public machine test_parameter_indexed_array_field_bound_twins()
     program.insts[15].imm_u64 = 50u64;
     require_ok(c2 == 12u32);
     program.insts[11].imm_u64 = 3u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}
+
+public machine test_record_domain_alias_copy_and_mutable_ref_param_bounds()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let player_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10u32, 0u32, 0u32);
+    let main_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 11u32, 0u32, 0u32);
+    let mut_main_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, main_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    typed.sym_types[19] = |tside|::TYPE_I32;
+    typed.sym_types[20] = player_ty;
+    typed.sym_types[21] = |tside|::TYPE_I32;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    program.records[9] = |lpir|::SourceRecord::Fields { first: 0u32, count: 1u32 };
+    program.records[10] = |lpir|::SourceRecord::Fields { first: 1u32, count: 2u32 };
+    program.fields[0] = |lpir|::SourceField { symbol: 20u32, type_id: |tside|::TYPE_I32, .. };
+    program.fields[1] = |lpir|::SourceField { symbol: 21u32, type_id: player_ty, .. };
+    program.fields[2] = |lpir|::SourceField { symbol: 22u32, type_id: |tside|::TYPE_I32, .. };
+    program.field_count = 3u64;
+
+    // Machine 0: inspect(player: Player) -> i32 requires player.health > 0 { player.health }
+    let p_player: u32 = |lpir|::append_local(@mutable program, 30u32, player_ty, true, false);
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    let ld_p0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_LOAD_LOCAL, player_ty, p_player, 0u32, 0u64);
+    let rd_h0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_FIELD_READ, |tside|::TYPE_I32, ld_p0, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, rd_h0, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+
+    // Machine 1: observe_player(main: @mutable Main) -> i32 requires main.player.health > 0 {
+    //   mutable copy: Player = main.player;
+    //   inspect(copy)
+    // }
+    let p_main: u32 = |lpir|::append_local(@mutable program, 31u32, mut_main_ty, true, true);
+    let l_copy: u32 = |lpir|::append_local(@mutable program, 32u32, player_ty, false, true);
+    let b1: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b1);
+    let ld_m1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, mut_main_ty, p_main, 0u32, 0u64);
+    let rd_p1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_FIELD_READ, player_ty, ld_m1, 0u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_STORE_LOCAL, player_ty, l_copy, rd_p1, 0u64);
+    let ld_c1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, player_ty, l_copy, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, ld_c1));
+    let call_ins: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CALL, |tside|::TYPE_I32, 1u32, 0u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b1, |lpir|::TERM_RETURN, call_ins, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 1u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: b1,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 1u32,
+        local_count: 2u32
+    };
+
+    // Machine 2: entry() -> i32 { mutable a = Main { player: Player { health: 42 }, observed: 0 }; observe_player(@mutable a) }
+    let l_a: u32 = |lpir|::append_local(@mutable program, 33u32, main_ty, false, true);
+    let b2: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b2);
+    let c_hp: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 42u64);
+    require_ok(|lpir|::append_arg(@mutable program, c_hp));
+    let pl_v: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_STRUCT_INIT, player_ty, 1u32, 1u32, 0u64);
+    let c_obs: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_CONST_INT, |tside|::TYPE_I32, 0u32, 0u32, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, pl_v));
+    require_ok(|lpir|::append_arg(@mutable program, c_obs));
+    let main_v: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_STRUCT_INIT, main_ty, 2u32, 2u32, 0u64);
+    _ = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_STORE_LOCAL, main_ty, l_a, main_v, 0u64);
+    let ld_a: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_LOAD_LOCAL, main_ty, l_a, 0u32, 0u64);
+    let bor_a: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_BORROW, mut_main_ty, ld_a, |tside|::REF_ACCESS_MUTABLE, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, bor_a));
+    let call_obs: u32 = |lpir|::append_inst(@mutable program, b2, |lpir|::OP_CALL, |tside|::TYPE_I32, 2u32, 4u32, 1u64);
+    |lpir|::set_block_terminator(@mutable program, b2, |lpir|::TERM_RETURN, call_obs, 0u32, 0u32, 0u32);
+    program.machines[2] = |lpir|::LoweredMachine {
+        sym_id: 3u32,
+        spec_id: 3u32,
+        param_start: 3u32,
+        param_count: 0u32,
+        return_type: |tside|::TYPE_I32,
+        entry_block: b2,
+        block_start: 2u32,
+        block_count: 1u32,
+        local_start: 3u32,
+        local_count: 1u32
+    };
+    program.machine_count = 3u32;
+
+    mutable off_p: [u32; 16] = zero_value::<[u32; 16]>();
+    off_p[0] = 0u32;
+    program.param_field_bounds[0] = |lpir|::ParameterFieldBound {
+        owner: 0u64,
+        param_local: p_player,
+        offsets: off_p,
+        depth: 1u64,
+        lower: true,
+        strict: true,
+        endpoint: 0u64,
+        ..
+    };
+    mutable off_m: [u32; 16] = zero_value::<[u32; 16]>();
+    off_m[0] = 0u32;
+    off_m[1] = 0u32;
+    program.param_field_bounds[1] = |lpir|::ParameterFieldBound {
+        owner: 1u64,
+        param_local: p_main,
+        offsets: off_m,
+        depth: 2u64,
+        lower: true,
+        strict: true,
+        endpoint: 0u64,
+        ..
+    };
+    program.param_field_bound_count = 2u64;
+
+    // Positive: `entry` constructs `health = 42` -> `@mutable a` -> `observe_player` -> `copy = main.player` -> `inspect(copy)` admits.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: `entry` passes `health = 0` (violates `> 0`) -> refused at CHECK_REFUSAL_PRECONDITION.
+    require_ok(c_hp == 8u32);
+    program.insts[7].imm_u64 = 0u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+
+    // Negative twin 2: `observe_player` drops its `main.player.health > 0` precondition -> `inspect(copy)` fails closed.
+    program.insts[7].imm_u64 = 42u64;
+    program.param_field_bound_count = 1u64;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
 }
