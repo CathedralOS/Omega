@@ -19,71 +19,56 @@ public const TARGET_REQ_ANY: u8 = 0u8;
 public const TARGET_REQ_X86_64: u8 = 1u8;
 public const TARGET_REQ_AARCH64: u8 = 2u8;
 
-// Scalar type tags for abstract values and results.
-public const SCALAR_TYPE_UNIT: u8 = 0u8;
-public const SCALAR_TYPE_BOOL: u8 = 1u8;
-public const SCALAR_TYPE_U64: u8 = 2u8;
-public const SCALAR_TYPE_I64: u8 = 3u8;
-public const SCALAR_TYPE_U32: u8 = 4u8;
-public const SCALAR_TYPE_I32: u8 = 5u8;
-public const SCALAR_TYPE_U16: u8 = 6;
-public const SCALAR_TYPE_I16: u8 = 7;
-public const SCALAR_TYPE_U8: u8 = 8;
-public const SCALAR_TYPE_I8: u8 = 9;
+// Integer tags use 2 * (65 - bits) + signed. The sign is the low
+// bit, leaving zero and one for unit and Boolean. These are local IR
+// tags, independent of both physical register classes and Psi encoding.
+public const SCALAR_TYPE_UNIT: u8 = 0;
+public const SCALAR_TYPE_BOOL: u8 = 1;
+public const SCALAR_TYPE_U64: u8 = 2;
+public const SCALAR_TYPE_I64: u8 = 3;
+public const SCALAR_TYPE_U32: u8 = 66;
+public const SCALAR_TYPE_I32: u8 = 67;
+public const SCALAR_TYPE_U16: u8 = 98;
+public const SCALAR_TYPE_I16: u8 = 99;
+public const SCALAR_TYPE_U8: u8 = 114;
+public const SCALAR_TYPE_I8: u8 = 115;
 public const SCALAR_TYPE_INVALID: u8 = 255;
 
-// The scalar type describes the value. Register class is a separate choice.
 public machine integer_type(
     bits: u16,
     signed: bool
 ) -> u8 {
-    match bits {
-        8 ->
-            match signed {
-                true -> SCALAR_TYPE_I8,
-                false -> SCALAR_TYPE_U8
-            },
-        16 ->
-            match signed {
-                true -> SCALAR_TYPE_I16,
-                false -> SCALAR_TYPE_U16
-            },
-        32 ->
-            match signed {
-                true -> SCALAR_TYPE_I32,
-                false -> SCALAR_TYPE_U32
-            },
-        64 ->
-            match signed {
-                true -> SCALAR_TYPE_I64,
-                false -> SCALAR_TYPE_U64
-            },
-        _ -> SCALAR_TYPE_INVALID
-    }
-}
-
-public machine integer_bits(
-    ty: u8
-) -> u16 {
-    match {
-        ty == SCALAR_TYPE_I8 || ty == SCALAR_TYPE_U8 -> 8,
-        ty == SCALAR_TYPE_I16 || ty == SCALAR_TYPE_U16 -> 16,
-        ty == SCALAR_TYPE_I32 || ty == SCALAR_TYPE_U32 -> 32,
-        ty == SCALAR_TYPE_I64 || ty == SCALAR_TYPE_U64 -> 64,
-        _ -> 0
+    transition bits >= 1 && bits <= 64 {
+        false -> SCALAR_TYPE_INVALID,
+        true -> {
+            let sign: u16 = match signed {
+                true -> 1,
+                false -> 0
+            };
+            ((65 - bits) * 2 + sign) as u8
+        }
     }
 }
 
 public machine is_integer(
     ty: u8
 ) -> bool {
-    integer_bits(ty) != 0
+    ty >= SCALAR_TYPE_U64 && ty <= 129
+}
+
+public machine integer_bits(
+    ty: u8
+) -> u16 {
+    match ty >= SCALAR_TYPE_U64 && ty <= 129 {
+        true -> 65 - ((ty as u16) / 2),
+        false -> 0
+    }
 }
 
 public machine signed_integer(
     ty: u8
 ) -> bool {
-    ty == SCALAR_TYPE_I8 || ty == SCALAR_TYPE_I16 || ty == SCALAR_TYPE_I32 || ty == SCALAR_TYPE_I64
+    is_integer(ty) && (ty & 1) != 0
 }
 
 // Register classes carried across abstract-to-selected lowering.

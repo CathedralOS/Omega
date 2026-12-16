@@ -1306,16 +1306,20 @@ machine test_integer_result_types(
     crashes? Trap
 {
     require_ok(!|ir|::is_integer(|ir|::SCALAR_TYPE_UNIT) && !|ir|::is_integer(|ir|::SCALAR_TYPE_BOOL));
-    require_ok(!|ir|::is_integer(|ir|::integer_type(24, true)));
-    check(8);
-    check(16);
-    check(32);
+    require_ok(!|ir|::is_integer(|ir|::integer_type(0, true)) && !|ir|::is_integer(|ir|::integer_type(65, false)));
+    require_ok(!|ir|::signed_integer(|ir|::SCALAR_TYPE_INVALID) && |ir|::integer_bits(130) == 0);
+    require_ok(|ir|::integer_type(8, true) == |ir|::SCALAR_TYPE_I8 && |ir|::integer_type(8, false) == |ir|::SCALAR_TYPE_U8);
+    require_ok(|ir|::integer_type(16, true) == |ir|::SCALAR_TYPE_I16 && |ir|::integer_type(16, false) == |ir|::SCALAR_TYPE_U16);
+    require_ok(|ir|::integer_type(32, true) == |ir|::SCALAR_TYPE_I32 && |ir|::integer_type(32, false) == |ir|::SCALAR_TYPE_U32);
+    require_ok(|ir|::integer_type(64, true) == |ir|::SCALAR_TYPE_I64 && |ir|::integer_type(64, false) == |ir|::SCALAR_TYPE_U64);
     check(64);
 
     machine check(
         bits: u16
     )
         crashes? Trap
+        requires bits > 0 && bits <= 64
+        terminates by bits
     {
         let i: u8 = |ir|::integer_type(bits, true);
         let u: u8 = |ir|::integer_type(bits, false);
@@ -1325,5 +1329,9 @@ machine test_integer_result_types(
         require_ok(|ir|::valid_trapping_integer(1, add, i, 2));
         require_ok(!|ir|::valid_trapping_integer(0, add, i, 2));
         require_ok(!|ir|::valid_trapping_integer(1, add, u, 2));
+        transition bits == 1 {
+            true -> {},
+            false -> check(bits - 1)
+        }
     }
 }

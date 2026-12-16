@@ -17,17 +17,30 @@ public machine normalization(
     )
 }
 
-public machine extension(
-    ty: u8
-) -> u8 {
-    match normalization(ty) {
-        |policies|::NORM_SEXT_I8 -> |selected|::SEL_OP_SEXT_I8,
-        |policies|::NORM_SEXT_I16 -> |selected|::SEL_OP_SEXT_I16,
-        |policies|::NORM_SEXT_I32 -> |selected|::SEL_OP_SEXT_I32,
-        |policies|::NORM_ZEXT_U8 -> |selected|::SEL_OP_ZEXT_U8,
-        |policies|::NORM_ZEXT_U16 -> |selected|::SEL_OP_ZEXT_U16,
-        |policies|::NORM_ZEXT_U32 -> |selected|::SEL_OP_ZEXT_U32,
-        _ -> |selected|::SEL_OP_COPY_I64
+// Emit a single transfer with the same declared sign and width as the
+// input, whether it came from a call, conversion or arithmetic result.
+public machine transfer(
+    source: u64,
+    result: u64,
+    ty: u8,
+    register_class: u8
+) -> |selected|::SelectedInstructionEntry {
+    let bits: u16 = |ir|::integer_bits(ty);
+    let signed: bool = |ir|::signed_integer(ty);
+    mutable inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
+        opcode: |selected|::SEL_OP_COPY_I64,
+        register_class: register_class,
+        destination_vreg: result,
+        source_left_vreg: source,
+        ..
+    };
+    transition bits > 0 && bits < 64 {
+        false -> inst,
+        true -> {
+            let width: u8 = bits as u8;
+            |selected|::set_extension(@mutable inst, width, signed);
+            inst
+        }
     }
 }
 
@@ -37,16 +50,7 @@ machine extend(
     result: u64,
     ty: u8
 ) -> bool {
-    append(
-        program,
-        |selected|::SelectedInstructionEntry {
-            opcode: extension(ty),
-            register_class: |selected|::SEL_REG_CLASS_GPR64,
-            destination_vreg: result,
-            source_left_vreg: source,
-            ..
-        }
-    )
+    append(program, transfer(source, result, ty, |selected|::SEL_REG_CLASS_GPR64))
 }
 
 // The scratch interval starts beyond every value in the function.

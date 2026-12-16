@@ -438,6 +438,109 @@ machine masked_count(
     }
 }
 
+// Wrapping counts use Euclidean remainder. A power-of-two width can
+// mask the count directly. Otherwise normalize the count in its own
+// carrier and correct a negative remainder by adding the width.
+machine wrapping_count(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    source: u64,
+    count_type: u8,
+    width: u64,
+    next: @mutable u64
+) -> u64 {
+    transition {
+        width == 0 || width >= 64 -> MAX_TRACKED_VREGS,
+        width == 1 -> {
+            let slot: u64 = $next;
+            transition slot < MAX_TRACKED_VREGS && |word|::append(
+                    program,
+                    |selected_ir|::SelectedInstructionEntry {
+                        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                        destination_vreg: slot,
+                        ..
+                    }
+                ) {
+                false -> MAX_TRACKED_VREGS,
+                true -> {
+                    $next = slot + 1;
+                    slot
+                }
+            }
+        },
+        (width & (width - 1)) == 0 -> masked_count(program, source, width, next),
+        _ -> {
+            let value: u64 = |word|::normalize(program, source, count_type, next);
+            let base: u64 = $next;
+            let signed: bool = |abstract_ir|::signed_integer(count_type);
+            let needed: u64 = match signed {
+                true -> 5,
+                false -> 2
+            };
+            transition {
+                value >= MAX_TRACKED_VREGS || base > MAX_TRACKED_VREGS || needed > MAX_TRACKED_VREGS - base -> MAX_TRACKED_VREGS,
+                _ -> {
+                    let divisor: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+                        destination_vreg: base,
+                        immediate_value: width,
+                        ..
+                    };
+                    let remainder: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                        opcode: |selected_ir|::SEL_OP_REM_RR,
+                        auxiliary_kind: match signed {
+                            true -> |selected_ir|::SEL_DIV_SIGNED,
+                            false -> |selected_ir|::SEL_DIV_UNSIGNED
+                        },
+                        destination_vreg: base + 1,
+                        source_left_vreg: value,
+                        source_right_vreg: base,
+                        ..
+                    };
+                    transition !|word|::append(program, divisor) || !|word|::append(program, remainder) || (signed && !adjust_negative(program, base)) {
+                        true -> MAX_TRACKED_VREGS,
+                        false -> {
+                            $next = base + needed;
+                            base + needed - 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine adjust_negative(
+        program: @mutable |selected_ir|::SelectedInstructionProgram,
+        base: u64
+    ) -> bool
+        requires base <= MAX_TRACKED_VREGS
+    {
+        let sign: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_SHR_S_RI,
+            destination_vreg: base + 2,
+            source_left_vreg: base + 1,
+            shift_amount: 63,
+            immediate_value: 63,
+            ..
+        };
+        let correction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_AND_RR,
+            destination_vreg: base + 3,
+            source_left_vreg: base + 2,
+            source_right_vreg: base,
+            ..
+        };
+        let result: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+            opcode: |selected_ir|::SEL_OP_ADD_RR,
+            destination_vreg: base + 4,
+            source_left_vreg: base + 1,
+            source_right_vreg: base + 3,
+            auxiliary_kind: |selected_ir|::SEL_ARITH_WRAPPING,
+            ..
+        };
+        |word|::append(program, sign) && |word|::append(program, correction) && |word|::append(program, result)
+    }
+}
+
 machine select_integer_shift(
     operation: @|abstract_ir|::AbstractOperationEntry,
     block_id: u64,
@@ -494,7 +597,7 @@ machine select_integer_shift(
                     let wrapping: bool = operation.shift.kind == |integer|::SHIFT_POLICY_WRAPPING;
                     mutable next: u64 = state.highest_vreg;
                     let count: u64 = match wrapping && !immediate && width < 64 {
-                        true -> masked_count(out_selected, operation.right_value_id, width, @mutable next),
+                        true -> wrapping_count(out_selected, operation.right_value_id, site.count_type, width, @mutable next),
                         false -> operation.right_value_id
                     };
                     let value: u64 = match site.right {
@@ -553,7 +656,7 @@ machine select_integer_arithmetic(
     let alpha: bool = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
     let alpha_form: bool = add_sub || (op == |integer|::OP_MULTIPLY && |arithmetic|::saturating_carrier_is_narrow(carrier.carrier));
     transition {
-        !carrier.some || (sat && (operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || (alpha && !alpha_form))) ->
+        !|abstract_ir|::is_integer(operation.result_scalar_type) || (sat && (!carrier.some || operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || (alpha && !alpha_form))) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
         !note_vreg_use(state, operation.left_value_id, block_id, pos) || (!use_imm && !note_vreg_use(state, operation.right_value_id, block_id, pos)) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
@@ -675,31 +778,21 @@ machine select_single_operation(
                                 false -> operation.immediate_magnitude
                             };
                             let is_copy: bool = op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || (conversion && ext_w == 64);
-                            let ext_width_ok: bool = is_copy || ext_w == 8u64 || ext_w == 16u64 || ext_w == 32u64;
+                            let ext_width_ok: bool = is_copy || (ext_w > 0 && ext_w < 64);
                             match ext_width_ok {
                                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
                                 true ->
                                     match note_vreg_use(state, operation.left_value_id, block_id, emit_pos) {
                                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                                         true -> {
-                                            let unary_opc: u8 = match {
-                                                is_copy -> |selected_ir|::SEL_OP_COPY_I64,
-                                                conversion -> |word|::extension(source),
-                                                _ ->
-                                                    |word|::extension(|abstract_ir|::integer_type(
-                                                        (ext_w & 65535) as u16,
-                                                        op_kind == |abstract_ir|::ADMIT_OP_SEXT
-                                                    ))
+                                            let transfer_type: u8 = match {
+                                                is_copy -> |abstract_ir|::SCALAR_TYPE_UNIT,
+                                                conversion -> source,
+                                                _ -> |abstract_ir|::integer_type((ext_w & 65535) as u16, op_kind == |abstract_ir|::ADMIT_OP_SEXT)
                                             };
                                             let emitted: bool = |word|::append(
                                                 out_selected,
-                                                |selected_ir|::SelectedInstructionEntry {
-                                                    opcode: unary_opc,
-                                                    register_class: operation.register_class,
-                                                    destination_vreg: operation.result_value_id,
-                                                    source_left_vreg: operation.left_value_id,
-                                                    ..
-                                                }
+                                                |word|::transfer(operation.left_value_id, operation.result_value_id, transfer_type, operation.register_class)
                                             );
                                             match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0u64) {
                                                 true -> |selected_ir|::SELECT_OK,

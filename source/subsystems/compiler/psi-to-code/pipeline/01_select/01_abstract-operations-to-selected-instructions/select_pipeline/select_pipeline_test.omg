@@ -508,6 +508,39 @@ public machine test_immediate_count_uses_the_shifted_value_width(
     require_ok(bufs.selected_program.instructions[0].shift_amount == 7);
 }
 
+public machine test_select_normalizes_wrapping_shifts_at_declared_width(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    let narrow: u8 = |abstract_ir|::integer_type(24, true);
+    bufs.abstract_program.functions[0].signature.scalar_params[0] = narrow;
+    bufs.abstract_program.functions[0].signature.scalar_params[1] = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.abstract_program.functions[0].signature.result_scalar_type = narrow;
+    bufs.abstract_program.operations[0].result_scalar_type = narrow;
+    bufs.abstract_program.operations[1].result_scalar_type = narrow;
+    bufs.abstract_program.operations[0].shift_site.count_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.abstract_program.operations[0].has_immediate = false;
+    bufs.abstract_program.operations[0].immediate_magnitude = 0;
+    bufs.abstract_program.operations[0].right_value_id = 1;
+    bufs.abstract_program.operations[0].shift = |integer|::shift_policy_wrapping();
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_MOV_IMM64 && bufs.selected_program.instructions[0].immediate_value == 24);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_REM_RR && bufs.selected_program.instructions[1].auxiliary_kind == |selected_ir|::SEL_DIV_SIGNED);
+    require_ok(bufs.selected_program.instructions[5].opcode == |selected_ir|::SEL_OP_SHL_RR);
+    let result: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[6];
+    require_ok(result.opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD && result.word_extension.signed && result.word_extension.bits == 24);
+
+    bufs.abstract_program.operations[0].has_immediate = true;
+    bufs.abstract_program.operations[0].immediate_negative = true;
+    bufs.abstract_program.operations[0].immediate_magnitude = 5;
+    bufs.abstract_program.operations[0].right_value_id = 0;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[0].shift_amount == 19);
+}
+
 public machine test_select_refuses_malformed_obligation_policies(
     bufs: @mutable SelectTestBufs
 )
@@ -624,8 +657,12 @@ public machine test_select_zext_and_sext_widths(
     require_ok(bufs.selected_program.instructions[4u64].opcode == |selected_ir|::SEL_OP_SEXT_I16);
     require_ok(bufs.selected_program.instructions[5u64].opcode == |selected_ir|::SEL_OP_SEXT_I32);
 
-    // Negative twin: invalid width 7 fails closed.
-    bufs.abstract_program.operations[3u64].immediate_magnitude = 7u64;
+    bufs.abstract_program.operations[3].immediate_magnitude = 7;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    let word: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[3];
+    require_ok(word.opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD && word.word_extension.bits == 7 && word.word_extension.signed);
+
+    bufs.abstract_program.operations[3].immediate_magnitude = 64;
     let bad: u32 = |stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program);
     require_ok(bad == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 }

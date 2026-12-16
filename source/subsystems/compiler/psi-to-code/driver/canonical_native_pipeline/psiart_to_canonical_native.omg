@@ -126,7 +126,7 @@ machine failed_scalar_op(
 machine is_supported_fixed_int(
     ty: |scalar_body|::ScalarType
 ) -> bool {
-    ty.tag == |scalar_body|::unsigned_type(64u16).tag && (ty.width == 8u16 || ty.width == 16u16 || ty.width == 32u16 || ty.width == 64u16)
+    ty.tag == |scalar_body|::unsigned_type(64u16).tag && ty.width > 0 && ty.width <= 64
 }
 
 machine lower_arith_scalar_op(
