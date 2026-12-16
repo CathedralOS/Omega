@@ -1,8 +1,10 @@
 use memory_storage_test.omg as mstest;
+use psi_mem_arena_test.omg as pmatest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "interpreter_memory_storage" };
     _ = builder.tests.group::<|mstest|::InterpreterMemoryStorageTests::run>();
+    _ = builder.tests.group::<|pmatest|::PsiMemArenaTests::run>();
 }
