@@ -865,8 +865,14 @@ machine count_bound_discharges(
     transition cursor < incoming.length {
         false -> count,
         true ->
-            match cursor < consumed.length && consumed[cursor] == 0u8 && cursor < bindings.length && (unconditional_exact_fact(ws, incoming[cursor])
-                    || (bound_exact_subject(ws, registers, values, bindings[cursor], incoming[cursor]) && bounded_exact_fact(ws, incoming[cursor]))) {
+            // Arithmetic safety alone does not bind the proof to this instruction.
+            match cursor < consumed.length && consumed[cursor] == 0u8 && cursor < bindings.length && bound_exact_subject(
+                    ws,
+                    registers,
+                    values,
+                    bindings[cursor],
+                    incoming[cursor]
+                ) && (unconditional_exact_fact(ws, incoming[cursor]) || bounded_exact_fact(ws, incoming[cursor])) {
                 true -> count_bound_discharges(ws, incoming, consumed, bindings, registers, values, cursor + 1u64, count + 1u64),
                 false -> count_bound_discharges(ws, incoming, consumed, bindings, registers, values, cursor + 1u64, count)
             }
