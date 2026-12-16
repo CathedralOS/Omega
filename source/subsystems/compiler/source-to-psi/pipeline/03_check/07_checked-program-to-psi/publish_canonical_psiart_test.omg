@@ -14,6 +14,7 @@ use production/machine_results.omg as results;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as selections;
 use production/boundary_calls.omg as boundaries;
 use {compiler_foundation}/language-core/build_ops.omg;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {syntax_trees_text}/storage/relocation.omg as handles;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact;
@@ -3252,6 +3253,38 @@ machine record(
     |typed_table|::intern_type(@mutable types.pool, |typed_table|::TY_KIND_DATA, symbol, 0, 0)
 }
 
+machine prepare_selection(
+    resolved: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed_table|::TypedSyntaxSideTable
+) -> u32
+    crashes? Trap
+{
+    |resolved_table|::init_side_table(resolved);
+    |typed_table|::init_typed_side_table(typed);
+    let owner: u32 = declare_symbol(resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "BuildBindingOperations");
+    let helper: u32 = declare_symbol(resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build_selection_receiver");
+    require_ok(owner > 0 && owner as u64 <= resolved.symbol_is_boundary_trait.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    resolved.selection_protocol = owner;
+    resolved.selection_receiver = helper;
+    let plan: u32 = record(resolved, typed, "BuildPlan");
+    resolved.build_plan = |typed_table|::type_data_a(@typed.pool, plan);
+    let borrow: u32 = shared(typed, plan);
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, borrow));
+    boundary_application(resolved, typed, owner, "prepare", first, |typed_table|::TYPE_U64)
+}
+
+machine selected_request(
+    symbols: @|resolved_table|::ResolvedSyntaxSideTable,
+    types: @|typed_table|::TypedSyntaxSideTable,
+    occurrence: u32,
+    application: u32,
+    buffers: @mutable CanonicalPsiartTestBufs
+) -> |requests|::Request {
+    |boundaries|::selection_request(symbols, types, occurrence, application, @mutable buffers.workspace.boundaries, @mutable buffers.workspace.input)
+}
+
 public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entry(
     bufs: @mutable CanonicalPsiartTestBufs
 )
@@ -3260,24 +3293,13 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
 {
     mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
     mutable typed: |typed_table|::TypedSyntaxSideTable;
-    |resolved_table|::init_side_table(@mutable resolved);
-    |typed_table|::init_typed_side_table(@mutable typed);
-    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "BuildBindingOperations");
-    let helper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build_selection_receiver");
+    let prepare: u32 = prepare_selection(@mutable resolved, @mutable typed);
+    let owner: u32 = resolved.selection_protocol;
+    let helper: u32 = resolved.selection_receiver;
     let subject: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "Console");
-    require_ok(owner > 0 && owner as u64 <= resolved.symbol_is_boundary_trait.length);
     require_ok(subject > 0 && subject as u64 <= resolved.symbol_is_boundary_trait.length);
-    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
     resolved.symbol_is_boundary_trait[(subject - 1) as u64] = true;
-    resolved.selection_protocol = owner;
-    resolved.selection_receiver = helper;
-    let plan: u32 = record(@mutable resolved, @mutable typed, "BuildPlan");
-    resolved.build_plan = |typed_table|::type_data_a(@typed.pool, plan);
     let result: u32 = record(@mutable resolved, @mutable typed, "BoundaryServiceReference");
-    let borrow: u32 = shared(@mutable typed, plan);
-    let first: u32 = typed.pool.args_count;
-    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, borrow));
-    let prepare: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "prepare", first, |typed_table|::TYPE_U64);
     let next: u32 = typed.pool.args_count;
     require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
     let commit: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "describe_service", next, result);
@@ -3297,15 +3319,15 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
     };
     |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
     bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
-    require_ok(request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     bufs.workspace.boundaries.collect_requests = true;
-    match request(@resolved, @typed, 1, prepare, bufs) {
+    match selected_request(@resolved, @typed, 1, prepare, bufs) {
         |requests|::Request::PrepareService { occurrence, service } -> require_ok(occurrence == 1 && service == 1),
         _ -> {
             crash Trap;
         }
     };
-    match request(@resolved, @typed, 1, commit, bufs) {
+    match selected_request(@resolved, @typed, 1, commit, bufs) {
         |requests|::Request::DescribeService { occurrence, service } -> require_ok(occurrence == 1 && service == 1),
         _ -> {
             crash Trap;
@@ -3313,9 +3335,9 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
     };
     require_ok(bufs.workspace.input.service_count == 1 && bufs.workspace.boundaries.owners[0] == subject);
     require_ok(bufs.workspace.input.machine_service_id_count == 0);
-    require_ok(request(@resolved, @typed, 0, commit, bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 0, commit, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].requirement_symbol = 0;
-    require_ok(request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     // A Product reference survives reuse of the typed names. It cannot
     // add a declaration to the Build catalog or the machine's reach.
     typed.selections[0].operands.source_span.source_id = 7;
@@ -3326,7 +3348,7 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
     typed.selections[0].operands.subject.written.end = 33;
     typed.selections[0].operands.subject.applied = true;
     _ = |resolved_table|::intern_name(@mutable bufs.workspace.boundaries.requests.service_names, "another");
-    match request(@resolved, @typed, 1, prepare, bufs) {
+    match selected_request(@resolved, @typed, 1, prepare, bufs) {
         |requests|::Request::PrepareProductService { occurrence, operand } -> {
             require_ok(occurrence == 1 && operand.subject.applied && operand.source_span.source_id == 7);
             require_ok(operand.subject.written.start == 19 && operand.subject.written.end == 33);
@@ -3336,7 +3358,7 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
             crash Trap;
         }
     };
-    match request(@resolved, @typed, 1, commit, bufs) {
+    match selected_request(@resolved, @typed, 1, commit, bufs) {
         |requests|::Request::DescribeProductService { occurrence, operand } -> {
             require_ok(occurrence == 1 && operand.source_span.span.start == 2 && operand.source_span.span.end == 16);
             require_ok(operand.subject.applied && operand.provider.name == 0);
@@ -3348,34 +3370,106 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
     };
     require_ok(bufs.workspace.input.service_count == 1 && bufs.workspace.input.machine_service_id_count == 0);
     typed.selections[0].operands.subject.written.start = 16;
-    require_ok(request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].operands.subject.written.start = 19;
     typed.selections[0].operands.provider.name = 1;
-    require_ok(request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].operands.provider.name = 0;
     typed.selections[0].commit = prepare;
-    require_ok(request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].commit = commit;
     typed.selection_names.count = 0;
-    require_ok(request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.service_names, 2, "|io|::Sink"));
     typed.selections[0].requirement_symbol = subject;
     typed.selections[0].commit = prepare;
-    require_ok(request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].commit = commit;
     resolved.selection_protocol = subject;
-    require_ok(request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
     require_ok(bufs.workspace.input.service_count == 1);
+}
 
-    machine request(
-        symbols: @|resolved_table|::ResolvedSyntaxSideTable,
-        types: @|typed_table|::TypedSyntaxSideTable,
-        occurrence: u32,
-        application: u32,
-        buffers: @mutable CanonicalPsiartTestBufs
-    ) -> |requests|::Request {
-        |boundaries|::service_request(symbols, types, occurrence, application, @mutable buffers.workspace.boundaries, @mutable buffers.workspace.input)
-    }
+public machine test_unsafe_requests_require_the_same_installed_atom_on_both_calls(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    let prepare: u32 = prepare_selection(@mutable resolved, @mutable typed);
+    let owner: u32 = resolved.selection_protocol;
+    let subject: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "RawMemoryRead");
+    require_ok(subject > 0 && subject as u64 <= resolved.symbol_is_boundary_trait.length && subject as u64 <= resolved.core_vocabulary.length);
+    let index: u64 = (subject - 1) as u64;
+    resolved.symbol_is_boundary_trait[index] = true;
+    let next: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_U64));
+    let commit: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "enable_unsafe", next, |typed_table|::TYPE_UNIT);
+    typed.selection_count = 1;
+    typed.selections[0] = |typed_table|::BuildSelection {
+        receiver: |typed_table|::SelectionReceiver::Helper { symbol: resolved.selection_receiver },
+        route: |resolved_table|::CallRoute {
+            kind: |resolved_table|::CALL_PRODUCT,
+            operation: |build_ops|::BUILD_OP_ENABLE_UNSAFE
+        },
+        protocol: |build_ops|::SEL_PROTO_ENABLE_UNSAFE,
+        names: |handles|::page_handle_span(0, 1, 1),
+        requirement_symbol: subject,
+        prepare: prepare,
+        commit: commit,
+        unsafe_atom: |vocabulary|::UNSAFE_RAW_MEMORY_READ,
+        ..
+    };
+    |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
+    bufs.workspace.boundaries = zero_value::<|boundaries|::Catalog>();
+    bufs.workspace.boundaries.collect_requests = true;
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
+    resolved.core_vocabulary[index] = |vocabulary|::CoreVocabularyResult {
+        found: true,
+        vocab: |vocabulary|::CoreVocabulary {
+            tag: |vocabulary|::CV_UNSAFE_ATOM,
+            sub: |vocabulary|::UNSAFE_RAW_MEMORY_READ
+        }
+    };
+    match selected_request(@resolved, @typed, 1, prepare, bufs) {
+        |requests|::Request::PrepareUnsafe { occurrence, atom } -> require_ok(occurrence == 1 && atom == |vocabulary|::UNSAFE_RAW_MEMORY_READ),
+        _ -> {
+            crash Trap;
+        }
+    };
+    match selected_request(@resolved, @typed, 1, commit, bufs) {
+        |requests|::Request::EnableUnsafe { occurrence, atom } -> require_ok(occurrence == 1 && atom == |vocabulary|::UNSAFE_RAW_MEMORY_READ),
+        _ -> {
+            crash Trap;
+        }
+    };
+    typed.selections[0].unsafe_atom = |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION;
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
+    let foreign: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "ForeignCodeExecution");
+    require_ok(foreign > 0 && foreign as u64 <= resolved.symbol_is_boundary_trait.length && foreign as u64 <= resolved.core_vocabulary.length);
+    resolved.symbol_is_boundary_trait[(foreign -1) as u64] = true;
+    resolved.core_vocabulary[(foreign -1) as u64] = |vocabulary|::CoreVocabularyResult {
+        found: true,
+        vocab: |vocabulary|::CoreVocabulary {
+            tag: |vocabulary|::CV_UNSAFE_ATOM,
+            sub: |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION
+        }
+    };
+    typed.selections[0].requirement_symbol = foreign;
+    match selected_request(@resolved, @typed, 1, commit, bufs) {
+        |requests|::Request::EnableUnsafe { occurrence, atom } -> require_ok(occurrence == 1 && atom == |vocabulary|::UNSAFE_FOREIGN_CODE_EXECUTION),
+        _ -> {
+            crash Trap;
+        }
+    };
+    typed.selections[0].commit = prepare;
+    require_ok(selected_request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].commit = commit;
+    typed.selections[0].route.operation = |build_ops|::BUILD_OP_SERVICE_DESCRIPTION;
+    require_ok(selected_request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
+    require_ok(bufs.workspace.input.service_count == 0 && bufs.workspace.input.machine_service_id_count == 0);
 }
 
 public machine test_boundary_calls_reuse_the_declared_signature(

@@ -115,9 +115,9 @@ machine owner_of(
     }
 }
 
-// Both halves refer to one checked selection. Only a Build-side
-// declaration can name a service in this artifact's catalog.
-public machine service_request(
+// Both halves identify one checked selection. Only a service declared
+// in this Build can name an entry in its artifact's service catalog.
+public machine selection_request(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     occurrence: u32,
@@ -133,6 +133,11 @@ public machine service_request(
             transition |requests|::selected_requirement(resolved, typed, occurrence, application) {
                 |requests|::Requirement::Invalid -> |requests|::Request::Unsupported,
                 |requests|::Requirement::ProductService -> |requests|::product_service(typed, occurrence, prepare, @mutable catalog.requests.service_names),
+                |requests|::Requirement::UnsafeAtom { atom } ->
+                    match prepare {
+                        true -> |requests|::Request::PrepareUnsafe { occurrence: occurrence, atom: atom },
+                        false -> |requests|::Request::EnableUnsafe { occurrence: occurrence, atom: atom }
+                    },
                 |requests|::Requirement::Service { symbol } -> {
                     let target: u64 = service(resolved, symbol, catalog, input);
                     transition {
@@ -190,7 +195,7 @@ public machine emit(
             let binding: bool = selected && catalog.collect_requests && |requests|::path_binding(resolved, typed, inst.selection, inst.arg_a);
             let request: |requests|::Request = match {
                 binding || selecting -> |requests|::Request::Unsupported,
-                selected -> service_request(resolved, typed, inst.selection, inst.arg_a, catalog, input),
+                selected -> selection_request(resolved, typed, inst.selection, inst.arg_a, catalog, input),
                 catalog.collect_requests -> |requests|::classify(resolved, typed, row.symbol, signature),
                 _ -> |requests|::Request::Unsupported
             };

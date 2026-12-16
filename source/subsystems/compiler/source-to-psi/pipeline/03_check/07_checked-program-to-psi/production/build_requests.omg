@@ -6,6 +6,7 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/stored_views.omg as views;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use production/root_bindings.omg as roots;
 use production/provider_bindings.omg as providers;
 
@@ -22,6 +23,8 @@ public data Request [copy] {
     // Product services carry source identity until dependencies are admitted.
     case PrepareProductService(occurrence: u32, operand: |types|::ProductOperands);
     case DescribeProductService(occurrence: u32, operand: |types|::ProductOperands);
+    case PrepareUnsafe(occurrence: u32, atom: u8);
+    case EnableUnsafe(occurrence: u32, atom: u8);
 }
 
 public data Call [copy] {
@@ -81,6 +84,7 @@ public data Requirement [copy] {
     case Invalid;
     case Service(symbol: u32);
     case ProductService;
+    case UnsafeAtom(atom: u8);
 }
 
 public machine selected_requirement(
@@ -102,16 +106,28 @@ public machine selected_requirement(
                 _ -> false
             };
             transition {
-                !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_SERVICE_DESCRIPTION -> Requirement::Invalid,
-                row.protocol != |ops|::SEL_PROTO_DESCRIBE_SERVICE || row.names.count != 1 || row.target != 0 || row.values.count != 0 -> Requirement::Invalid,
+                !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.names.count != 1 || row.target != 0 || row.values.count != 0 ->
+                    Requirement::Invalid,
                 application != row.prepare && application != row.commit -> Requirement::Invalid,
                 !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE) || !selection_member(resolved, typed, row.commit, row.protocol) ->
                     Requirement::Invalid,
-                owner == 0 -> Requirement::ProductService,
-                owner > resolved.symbol_count || index >= |symbols|::MAX_SYMBOLS -> Requirement::Invalid,
+                owner == 0 && row.route.operation == |ops|::BUILD_OP_SERVICE_DESCRIPTION && row.protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE ->
+                    Requirement::ProductService,
+                owner == 0 || owner > resolved.symbol_count || index >= |symbols|::MAX_SYMBOLS -> Requirement::Invalid,
                 resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[index] -> Requirement::Invalid,
                 resolved.type_parameters[index].count != 0 || resolved.generic_binders[index].lifetimes != 0 -> Requirement::Invalid,
-                _ -> Requirement::Service { symbol: owner }
+                row.route.operation == |ops|::BUILD_OP_SERVICE_DESCRIPTION && row.protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE ->
+                    Requirement::Service { symbol: owner },
+                row.route.operation == |ops|::BUILD_OP_ENABLE_UNSAFE && row.protocol == |ops|::SEL_PROTO_ENABLE_UNSAFE -> {
+                    // RawMemoryRead has code zero. Only an installed declaration
+                    // can distinguish it from an empty selection.
+                    let item: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, owner);
+                    transition item.found && item.vocab.tag == |vocabulary|::CV_UNSAFE_ATOM && item.vocab.sub == row.unsafe_atom && (row.unsafe_atom as u64) < |vocabulary|::UNSAFE_ATOM_COUNT {
+                        true -> Requirement::UnsafeAtom { atom: row.unsafe_atom },
+                        false -> Requirement::Invalid
+                    }
+                },
+                _ -> Requirement::Invalid
             }
         }
     }
@@ -284,25 +300,15 @@ machine selection_member(
                 member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length -> false,
                 resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || typed.boundary_owner[slot] != resolved.selection_protocol ->
                     false,
+                !|symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], |ops|::selection_protocol_requirement_name(protocol)) -> false,
                 protocol == |ops|::SEL_PROTO_PREPARE -> {
                     let plan: u32 = shared(@typed.pool, argument);
                     result == |types|::TYPE_U64 && installed_record(resolved, typed, plan, "BuildPlan") && |types|::type_data_a(@typed.pool, plan) == resolved.build_plan
-                        && |symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], "prepare")
                 },
-                protocol == |ops|::SEL_PROTO_SELECT ->
-                    argument == |types|::TYPE_U64 && result == |types|::TYPE_UNIT && |symbols|::name_equals(
-                        @resolved.names,
-                        resolved.symbol_name[slot],
-                        "select"
-                    ),
-                protocol == |ops|::SEL_PROTO_BIND ->
-                    argument == |types|::TYPE_U64 && result == |types|::TYPE_UNIT && |symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], "bind"),
-                protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE ->
-                    argument == |types|::TYPE_U64 && installed_record(resolved, typed, result, "BoundaryServiceReference") && |symbols|::name_equals(
-                        @resolved.names,
-                        resolved.symbol_name[slot],
-                        "describe_service"
-                    ),
+                argument != |types|::TYPE_U64 -> false,
+                protocol == |ops|::SEL_PROTO_SELECT || protocol == |ops|::SEL_PROTO_BIND || protocol == |ops|::SEL_PROTO_ENABLE_UNSAFE ->
+                    result == |types|::TYPE_UNIT,
+                protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE -> installed_record(resolved, typed, result, "BoundaryServiceReference"),
                 _ -> false
             }
         }
