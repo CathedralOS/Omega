@@ -2318,6 +2318,25 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.admitted);
 
+    // A shared byte literal cannot carry the temporary borrow through
+    // the call. Require the actual literal range and matching formal.
+    let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
+    let bytes: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice, |tside|::REF_ACCESS_SHARED, 0);
+    program.locals[2].type_id = bytes;
+    program.literal_bytes[0] = 97;
+    program.literal_count = 1;
+    program.insts[3] = |lpir|::LoweredInst { op: |lpir|::OP_CONST_BYTES, type_id: bytes, arg_b: 1, .. };
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted);
+    program.insts[3].arg_b = 2;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
+    program.insts[3].arg_b = 1;
+    program.locals[2].type_id = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice, |tside|::REF_ACCESS_MUTABLE, 0);
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    program.locals[2].type_id = |tside|::TYPE_U64;
+
     // An earlier aggregate use can keep the very same loan live.
     program.insts[3] = |lpir|::LoweredInst {
         op: |lpir|::OP_STRUCT_INIT,
