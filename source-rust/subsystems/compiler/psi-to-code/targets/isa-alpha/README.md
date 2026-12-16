@@ -48,10 +48,12 @@ fixed-width integers up to 64 bits (including unsigned 64-bit division and
 remainder, saturating add/sub/mul/div/rem, trapping integer arithmetic,
 shifts and conversions, bitwise AND/OR/XOR/NOT, scalar bit operations
 CLZ/CTZ/BSWAP, wrapping/exact shifts, and Boolean/byte representation views),
-primitive locals, control flow, direct calls, no-normal calls, cleanup
-returns, returns and traps. Structural values, foreign or indirect calls
-and runtime services remain unsupported. A full compiler build requires more
-than this scalar subset.
+primitive locals, local scalar arrays (1/2/4/8-byte little-endian `LOADB`,
+`STOREB`, `LOAD`, and `STORE` with fixed and runtime indexing), control flow,
+direct calls, edge and return cleanup calls, no-normal calls, empty-type
+elimination, returns and traps. Structural parameters/results, records/sums,
+foreign or indirect calls and runtime services remain unsupported. A full
+compiler build requires more than this subset.
 
 The [execution tests](../../../../../application/tests/commands/checks/alpha_execution.rs)
 run the same programs through Psi, the native host, the reference machine and

@@ -50,6 +50,8 @@ pub(crate) enum Instruction {
     Mul(Register, Register),
     Div(Register, Register),
     Mod(Register, Register),
+    LoadByte(Register, Register),
+    StoreByte(Register, Register),
     Load(Register, Register),
     Store(Register, Register),
     Jump(Label),

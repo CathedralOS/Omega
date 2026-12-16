@@ -101,6 +101,12 @@ impl Tape {
                 Instruction::Mod(left, right) => {
                     self.bytes.extend([0x07, physical(left)?, physical(right)?])
                 }
+                Instruction::LoadByte(left, right) => {
+                    self.bytes.extend([0x08, physical(left)?, physical(right)?])
+                }
+                Instruction::StoreByte(left, right) => {
+                    self.bytes.extend([0x09, physical(left)?, physical(right)?])
+                }
                 Instruction::Load(left, right) => {
                     self.bytes.extend([0x0a, physical(left)?, physical(right)?])
                 }

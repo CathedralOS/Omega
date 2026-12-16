@@ -27,7 +27,9 @@ pub(super) fn block(
         let write = match instruction {
             Instruction::Imm(destination, _) => destination.virtual_value(),
             Instruction::Mov(Value(_), Fixed(source)) if source >= FIRST_STAGING => None,
-            Instruction::Mov(destination, source) | Instruction::Load(destination, source) => {
+            Instruction::Mov(destination, source)
+            | Instruction::LoadByte(destination, source)
+            | Instruction::Load(destination, source) => {
                 reads.extend(source.virtual_value());
                 destination.virtual_value()
             }
@@ -40,7 +42,8 @@ pub(super) fn block(
                 reads.extend(source.virtual_value());
                 destination.virtual_value()
             }
-            Instruction::Store(left, right)
+            Instruction::StoreByte(left, right)
+            | Instruction::Store(left, right)
             | Instruction::JumpLess(left, right, _)
             | Instruction::JumpEqual(left, right, _) => {
                 reads.extend(left.virtual_value());
