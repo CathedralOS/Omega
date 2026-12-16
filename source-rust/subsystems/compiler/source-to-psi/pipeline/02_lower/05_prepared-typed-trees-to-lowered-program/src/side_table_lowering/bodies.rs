@@ -1135,6 +1135,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         self.context.syntax.expressions.expression(local.initial_value),
                         ExpressionNode::Cast(cast) if cast.form.recast_access().is_some()
                     );
+                let is_stored_ref_local = is_ref && (local.is_mutable || is_recast_init);
                 let mut value_type = self
                     .context
                     .lower_type_for_reference(
@@ -1150,12 +1151,21 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Unserved::Statement("unit local binding not supported"),
                         )
                     })?;
-                if is_recast_init {
-                    let recast_access = self
-                        .context
-                        .reference_access(concrete_type_id)
-                        .unwrap_or(language_core::ReferenceAccess::Shared);
-                    let structural_access = match recast_access {
+                if is_stored_ref_local {
+                    let stored_access = if local.type_reference.is_valid()
+                        && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } =
+                            self.context
+                                .syntax
+                                .type_references
+                                .type_reference(local.type_reference)
+                    {
+                        *access
+                    } else {
+                        self.context
+                            .reference_access(concrete_type_id)
+                            .unwrap_or(language_core::ReferenceAccess::Shared)
+                    };
+                    let structural_access = match stored_access {
                         language_core::ReferenceAccess::Shared => {
                             terminal_psi::StructuralAccess::SharedBorrow
                         }
@@ -1188,7 +1198,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .context
                     .semantic_domain_for_type_reference(local.type_reference);
                 self.scope.set_domain(slot, local_dom);
-                if is_ref && !is_recast_init {
+                if is_ref && !is_stored_ref_local {
                     let access = if local.type_reference.is_valid()
                         && let syntax_trees::types::TypeReferenceNode::Reference { access, .. } =
                             self.context
@@ -1248,12 +1258,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             value_type,
                         );
                     }
+                    if is_stored_ref_local {
+                        let init_source = init_expr.source;
+                        self.coerce_reference_field_value(&mut init_expr, value_type, init_source);
+                    }
                     if local.relevance == language_core::BindingRelevance::Erased {
                         out.push(Statement::Witness {
                             slot,
                             term: init_expr,
                         });
-                    } else if is_ref && !is_recast_init && init_is_ref_descriptor {
+                    } else if is_ref && !is_stored_ref_local && init_is_ref_descriptor {
                         if let Some(ref_ty) = init_expr.result {
                             self.scope.slots[slot] = ref_ty;
                         }
@@ -1263,12 +1277,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             value: init_expr,
                         });
                     } else if is_ref
-                        && !is_recast_init
+                        && !is_stored_ref_local
                         && let ExpressionKind::Slot(original) = init_expr.kind
                     {
                         out.push(Statement::CaptureReference { slot, original });
                     } else if is_ref
-                        && !is_recast_init
+                        && !is_stored_ref_local
                         && let ExpressionKind::Borrow { place, home, .. } = init_expr.kind
                     {
                         if let ExpressionKind::Slot(original) = place.kind {
@@ -1280,7 +1294,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 home,
                             });
                         }
-                    } else if is_ref && !is_recast_init {
+                    } else if is_ref && !is_stored_ref_local {
                         out.push(Statement::Observe {
                             slot,
                             value: init_expr,
@@ -4311,12 +4325,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         Unserved::Expression("member access on non-record receiver"),
                     ));
                 };
-                let record_id = match self.context.records.get(raw_record_id) {
+                let (base, record_id) = match self.context.records.get(raw_record_id) {
                     Some(rec) => match rec.shape {
-                        StorageShape::Reference { referent, .. } => referent,
-                        _ => raw_record_id,
+                        StorageShape::Reference { referent, .. } => {
+                            let base_source = base.source;
+                            (
+                                Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Referent(Box::new(base)),
+                                    result: Some(ValueType::record(referent)),
+                                    source: base_source,
+                                },
+                                referent,
+                            )
+                        }
+                        _ => (base, raw_record_id),
                     },
-                    None => raw_record_id,
+                    None => (base, raw_record_id),
                 };
                 let member_name = member.member.as_str(self.context.syntax).to_owned();
                 if let Some(record_row) = self.context.records.get(record_id)
@@ -5313,6 +5338,37 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
 
         self.saved_subjects.truncate(saved_subjects_checkpoint);
+        fn unwrap_slice_view_borrow(expr: Expression) -> Expression {
+            if matches!(
+                expr.kind,
+                ExpressionKind::Borrow { ref place, .. }
+                    if matches!(
+                        place.kind,
+                        ExpressionKind::CollectionView { .. }
+                            | ExpressionKind::CollectionSubslice { .. }
+                    )
+            ) && let ExpressionKind::Borrow { place, .. } = expr.kind
+            {
+                *place
+            } else {
+                expr
+            }
+        }
+        for (_, arm_value) in &mut arms {
+            let taken = std::mem::replace(
+                arm_value,
+                Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Boolean(false),
+                    result: None,
+                    source,
+                },
+            );
+            *arm_value = unwrap_slice_view_borrow(taken);
+        }
+        if let Some(default_box) = default.take() {
+            default = Some(Box::new(unwrap_slice_view_borrow(*default_box)));
+        }
         let match_expr = Expression {
             call_context: None,
             kind: ExpressionKind::Match {
