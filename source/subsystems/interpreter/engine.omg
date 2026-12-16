@@ -1490,7 +1490,9 @@ machine accepts_record_entry(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     entry: |catalog|::MachineEntryRow,
-    record_type: u64
+    record_type: u64,
+    boundaries: @[|access_calling|::BoundaryMachineRow],
+    calls: @[|requests|::Site]
 ) -> bool {
     let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, record_type, 0);
     transition {
@@ -1500,7 +1502,7 @@ machine accepts_record_entry(
         // No caller proofs or ambient services are supplied by this launcher.
         entry.contract.requires_count != 0 || entry.contract.source_checked_requires_count != 0 || entry.contract.membership_requires_count != 0 -> false,
         entry.contract.entry_claim_count != 0 || entry.contract.content_entry_claim_count != 0 || entry.contract.termination_premise_count != 0 -> false,
-        entry.contract.published_service_ceiling_count != 0 || entry.contract.published_synchronous_entry_count != 0 -> false,
+        !|requests|::supplies_services(semantic, @entry.contract, boundaries, calls) -> false,
         _ -> {
             let shape: u8 = stypes[row.index].header.shape.shape_tag;
             mutable order: |wire|::WireReader = |wire|::WireReader { offset: entry.contract.parameter_order_start };
@@ -1643,7 +1645,13 @@ machine init_with_requests(
                                 true ->
                                     entry_m.contract.scalar_parameter_count == 0 && entry_m.contract.structural_parameter_count == 0 && !input.contents.has_scalar
                                         && input.contents.sequence_field_id == 0 && spans.length == 0 && bytes.length == 0,
-                                false -> accepts_record_entry(semantic, stypes, entry_m, input.record_type)
+                                false -> {
+                                    let count: u64 = summary.counts.boundary_machine_count;
+                                    transition count <= tables.boundary_machines.length {
+                                        true -> accepts_record_entry(semantic, stypes, entry_m, input.record_type, @tables.boundary_machines[..count], calls),
+                                        false -> false
+                                    }
+                                }
                             };
                             transition admissible {
                                 false -> INIT_ERR_ENTRY_PARAMS,

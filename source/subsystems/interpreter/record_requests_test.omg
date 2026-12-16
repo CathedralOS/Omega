@@ -2,6 +2,7 @@ use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_declaration_encoding}/tags.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_declaration_encoding}/wire.omg;
 use {terminal_work}/meter.omg;
 use {wire}/record_views.omg as views;
@@ -143,6 +144,66 @@ public machine test_all_sites_are_checked_before_entry(
     |fixtures|::require_ok(!launch(bufs, @calls[..]));
     |fixtures|::require_ok(bufs.vm.frame_depth == 0);
     |fixtures|::require_ok(launch(bufs, @calls[..2]));
+}
+
+public machine test_record_entry_requires_selected_services_for_its_published_reach(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    let end: u64 = write_graph(bufs, false, |tags|::ACCESS_SHARED_BORROW);
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: end, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    bufs.tables.structural_types[0].header.type_id = 31;
+    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    bufs.tables.machines[0].contract.parameter_order_count = 1;
+    bufs.tables.machines[0].contract.parameter_order_start = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1);
+    bufs.tables.machines[0].contract.structural_parameter_count = 1;
+    bufs.tables.machines[0].contract.structural_parameters_start = writer.offset;
+    |fixtures|::write_record_parameter(@mutable writer, @mutable bufs.semantic[..], 31, 0, |tags|::ACCESS_MUTABLE_BORROW);
+    bufs.tables.machines[0].contract.published_service_ceiling_start = writer.offset;
+    bufs.tables.machines[0].contract.published_service_ceiling_count = 1;
+    bufs.tables.machines[0].contract.published_synchronous_entry_count = 1;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    let synchronous: u64 = writer.offset;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    bufs.tables.machines[0].contract.end = writer.offset;
+    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 0);
+    summary.counts.structural_type_count = 1;
+    mutable calls: [|requests|::Site; 1];
+    calls[0] = site();
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |eng|::INIT_OK);
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..0]) == |eng|::INIT_ERR_ENTRY_PARAMS);
+    bufs.tables.boundary_machines[0].owning_service = 2;
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |eng|::INIT_ERR_ENTRY_PARAMS);
+    bufs.tables.boundary_machines[0].owning_service = 1;
+    calls[0].operation_id = 203;
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) != |eng|::INIT_OK);
+    calls[0] = site();
+    bufs.tables.machines[0].contract.end = synchronous;
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |eng|::INIT_ERR_ENTRY_PARAMS);
+    bufs.tables.machines[0].contract.end = writer.offset;
+    writer.offset = synchronous;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 2);
+    |fixtures|::require_ok(start(bufs, @summary, @calls[..]) == |eng|::INIT_ERR_ENTRY_PARAMS);
+    |fixtures|::require_ok(bufs.vm.frame_depth == 0 && !bufs.vm.waiting.call.available);
+
+    machine start(
+        bufs: @mutable |fixtures|::EngineTestBufs,
+        summary: @|mi|::ModuleSummary,
+        calls: @[|requests|::Site]
+    ) -> u8 {
+        mutable input: |eng|::EntryInput = |eng|::EntryInput { record_type: 31, .. };
+        mutable spans: [|views|::FieldSpan; 1];
+        |eng|::init_with_requests(@bufs.semantic[..], summary, @bufs.tables, 100, @mutable input, @spans[..0], "", calls, @mutable bufs.vm)
+    }
 }
 
 machine prepare(
