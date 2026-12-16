@@ -426,7 +426,42 @@ machine sole_trait_state_signature(
     let limit: u64 = resolved.symbol_count as u64;
     transition trait_sym > 0u32 && limit <= |rside|::MAX_SYMBOLS {
         false -> |tside|::TYPE_NONE,
-        true -> scan(resolved, typed, trait_sym, 0u64, limit, 0u32)
+        true ->
+            match |rside|::child_list_ready(resolved) {
+                true -> walk_children(resolved, typed, trait_sym, |rside|::first_child_symbol(resolved, trait_sym), limit, limit, 0u32),
+                false -> scan(resolved, typed, trait_sym, 0u64, limit, 0u32)
+            }
+    }
+
+    machine walk_children(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        trait_sym: u32,
+        symbol: u32,
+        remaining: u64,
+        limit: u64,
+        found: u32
+    ) -> u32
+        requires limit <= |rside|::MAX_SYMBOLS
+        terminates by remaining
+    {
+        transition symbol == |rside|::SYMBOL_NONE || remaining == 0u64 {
+            true ->
+                match found != 0u32 {
+                    true -> |type_declarations|::get_sym_type(typed, found),
+                    false -> |tside|::TYPE_NONE
+                },
+            false -> {
+                let index: u64 = (symbol - 1u32) as u64;
+                let is_state: bool = index < limit && resolved.symbol_parent[index] == trait_sym && resolved.symbol_kind[index] == |rside|::KIND_STATE;
+                let next_sym: u32 = |rside|::next_sibling_symbol(resolved, symbol);
+                transition {
+                    !is_state -> walk_children(resolved, typed, trait_sym, next_sym, remaining - 1u64, limit, found),
+                    found != 0u32 -> |tside|::TYPE_NONE,
+                    _ -> walk_children(resolved, typed, trait_sym, next_sym, remaining - 1u64, limit, symbol)
+                }
+            }
+        }
     }
 
     machine scan(
@@ -1904,12 +1939,75 @@ machine select_direct_call(
     ) -> u64
         requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= out.length
         ensures result <= |rside|::MAX_SYMBOLS
+    {
+        let group_u64: u64 = group as u64;
+        transition index == 0 && group_u64 > 0 && group_u64 <= |rside|::MAX_SYMBOLS && |rside|::child_list_ready(resolved) && resolved.symbol_name[group_u64 - 1] != 0u32 {
+            true -> {
+                let parent: u32 = resolved.symbol_parent[group_u64 - 1];
+                let name: u32 = resolved.symbol_name[group_u64 - 1];
+                collect_chain(resolved, typed, group, public_only, out, |rside|::first_parent_name_symbol(resolved, parent, name), n, limit, limit)
+            },
+            false -> collect_scan(resolved, typed, group, public_only, out, index, n, limit)
+        }
+    }
+
+    machine collect_chain(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        group: u32,
+        public_only: bool,
+        out: @mutable [|call_select|::OverloadCandidateRow],
+        symbol: u32,
+        n: u64,
+        remaining: u64,
+        limit: u64
+    ) -> u64
+        requires n <= |rside|::MAX_SYMBOLS && n <= out.length && limit <= |rside|::MAX_SYMBOLS && limit <= out.length
+        ensures result <= |rside|::MAX_SYMBOLS
+        terminates by remaining
+    {
+        transition symbol == |rside|::SYMBOL_NONE || remaining == 0 || n >= out.length || n >= |rside|::MAX_SYMBOLS {
+            true -> n,
+            false -> {
+                let index: u64 = (symbol - 1u32) as u64;
+                let next_sym: u32 = |rside|::next_parent_name_symbol(resolved, symbol);
+                transition index >= limit || !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) {
+                    true -> collect_chain(resolved, typed, group, public_only, out, next_sym, n, remaining - 1, limit),
+                    false -> {
+                        let sig: u32 = |type_declarations|::get_sym_type(typed, symbol);
+                        out[n] = |call_select|::OverloadCandidateRow {
+                            kind: |call_select|::CANDIDATE_KIND_ORDINARY_MACHINE,
+                            target_symbol: symbol,
+                            formal_start: |tside|::type_data_a(@typed.pool, sig),
+                            formal_count: |tside|::type_data_b(@typed.pool, sig),
+                            has_invalid_owner: |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE,
+                            ..
+                        };
+                        collect_chain(resolved, typed, group, public_only, out, next_sym, n + 1, remaining - 1, limit)
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_scan(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        group: u32,
+        public_only: bool,
+        out: @mutable [|call_select|::OverloadCandidateRow],
+        index: u64,
+        n: u64,
+        limit: u64
+    ) -> u64
+        requires n <= index && index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= out.length
+        ensures result <= |rside|::MAX_SYMBOLS
         terminates by limit - index
     {
         transition {
             index >= limit || n >= out.length -> n,
             !|rside|::resolved_overload_member(resolved, index, group) || (public_only && !resolved.symbol_is_public[index]) ->
-                collect(resolved, typed, group, public_only, out, index + 1, n, limit),
+                collect_scan(resolved, typed, group, public_only, out, index + 1, n, limit),
             _ -> {
                 let symbol: u32 = (index + 1) as u32;
                 let sig: u32 = |type_declarations|::get_sym_type(typed, symbol);
@@ -1921,7 +2019,7 @@ machine select_direct_call(
                     has_invalid_owner: |tside|::type_kind(@typed.pool, sig) != |tside|::TY_KIND_MACHINE,
                     ..
                 };
-                collect(resolved, typed, group, public_only, out, index + 1, n + 1, limit)
+                collect_scan(resolved, typed, group, public_only, out, index + 1, n + 1, limit)
             }
         }
     }
