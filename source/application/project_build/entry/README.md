@@ -7,6 +7,7 @@ invocation you are investigating.
 
 | Question | Start here | Next decision |
 | --- | --- | --- |
+| Which requirement did a native binding name? | [Returned native bindings](activation/returned_native.omg) | [Native imports](product/native_imports.omg) identify the local file from the Build that ran. [Native declarations](product/native_declarations.omg) check the unique boundary requirement against the selected Product page. |
 | What ran? | [Start an activation](../activation.omg) | [Prepare the receiver](activation/receiver_inputs.omg), then read the [returned Product](activation/returned_product.omg) and [test settings](activation/returned_tests.omg). |
 | What did the Build request? | [Dependency requests](host/dependency_requests.omg), [provider requests](host/provider_requests.omg) or [service descriptions](host/service_requests.omg) | For a bundled dependency, follow the [captured input](../bundled_input.omg) to [acquisition](host/bundled_requests.omg). Check [child registrations](host/staged_children.omg) before using a completed name. |
 | Does a registration use the original tests facet? | [Test group requests](host/group_requests.omg) | Merge the [published group sites](host/group_sites.omg) into the selected entry, then check the shared tests facet and mutable settings result. [Returned groups](activation/returned_groups.omg) keep only executed selections and settings after the compiler reuses the publication. [Group imports](product/group_imports.omg) select the requirement and fixture from the issuing Build page. [Group declarations](product/group_declarations.omg) check each selection against the Product file and its typed machine. [Registration admission](../test_groups/admission.omg) checks the returned set in execution order against the Build and Product entries. |
@@ -27,4 +28,4 @@ The name includes the directory that owns the test trait.
 | [Entry](build_entry_test.omg) | `BuildEntryTests::run` |
 | [activation](activation) | `activation::ReceiverInputTests::run`, `activation::ReturnedProductTests::run` |
 | [host](host) | `host::DependencyRequestTests::run`, `host::GroupRequestTests::run`, `host::InstalledRequestTests::run`, `host::PathRequestTests::run`, `host::ProviderRequestTests::run`, `host::ServiceRequestTests::run`, `host::StagedChildrenTests::run` |
-| [product](product) | `product::ImportedMemberTests::run`, `product::ProductImportTests::run` |
+| [product](product) | `product::ImportedMemberTests::run`, `product::NativeImportSelectionTests::run`, `product::ProductImportTests::run` |

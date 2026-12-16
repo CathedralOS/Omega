@@ -5,17 +5,15 @@ use host/installed_requests.omg as installed;
 use product/group_imports.omg as groups;
 use product/product_imports.omg as deferred;
 use product/query_answers.omg as lookup;
-use product/query_identities.omg as identities;
+use product/requirement_declarations.omg as requirements;
 use {build_evaluation_result}/executed_bindings.omg as executed;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
-use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/owner.omg as retained;
-use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
 
 public data Root [copy] {
@@ -51,15 +49,58 @@ public machine select(
     signatures: @|machines|::MachinePage,
     names: @[|ids|::Identifier]
 ) -> Selection {
+    select_pools(
+        session,
+        index,
+        build,
+        resolved,
+        scope,
+        generation,
+        items,
+        members,
+        pool,
+        pool,
+        file,
+        product,
+        typed,
+        text,
+        roots,
+        root,
+        declaration,
+        signatures,
+        names
+    )
+}
+
+// The command may retain a Build in its own pool while opening the
+// Product workspace. Each source span belongs to exactly one of them.
+public machine select_pools(
+    session: @|installed|::Session,
+    index: u64,
+    build: @|custody|::SourceFile,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    scope: u32,
+    generation: u32,
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier],
+    build_pool: @[u8],
+    product_pool: @[u8],
+    file: @|custody|::SourceFile,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    text: @|retained|::SyntaxTextOwner,
+    roots: @[u32],
+    root: u64,
+    declaration: Root,
+    signatures: @|machines|::MachinePage,
+    names: @[|ids|::Identifier]
+) -> Selection {
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
     transition {
         session.host.registrations.count != 0 || index >= session.groups.rows.length -> Selection::Refused,
-        !build.has_package_identity || !file.has_package_identity || !|provenance|::package_key_is_valid(build.package_identity) || !|provenance|::package_key_eq(build.package_identity, file.package_identity) ->
-            Selection::Refused,
-        !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || !product.has_file_selection || product.module_in_build_scope[0] -> Selection::Refused,
-        start > pool.length || size > pool.length - start || root >= roots.length -> Selection::Refused,
-        text.count != 1 || text.sources[0].generation == 0 || (text.sources[0].text_len as u64) != size -> Selection::Refused,
+        !|requirements|::selected(build, file, product, typed, text) -> Selection::Refused,
+        start > product_pool.length || size > product_pool.length - start || root >= roots.length -> Selection::Refused,
         _ -> {
             let role: |groups|::Role = match declaration {
                 Root::Trait { .. } -> |groups|::Role::Requirement,
@@ -71,7 +112,7 @@ public machine select(
                 index,
                 role,
                 build,
-                pool,
+                build_pool,
                 resolved,
                 scope,
                 generation,
@@ -79,7 +120,7 @@ public machine select(
                 members,
                 @mutable request
             );
-            let alias: @[u8] = |deferred|::local_alias(pool, build, file, items, result, @request);
+            let alias: @[u8] = |deferred|::local_alias_pools(build_pool, product_pool, build, file, items, result, @request);
             let operand: |typing|::ProductOperand = match role {
                 |groups|::Role::Requirement -> session.groups.rows[index].request.subject,
                 |groups|::Role::Fixture -> session.groups.rows[index].request.provider
@@ -92,79 +133,44 @@ public machine select(
             let symbol: u32 = |lookup|::candidate(product, path, kind, product.symbol_count as u64, 0);
             let slot: u64 = (symbol as u64) -| 1;
             let owner: u32 = roots[root];
-            let outer: u64 = (owner as u64) -| 1;
             transition {
-                alias.length == 0 || path.length == 0 || symbol <= |symbols|::ROOT_SYMBOL || slot >= |symbols|::MAX_SYMBOLS -> Selection::Refused,
-                owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> Selection::Refused,
-                product.symbol_parent[outer] != |symbols|::ROOT_SYMBOL || (product.symbol_decl_index[outer] as u64) != root -> Selection::Refused,
-                slot >= typed.sym_types.length || slot >= typed.boundary_owner.length || typed.boundary_owner[slot] != 0 -> Selection::Refused,
-                |typing|::type_kind(@typed.pool, typed.sym_types[slot]) != |typing|::TY_KIND_MACHINE -> Selection::Refused,
+                alias.length == 0 || path.length == 0 || slot >= |symbols|::MAX_SYMBOLS -> Selection::Refused,
                 _ -> {
-                    let source: @[u8] = @pool[start..start + size];
+                    let source: @[u8] = @product_pool[start..start + size];
                     let epoch: u32 = text.sources[0].generation;
                     transition declaration {
                         Root::Machine { declaration as body } -> {
                             transition {
+                                !|requirements|::checked(product, typed, root, owner, symbol, 0) -> Selection::Refused,
                                 symbol != owner || body.bodyless || body.is_public != product.symbol_is_public[slot] -> Selection::Refused,
                                 product.installed_machine_header[slot] || !(product.machine_bodies[slot] in |symbols|::MachineBody::Complete) ->
                                     Selection::Refused,
-                                !matches(file, source, epoch, product, slot, body, names) -> Selection::Refused,
+                                !|requirements|::matches(file, source, epoch, product, slot, body, names, false) -> Selection::Refused,
                                 _ -> Selection::Fixture { symbol: symbol }
                             }
                         },
                         Root::Trait { definition } -> {
-                            let first: |syntax|::PageHandle = definition.machines.start;
-                            let base: u64 = (first.arena_index as u64) -| 1;
-                            let limit: u64 = base + (definition.machines.count as u64);
-                            let at: u64 = product.symbol_decl_index[slot] as u64;
-                            transition {
-                                product.symbol_kind[outer] != |symbols|::KIND_TRAIT || product.symbol_parent[slot] != owner -> Selection::Refused,
-                                definition.is_boundary || product.symbol_is_boundary_trait[outer] || definition.is_public != product.symbol_is_public[outer] ->
-                                    Selection::Refused,
-                                product.type_parameters[outer].count != 0 || product.generic_binders[outer].lifetimes != 0 || product.type_parameters[slot].count != 0 || product.generic_binders[slot].lifetimes != 0 ->
-                                    Selection::Refused,
-                                definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> Selection::Refused,
-                                !|identities|::authored(definition.name, file, source, epoch, @product.names, product.symbol_name[outer]) -> Selection::Refused,
-                                first.arena_index == 0 || first.generation != epoch || limit >(signatures.used as u64) || limit > signatures.items.length ->
-                                    Selection::Refused,
-                                at < base || at >= limit || at >= signatures.items.length -> Selection::Refused,
-                                _ -> {
-                                    let signature: |machines|::Machine = signatures.items[at];
-                                    transition {
-                                        !signature.bodyless || signature.generics.type_parameters.count != 0 || signature.generics.lifetime_parameters.count != 0 ->
-                                            Selection::Refused,
-                                        !matches(file, source, epoch, product, slot, signature, names) -> Selection::Refused,
-                                        _ -> Selection::Requirement { owner: owner, symbol: symbol }
-                                    }
-                                }
+                            transition |requirements|::requirement(
+                                    file,
+                                    source,
+                                    epoch,
+                                    product,
+                                    typed,
+                                    root,
+                                    owner,
+                                    symbol,
+                                    definition,
+                                    signatures,
+                                    names,
+                                    false
+                                ) {
+                                true -> Selection::Requirement { owner: owner, symbol: symbol },
+                                false -> Selection::Refused
                             }
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-machine matches(
-    file: @|custody|::SourceFile,
-    source: @[u8],
-    generation: u32,
-    product: @|symbols|::ResolvedSyntaxSideTable,
-    slot: u64,
-    declaration: |machines|::Machine,
-    names: @[|ids|::Identifier]
-) -> bool {
-    let path: |syntax|::PageHandleSpan = declaration.path;
-    let at: u64 = (path.start.arena_index as u64) -| 1;
-    transition {
-        slot >= |symbols|::MAX_SYMBOLS || declaration.boundary || path.count != 1 -> false,
-        path.start.generation != generation || path.start.arena_index == 0 || at >= names.length -> false,
-        _ -> {
-            let span: |syntax|::SyntaxSourceSpan = product.machine_name_spans[slot];
-            let name: |ids|::Identifier = names[at];
-            span.source_id == file.source_id.index && span.span.start == name.source_span.span.start && span.span.end == name.source_span.span.end
-                && |identities|::authored(name, file, source, generation, @product.names, product.symbol_name[slot])
         }
     }
 }
