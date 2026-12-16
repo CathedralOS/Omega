@@ -1407,3 +1407,203 @@ public machine solve_block_liveness_worklist(
         }
     }
 }
+
+// 1:1 mirror of `post_alloc_opt/cost.rs::estimate` (`#16751`):
+// estimates weighted instruction count, loads, stores, and critical-path cycles
+// for an emitted x86-64 basic block, serializing on unknown/barrier instructions.
+public data EmittedBlockCost [copy] {
+    instructions: u64;
+    loads: u64;
+    stores: u64;
+    critical: u64;
+}
+
+const COST_CYCLE_CAP: u64 = 1000000000u64;
+const COST_WEIGHT_CAP: u64 = 1000000u64;
+
+machine cost_add_capped(
+    a: u64,
+    b: u64
+) -> u64
+    ensures result <= COST_CYCLE_CAP
+    reaches none
+{
+    match a >= COST_CYCLE_CAP || b >= COST_CYCLE_CAP {
+        true -> COST_CYCLE_CAP,
+        false -> {
+            let s: u64 = a + b;
+            match s > COST_CYCLE_CAP {
+                true -> COST_CYCLE_CAP,
+                false -> s
+            }
+        }
+    }
+}
+
+machine cost_fill_ready(
+    ready: @mutable [u64],
+    val: u64,
+    idx: u64
+)
+    requires ready.length == 17u64 && idx <= 17u64
+    terminates by 17u64 - idx
+    reaches none
+{
+    match idx >= 17u64 {
+        true -> {},
+        false -> {
+            ready[idx] = val;
+            cost_fill_ready(ready, val, idx + 1u64)
+        }
+    }
+}
+
+machine cost_max_read_ready(
+    ready: @[u64],
+    reads_gpr: u16,
+    idx: u64,
+    acc: u64
+) -> u64
+    requires ready.length == 17u64 && idx <= 16u64
+    terminates by 16u64 - idx
+    reaches none
+{
+    match idx >= 16u64 {
+        true -> acc,
+        false -> {
+            let bit: u16 = 1u16 << (idx as u16);
+            let next_acc: u64 = match (reads_gpr & bit) != 0u16 && ready[idx] > acc {
+                true -> ready[idx],
+                false -> acc
+            };
+            cost_max_read_ready(ready, reads_gpr, idx + 1u64, next_acc)
+        }
+    }
+}
+
+machine cost_mark_write_ready(
+    ready: @mutable [u64],
+    writes_gpr: u16,
+    done: u64,
+    idx: u64
+)
+    requires ready.length == 17u64 && idx <= 16u64
+    terminates by 16u64 - idx
+    reaches none
+{
+    match idx >= 16u64 {
+        true -> {},
+        false -> {
+            let bit: u16 = 1u16 << (idx as u16);
+            match (writes_gpr & bit) != 0u16 {
+                true -> {
+                    ready[idx] = done;
+                },
+                false -> {}
+            };
+            cost_mark_write_ready(ready, writes_gpr, done, idx + 1u64)
+        }
+    }
+}
+
+machine estimate_x86_block_cost_loop(
+    bytes: @[u8],
+    offsets: @[u64],
+    lens: @[u64],
+    idx: u64,
+    weight: u64,
+    ready: @mutable [u64],
+    end_cycle: u64,
+    insts: u64,
+    loads: u64,
+    stores: u64
+) -> EmittedBlockCost
+    requires offsets.length == lens.length && idx <= offsets.length && ready.length == 17u64
+    requires weight <= COST_WEIGHT_CAP && end_cycle <= COST_CYCLE_CAP
+    requires insts <= COST_CYCLE_CAP && loads <= COST_CYCLE_CAP && stores <= COST_CYCLE_CAP
+    terminates by offsets.length - idx
+    reaches none
+{
+    match idx >= offsets.length {
+        true -> EmittedBlockCost {
+                instructions: insts,
+                loads: loads,
+                stores: stores,
+                critical: end_cycle * weight
+            },
+        false -> {
+            let off: u64 = offsets[idx];
+            let len: u64 = lens[idx];
+            match off <= bytes.length {
+                false -> estimate_x86_block_cost_loop(bytes, offsets, lens, idx + 1u64, weight, ready, end_cycle, insts, loads, stores),
+                true -> {
+                    let tail: @[u8] = @bytes[off..];
+                    match len > 0u64 && len <= tail.length {
+                        false -> estimate_x86_block_cost_loop(bytes, offsets, lens, idx + 1u64, weight, ready, end_cycle, insts, loads, stores),
+                        true -> {
+                            let next_insts: u64 = cost_add_capped(insts, weight);
+                            let d: DecodedX86Insn = decode_x86_64_insn(@tail[0u64..len]);
+                            let next_loads: u64 = match d.mem_access == MEM_ACCESS_LOAD {
+                                true -> cost_add_capped(loads, weight),
+                                false -> loads
+                            };
+                            let next_stores: u64 = match d.mem_access == MEM_ACCESS_STORE {
+                                true -> cost_add_capped(stores, weight),
+                                false -> stores
+                            };
+                            match d.is_barrier {
+                                true -> {
+                                    let next_end: u64 = cost_add_capped(end_cycle, 1u64);
+                                    cost_fill_ready(ready, next_end, 0u64);
+                                    estimate_x86_block_cost_loop(bytes, offsets, lens, idx + 1u64, weight, ready, next_end, next_insts, next_loads, next_stores)
+                                },
+                                false -> {
+                                    let gpr_start: u64 = cost_max_read_ready(@ready[..], d.reads_gpr, 0u64, 0u64);
+                                    let start: u64 = match d.reads_flags && ready[16u64] > gpr_start {
+                                        true -> ready[16u64],
+                                        false -> gpr_start
+                                    };
+                                    let lat: u64 = match d.latency == 0u16 {
+                                        true -> 1u64,
+                                        false -> d.latency as u64
+                                    };
+                                    let done: u64 = cost_add_capped(start, lat);
+                                    let next_end: u64 = match done > end_cycle {
+                                        true -> done,
+                                        false -> end_cycle
+                                    };
+                                    cost_mark_write_ready(ready, d.writes_gpr, done, 0u64);
+                                    match d.writes_flags {
+                                        true -> {
+                                            ready[16u64] = done;
+                                        },
+                                        false -> {}
+                                    };
+                                    estimate_x86_block_cost_loop(bytes, offsets, lens, idx + 1u64, weight, ready, next_end, next_insts, next_loads, next_stores)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine estimate_x86_block_cost(
+    bytes: @[u8],
+    offsets: @[u64],
+    lens: @[u64],
+    weight: u64
+) -> EmittedBlockCost
+    requires offsets.length == lens.length
+    reaches none
+{
+    let clamped_weight: u64 = match weight > COST_WEIGHT_CAP {
+        true -> COST_WEIGHT_CAP,
+        false -> weight
+    };
+    mutable ready: [u64; 17];
+    cost_fill_ready(@mutable ready[..], 0u64, 0u64);
+    estimate_x86_block_cost_loop(bytes, offsets, lens, 0u64, clamped_weight, @mutable ready[..], 0u64, 0u64, 0u64, 0u64)
+}

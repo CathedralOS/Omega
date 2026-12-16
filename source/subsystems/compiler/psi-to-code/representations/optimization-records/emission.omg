@@ -1,0 +1,354 @@
+// 1:1 port of `source-rust/subsystems/compiler/psi-to-code/representations/optimization-records/src/emission.rs` (`#16751`).
+// Compare the final emitted code of an allocation finalist against ordinary recovery.
+// Only complete, unambiguous pairs may change the choice.
+
+public const EMISSION_PHASE_CANDIDATE: u8 = 0u8;
+public const EMISSION_PHASE_ORDINARY: u8 = 1u8;
+public const EMISSION_PHASE_PUBLISH: u8 = 2u8;
+
+public data EmissionCost [copy] {
+    instructions: u64;
+    loads: u64;
+    stores: u64;
+    critical: u64;
+}
+
+public data EmissionScore [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+public data EmissionPair [copy] {
+    id: u64;
+    has_candidate: bool;
+    candidate: EmissionCost;
+    has_ordinary: bool;
+    ordinary: EmissionCost;
+    ambiguous: bool;
+}
+
+public data EmissionCompletedPair [copy] {
+    id: u64;
+    candidate: EmissionCost;
+    ordinary: EmissionCost;
+}
+
+public machine emission_cost_zero(
+) -> EmissionCost
+    reaches none
+{
+    EmissionCost {
+        instructions: 0u64,
+        loads: 0u64,
+        stores: 0u64,
+        critical: 0u64
+    }
+}
+
+public machine emission_cost_eq(
+    a: EmissionCost,
+    b: EmissionCost
+) -> bool
+    reaches none
+{
+    a.instructions == b.instructions && a.loads == b.loads && a.stores == b.stores && a.critical == b.critical
+}
+
+machine u128_from_u64_mul2(
+    x: u64
+) -> EmissionScore
+    ensures result.hi <= 1u64
+    reaches none
+{
+    let low63: u64 = x & 9223372036854775807u64;
+    EmissionScore { lo: low63 * 2u64, hi: x >> 63u64 }
+}
+
+machine u128_from_u64_mul4(
+    x: u64
+) -> EmissionScore
+    ensures result.hi <= 3u64
+    reaches none
+{
+    let low62: u64 = x & 4611686018427387903u64;
+    EmissionScore { lo: low62 * 4u64, hi: x >> 62u64 }
+}
+
+machine u128_add_bounded(
+    a: EmissionScore,
+    b: EmissionScore
+) -> EmissionScore
+    requires a.hi <= 10u64 && b.hi <= 10u64
+    ensures result.hi <= 21u64
+    reaches none
+{
+    let lo32: u64 = (a.lo & 4294967295u64) + (b.lo & 4294967295u64);
+    let hi32: u64 = (a.lo >> 32u64) + (b.lo >> 32u64) + (lo32 >> 32u64);
+    let carry: u64 = (hi32 >> 32u64) & 1u64;
+    let lo: u64 = ((hi32 & 4294967295u64) << 32u64) | (lo32 & 4294967295u64);
+    EmissionScore { lo: lo, hi: a.hi + b.hi + carry }
+}
+
+machine u128_add_final(
+    a: EmissionScore,
+    b: EmissionScore
+) -> EmissionScore
+    requires a.hi <= 21u64 && b.hi <= 21u64
+    reaches none
+{
+    let lo32: u64 = (a.lo & 4294967295u64) + (b.lo & 4294967295u64);
+    let hi32: u64 = (a.lo >> 32u64) + (b.lo >> 32u64) + (lo32 >> 32u64);
+    let carry: u64 = (hi32 >> 32u64) & 1u64;
+    let lo: u64 = ((hi32 & 4294967295u64) << 32u64) | (lo32 & 4294967295u64);
+    EmissionScore { lo: lo, hi: a.hi + b.hi + carry }
+}
+
+// Static throughput proxy in quarter-instruction units (`emission.rs::Cost::score`):
+// `4 * instructions + 2 * loads + 4 * stores + critical` in exact 128-bit arithmetic.
+public machine emission_cost_score(
+    cost: EmissionCost
+) -> EmissionScore
+    reaches none
+{
+    let s_inst: EmissionScore = u128_from_u64_mul4(cost.instructions);
+    let s_load: EmissionScore = u128_from_u64_mul2(cost.loads);
+    let s_store: EmissionScore = u128_from_u64_mul4(cost.stores);
+    let s_crit: EmissionScore = EmissionScore { lo: cost.critical, hi: 0u64 };
+    let sum0: EmissionScore = u128_add_bounded(s_inst, s_load);
+    let sum1: EmissionScore = u128_add_bounded(s_store, s_crit);
+    u128_add_final(sum0, sum1)
+}
+
+public machine emission_score_le(
+    a: EmissionScore,
+    b: EmissionScore
+) -> bool
+    reaches none
+{
+    a.hi < b.hi || (a.hi == b.hi && a.lo <= b.lo)
+}
+
+machine find_pair_loop(
+    pairs: @[EmissionPair],
+    count: u64,
+    id: u64,
+    idx: u64
+) -> u64
+    requires count <= pairs.length && idx <= count
+    ensures result <= count
+    terminates by count - idx
+    reaches none
+{
+    match idx >= count {
+        true -> count,
+        false ->
+            match pairs[idx].id == id {
+                true -> idx,
+                false -> find_pair_loop(pairs, count, id, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `Comparison::finalist`: registers a candidate ID during `EMISSION_PHASE_CANDIDATE`.
+public machine emission_finalist(
+    pairs: @mutable [EmissionPair],
+    count: u64,
+    phase: u8,
+    id: u64
+) -> u64
+    requires count <= pairs.length
+    ensures result <= pairs.length
+    reaches none
+{
+    match phase != EMISSION_PHASE_CANDIDATE {
+        true -> count,
+        false -> {
+            let found: u64 = find_pair_loop(@pairs[..], count, id, 0u64);
+            match found < count || count >= pairs.length {
+                true -> count,
+                false -> {
+                    pairs[count] = EmissionPair {
+                        id: id,
+                        has_candidate: false,
+                        candidate: emission_cost_zero(),
+                        has_ordinary: false,
+                        ordinary: emission_cost_zero(),
+                        ambiguous: false
+                    };
+                    count + 1u64
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Comparison::measuring`.
+public machine emission_measuring(
+    pairs: @[EmissionPair],
+    count: u64,
+    phase: u8,
+    id: u64
+) -> bool
+    requires count <= pairs.length
+    reaches none
+{
+    phase != EMISSION_PHASE_PUBLISH && find_pair_loop(pairs, count, id, 0u64) < count
+}
+
+// Mirrors `Comparison::record`: records candidate or ordinary cost and marks
+// conflicting duplicate observations as ambiguous.
+public machine emission_record(
+    pairs: @mutable [EmissionPair],
+    count: u64,
+    phase: u8,
+    id: u64,
+    cost: EmissionCost
+)
+    requires count <= pairs.length
+    reaches none
+{
+    match phase == EMISSION_PHASE_PUBLISH {
+        true -> {},
+        false -> {
+            let idx: u64 = find_pair_loop(@pairs[..], count, id, 0u64);
+            match idx < count {
+                false -> {},
+                true -> {
+                    let cur: EmissionPair = pairs[idx];
+                    match phase == EMISSION_PHASE_CANDIDATE {
+                        true -> {
+                            let conflict: bool = cur.has_candidate && !emission_cost_eq(cur.candidate, cost);
+                            pairs[idx] = EmissionPair {
+                                id: cur.id,
+                                has_candidate: true,
+                                candidate: cost,
+                                has_ordinary: cur.has_ordinary,
+                                ordinary: cur.ordinary,
+                                ambiguous: cur.ambiguous || conflict
+                            };
+                        },
+                        false ->
+                            match phase == EMISSION_PHASE_ORDINARY {
+                                true -> {
+                                    let conflict: bool = cur.has_ordinary && !emission_cost_eq(cur.ordinary, cost);
+                                    pairs[idx] = EmissionPair {
+                                        id: cur.id,
+                                        has_candidate: cur.has_candidate,
+                                        candidate: cur.candidate,
+                                        has_ordinary: true,
+                                        ordinary: cost,
+                                        ambiguous: cur.ambiguous || conflict
+                                    };
+                                },
+                                false -> {}
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine baseline_has_work_loop(
+    pairs: @[EmissionPair],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= pairs.length && idx <= count
+    terminates by count - idx
+    reaches none
+{
+    match idx >= count {
+        true -> false,
+        false -> {
+            let cur: EmissionPair = pairs[idx];
+            match cur.has_candidate && !cur.ambiguous {
+                true -> true,
+                false -> baseline_has_work_loop(pairs, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `Comparison::baseline`: true iff at least one unambiguous candidate exists.
+public machine emission_baseline_has_work(
+    pairs: @[EmissionPair],
+    count: u64
+) -> bool
+    requires count <= pairs.length
+    reaches none
+{
+    baseline_has_work_loop(pairs, count, 0u64)
+}
+
+machine finish_collect_loop(
+    pairs: @[EmissionPair],
+    count: u64,
+    idx: u64,
+    out: @mutable [EmissionCompletedPair],
+    written: u64
+) -> u64
+    requires count <= pairs.length && idx <= count && written <= out.length
+    ensures result <= out.length
+    terminates by count - idx
+    reaches none
+{
+    match idx >= count {
+        true -> written,
+        false -> {
+            let cur: EmissionPair = pairs[idx];
+            match !cur.ambiguous && cur.has_candidate && cur.has_ordinary && written < out.length {
+                true -> {
+                    out[written] = EmissionCompletedPair { id: cur.id, candidate: cur.candidate, ordinary: cur.ordinary };
+                    finish_collect_loop(pairs, count, idx + 1u64, out, written + 1u64)
+                },
+                false -> finish_collect_loop(pairs, count, idx + 1u64, out, written)
+            }
+        }
+    }
+}
+
+// Mirrors `Comparison::finish`: collects only complete, unambiguous pairs.
+public machine emission_finish_collect(
+    pairs: @[EmissionPair],
+    count: u64,
+    out: @mutable [EmissionCompletedPair]
+) -> u64
+    requires count <= pairs.length
+    ensures result <= out.length
+    reaches none
+{
+    finish_collect_loop(pairs, count, 0u64, out, 0u64)
+}
+
+// Mirrors `Comparison::prefer_ordinary`: returns true during `ORDINARY` for
+// measured unambiguous candidates, and during `PUBLISH` iff `ordinary.score() <= candidate.score()`.
+public machine emission_prefer_ordinary(
+    pairs: @[EmissionPair],
+    count: u64,
+    phase: u8,
+    id: u64
+) -> bool
+    requires count <= pairs.length
+    reaches none
+{
+    let idx: u64 = find_pair_loop(pairs, count, id, 0u64);
+    match idx >= count {
+        true -> false,
+        false -> {
+            let cur: EmissionPair = pairs[idx];
+            match cur.ambiguous {
+                true -> false,
+                false ->
+                    match phase == EMISSION_PHASE_ORDINARY {
+                        true -> cur.has_candidate,
+                        false ->
+                            match phase == EMISSION_PHASE_PUBLISH && cur.has_candidate && cur.has_ordinary {
+                                true -> emission_score_le(emission_cost_score(cur.ordinary), emission_cost_score(cur.candidate)),
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
