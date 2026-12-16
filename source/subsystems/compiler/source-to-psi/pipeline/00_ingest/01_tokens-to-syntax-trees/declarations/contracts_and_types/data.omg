@@ -438,6 +438,7 @@ machine parse_data_members(
     remaining: u64
 ) -> DataResult
     terminates by remaining
+    crashes? Trap
 {
     let slot: u64 = storage.data_member_count;
     let retired: u64 = storage.retired_members.count;
@@ -512,7 +513,9 @@ machine parse_member(
     member: |ids|::Identifier,
     identity: |numbers|::OptU64,
     table: @mutable |trees|::SyntaxTreeTables
-) -> MemberResult {
+) -> MemberResult
+    crashes? Trap
+{
     let span: |spans|::SyntaxSpan = member.source_span.span;
     let word: @[u8] = match span.start < span.end && span.end <= source.length {
         true -> @source[span.start..span.end],
@@ -570,7 +573,9 @@ machine parse_case(
     generation: u32,
     identity: |numbers|::OptU64,
     table: @mutable |trees|::SyntaxTreeTables
-) -> MemberResult {
+) -> MemberResult
+    crashes? Trap
+{
     transition |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
@@ -614,6 +619,7 @@ machine payload_fields(
     remaining: u64
 ) -> MemberResult
     terminates by remaining
+    crashes? Trap
 {
     let slot: u64 = table.payload_field_count;
     let end: u64 = table.retired_payload_fields.count;
@@ -658,7 +664,7 @@ machine payload_fields(
                     }
                 },
                 Head::Named { name as member, identity as number, rest } -> {
-                    transition parse_field(source, stream, rest, generation, member, number, true, table) {
+                    transition parse_simple_field(source, stream, rest, generation, member, number, true, table) {
                         FieldResult::Incomplete -> MemberResult::Incomplete,
                         FieldResult::Refused { error } -> MemberResult::Refused { error: error },
                         FieldResult::Parsed { field, rest as next } -> {
@@ -746,6 +752,280 @@ data FieldResult [copy] {
 }
 
 machine parse_field(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    name: |ids|::Identifier,
+    identity: |numbers|::OptU64,
+    payload: bool,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> FieldResult
+    crashes? Trap
+{
+    transition |callable|::parse_relevance(source, stream, cursor) {
+        |callable|::Relevance::Refused { error, site } ->
+            FieldResult::Refused {
+                error: |expected|::binding_error(stream, site, error, |expected|::BindingSite::DataField)
+            },
+        |callable|::Relevance::Parsed { erased, rest } -> {
+            let colon: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+            transition {
+                |input|::cursor_code(stream, rest) != colon ->
+                    FieldResult::Refused {
+                        error: match payload {
+                            true -> |expected|::token(stream, rest, colon),
+                            false -> |expected|::data_error(stream, rest, |expected|::DataError::MissingColon { field: name.source_span.span })
+                        }
+                    },
+                |input|::cursor_code(stream, start) == DATA -> {
+                    transition payload {
+                        true -> FieldResult::Incomplete,
+                        false -> parse_inline_data_field(source, stream, start, generation, name, identity, erased, table)
+                    }
+                },
+                _ -> {
+                    transition |refs|::parse_type_reference_handle(source, stream, start, generation, |refs|::TypePosition::Ordinary, table) {
+                        |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
+                        |refs|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
+                        |refs|::TypeResult::Parsed { handle, rest as tail } ->
+                            FieldResult::Parsed {
+                                field: |decl|::DataField {
+                                    name: name,
+                                    type_reference: handle,
+                                    is_erased: erased,
+                                    identity: identity
+                                },
+                                rest: tail
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_inline_data_field(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    data_cursor: |input|::ParserCursor,
+    generation: u32,
+    field_name: |ids|::Identifier,
+    identity: |numbers|::OptU64,
+    erased: bool,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> FieldResult
+    crashes? Trap
+{
+    let name_cursor: |input|::ParserCursor = |input|::cursor_advance(stream, data_cursor);
+    transition parse_header(source, stream, name_cursor, generation, false, false, table) {
+        Header::Incomplete -> FieldResult::Incomplete,
+        Header::Refused { error } -> FieldResult::Refused { error: error },
+        Header::Parsed { owner, rest } -> {
+            transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE {
+                false -> FieldResult::Refused {
+                        error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
+                    },
+                true -> {
+                    let saved_members: u64 = table.data_member_count;
+                    let saved_retired: u64 = table.retired_members.count;
+                    let scope: |members|::Scope = |members|::Scope { first: saved_members, retired: saved_retired, .. };
+                    let parsed: DataResult = parse_inline_data_members(
+                        source,
+                        stream,
+                        |input|::cursor_advance(stream, rest),
+                        generation,
+                        owner,
+                        scope,
+                        table,
+                        |tokens|::COMPACT_MAX_TOKENS
+                    );
+                    table.data_member_count = saved_members;
+                    table.retired_members.count = saved_retired;
+                    transition parsed {
+                        DataResult::Incomplete -> FieldResult::Incomplete,
+                        DataResult::Refused { error } -> FieldResult::Refused { error: error },
+                        DataResult::Parsed { rest as after_body,.. } -> {
+                            let single_name_cursor: |input|::ParserCursor = |input|::ParserCursor {
+                                pos: name_cursor.pos,
+                                end: match name_cursor.pos < name_cursor.end {
+                                    true -> name_cursor.pos + 1,
+                                    false -> name_cursor.end
+                                },
+                                source_id: name_cursor.source_id,
+                                source_owner: name_cursor.source_owner,
+                                ..
+                            };
+                            transition |refs|::parse_type_reference_handle(
+                                    source,
+                                    stream,
+                                    single_name_cursor,
+                                    generation,
+                                    |refs|::TypePosition::Ordinary,
+                                    table
+                                ) {
+                                |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
+                                |refs|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
+                                |refs|::TypeResult::Parsed { handle,.. } ->
+                                    FieldResult::Parsed {
+                                        field: |decl|::DataField {
+                                            name: field_name,
+                                            type_reference: handle,
+                                            is_erased: erased,
+                                            identity: identity
+                                        },
+                                        rest: after_body
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_inline_data_members(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    owner: |decl|::DataDefinition,
+    scope: |members|::Scope,
+    storage: @mutable |trees|::SyntaxTreeTables,
+    remaining: u64
+) -> DataResult
+    terminates by remaining
+    crashes? Trap
+{
+    let slot: u64 = storage.data_member_count;
+    let retired: u64 = storage.retired_members.count;
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        scope.retired > retired || retired > storage.retired_members.values.length -> DataResult::Incomplete,
+        scope.first > slot || slot > storage.data_members.length -> DataResult::Incomplete,
+        code == |input|::PUNCT_RIGHT_BRACE -> {
+            let verdict: |members|::Verdict = |members|::validate(scope, retired);
+            transition verdict {
+                |members|::Verdict::Mixed -> refused(stream, cursor, |expected|::DataError::Mixed),
+                |members|::Verdict::Valid -> {
+                    mutable definition: |decl|::DataDefinition = owner;
+                    definition.members = |facts|::row_span(scope.first as u32, slot as u32, generation);
+                    definition.retired = |facts|::row_span(scope.retired as u32, retired as u32, generation);
+                    DataResult::Parsed {
+                        item: DataItem::Definition { definition: definition },
+                        rest: |input|::cursor_advance(stream, cursor)
+                    }
+                },
+                _ -> refused(stream, cursor, |expected|::DataError::Numbering { cases: scope.cases, payload: false, issue: verdict })
+            }
+        },
+        remaining == 0 || code == DATA -> DataResult::Incomplete,
+        _ -> {
+            transition take_head(source, stream, cursor, generation, false) {
+                Head::Refused { error } -> DataResult::Refused { error: error },
+                Head::Retired { identity, rest } -> {
+                    let next: |members|::Scope = |members|::record(storage, scope, identity, true, retired);
+                    transition {
+                        |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON ->
+                            DataResult::Refused {
+                                error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
+                            },
+                        !retire(@mutable storage.retired_members, identity.value) -> DataResult::Incomplete,
+                        _ -> parse_inline_data_members(source, stream, |input|::cursor_advance(stream, rest), generation, owner, next, storage, remaining - 1)
+                    }
+                },
+                Head::Named { identity, name, rest } -> {
+                    transition slot < storage.data_members.length {
+                        false -> DataResult::Incomplete,
+                        true -> {
+                            transition parse_inline_member(source, stream, rest, generation, name, identity, storage) {
+                                MemberResult::Incomplete -> DataResult::Incomplete,
+                                MemberResult::Refused { error } -> DataResult::Refused { error: error },
+                                MemberResult::Parsed { entry, rest as tail } -> {
+                                    mutable next: |members|::Scope = |members|::record(storage, scope, identity, false, retired);
+                                    next.fields = scope.fields || entry in |decl|::DataMember::Field;
+                                    next.cases = scope.cases || entry in |decl|::DataMember::Variant;
+                                    storage.data_members[slot] = entry;
+                                    storage.data_member_count = slot + 1;
+                                    let after: |input|::ParserCursor = match |input|::cursor_code(stream, tail) == |input|::PUNCT_SEMICOLON {
+                                        true -> |input|::cursor_advance(stream, tail),
+                                        false -> tail
+                                    };
+                                    parse_inline_data_members(source, stream, after, generation, owner, next, storage, remaining - 1)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_inline_member(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    rest: |input|::ParserCursor,
+    generation: u32,
+    member: |ids|::Identifier,
+    identity: |numbers|::OptU64,
+    table: @mutable |trees|::SyntaxTreeTables
+) -> MemberResult
+    crashes? Trap
+{
+    let span: |spans|::SyntaxSpan = member.source_span.span;
+    let word: @[u8] = match span.start < span.end && span.end <= source.length {
+        true -> @source[span.start..span.end],
+        false -> @source[..0]
+    };
+    let code: u8 = |input|::cursor_code(stream, rest);
+    let head: u64 = match |keywords|::lexeme_equals(word, "case") {
+        true -> |members|::MEMBER_WORD_CASE,
+        false -> |members|::MEMBER_WORD_OTHER
+    };
+    let following: u64 = match {
+        |tokens|::compact_is_identifier_for_parser(code) -> |members|::MEMBER_NEXT_NAME,
+        code == |input|::PUNCT_LEFT_BRACE -> |members|::MEMBER_NEXT_LEFT_BRACE,
+        code == HASH -> |members|::MEMBER_NEXT_HASH,
+        _ -> |members|::MEMBER_NEXT_OTHER
+    };
+    let action: u64 = |members|::classify_data_member_introducer(head, following, false);
+    transition {
+        action == |members|::MEMBER_ACTION_CASE_MEMBER -> parse_case(source, stream, rest, generation, identity, table),
+        action == |members|::MEMBER_ACTION_REFUSE_CASE_HASH_ORDER ->
+            MemberResult::Refused {
+                error: |expected|::data_error(stream, rest, |expected|::DataError::CaseHash)
+            },
+        action == |members|::MEMBER_ACTION_REFUSE_CASE_BLOCK ->
+            MemberResult::Refused {
+                error: |expected|::data_error(stream, rest, |expected|::DataError::CaseBlock)
+            },
+        _ -> {
+            transition parse_simple_field(source, stream, rest, generation, member, identity, false, table) {
+                FieldResult::Incomplete -> MemberResult::Incomplete,
+                FieldResult::Refused { error } -> MemberResult::Refused { error: error },
+                FieldResult::Parsed { field, rest as next } -> {
+                    let tail: u8 = |input|::cursor_code(stream, next);
+                    transition {
+                        tail == EQUAL ->
+                            MemberResult::Refused {
+                                error: |expected|::data_error(stream, next, |expected|::DataError::FieldDefault { field: member.source_span.span })
+                            },
+                        tail == |input|::PUNCT_LEFT_PAREN || tail == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW -> MemberResult::Incomplete,
+                        _ -> MemberResult::Parsed {
+                                entry: |decl|::DataMember::Field { value: field },
+                                rest: next
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_simple_field(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
