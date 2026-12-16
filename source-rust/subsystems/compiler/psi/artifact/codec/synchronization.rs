@@ -1187,6 +1187,22 @@ mod tests {
                 signatures: Ok(vec![]),
             }]),
         }];
+        // Raw access can be a pending declaration even without a callback.
+        // Only the disjoint policy closure may run during package review.
+        let mut raw = module.clone();
+        raw.interfaces.callback_applications.clear();
+        raw.machines[0].blocks[0].operations[0].kind = OperationKind::BorrowAt {
+            address: semantic_vocabulary::ValueId::new(1).unwrap(),
+            element_count: None,
+        };
+        assert_eq!(package_policies(&raw).unwrap(), vec![root]);
+        assert_eq!(
+            first_unreviewed_publication_row(&raw, Some(TargetMachineCallable::Machine(root))),
+            Some((registrar.get(), 77))
+        );
+        raw.machines[2].blocks[0].operations[0].kind = direct(registrar);
+        assert!(package_policies(&raw).is_err());
+
         assert_eq!(package_policies(&module).unwrap(), vec![root]);
         assert_eq!(
             first_unreviewed_row(&module, Some(TargetMachineCallable::Machine(root))),
