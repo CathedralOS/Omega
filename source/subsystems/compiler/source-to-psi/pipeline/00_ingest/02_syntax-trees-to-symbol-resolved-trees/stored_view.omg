@@ -96,17 +96,22 @@ machine qualified_slice(
     constraints: |rel|::PageHandleSpan,
     generation: u32
 ) -> bool {
-    let slice: u64 = base.arena_index as u64;
+    let slice: u64 = (base.arena_index as u64) -| 1;
     let start: u64 = constraints.start.arena_index as u64;
     transition {
-        base.generation != generation || slice == 0 || slice > table.count || slice > table.nodes.length -> false,
+        base.generation != generation || base.arena_index == 0 || slice >= table.count -> false,
         constraints.start.generation != generation || start == 0 || start > table.constraint_count || table.constraint_count > table.constraints.length -> false,
         constraints.count == 0 || (constraints.count as u64) > table.constraint_count - (start - 1) -> false,
+        slice >= table.nodes.length -> false,
         _ ->
-            match table.nodes[slice - 1] {
+            match table.nodes[slice] {
                 |types|::TypeReferenceNode::Slice { element_type } -> {
-                    let at: u64 = element_type.arena_index as u64;
-                    element_type.generation == generation && at > 0 && at <= table.count && at <= table.nodes.length && table.nodes[at - 1] in |types|::TypeReferenceNode::Named
+                    let at: u64 = (element_type.arena_index as u64) -| 1;
+                    transition {
+                        element_type.generation != generation || element_type.arena_index == 0 || at >= table.count -> false,
+                        at >= table.nodes.length -> false,
+                        _ -> table.nodes[at] in |types|::TypeReferenceNode::Named
+                    }
                 },
                 _ -> false
             }
