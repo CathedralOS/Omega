@@ -17,6 +17,8 @@ use host/binding_requests.omg as binding_response;
 use host/dependency_requests.omg as dependencies;
 use host/service_requests.omg as services;
 use host/provider_requests.omg as provider;
+use host/group_sites.omg as groups;
+use host/group_requests.omg as group_response;
 
 machine collect_providers(
     rows: @|providers|::Bindings,
@@ -64,7 +66,7 @@ machine start(
     transition {
         count > companion.calls.length || host.site_count > count || selections > companion.providers.rows.length -> false,
         !|bindings|::start(@companion.roots, @mutable host.roots, invocation, companion.fingerprint, receiver, step) -> false,
-        selections == 0 && host.site_count == count -> true,
+        selections == 0 && host.site_count == count && companion.groups.count == 0 -> true,
         _ -> {
             transition step {
                 |engine|::RecordStart::Finished { .. } -> true,
@@ -81,6 +83,7 @@ machine start(
                     transition {
                         !host.roots.active -> false,
                         host.site_count != count && !|services|::install(@mutable host.roots, companion, summary, tables, semantic, names) -> false,
+                        !|groups|::install(@mutable host.roots, companion, summary, tables, semantic, names) -> false,
                         _ -> install_providers(@mutable host.roots, @companion.providers.rows[..selections], 0)
                     }
                 }
@@ -116,6 +119,11 @@ machine response(
     transition {
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |binding_response|::refuse(),
         count > companion.calls.length || selections > companion.providers.rows.length -> |binding_response|::refuse(),
+        companion.groups.count > companion.groups.rows.length -> |binding_response|::refuse(),
+        |groups|::contains (@companion.groups.rows[..companion.groups.count], call.site, 0) -> {
+            host.last_serial = call.serial;
+            |group_response|::respond(@mutable host.roots, host.registrations.owner.activation_id, vm)
+        },
         call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count -> structural(@companion.calls[..count], host, artifact, vm, 0),
         call.result_tag == |tags|::CALL_RESULT_UNIT && selections > 0 -> commit(@companion.providers.rows[..selections], host, artifact, vm, 0),
         _ -> |dependencies|::response(host, artifact, vm)

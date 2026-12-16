@@ -1,4 +1,7 @@
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
+use {psi_artifact_codec}/publication/declaration_tags.omg as decl;
 use host/group_requests.omg as adapter;
+use activation/returned_groups.omg as returned;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use activation/receiver_inputs_test.omg as fixtures;
@@ -150,10 +153,10 @@ machine declare_pair(
     input.boundary_machine_count = 2;
 }
 
-machine publish_plan(
+machine prepare_plan(
     b: @mutable |fixtures|::Buffers,
     with_requests: bool
-) -> |publish|::CanonicalPublishResult
+)
     crashes? Trap
 {
     |publish|::reset_publish_input(@mutable b.input);
@@ -216,6 +219,15 @@ machine publish_plan(
         ..
     };
     b.input.machine_count = 1;
+}
+
+machine publish_plan(
+    b: @mutable |fixtures|::Buffers,
+    with_requests: bool
+) -> |publish|::CanonicalPublishResult
+    crashes? Trap
+{
+    prepare_plan(b, with_requests);
     |publish|::publish_canonical_psiart_v4(@b.input, @mutable b.scratch, @mutable b.artifact[..])
 }
 
@@ -343,7 +355,14 @@ public machine test_group_projection_and_settings_use_the_checked_receiver_catal
             b.vm.field_map_count = 0;
             check(|storage|::register_field_map(@mutable b.vm, 2, 71, b.scratch.structural_field_id_idx[1], 1, |storage|::plain_layout()));
             b.vm.waiting.summary = summary;
-            exercise(@mutable b.vm, @mutable host, owner)
+            exercise(@mutable b.vm, @mutable host, owner);
+            check(|returned|::retain(@b.companion, @host, owner.invocation, 41, 2, @mutable b.session.groups));
+            check(b.session.groups.count == 1 && b.session.groups.rows[0].request.provider.name == 0);
+            check(!|returned|::retain(@b.companion, @host, 10, 41, 2, @mutable b.session.groups));
+            check(b.session.groups.count == 0 && b.session.groups.names.count == 0);
+            host.groups[0].index = 2;
+            check(!|returned|::retain(@b.companion, @host, owner.invocation, 41, 2, @mutable b.session.groups));
+            check(b.session.groups.count == 0 && b.session.groups.names.count == 0);
         },
         _ -> {
             crash Trap;
@@ -427,4 +446,99 @@ machine exercise(
     check(|adapter|::dispatch(host, 9, vm) in |tickets|::Result::Refused);
     check(|tickets|::finish(host, owner, true) in |tickets|::Completion::Returned);
     check(host.group_count == 1 && host.groups[0].index == 0);
+}
+
+// Register a group through the projected tests facet, then release the
+// mutable settings immediately. The receiver and both requests execute
+// in the same frame as the checked Build entry.
+machine publish_registration(
+    b: @mutable |fixtures|::Buffers
+) -> |publish|::CanonicalPublishResult
+    crashes? Trap
+{
+    prepare_plan(b, true);
+    b.input.structural_fields[1].id = 2;
+    b.input.structural_types[3].multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    b.input.structural_types[4].descriptor_cleanup = true;
+    b.input.path_segs[0] = |publish|::PublishedPathSeg { tag: |decl|::SEG_FIELD, u64_a: 2, .. };
+    b.input.path_seg_count = 1;
+    b.input.struct_args[0] = |publish|::PublishedStructArg {
+        place_id: 1,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        seg_count: 1,
+        ..
+    };
+    b.input.struct_arg_count = 1;
+    b.input.struct_ops[0] = |publish|::PublishedStructOp {
+        op_tag: |ops|::OP_BOUNDARY_CALL,
+        result_kind: |tags|::CALL_RESULT_SCALAR,
+        id_a: 7,
+        count_a: 1,
+        ..
+    };
+    b.input.struct_op_count = 1;
+    b.input.ops[0] = |scalar|::ScalarOperation {
+        id: 12,
+        kind: |publish|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::unsigned_type(64) },
+        ..
+    };
+    b.input.op_count = 1;
+    b.input.args[0] = 1;
+    b.input.arg_count = 1;
+    let carrier: u64 = |publish|::push_structural_call(@mutable b.input, 13, 5, 8, 0, 1, true);
+    check(carrier == 2 && |publish|::release_reference(@mutable b.input, 14, carrier));
+    b.input.blocks.rows[0].op_count = 3;
+    b.input.machines[0].structural_place_count = 2;
+    |publish|::publish_source_psiart_v4(@mutable b.input, @mutable b.scratch, @mutable b.artifact[..])
+}
+
+public machine test_registered_group_runs_on_the_entry_receiver_only_at_selected_sites(
+    b: @mutable |fixtures|::Buffers
+)
+    satisfies GroupRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    let published: |publish|::CanonicalPublishResult = publish_registration(b);
+    b.companion.groups.count = 1;
+    b.companion.groups.rows[0].request.subject.name = |symbols|::intern_name(@mutable b.companion.groups.names, "|suite|::Tests::run");
+    b.companion.groups.rows[0].request.source_span.source_id = 1;
+    b.companion.groups.rows[0].request.source_span.span.end = 28;
+    b.companion.groups.rows[0].request.subject.applied = true;
+    b.companion.groups.rows[0].request.subject.written.start = 32;
+    b.companion.groups.rows[0].request.subject.written.end = 56;
+    b.companion.groups.rows[0].request.provider.name = |symbols|::intern_name(@mutable b.companion.groups.names, "|suite|::setup");
+    b.companion.groups.rows[0].request.provider.written.start = 58;
+    b.companion.groups.rows[0].request.provider.written.end = 72;
+    b.companion.groups.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 12, boundary_id: 7 };
+    b.companion.groups.rows[0].registration = |roots|::Site { machine_id: 1, operation_id: 13, boundary_id: 8 };
+    match invoke(b, published) {
+        |receiver|::Invocation::Completed { root_id, tests_disabled,.. } -> {
+            check(!tests_disabled && root_id != 0 && root_id == b.session.host.roots.original.root);
+            check(b.session.call_count == 2 && b.session.host.site_count == 0);
+            check(b.session.host.roots.returned && b.session.host.roots.group_count == 1 && b.session.host.roots.groups[0].index == 0);
+            check(b.session.host.roots.issued == 1 && b.session.host.roots.consumed == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    // Reuse the publication for another name. The returned requirement
+    // still owns its fixture and the applied source range.
+    b.companion.groups.names.count = 0;
+    b.companion.groups.names.byte_len = 0;
+    b.companion.groups.rows[0].request.subject.name = |symbols|::intern_name(@mutable b.companion.groups.names, "|other|::Tests::run");
+    b.companion.groups.rows[0].request.provider.name = |symbols|::intern_name(@mutable b.companion.groups.names, "|other|::setup");
+    check(b.session.groups.count == 1 && b.session.groups.owner.invocation == b.session.last_activation);
+    let row: |returned|::Registration = b.session.groups.rows[0];
+    check(!row.disabled && !row.private_filesystem && row.request.source_span.source_id == 1);
+    check(row.request.subject.applied && row.request.subject.written.start == 32 && row.request.subject.written.end == 56);
+    check(row.request.provider.written.start == 58 && row.request.provider.written.end == 72);
+    check(|symbols|::name_equals(@b.session.groups.names, row.request.subject.name, "|suite|::Tests::run"));
+    check(|symbols|::name_equals(@b.session.groups.names, row.request.provider.name, "|suite|::setup"));
+    b.companion.groups.rows[0].registration.operation_id = 14;
+    check(!(invoke(b, published) in |receiver|::Invocation::Completed));
+    check(!b.session.host.roots.returned && b.session.host.roots.group_count == 0);
+    check(b.session.groups.count == 0 && b.session.groups.names.count == 0 && b.session.groups.owner.invocation == 0);
 }

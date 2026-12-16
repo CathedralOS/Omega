@@ -172,6 +172,19 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     waiting.call.site = mixed[2];
     check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
     publication.providers.count = 0;
+    // A group may surround the same query without becoming a Product
+    // request. Changing only its commit identity invalidates the roster.
+    publication.groups.count = 1;
+    publication.groups.rows[0].prepare = publication.providers.rows[0].prepare;
+    publication.groups.rows[0].registration = publication.providers.rows[0].select;
+    waiting.call.site = mixed[3];
+    check(prepare(@publication, @mixed[..], @waiting, @mutable fixture, @files, 17, product, @mutable payload[..]) > 0);
+    waiting.call.site = mixed[4];
+    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    waiting.call.site = mixed[3];
+    publication.groups.rows[0].registration.boundary_id = 12;
+    check(|adapter|::select(@publication, 3, @mixed[..], @waiting) in |adapter|::Selection::Refused);
+    publication.groups.count = 0;
     publication.roots.count = 0;
     publication.calls[1].operation_id = 2;
     waiting.call.site = second;
