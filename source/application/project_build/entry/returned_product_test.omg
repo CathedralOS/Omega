@@ -217,7 +217,7 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
     let published: |publish|::CanonicalPublishResult = publish_plan(b);
     check(published.ok && published.written > 0 && published.written <= b.artifact.length);
     let artifact: @[u8] = @b.artifact[..published.written];
-    let metadata: |inspection|::ModuleInspection = |inspection|::read(
+    let metadata: |inspection|::ModuleInspection = |inspection|::read_for_execution(
         artifact,
         |closed|::default_load_limits(),
         @mutable b.identities[..],

@@ -6,7 +6,11 @@ source and saved Psi. Start in [engine.omg](engine.omg) at
 For a trusted manifest, follow `verify_trusted_manifest` before execution.
 
 The engine lends a buffer to the [artifact inspector](../compiler/psi/artifact/codec/inspection/module_inspection.omg).
-The inspector decodes the published entry and returns a module summary.
+The [run command](../../application/commands/run/run.omg) and
+[Build receiver](../../application/project_build/entry/receiver_inputs.omg)
+each allocate one `EntryMetadataBuffer` and reuse it for the initial check
+and execution. Only `read_for_execution` opens the buffer to decode the
+published entry. The engine receives a module summary.
 Execution charges work against the [portable meter](../compiler/psi/semantics/work/meter.omg).
 
 | During execution | Follow |

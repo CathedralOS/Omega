@@ -6,7 +6,7 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/tags.omg;
-use {psi_publication_records}/published_entry.omg as publication;
+use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {wire}/record_views.omg as views;
@@ -17,7 +17,7 @@ public data Buffers {
     artifact: [u8; 16384];
     identities: [|prefix|::IdentitySlot; 128];
     declarations: [u8; 65536];
-    metadata: |publication|::PublishedEntryMetadata;
+    metadata: |inspection|::EntryMetadataBuffer;
     tables: |catalog|::ModuleCatalogTables;
     vm: |storage|::InterpreterState;
 }
