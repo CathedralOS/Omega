@@ -33,7 +33,7 @@ use {compiler_driver_provider_requests_and_preparation}/provider_requests.omg;
 use {compiler_driver_provider_requests_and_preparation}/stage_and_preparation.omg as stage_preparation;
 use {compiler_driver_provider_settlement}/provider_settlement.omg;
 use {compiler_driver_registered_tests_and_package_handoff}/package_handoff.omg;
-use {compiler_driver_registered_tests_and_package_handoff}/registered_tests.omg;
+use {compiler_foundation}/test-selection/selection.omg as roster;
 use {compiler_driver_resolve_and_type}/resolve_and_type.omg;
 use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg;
 use {compiler_driver_root_bindings_and_authored_defaults}/authored_defaults.omg;
@@ -629,8 +629,7 @@ machine run_minimal_compile_handoff_phase(
         advisory_key: |advisories|::AdvisoryKey { path_rank: 1u64, byte_offset: 10u64, source_rank: 1u64 },
         advisory_alias_id: 1u64,
         advisory_flag_satisfied: true,
-        test_selection_filter: |registered_tests|::TestSelectionFilter { .. },
-        evaluated_test_group_id: 1u64,
+        test_group_index: 0,
         test_machine_is_public: false,
         test_machine_is_direct_root: false,
         test_machine_in_closure: false
@@ -653,6 +652,9 @@ machine run_minimal_compile_handoff_phase(
     mutable effect_nodes: [|rewrite_analysis|::MachineEffectNode; 8];
     let empty_call_edges: [|rewrite_analysis|::CallEdge; 0] = [];
     let empty_advisories: [|advisories|::AdvisoryEntry; 0] = [];
+    let groups: [|roster|::Group; 0] = [];
+    let tags: [|roster|::Text; 0] = [];
+    let selectors: [|roster|::Selector; 0] = [];
     let empty_handoff: [|package_handoff|::RetainedProviderEntry; 0] = [];
 
     |compile_phase|::orchestrate_compile_judge_and_handoff(
@@ -684,9 +686,10 @@ machine run_minimal_compile_handoff_phase(
         @empty_advisories[..],
         @empty_u64[..],
         @empty_u64[..],
-        @empty_u64[..],
-        @empty_u64[..],
-        @empty_u64[..],
+        "",
+        @groups[..],
+        @tags[..],
+        @selectors[..],
         @empty_handoff[..],
         @empty_handoff[..],
         @empty_u64[..]

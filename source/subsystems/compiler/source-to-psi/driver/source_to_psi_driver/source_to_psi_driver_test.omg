@@ -34,7 +34,7 @@ use {compiler_driver_provider_requests_and_preparation}/provider_requests.omg;
 use {compiler_driver_provider_requests_and_preparation}/stage_and_preparation.omg as stage_preparation;
 use {compiler_driver_provider_settlement}/provider_settlement.omg;
 use {compiler_driver_registered_tests_and_package_handoff}/package_handoff.omg;
-use {compiler_driver_registered_tests_and_package_handoff}/registered_tests.omg;
+use {compiler_foundation}/test-selection/selection.omg as roster;
 use {compiler_driver_resolve_and_type}/resolve_and_type.omg;
 use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg;
 use {compiler_driver_root_bindings_and_authored_defaults}/authored_defaults.omg;
@@ -772,14 +772,11 @@ machine run_compile_phase_fixture(
     confirm_work_kind: u64,
     initial_judgment_accepted: bool,
     rewrite_span_start: u64,
-    filter_group_id: u64,
+    filter_start: u64,
     handoff_app_source_present: bool
 ) -> |compile_phase|::CompileHandoffOutcome
     reaches none
 {
-    mutable test_filter: |registered_tests|::TestSelectionFilter = |registered_tests|::TestSelectionFilter { group_count: 1u64, .. };
-    test_filter.group_ids[0u64] = filter_group_id;
-
     let summary: |compile_phase|::CompileHandoffSummary = |compile_phase|::CompileHandoffSummary {
         has_build_subject_package: has_build_subject_package,
         requested_deployment_target: 1u64,
@@ -844,8 +841,7 @@ machine run_compile_phase_fixture(
         advisory_key: |advisories|::AdvisoryKey { path_rank: 1u64, byte_offset: 10u64, source_rank: 1u64 },
         advisory_alias_id: 1u64,
         advisory_flag_satisfied: true,
-        test_selection_filter: test_filter,
-        evaluated_test_group_id: 10u64,
+        test_group_index: 0,
         test_machine_is_public: false,
         test_machine_is_direct_root: false,
         test_machine_in_closure: false
@@ -906,9 +902,20 @@ machine run_compile_phase_fixture(
     let incoming_advisories: [|advisories|::AdvisoryEntry; 1] = [|advisories|::AdvisoryEntry { key: |advisories|::AdvisoryKey { path_rank: 2u64, byte_offset: 30u64, source_rank: 1u64 }, alias_id: 2u64, flag_satisfied: false }];
     let deferred_spans: [u64; 2] = [100u64, 200u64];
     let completed_spans: [u64; 1] = [100u64];
-    let available_groups: [u64; 1] = [10u64];
-    let available_tags: [u64; 1] = [100u64];
-    let group_tags: [u64; 1] = [100u64];
+    let available_groups: [|roster|::Group; 2] = [
+        |roster|::Group {
+            name: |roster|::Text { start: 0, end: 4 },
+            first_tag: 0,
+            tag_end: 1
+        },
+        |roster|::Group {
+            name: |roster|::Text { start: 4, end: 8 },
+            first_tag: 1,
+            tag_end: 1
+        }
+    ];
+    let available_tags: [|roster|::Text; 1] = [|roster|::Text { start: 8, end: 12 }];
+    let filters: [|roster|::Selector; 1] = [|roster|::Selector::GroupName { value: |roster|::Text { start: filter_start, end: match filter_start { 0 -> 4, 4 -> 8, _ -> 16 } } }];
     let handoff_defaults: [|package_handoff|::RetainedProviderEntry; 1] = [|package_handoff|::RetainedProviderEntry { selection_id: 400u64, subject_path_id: 10u64, record_path_id: 11u64, application_path_id: 12u64, has_target: true, target_kind: |package_handoff|::TARGET_INTERPRETER, subject_stratum: |package_handoff|::STRATUM_BASE, record_stratum: |package_handoff|::STRATUM_BASE, has_application_anchor: true, application_source_present: handoff_app_source_present, application_stratum: |package_handoff|::STRATUM_BASE }];
     let empty_handoff: [|package_handoff|::RetainedProviderEntry; 0] = [];
     let build_paths: [u64; 2] = [10u64, 11u64];
@@ -942,9 +949,10 @@ machine run_compile_phase_fixture(
         @incoming_advisories[..],
         @deferred_spans[..],
         @completed_spans[..],
+        "UnitMorefastLost",
         @available_groups[..],
         @available_tags[..],
-        @group_tags[..],
+        @filters[..],
         @empty_handoff[..],
         @handoff_defaults[..],
         @build_paths[..]
@@ -1228,14 +1236,7 @@ public machine test_phase3_compile_build_product_judgment_rewrite_and_handoff()
     satisfies SourceToPsiDriverTests::run
     crashes? Trap
 {
-    let ok_outcome: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(
-        true,
-        |compile_product|::PROVIDER_WORK_COMPLETE,
-        true,
-        10u64,
-        10u64,
-        true
-    );
+    let ok_outcome: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(true, |compile_product|::PROVIDER_WORK_COMPLETE, true, 10u64, 0, true);
     require_ok(ok_outcome.status == |compile_phase|::COMPILE_HANDOFF_OK);
     require_ok(ok_outcome.build_subject_file_count == 2u64);
     require_ok(ok_outcome.build_conformance_count == 1u64);
@@ -1257,19 +1258,14 @@ public machine test_phase3_compile_build_product_judgment_rewrite_and_handoff()
     require_ok(ok_outcome.advisory_unsatisfied_warnings == 1u64);
     require_ok(ok_outcome.remaining_deferred_span_count == 1u64);
     require_ok(ok_outcome.test_group_included);
+    let other: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(true, |compile_product|::PROVIDER_WORK_COMPLETE, true, 10, 4, true);
+    require_ok(other.status == |compile_phase|::COMPILE_HANDOFF_OK && !other.test_group_included);
     require_ok(ok_outcome.handoff_default_count == 1u64);
     require_ok(ok_outcome.handoff_required_path_count == 1u64);
     require_ok(ok_outcome.wired_subpackage_count == 7u64);
 
     // Negative twin 1: missing Build subject package refused fail-closed.
-    let bad_build: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(
-        false,
-        |compile_product|::PROVIDER_WORK_COMPLETE,
-        true,
-        10u64,
-        10u64,
-        true
-    );
+    let bad_build: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(false, |compile_product|::PROVIDER_WORK_COMPLETE, true, 10u64, 0, true);
     require_ok(bad_build.status == |compile_phase|::COMPILE_HANDOFF_ERR_BUILD_INPUTS);
 
     // Negative twin 2: unexpected layouts during confirmation refused fail-closed.
@@ -1278,31 +1274,17 @@ public machine test_phase3_compile_build_product_judgment_rewrite_and_handoff()
         |compile_product|::PROVIDER_WORK_PREPARE_LAYOUTS,
         true,
         10u64,
-        10u64,
+        0,
         true
     );
     require_ok(bad_confirm.status == |compile_phase|::COMPILE_HANDOFF_ERR_PRODUCT_ORCHESTRATION);
 
     // Negative twin 3: refused lowered-source judgment propagated fail-closed.
-    let bad_judge: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(
-        true,
-        |compile_product|::PROVIDER_WORK_COMPLETE,
-        false,
-        10u64,
-        10u64,
-        true
-    );
+    let bad_judge: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(true, |compile_product|::PROVIDER_WORK_COMPLETE, false, 10u64, 0, true);
     require_ok(bad_judge.status == |compile_phase|::COMPILE_HANDOFF_ERR_JUDGMENT_REFUSED);
 
     // Negative twin 4: overlapping rewrite edit refused fail-closed.
-    let bad_rewrite: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(
-        true,
-        |compile_product|::PROVIDER_WORK_COMPLETE,
-        true,
-        2u64,
-        10u64,
-        true
-    );
+    let bad_rewrite: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(true, |compile_product|::PROVIDER_WORK_COMPLETE, true, 2u64, 0, true);
     require_ok(bad_rewrite.status == |compile_phase|::COMPILE_HANDOFF_ERR_REWRITE_ANALYSIS);
 
     // Negative twin 5: unknown test group filter refused fail-closed.
@@ -1311,20 +1293,13 @@ public machine test_phase3_compile_build_product_judgment_rewrite_and_handoff()
         |compile_product|::PROVIDER_WORK_COMPLETE,
         true,
         10u64,
-        999u64,
+        12,
         true
     );
     require_ok(bad_test_group.status == |compile_phase|::COMPILE_HANDOFF_ERR_TEST_OR_HANDOFF);
 
     // Negative twin 6: missing captured package handoff application source refused fail-closed.
-    let bad_handoff: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(
-        true,
-        |compile_product|::PROVIDER_WORK_COMPLETE,
-        true,
-        10u64,
-        10u64,
-        false
-    );
+    let bad_handoff: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(true, |compile_product|::PROVIDER_WORK_COMPLETE, true, 10u64, 0, false);
     require_ok(bad_handoff.status == |compile_phase|::COMPILE_HANDOFF_ERR_TEST_OR_HANDOFF);
 
     // Dedicated Build-compilation orchestration positive & negative twin.
@@ -1458,7 +1433,7 @@ public machine test_unified_source_to_psi_driver_composition_and_ready()
         true,
         10u64
     );
-    let phase3_ok: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(true, |compile_product|::PROVIDER_WORK_COMPLETE, true, 10u64, 10u64, true);
+    let phase3_ok: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(true, |compile_product|::PROVIDER_WORK_COMPLETE, true, 10u64, 0, true);
 
     let unified_ok: |driver|::SourceToPsiDriverOutcome = |driver|::combine_source_to_psi_driver_phases(phase1_ok, phase2_ok, phase3_ok);
     require_ok(unified_ok.status == |driver|::DRIVER_OK);
@@ -1498,14 +1473,7 @@ public machine test_unified_source_to_psi_driver_composition_and_ready()
     require_ok(unified_bad2.phase_status == |policy_phase|::PROVIDER_POLICY_ERR_NATIVE_BINDING);
 
     // Negative twin: Phase 3 failure propagates with exact phase & status.
-    let phase3_bad: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(
-        true,
-        |compile_product|::PROVIDER_WORK_COMPLETE,
-        false,
-        10u64,
-        10u64,
-        true
-    );
+    let phase3_bad: |compile_phase|::CompileHandoffOutcome = run_compile_phase_fixture(true, |compile_product|::PROVIDER_WORK_COMPLETE, false, 10u64, 0, true);
     let unified_bad3: |driver|::SourceToPsiDriverOutcome = |driver|::combine_source_to_psi_driver_phases(phase1_ok, phase2_ok, phase3_bad);
     require_ok(unified_bad3.admitted_roots.count == 0);
     require_ok(unified_bad3.status == |driver|::DRIVER_ERR_COMPILE_HANDOFF);

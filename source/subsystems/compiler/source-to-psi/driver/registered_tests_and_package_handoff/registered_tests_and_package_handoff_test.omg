@@ -1,3 +1,4 @@
+use {compiler_foundation}/test-selection/selection.omg as roster;
 use package_handoff.omg as handoff;
 use registered_tests.omg as tests;
 
@@ -24,29 +25,31 @@ public machine test_registered_test_selection_validation_and_filtering()
     satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
     crashes? Trap
 {
-    let available_groups: [u64; 3] = [10u64, 20u64, 30u64];
-    let available_tags: [u64; 3] = [100u64, 200u64, 300u64];
-
-    let valid_filter: |tests|::TestSelectionFilter = |tests|::TestSelectionFilter {
-        group_count: 1u64,
-        group_ids: [20u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        include_tag_count: 1u64,
-        include_tag_ids: [100u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64],
-        exclude_tag_count: 1u64,
-        exclude_tag_ids: [300u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
-    };
-    require_true(|tests|::validate_test_selection(@valid_filter, available_groups[0u64..3u64], available_tags[0u64..3u64]) == |tests|::TEST_SELECT_OK);
-
-    let tags_fast: [u64; 1] = [100u64];
-    let tags_fast_and_slow: [u64; 2] = [100u64, 300u64];
-    require_true(|tests|::test_selection_includes(@valid_filter, 20u64, tags_fast[0u64..1u64]));
-    require_true(!|tests|::test_selection_includes(@valid_filter, 10u64, tags_fast[0u64..1u64]));
-    require_true(!|tests|::test_selection_includes(@valid_filter, 20u64, tags_fast_and_slow[0u64..2u64]));
-
-    // Negative twin: unknown excluded tag refuses
-    mutable bad_exclude: |tests|::TestSelectionFilter = valid_filter;
-    bad_exclude.exclude_tag_ids[0u64] = 999u64;
-    require_true(|tests|::validate_test_selection(@bad_exclude, available_groups[0u64..3u64], available_tags[0u64..3u64]) == |tests|::TEST_SELECT_UNKNOWN_EXCLUDED_TAG);
+    let name: |roster|::Text = |roster|::Text { start: 0, end: 4 };
+    let fast: |roster|::Text = |roster|::Text { start: 4, end: 8 };
+    let slow: |roster|::Text = |roster|::Text { start: 8, end: 12 };
+    let groups: [|roster|::Group; 2] = [
+        |roster|::Group { name: name, first_tag: 0, tag_end: 1 },
+        |roster|::Group {
+            name: |roster|::Text { start: 12, end: 16 },
+            first_tag: 1,
+            tag_end: 2
+        }
+    ];
+    let tags: [|roster|::Text; 2] = [fast, slow];
+    mutable selectors: [|roster|::Selector; 3] = [
+        |roster|::Selector::GroupName { value: name },
+        |roster|::Selector::Tag { value: fast },
+        |roster|::Selector::ExcludeTag { value: slow }
+    ];
+    let selected: |roster|::Selection = |roster|::select_group("UnitfastslowMore", @groups[..], @tags[..], @selectors[..], 0);
+    require_true(|tests|::selection_status(selected, @selectors[..]) == |tests|::TEST_SELECT_OK && (selected in |roster|::Selection::Selected));
+    // The tag is registered on another group. It cannot select this one.
+    selectors[1] = |roster|::Selector::Tag { value: slow };
+    let skipped: |roster|::Selection = |roster|::select_group("UnitfastslowMore", @groups[..], @tags[..], @selectors[..2], 0);
+    require_true(|tests|::selection_status(skipped, @selectors[..2]) == |tests|::TEST_SELECT_OK && (skipped in |roster|::Selection::Skipped));
+    let bad_index: |roster|::Selection = |roster|::select_group("UnitfastslowMore", @groups[..], @tags[..], @selectors[..], 2);
+    require_true(|tests|::selection_status(bad_index, @selectors[..]) == |tests|::TEST_SELECT_INVALID_REGISTRATION);
 
     // Deferred subject machine policy: private or direct root in closure
     require_true(|tests|::machine_is_deferred_test_subject(false, false, true));
@@ -54,38 +57,39 @@ public machine test_registered_test_selection_validation_and_filtering()
     require_true(!|tests|::machine_is_deferred_test_subject(true, false, true));
 }
 
-public machine test_selection_requires_all_requested_ids()
+public machine test_late_operands_are_checked_after_the_first_eight()
     satisfies CompilerDriverRegisteredTestsAndPackageHandoffTests::run
     crashes? Trap
 {
-    let ids: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];
-    let tags: [u64; 1] = [8];
-    mutable filter: |tests|::TestSelectionFilter = |tests|::TestSelectionFilter {
-        group_count: 8,
-        group_ids: ids,
-        include_tag_count: 8,
-        include_tag_ids: ids,
-        exclude_tag_count: 7,
-        exclude_tag_ids: ids
-    };
-    require_true(|tests|::validate_test_selection(@filter, @ids[..], @ids[..]) == |tests|::TEST_SELECT_OK);
-    require_true(|tests|::test_selection_includes(@filter, 8, @tags[..]));
-    filter.exclude_tag_count = 8;
-    require_true(!|tests|::test_selection_includes(@filter, 8, @tags[..]));
-
-    // Every retained ID is known. Only the unrepresented tail is invalid.
-    filter.exclude_tag_count = 9;
-    filter.exclude_tag_ids[7] = 1;
-    require_true(|tests|::validate_test_selection(@filter, @ids[..], @ids[..]) == |tests|::TEST_SELECT_CAPACITY);
-    require_true(!|tests|::test_selection_includes(@filter, 8, @tags[..]));
-    filter.exclude_tag_count = 0;
-    filter.include_tag_count = 9;
-    require_true(|tests|::validate_test_selection(@filter, @ids[..], @ids[..]) == |tests|::TEST_SELECT_CAPACITY);
-    require_true(!|tests|::test_selection_includes(@filter, 8, @tags[..]));
-    filter.include_tag_count = 8;
-    filter.group_count = 9;
-    require_true(|tests|::validate_test_selection(@filter, @ids[..], @ids[..]) == |tests|::TEST_SELECT_CAPACITY);
-    require_true(!|tests|::test_selection_includes(@filter, 8, @tags[..]));
+    let name: |roster|::Text = |roster|::Text { start: 0, end: 4 };
+    let tag: |roster|::Text = |roster|::Text { start: 4, end: 8 };
+    let unknown: |roster|::Text = |roster|::Text { start: 8, end: 12 };
+    let groups: [|roster|::Group; 1] = [|roster|::Group { name: name, first_tag: 0, tag_end: 1 }];
+    let tags: [|roster|::Text; 1] = [tag];
+    let include: |roster|::Selector = |roster|::Selector::Tag { value: tag };
+    mutable filters: [|roster|::Selector; 9] = [
+        include,
+        include,
+        include,
+        include,
+        include,
+        include,
+        include,
+        include,
+        include
+    ];
+    require_true(|roster|::select_group("Unitfastlate", @groups[..], @tags[..], @filters[..], 0) in |roster|::Selection::Selected);
+    filters[8] = |roster|::Selector::ExcludeTag { value: tag };
+    require_true(|roster|::select_group("Unitfastlate", @groups[..], @tags[..], @filters[..], 0) in |roster|::Selection::Skipped);
+    filters[8] = |roster|::Selector::ExcludeTag { value: unknown };
+    let excluded: |roster|::Selection = |roster|::select_group("Unitfastlate", @groups[..], @tags[..], @filters[..], 0);
+    require_true(|tests|::selection_status(excluded, @filters[..]) == |tests|::TEST_SELECT_UNKNOWN_EXCLUDED_TAG);
+    filters[8] = |roster|::Selector::Tag { value: unknown };
+    let included: |roster|::Selection = |roster|::select_group("Unitfastlate", @groups[..], @tags[..], @filters[..], 0);
+    require_true(|tests|::selection_status(included, @filters[..]) == |tests|::TEST_SELECT_UNKNOWN_TAG);
+    filters[8] = |roster|::Selector::GroupName { value: unknown };
+    let named: |roster|::Selection = |roster|::select_group("Unitfastlate", @groups[..], @tags[..], @filters[..], 0);
+    require_true(|tests|::selection_status(named, @filters[..]) == |tests|::TEST_SELECT_UNKNOWN_GROUP);
 }
 
 public machine test_package_handoff_defaults_and_required_source_paths()

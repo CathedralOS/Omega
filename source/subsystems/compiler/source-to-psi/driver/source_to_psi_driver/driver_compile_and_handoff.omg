@@ -5,6 +5,7 @@ use {compiler_driver_compile_build}/compile_build.omg;
 use {compiler_driver_compile_product}/compile_product.omg;
 use {compiler_driver_judge_lowered_source}/judge_lowered_source.omg as judge_lowered;
 use {compiler_driver_registered_tests_and_package_handoff}/package_handoff.omg;
+use {compiler_foundation}/test-selection/selection.omg as roster;
 use {compiler_driver_registered_tests_and_package_handoff}/registered_tests.omg;
 use {compiler_driver_resolve_and_type}/resolve_and_type.omg;
 use {compiler_driver_rewrite_analysis}/rewrite_analysis.omg;
@@ -92,8 +93,7 @@ public data CompileHandoffSummary [copy] {
     advisory_key: |advisories|::AdvisoryKey;
     advisory_alias_id: u64;
     advisory_flag_satisfied: bool;
-    test_selection_filter: |registered_tests|::TestSelectionFilter;
-    evaluated_test_group_id: u64;
+    test_group_index: u64;
     test_machine_is_public: bool;
     test_machine_is_direct_root: bool;
     test_machine_in_closure: bool;
@@ -304,9 +304,10 @@ public machine orchestrate_compile_judge_and_handoff(
     incoming_advisories: @[|advisories|::AdvisoryEntry],
     deferred_advisory_spans: @[u64],
     completed_advisory_spans: @[u64],
-    sorted_available_test_groups: @[u64],
-    sorted_available_test_tags: @[u64],
-    evaluated_test_group_tags: @[u64],
+    test_text: @[u8],
+    test_groups: @[|roster|::Group],
+    test_tags: @[|roster|::Text],
+    test_selectors: @[|roster|::Selector],
     handoff_overrides: @[|package_handoff|::RetainedProviderEntry],
     handoff_defaults: @[|package_handoff|::RetainedProviderEntry],
     sorted_handoff_build_paths: @[u64]
@@ -428,9 +429,10 @@ public machine orchestrate_compile_judge_and_handoff(
                                         incoming_advisories,
                                         deferred_advisory_spans,
                                         completed_advisory_spans,
-                                        sorted_available_test_groups,
-                                        sorted_available_test_tags,
-                                        evaluated_test_group_tags,
+                                        test_text,
+                                        test_groups,
+                                        test_tags,
+                                        test_selectors,
                                         handoff_overrides,
                                         handoff_defaults,
                                         sorted_handoff_build_paths,
@@ -485,9 +487,10 @@ machine orchestrate_resolve_judge_and_handoff_tail(
     incoming_advisories: @[|advisories|::AdvisoryEntry],
     deferred_advisory_spans: @[u64],
     completed_advisory_spans: @[u64],
-    sorted_available_test_groups: @[u64],
-    sorted_available_test_tags: @[u64],
-    evaluated_test_group_tags: @[u64],
+    test_text: @[u8],
+    test_groups: @[|roster|::Group],
+    test_tags: @[|roster|::Text],
+    test_selectors: @[|roster|::Selector],
     handoff_overrides: @[|package_handoff|::RetainedProviderEntry],
     handoff_defaults: @[|package_handoff|::RetainedProviderEntry],
     sorted_handoff_build_paths: @[u64],
@@ -610,16 +613,15 @@ machine orchestrate_resolve_judge_and_handoff_tail(
                                                         deferred_advisory_spans.length,
                                                         completed_advisory_spans
                                                     );
-                                                    let test_select_status: u8 = |registered_tests|::validate_test_selection(
-                                                        @summary.test_selection_filter,
-                                                        sorted_available_test_groups,
-                                                        sorted_available_test_tags
+                                                    let selection: |roster|::Selection = |roster|::select_group(
+                                                        test_text,
+                                                        test_groups,
+                                                        test_tags,
+                                                        test_selectors,
+                                                        summary.test_group_index
                                                     );
-                                                    let group_included: bool = |registered_tests|::test_selection_includes(
-                                                        @summary.test_selection_filter,
-                                                        summary.evaluated_test_group_id,
-                                                        evaluated_test_group_tags
-                                                    );
+                                                    let test_select_status: u8 = |registered_tests|::selection_status(selection, test_selectors);
+                                                    let group_included: bool = selection in |roster|::Selection::Selected;
                                                     let deferred_subject: bool = |registered_tests|::machine_is_deferred_test_subject(
                                                         summary.test_machine_is_public,
                                                         summary.test_machine_is_direct_root,
