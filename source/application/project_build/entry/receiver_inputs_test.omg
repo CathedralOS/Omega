@@ -1,4 +1,5 @@
 use receiver_inputs.omg as receiver;
+use returned_tests.omg as tests;
 use returned_product.omg as product;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -7,6 +8,9 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_block_wire}/block_wire.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
@@ -171,6 +175,14 @@ machine program(
         ..
     };
     buffers.input.machine_count = 1;
+    publish_program(buffers)
+}
+
+machine publish_program(
+    buffers: @mutable Buffers
+) -> |publish|::CanonicalPublishResult
+    crashes? Trap
+{
     let result: |publish|::CanonicalPublishResult = |publish|::publish_canonical_psiart_v4(
         @buffers.input,
         @mutable buffers.scratch,
@@ -227,8 +239,8 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
         |views|::FieldSpan { offset: 9, length: 9 }
     ];
     match invoke(buffers, published, 1, @spans[..], "--verbose--verbose") {
-        |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination } -> {
-            check(receiver_type == 4 && root_id != 0);
+        |receiver|::Invocation::Completed { receiver_type, root_id, proof, tests_disabled, destination } -> {
+            check(receiver_type == 4 && root_id != 0 && !tests_disabled);
             check(destination in |product|::Destination::InvalidPlan);
             match proof {
                 |receiver|::ProofLimit::Terms { value } -> check(value == 64),
@@ -258,12 +270,140 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
     }
 }
 
+// Give both fields IDs distinct from their identities. The first execution
+// leaves the initialized Boolean untouched. The next writes it from Psi.
+public machine test_disabled_flag_follows_the_executed_store(
+    buffers: @mutable Buffers
+)
+    satisfies ReceiverInputTests::run
+    terminates?
+    crashes? Trap
+{
+    _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    let facet: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Tests");
+    let parent: u64 = |publish|::push_name_bytes(@mutable buffers.input, "tests");
+    let flag: u64 = |publish|::push_name_bytes(@mutable buffers.input, "disabled");
+    buffers.input.structural_fields[3] = |publish|::PublishedStructuralField {
+        id: 71,
+        name_start: parent,
+        name_len: 5,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        field_type: |fields|::FieldType::Structural { type_id: 5 },
+        ..
+    };
+    buffers.input.structural_fields[4] = |publish|::PublishedStructuralField {
+        id: 83,
+        name_start: flag,
+        name_len: 8,
+        relevance: |fields|::TAG_RELEVANCE_RELEVANT,
+        field_type: |publish|::field_type_scalar(|publish|::PublishedScalarSpec { kind: |publish|::SCALAR_KIND_BOOL, width: 1 }),
+        ..
+    };
+    buffers.input.structural_field_count = 5;
+    buffers.input.structural_types[3].field_count = 3;
+    buffers.input.structural_types[4] = |publish|::PublishedStructuralTypeSpec {
+        id: 5,
+        name_start: facet,
+        name_len: 10,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: true,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        first_field: 4,
+        field_count: 1,
+        ..
+    };
+    buffers.input.structural_type_count = 5;
+    mutable spans: [|views|::FieldSpan; 1];
+    let initial: |publish|::CanonicalPublishResult = publish_program(buffers);
+    match invoke(buffers, initial, 1, @spans[..0], "") {
+        |receiver|::Invocation::Completed { tests_disabled,.. } -> check(!tests_disabled),
+        _ -> {
+            crash Trap;
+        }
+    };
+    // An operand path names the parent by its interned identity. The
+    // trailing field operand names the leaf by its declaration ID.
+    let identity: u32 = buffers.scratch.structural_field_id_idx[3];
+    check(identity != 0 && identity != 71);
+    buffers.input.path_segs[0] = |publish|::PublishedPathSeg { tag: |places|::SEG_FIELD, field_index: identity, .. };
+    buffers.input.path_seg_count = 1;
+    buffers.input.struct_ops[0] = |publish|::PublishedStructOp {
+        op_tag: |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE,
+        result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
+        id_a: 1,
+        id_b: 83,
+        id_c: 1,
+        count_a: 1,
+        ..
+    };
+    buffers.input.struct_op_count = 1;
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1,
+        kind: |scalar|::BOOLEAN_CONSTANT,
+        constant: 1,
+        result: |scalar|::ScalarValue { id: 1, scalar_type: |scalar|::boolean_type() },
+        ..
+    };
+    buffers.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2,
+        kind: |publish|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() },
+        ..
+    };
+    buffers.input.op_count = 2;
+    buffers.input.blocks.rows[0].op_count = 2;
+    let written: |publish|::CanonicalPublishResult = publish_program(buffers);
+    match invoke(buffers, written, 1, @spans[..0], "") {
+        |receiver|::Invocation::Completed { tests_disabled,.. } -> check(tests_disabled),
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
 machine finish_without_product(
     buffers: @mutable Buffers,
     returned: |engine|::RecordInvocation,
-    path: |storage|::PathKey
+    path: |storage|::PathKey,
+    selection: |tests|::Selection
 ) -> |receiver|::Invocation {
-    |receiver|::finish(@buffers.vm, 7, returned, path, "", @buffers.identities[..0], @buffers.tables.structural_types[..0], @mutable buffers.product_text[..])
+    |receiver|::finish(
+        @buffers.vm,
+        7,
+        returned,
+        path,
+        selection,
+        "",
+        @buffers.identities[..0],
+        @buffers.tables.structural_types[..0],
+        @mutable buffers.product_text[..]
+    )
+}
+
+public machine test_declared_flag_requires_a_boolean_on_the_returned_root(
+    buffers: @mutable Buffers
+)
+    satisfies ReceiverInputTests::run
+    terminates?
+    crashes? Trap
+{
+    let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
+    let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
+    let flag: |tests|::Selection = |tests|::Selection::Declared { path: path };
+    let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 3 };
+    buffers.vm.cell_count = 0;
+    check(|storage|::cell_set(@mutable buffers.vm, 4, path, |values|::bool_val(true)));
+    check(finish_without_product(buffers, returned, |storage|::empty_path(), flag) in |receiver|::Invocation::InvalidReceiver);
+    check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::u64_val(1)));
+    check(finish_without_product(buffers, returned, |storage|::empty_path(), flag) in |receiver|::Invocation::InvalidReceiver);
+    check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::bool_val(true)));
+    match finish_without_product(buffers, returned, |storage|::empty_path(), flag) {
+        |receiver|::Invocation::Completed { tests_disabled,.. } -> check(tests_disabled),
+        _ -> {
+            crash Trap;
+        }
+    }
 }
 
 public machine test_proof_limit_reads_the_returned_value_only_on_success(
@@ -277,9 +417,9 @@ public machine test_proof_limit_reads_the_returned_value_only_on_success(
     let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 3 };
     buffers.vm.cell_count = 0;
-    check(finish_without_product(buffers, returned, path) in |receiver|::Invocation::InvalidReceiver);
+    check(finish_without_product(buffers, returned, path, |tests|::Selection::Absent) in |receiver|::Invocation::InvalidReceiver);
     check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::u64_val(27)));
-    match finish_without_product(buffers, returned, path) {
+    match finish_without_product(buffers, returned, path, |tests|::Selection::Absent) {
         |receiver|::Invocation::Completed { proof,.. } -> {
             match proof {
                 |receiver|::ProofLimit::Terms { value } -> check(value == 27),
@@ -293,9 +433,9 @@ public machine test_proof_limit_reads_the_returned_value_only_on_success(
         }
     };
     check(|storage|::cell_set(@mutable buffers.vm, 3, path, |values|::u64_val(0)));
-    check(finish_without_product(buffers, returned, path) in |receiver|::Invocation::ZeroProofLimit);
+    check(finish_without_product(buffers, returned, path, |tests|::Selection::Absent) in |receiver|::Invocation::ZeroProofLimit);
     let failed: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::Unavailable, root_id: 0 };
-    check(finish_without_product(buffers, failed, path) in |receiver|::Invocation::Stopped);
+    check(finish_without_product(buffers, failed, path, |tests|::Selection::Invalid) in |receiver|::Invocation::Stopped);
 }
 
 public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
