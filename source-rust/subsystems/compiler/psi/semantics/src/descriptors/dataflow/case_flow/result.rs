@@ -164,11 +164,7 @@ impl ResultCases {
             }
         });
 
-        if !additions.is_empty() {
-            self.facts.extend(additions);
-            self.facts
-                .sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        }
+        merge_sorted_by_path(&mut self.facts, additions);
         let mut joined_zeroed: Vec<(Vec<DescriptorPathSegment>, ZeroedSubtree)> = Vec::new();
         if !self.zeroed.is_empty() && !other.zeroed.is_empty() {
             for (path, left_sub) in &self.zeroed {
@@ -188,22 +184,21 @@ impl ResultCases {
                     }
                 }
             }
+            let mut right_zeroed: Vec<(Vec<DescriptorPathSegment>, ZeroedSubtree)> = Vec::new();
             for (path, right_sub) in &other.zeroed {
-                if self.get_zeroed(path).is_none()
-                    && let Err(index) = joined_zeroed
-                        .binary_search_by(|(existing, _)| existing.as_slice().cmp(path.as_slice()))
-                {
+                if self.get_zeroed(path).is_none() {
                     for (left_path, left_sub) in &self.zeroed {
                         if let Some(rel) = path.strip_prefix(left_path.as_slice())
                             && let Some(sliced) = left_sub.slice_descendant(types.clone(), rel)
                             && let Some(merged) = sliced.intersect(right_sub)
                         {
-                            joined_zeroed.insert(index, (path.clone(), merged));
+                            right_zeroed.push((path.clone(), merged));
                             break;
                         }
                     }
                 }
             }
+            merge_sorted_by_path(&mut joined_zeroed, right_zeroed);
         }
         self.zeroed = joined_zeroed;
     }
@@ -296,4 +291,53 @@ impl ResultCases {
         }
         Some(())
     }
+}
+
+fn merge_sorted_by_path<T>(
+    left: &mut Vec<(Vec<DescriptorPathSegment>, T)>,
+    right: Vec<(Vec<DescriptorPathSegment>, T)>,
+) {
+    if right.is_empty() {
+        return;
+    }
+    if left.is_empty() {
+        *left = right;
+        return;
+    }
+    if left.last().is_some_and(|(last, _)| last < &right[0].0) {
+        left.extend(right);
+        return;
+    }
+    let mut merged = Vec::with_capacity(left.len() + right.len());
+    let mut left_iter = std::mem::take(left).into_iter();
+    let mut right_iter = right.into_iter();
+    let mut next_left = left_iter.next();
+    let mut next_right = right_iter.next();
+    loop {
+        match (next_left, next_right) {
+            (Some(left_entry), Some(right_entry)) => {
+                if left_entry.0 <= right_entry.0 {
+                    merged.push(left_entry);
+                    next_left = left_iter.next();
+                    next_right = Some(right_entry);
+                } else {
+                    merged.push(right_entry);
+                    next_left = Some(left_entry);
+                    next_right = right_iter.next();
+                }
+            }
+            (Some(left_entry), None) => {
+                merged.push(left_entry);
+                merged.extend(left_iter);
+                break;
+            }
+            (None, Some(right_entry)) => {
+                merged.push(right_entry);
+                merged.extend(right_iter);
+                break;
+            }
+            (None, None) => break,
+        }
+    }
+    *left = merged;
 }
