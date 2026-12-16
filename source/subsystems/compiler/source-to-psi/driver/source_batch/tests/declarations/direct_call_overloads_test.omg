@@ -130,6 +130,27 @@ public machine test_structural_case_membership_captures_a_shared_byte_payload()
     check(publication.input.path_segs[0].tag == 7u8 && publication.input.path_segs[0].u64_a == publication.input.structural_cases[1].id);
 }
 
+public machine test_structural_case_membership_captures_the_last_remaining_payload()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Source<'s> { case Other; case Bundled(flag: bool, name: @'s[u8]); } machine use_bytes(x: @[u8]) {} machine main(x: @Source) { match x { Source::Other -> use_bytes(\"default\"), Source::Bundled { name, .. } -> use_bytes(name) } }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.struct_arg_count == 2 && publication.input.struct_op_result_count == 1);
+    check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
+    check(publication.input.path_seg_count == 2 && publication.input.path_segs[1].field_index == 1);
+    check(publication.input.path_segs[0].tag == 7u8 && publication.input.path_segs[0].u64_a == publication.input.structural_cases[1].id);
+}
+
 public machine test_structural_case_membership_preserves_the_subject_path()
     satisfies DirectCallOverloadTests::run
     crashes? Trap
@@ -201,7 +222,7 @@ public machine test_affine_record_arguments_settle_only_the_selected_case()
     satisfies DirectCallOverloadTests::run
     crashes? Trap
 {
-    let source: @[u8] = "data Ticket { code: u64; } data Bundle { case Single(item: Ticket); case Pair(left: Ticket, right: Ticket); case Nothing; } machine read(t: Ticket) -> u64 { t.code } machine main(b: Bundle) -> u64 { transition b { Bundle::Single { item } -> read(item), Bundle::Pair { right, .. } -> read(right), _ -> 0u64 } }";
+    let source: @[u8] = "data Ticket { code: u64; } data Bundle { case Single(item: Ticket); case Pair(left: Ticket, right: Ticket); case Nothing; } machine read(t: Ticket) -> u64 { t.code } machine main(b: Bundle) -> u64 { transition b { Bundle::Single { item } -> read(item), Bundle::Nothing -> 0u64, Bundle::Pair { right, .. } -> read(right) } }";
     mutable workspace: |envelope|::Stage06Workspace;
     mutable publication: |envelope|::CanonicalPsiartWorkspace;
     mutable bytes: [u8; 16384];

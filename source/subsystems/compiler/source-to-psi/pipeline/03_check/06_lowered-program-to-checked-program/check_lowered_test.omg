@@ -1744,16 +1744,32 @@ public machine test_payload_evidence_requires_the_selected_edge_and_subject()
     let empty: |bounds|::BlockSet = |bounds|::BlockSet { .. };
     let positive: |bounds|::BlockSet = |bounds|::include(empty, 0);
     mutable read: |lpir|::LoweredInst = |lpir|::LoweredInst { op: |lpir|::OP_FIELD_READ, arg_a: subject, imm_u64: 52, .. };
-    require_ok(|bounds|::payload_test(@program, @typed, @branches[..], @positive, read) == test);
-    require_ok(|bounds|::payload_test(@program, @typed, @branches[..], @empty, read) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read) == 52);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @empty, read) == 0);
     read.arg_a = other;
-    require_ok(|bounds|::payload_test(@program, @typed, @branches[..], @positive, read) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read) == 0);
     read.arg_a = subject;
     read.imm_u64 = 53;
-    require_ok(|bounds|::payload_test(@program, @typed, @branches[..], @positive, read) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read) == 0);
     read.imm_u64 = 52;
+    program.records[50] = |lpir|::SourceRecord::Cases { first: 0, count: 3 };
+    program.cases[0] = |lpir|::SourceCase { symbol: 52, .. };
+    program.cases[1] = |lpir|::SourceCase { symbol: 53, .. };
+    program.cases[2] = |lpir|::SourceCase { symbol: 54, .. };
+    program.case_count = 3;
+    read.imm_u64 = 54;
+    let both: |bounds|::BlockSet = |bounds|::include(positive, 1);
+    branches[1] = branches[0];
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read) == 0);
+    branches[1].variant = 53;
+    branches[1].case_subject = other;
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read) == 0);
+    branches[1].case_subject = subject;
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read) == 54);
+    read.imm_u64 = 52;
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @empty, @both, read) == 0);
     program.locals[0].is_mutable = true;
-    require_ok(|bounds|::payload_test(@program, @typed, @branches[..], @positive, read) == 0);
+    require_ok(|bounds|::payload_case(@program, @typed, @branches[..], @positive, @empty, read) == 0);
 }
 
 public machine test_reversed_guard_protects_only_its_original_operands()
