@@ -1809,6 +1809,102 @@ fn gui_samples_stage02_resolution_is_clean() {
     );
 }
 
+#[test]
+fn dungeon_crawler_gui_samples_pass_stage03_and_stage04_with_qualified_const_extents() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for rel in [
+        "samples/programs/gui/dungeon_crawler/main.omg",
+        "samples/programs/gui/dungeon_crawler/windows.omg",
+        "samples/programs/gui/dungeon_crawler_smoke/main.omg",
+        "samples/programs/gui/dungeon_crawler_models/main.omg",
+    ] {
+        let entry_path = root.join(rel);
+        let mut import_roots = super::SideTableImportRoots::with_library_root(&library_root);
+        if let Some(entry_dir) = entry_path.parent() {
+            import_roots.register_build_manifest_paths(entry_dir);
+        }
+        let mut timings = crate::CompileTimings::default();
+        let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry_path,
+            &import_roots,
+            &mut timings,
+        )
+        .unwrap_or_else(|e| panic!("{rel}: load failed: {e:?}"));
+        let resolved =
+            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+        assert!(
+            resolved.side_table.resolve_refusals.is_empty(),
+            "{rel}: expected 0 Stage 02 refusals, got {:?}",
+            resolved.side_table.resolve_refusals
+        );
+        let typed = symbol_resolved_trees_to_typed_trees::side_table::type_resolved_syntax_program(
+            resolved,
+        );
+        assert!(
+            typed.typed.refusals().is_empty(),
+            "{rel}: expected 0 Stage 03 refusals, got {:?}",
+            typed.typed.refusals()
+        );
+        let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &typed.typed,
+            &request.specialization_requests,
+        );
+        assert!(
+            prepared.refusals().is_empty(),
+            "{rel}: expected 0 Stage 04 refusals, got {:?}",
+            prepared.refusals()
+        );
+    }
+
+    // Fail-closed negative twin 1: non-constant array extent must still be refused.
+    let (neg_extent_syntax, neg_extent_sources) =
+        parse_fixture_raw("data BadExtent { values: [i32; NO_SUCH_CONST]; }\nmachine main() {}");
+    let mut neg_extent_req = super::SideTablePipelineRequest::from_syntax_trees(neg_extent_syntax);
+    neg_extent_req.resolution.sources = Some(Arc::new(neg_extent_sources));
+    let neg_extent_resolved =
+        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(neg_extent_req.resolution);
+    let neg_extent_typed =
+        symbol_resolved_trees_to_typed_trees::side_table::type_resolved_syntax_program(
+            neg_extent_resolved,
+        );
+    assert!(
+        neg_extent_typed
+            .typed
+            .refusals()
+            .iter()
+            .any(|r| { r.kind == typed_trees::side_table::TypeRefusalKind::InvalidArrayExtent }),
+        "unknown const array extent must fail closed with InvalidArrayExtent, got {:?}",
+        neg_extent_typed.typed.refusals()
+    );
+
+    // Fail-closed negative twin 2: signed const passed to `const N: u64` generic param must still
+    // be refused with TypeMismatch.
+    let (neg_const_syntax, neg_const_sources) = parse_fixture_raw(
+        "const NEG: i32 = -1;\ndata Boxed<const N: u64> { values: [i32; N]; }\nmachine main(b: Boxed<NEG>) {}",
+    );
+    let mut neg_const_req = super::SideTablePipelineRequest::from_syntax_trees(neg_const_syntax);
+    neg_const_req.resolution.sources = Some(Arc::new(neg_const_sources));
+    let neg_const_resolved =
+        syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(neg_const_req.resolution);
+    let neg_const_typed =
+        symbol_resolved_trees_to_typed_trees::side_table::type_resolved_syntax_program(
+            neg_const_resolved,
+        );
+    assert!(
+        neg_const_typed
+            .typed
+            .refusals()
+            .iter()
+            .any(|r| { r.kind == typed_trees::side_table::TypeRefusalKind::TypeMismatch }),
+        "signed const for u64 const generic param must fail closed with TypeMismatch, got {:?}",
+        neg_const_typed.typed.refusals()
+    );
+}
+
 #[derive(Debug, PartialEq)]
 enum SealedPsiExecutionOutcome {
     Executed(terminal_interpreter::TerminalExecutionStatus),
