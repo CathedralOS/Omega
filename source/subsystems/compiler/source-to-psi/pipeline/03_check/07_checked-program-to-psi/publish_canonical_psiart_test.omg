@@ -3071,6 +3071,49 @@ public machine test_service_requests_bind_the_installed_pair_to_one_catalog_entr
     require_ok(request(@resolved, @typed, 0, commit, bufs) in |requests|::Request::Unsupported);
     typed.selections[0].requirement_symbol = 0;
     require_ok(request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
+    // A Product reference survives reuse of the typed names. It cannot
+    // add a declaration to the Build catalog or the machine's reach.
+    typed.selections[0].operands.source_span.source_id = 7;
+    typed.selections[0].operands.source_span.span.start = 2;
+    typed.selections[0].operands.source_span.span.end = 16;
+    typed.selections[0].operands.subject.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|io|::Sink");
+    typed.selections[0].operands.subject.written.start = 19;
+    typed.selections[0].operands.subject.written.end = 33;
+    typed.selections[0].operands.subject.applied = true;
+    _ = |resolved_table|::intern_name(@mutable bufs.workspace.boundaries.requests.service_names, "another");
+    match request(@resolved, @typed, 1, prepare, bufs) {
+        |requests|::Request::PrepareProductService { occurrence, operand } -> {
+            require_ok(occurrence == 1 && operand.subject.applied && operand.source_span.source_id == 7);
+            require_ok(operand.subject.written.start == 19 && operand.subject.written.end == 33);
+            require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.service_names, operand.subject.name, "|io|::Sink"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match request(@resolved, @typed, 1, commit, bufs) {
+        |requests|::Request::DescribeProductService { occurrence, operand } -> {
+            require_ok(occurrence == 1 && operand.source_span.span.start == 2 && operand.source_span.span.end == 16);
+            require_ok(operand.subject.applied && operand.provider.name == 0);
+            require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.service_names, operand.subject.name, "|io|::Sink"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_ok(bufs.workspace.input.service_count == 1 && bufs.workspace.input.machine_service_id_count == 0);
+    typed.selections[0].operands.subject.written.start = 16;
+    require_ok(request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].operands.subject.written.start = 19;
+    typed.selections[0].operands.provider.name = 1;
+    require_ok(request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].operands.provider.name = 0;
+    typed.selections[0].commit = prepare;
+    require_ok(request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);
+    typed.selections[0].commit = commit;
+    typed.selection_names.count = 0;
+    require_ok(request(@resolved, @typed, 1, commit, bufs) in |requests|::Request::Unsupported);
+    require_ok(|resolved_table|::name_equals(@bufs.workspace.boundaries.requests.service_names, 2, "|io|::Sink"));
     typed.selections[0].requirement_symbol = subject;
     typed.selections[0].commit = prepare;
     require_ok(request(@resolved, @typed, 1, prepare, bufs) in |requests|::Request::Unsupported);

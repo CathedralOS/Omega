@@ -19,6 +19,9 @@ public data Request [copy] {
     // an artifact catalog id, never a typed symbol or a syntax handle.
     case PrepareService(occurrence: u32, service: u64);
     case DescribeService(occurrence: u32, service: u64);
+    // Product services carry source identity until dependencies are admitted.
+    case PrepareProductService(occurrence: u32, operand: |types|::ProductOperands);
+    case DescribeProductService(occurrence: u32, operand: |types|::ProductOperands);
 }
 
 public data Call [copy] {
@@ -35,6 +38,7 @@ public data Companions {
     fingerprint: [u8; 32];
     roots: |roots|::Bindings;
     providers: |providers|::Bindings;
+    service_names: |symbols|::NamePool;
     count: u64;
     calls: [Call; |codec|::CANONICAL_MAX_STRUCT_OPS];
     refused: bool;
@@ -73,16 +77,22 @@ machine shared(
 // publication boundary also require the installed protocol and the exact
 // declaration named by this occurrence. Deferred Product names have no
 // catalog identity in this Build.
-public machine service_requirement(
+public data Requirement [copy] {
+    case Invalid;
+    case Service(symbol: u32);
+    case ProductService;
+}
+
+public machine selected_requirement(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     occurrence: u32,
     application: u32
-) -> u32 {
+) -> Requirement {
     let at: u64 = (occurrence as u64) -| 1;
     transition {
-        occurrence == 0 || at >= typed.selection_count || at >= typed.selections.length -> 0,
-        resolved.selection_protocol == 0 || resolved.selection_receiver == 0 -> 0,
+        occurrence == 0 || at >= typed.selection_count || at >= typed.selections.length -> Requirement::Invalid,
+        resolved.selection_protocol == 0 || resolved.selection_receiver == 0 -> Requirement::Invalid,
         _ -> {
             let row: |types|::BuildSelection = typed.selections[at];
             let owner: u32 = row.requirement_symbol;
@@ -92,14 +102,45 @@ public machine service_requirement(
                 _ -> false
             };
             transition {
-                !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_SERVICE_DESCRIPTION -> 0,
-                row.protocol != |ops|::SEL_PROTO_DESCRIBE_SERVICE || row.names.count != 1 || row.target != 0 -> 0,
-                application != row.prepare && application != row.commit -> 0,
-                owner == 0 || owner > resolved.symbol_count || index >= |symbols|::MAX_SYMBOLS -> 0,
-                resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[index] -> 0,
-                resolved.type_parameters[index].count != 0 || resolved.generic_binders[index].lifetimes != 0 -> 0,
-                !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE) || !selection_member(resolved, typed, row.commit, row.protocol) -> 0,
-                _ -> owner
+                !installed || row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_SERVICE_DESCRIPTION -> Requirement::Invalid,
+                row.protocol != |ops|::SEL_PROTO_DESCRIBE_SERVICE || row.names.count != 1 || row.target != 0 || row.values.count != 0 -> Requirement::Invalid,
+                application != row.prepare && application != row.commit -> Requirement::Invalid,
+                !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE) || !selection_member(resolved, typed, row.commit, row.protocol) ->
+                    Requirement::Invalid,
+                owner == 0 -> Requirement::ProductService,
+                owner > resolved.symbol_count || index >= |symbols|::MAX_SYMBOLS -> Requirement::Invalid,
+                resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !resolved.symbol_is_boundary_trait[index] -> Requirement::Invalid,
+                resolved.type_parameters[index].count != 0 || resolved.generic_binders[index].lifetimes != 0 -> Requirement::Invalid,
+                _ -> Requirement::Service { symbol: owner }
+            }
+        }
+    }
+}
+
+// The typed page and its name pool may be reused before the Product
+// graph exists. Keep the application spelling and its author together.
+public machine product_service(
+    typed: @|types|::TypedSyntaxSideTable,
+    occurrence: u32,
+    prepare: bool,
+    names: @mutable |symbols|::NamePool
+) -> Request {
+    let at: u64 = occurrence as u64;
+    transition {
+        at == 0 || at > typed.selection_count || at > typed.selections.length -> Request::Unsupported,
+        _ -> {
+            mutable saved: |types|::ProductOperands = typed.selections[at - 1].operands;
+            transition {
+                saved.source_span.span.start >= saved.source_span.span.end || saved.source_span.span.end >= saved.subject.written.start -> Request::Unsupported,
+                saved.subject.written.start >= saved.subject.written.end || saved.provider.name != 0 -> Request::Unsupported,
+                _ -> {
+                    saved.subject.name = |roots|::keep(@typed.selection_names, saved.subject.name, names);
+                    transition {
+                        saved.subject.name == 0 -> Request::Unsupported,
+                        prepare -> Request::PrepareProductService { occurrence: occurrence, operand: saved },
+                        _ -> Request::DescribeProductService { occurrence: occurrence, operand: saved }
+                    }
+                }
             }
         }
     }
