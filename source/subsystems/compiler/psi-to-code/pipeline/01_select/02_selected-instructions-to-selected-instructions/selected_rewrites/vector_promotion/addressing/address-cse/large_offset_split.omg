@@ -454,13 +454,18 @@ machine apply_one_user(
     }
 }
 
-public machine split_aarch64_large_address_offsets(
+// Mirrors `address_cse.rs::split_aarch64_large_address_offsets` (`#19184`):
+// disqualifies candidates referenced by `VirtualRegisterOrigin::SpillAddress`,
+// `LocalStorageSlotId::Spill`, or spill `SelectedMemoryAccess` roles in
+// addition to terminator and edge uses.
+public machine split_aarch64_large_address_offsets_with_spills(
     arch: u8,
     insts: @mutable [InstRec],
     inst_count: u64,
     is_multi_def: @[bool],
     term_and_edge_uses: @[u64],
     term_and_edge_count: u64,
+    spill_ref_vregs: @[u64],
     cands: @mutable [CandState],
     users: @mutable [SplitUser]
 ) -> bool {
@@ -478,6 +483,7 @@ public machine split_aarch64_large_address_offsets(
                         false -> {
                             let user_len: u64 = scan_uses_loop(insts, inst_count, cands, users, 0u64, 0u64);
                             _ = disqualify_slice_loop(term_and_edge_uses, term_and_edge_count, cands, 0u64);
+                            _ = disqualify_slice_loop(spill_ref_vregs, spill_ref_vregs.length, cands, 0u64);
                             let changed: bool = apply_def_splits_loop(insts, cands, 0u64, false);
                             _ = apply_user_offsets_loop(insts, cands, users, user_len, 0u64);
                             changed
@@ -487,4 +493,28 @@ public machine split_aarch64_large_address_offsets(
             }
         }
     }
+}
+
+public machine split_aarch64_large_address_offsets(
+    arch: u8,
+    insts: @mutable [InstRec],
+    inst_count: u64,
+    is_multi_def: @[bool],
+    term_and_edge_uses: @[u64],
+    term_and_edge_count: u64,
+    cands: @mutable [CandState],
+    users: @mutable [SplitUser]
+) -> bool {
+    let empty_spills: [u64; 0] = [];
+    split_aarch64_large_address_offsets_with_spills(
+        arch,
+        insts,
+        inst_count,
+        is_multi_def,
+        term_and_edge_uses,
+        term_and_edge_count,
+        @empty_spills[..],
+        cands,
+        users
+    )
 }
