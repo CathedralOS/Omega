@@ -3163,10 +3163,18 @@ machine lower_single_machine(
                     true -> {
                         let arity: u32 = prepared.specs.arg_count[slot];
                         let owner: u64 = machine_sym as u64;
+                        let binder_owner: u64 = match declaration.generics.type_parameters.count == 0u32 && arity > 0u32 && owner > 0u64 && owner <= resolved.symbol_parent.length
+                                && resolved.symbol_parent[owner - 1u64] != 0u32 {
+                            true -> resolved.symbol_parent[owner - 1u64] as u64,
+                            false -> owner
+                        };
+                        let expected_arity: u32 = match binder_owner != owner && binder_owner > 0u64 && binder_owner <= resolved.type_parameters.length {
+                            true -> resolved.type_parameters[binder_owner - 1u64].count,
+                            false -> declaration.generics.type_parameters.count
+                        };
                         match {
-                            arity != declaration.generics.type_parameters.count ->
-                                |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
-                            arity != 0 && !valid_instance(resolved, typed, @prepared.specs, owner, slot) ->
+                            arity != expected_arity -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, machine_sym),
+                            arity != 0 && !valid_instance(resolved, typed, @prepared.specs, binder_owner, slot) ->
                                 |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, machine_sym),
                             _ ->
                                 lower_instance(
