@@ -521,6 +521,7 @@ machine linked(
                     @ops[row.first_operation..ops.length],
                     arguments,
                     row,
+                    0,
                     0
                 ) {
                 true -> linked(graph, reach, summary, params, ops, arguments, machine_index + 1),
@@ -589,7 +590,8 @@ machine check_calls(
     caller_ops: @[|scalar|::ScalarOperation],
     arguments: @[u64],
     caller: MachineSummary,
-    operation_index: u64
+    operation_index: u64,
+    ordinal: u64
 ) -> bool
     requires operation_index <= caller.body.operation_count
     terminates by caller.body.operation_count - operation_index
@@ -601,7 +603,7 @@ machine check_calls(
         // and trapping operations against the caller's Trap route.
         // Keep every other non-leaf subject to the direct-call checks below.
         (caller_ops[operation_index].kind >= |scalar|::INTEGER_CONSTANT && caller_ops[operation_index].kind <= |scalar|::INTEGER_WIDEN) || |scalar|::native_checked_integer(caller_ops[operation_index].kind) || |scalar|::local_record_operation(caller_ops[operation_index].kind) || (caller.body.has_trapping_integer && |scalar|::is_trapping_integer(@caller_ops[operation_index])) ->
-            check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
+            check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1, ordinal),
         !|scalar|::direct_call(caller_ops[operation_index].kind) -> false,
         _ -> {
             let op: |scalar|::ScalarOperation = caller_ops[operation_index];
@@ -613,8 +615,11 @@ machine check_calls(
                 _ -> {
                     let callee: MachineSummary = summary.machines[target];
                     let recursive: bool = reaches_machine(reach.rows[target], source);
+                    let row: |scope|::GraphMachine = graph.rows[source];
+                    let site: u64 = row.first_call +| ordinal;
+                    let covered: bool = ordinal < row.call_count && site < graph.progress.length && graph.progress[site];
                     let crashes_covered: bool = (callee.body.crash_mask & caller.body.crash_mask) == callee.body.crash_mask;
-                    transition crashes_covered && (!recursive || !graph.rows[source].decl.envelope_terminates) && callee.first_parameter <= params.length
+                    transition crashes_covered && (!recursive || !row.decl.envelope_terminates || covered) && callee.first_parameter <= params.length
                             && |scalar|::call_at(
                             caller.body,
                             callee.body,
@@ -626,7 +631,7 @@ machine check_calls(
                             operation_index,
                             recursive
                         ) {
-                        true -> check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1),
+                        true -> check_calls(graph, reach, summary, params, caller_params, caller_ops, arguments, caller, operation_index + 1, ordinal +| 1),
                         _ -> false
                     }
                 }

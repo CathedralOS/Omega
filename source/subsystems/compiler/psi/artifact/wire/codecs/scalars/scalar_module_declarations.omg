@@ -467,6 +467,8 @@ public data ScalarGraph {
     obligation_owner_count: u32;
     rows: [GraphMachine; CATALOG_MACHINE_CAPACITY];
     sites: [|body|::DirectCallSite; 1024];
+    // Closure selection compacts rows, never the spans they own.
+    progress: [bool; 1024];
 }
 
 // The wire catalog owns framing and exact EOF. Select the subset whose
@@ -744,7 +746,114 @@ public machine decode_declaration_graph(
                 |foundation|::require_unique_nonempty_identities(@declared[..total], @mutable scratch[..]) != |foundation|::ERR_OK -> false,
                 !headers(bytes, p, graph, identities, 0) || !count_is(bytes, p, count.value) -> false,
                 !associations(bytes, p, graph, 0) || !proof_plan(bytes, p, count.value, graph) -> false,
-                _ -> (count_is(bytes, p, count.value) && summaries(bytes, p, graph, 0) && empty_lists(bytes, p, 2))
+                _ -> (count_is(bytes, p, count.value) && summaries(bytes, p, graph, 0) && progress_scope(bytes, p, graph))
+            }
+        }
+    }
+}
+
+// Match foundation_validation/declarations/proof_scope.rs. Component
+// members are one-based declarations. Call ordinals index the complete
+// caller summary, including earlier calls outside the component.
+machine progress_scope(
+    bytes: @[u8],
+    p: @mutable |cursor|::Cursor,
+    graph: @mutable ScalarGraph
+) -> bool {
+    let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
+    mutable owners: [u32; CATALOG_MACHINE_CAPACITY];
+    // Pending evaluation conditions are not executable evidence.
+    count.ok && count.value as u64 <= graph.count && count_is(bytes, p, 0) && components(bytes, p, graph, @mutable owners[..], count.value)
+
+    machine components(
+        bytes: @[u8],
+        p: @mutable |cursor|::Cursor,
+        graph: @mutable ScalarGraph,
+        owners: @mutable [u32],
+        remaining: u32
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let size: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
+                transition {
+                    !size.ok || size.value == 0 || size.value as u64 > graph.count -> false,
+                    !members(bytes, p, owners, graph.count, remaining, size.value) -> false,
+                    _ -> {
+                        let calls: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
+                        transition calls.ok && calls.value as u64 <= graph.call_count && edges(bytes, p, graph, owners, remaining, calls.value) {
+                            true -> components(bytes, p, graph, owners, remaining - 1),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine members(
+        bytes: @[u8],
+        p: @mutable |cursor|::Cursor,
+        owners: @mutable [u32],
+        count: u64,
+        component: u32,
+        remaining: u32
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let member: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
+                let id: u64 = member.value as u64;
+                transition {
+                    !member.ok || id == 0 || id > count || id > owners.length || owners[id - 1] != 0 -> false,
+                    _ -> {
+                        owners[id - 1] = component;
+                        members(bytes, p, owners, count, component, remaining - 1)
+                    }
+                }
+            }
+        }
+    }
+
+    machine edges(
+        bytes: @[u8],
+        p: @mutable |cursor|::Cursor,
+        graph: @mutable ScalarGraph,
+        owners: @[u32],
+        component: u32,
+        remaining: u32
+    ) -> bool
+        terminates by remaining
+    {
+        transition remaining == 0 {
+            true -> true,
+            false -> {
+                let source: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
+                let ordinal: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
+                let target: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, p);
+                let caller: u64 = source.value as u64;
+                let callee: u64 = target.value as u64;
+                transition {
+                    !source.ok || !ordinal.ok || !target.ok -> false,
+                    caller == 0 || caller > owners.length || owners[caller - 1] != component || caller > graph.rows.length -> false,
+                    callee == 0 || callee > owners.length || owners[callee - 1] != component -> false,
+                    _ -> {
+                        let row: GraphMachine = graph.rows[caller - 1];
+                        let site: u64 = row.first_call +| ordinal.value as u64;
+                        transition {
+                            ordinal.value as u64 >= row.call_count || site >= graph.sites.length || site >= graph.progress.length -> false,
+                            graph.sites[site].callee != callee || graph.progress[site] -> false,
+                            _ -> {
+                                graph.progress[site] = true;
+                                edges(bytes, p, graph, owners, component, remaining - 1)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1006,6 +1115,7 @@ machine summary_calls(
             transition {
                 !target.ok || ordinal == 0 || ordinal > graph.count || ordinal > graph.rows.length || !empty_lists(bytes, p, 3) -> false,
                 _ -> {
+                    graph.progress[site_index] = false;
                     graph.sites[site_index].callee = graph.rows[ordinal - 1].decl.
                     machine;
                     summary_calls(bytes, p, graph, site_index + 1, end)
