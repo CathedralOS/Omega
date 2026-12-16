@@ -7,8 +7,15 @@ machine add(
     requires |x86|::cpu_supports(|x86|::Feature::Avx2)
 {
     mutable output: [i32; 8];
-    asm { vpaddd_i32x8 output, left, right }
+    vpaddd_i32x8(@write output, left, right);
     output
+}
+
+asm machine vpaddd_i32x8(destination: @write [i32; 8], left: @[i32; 8], right: @[i32; 8])
+    requires |x86|::cpu_supports(|x86|::Feature::Avx2)
+{
+    vpaddd_i32x8 $destination, left, right;
+    ret;
 }
 
 machine dispatch(

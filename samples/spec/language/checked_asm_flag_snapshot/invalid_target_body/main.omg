@@ -35,15 +35,7 @@ X86ObserveTarget satisfies SelectedObserveTarget {
     {
         SelectedBodyCheck::require_tag(17u64);
      mutable snapshot: u64 = 0;
-     asm clobbers rax, rflags, r10, r15 {
-         mov eax, 1;
-         sub eax, 1;
-         pushfq snapshot;
-         jmp observed;
-         asm machine observed requires (snapshot & 64u64) == 0u64 {
-             nop
-         }
-     }
+     take_snapshot(@mutable snapshot);
      transition (snapshot & 64u64) == 64u64 { true -> done(), false -> bad() }
      machine done() {}
      machine bad() crashes Trap { crash Trap; }
@@ -56,15 +48,7 @@ ArmObserveTarget satisfies SelectedObserveTarget {
     {
         SelectedBodyCheck::require_tag(29u64);
      mutable snapshot: u64 = 0;
-     asm clobbers rax, rflags, r10, r15 {
-         mov eax, 1;
-         sub eax, 1;
-         pushfq snapshot;
-         jmp observed;
-         asm machine observed requires (snapshot & 64u64) == 0u64 {
-             nop
-         }
-     }
+     take_snapshot(@mutable snapshot);
      transition (snapshot & 64u64) == 64u64 { true -> done(), false -> bad() }
      machine done() {}
      machine bad() crashes Trap { crash Trap; }
@@ -77,4 +61,16 @@ machine x86_entry() crashes? Trap {
 machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
+}
+
+asm machine take_snapshot(snapshot: @mutable u64)
+    ensures ($snapshot & 64u64) == 64u64
+{
+    mov eax, 1;
+    sub eax, 1;
+    pushfq $snapshot;
+    jmp observed;
+    asm machine observed requires ($snapshot & 64u64) == 0u64 {
+        ret;
+    }
 }

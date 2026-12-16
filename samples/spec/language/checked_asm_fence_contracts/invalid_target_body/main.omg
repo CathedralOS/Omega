@@ -10,11 +10,7 @@ X86Ordered satisfies SelectedOrdered {
     machine ordered(input: u32) -> u32
     requires input == 37 ensures result == 37
     {
-        asm requires input == 37 ensures input == 37 clobbers rax {
-            lfence;
-            sfence;
-            mfence
-        }
+        x86_fence(input);
         input
     }
 }
@@ -23,11 +19,7 @@ ArmOrdered satisfies SelectedOrdered {
     machine ordered(input: u32) -> u32
     requires input == 37 ensures result == 37
     {
-        asm requires input == 37 ensures input == 37 clobbers x0 {
-            dmb ld;
-            dmb st;
-            dmb sy
-        }
+        arm_fence(input);
         input
     }
 }
@@ -43,3 +35,25 @@ machine consume(value: u32) requires value == 37 crashes? Trap {
 }
 
 machine main() crashes? Trap { consume(forward(37)); }
+
+asm machine x86_fence(input: u32)
+    requires input == 37
+    ensures input == 37
+    clobbers rax
+{
+    lfence;
+    sfence;
+    mfence;
+    ret;
+}
+
+asm machine arm_fence(input: u32)
+    requires input == 37
+    ensures input == 37
+    clobbers x0
+{
+    dmb ld;
+    dmb st;
+    dmb sy;
+    ret;
+}

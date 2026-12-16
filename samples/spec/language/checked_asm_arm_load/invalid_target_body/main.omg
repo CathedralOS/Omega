@@ -36,9 +36,7 @@ X86Load satisfies SelectedLoad {
         SelectedBodyCheck::require_tag(17u64);
         let source: u32 = 37;
         mutable loaded: u32 = 0;
-        asm {
-            mov loaded, [source]
-        }
+        x86_load(@write loaded, source);
         transition loaded == 37 {
             true -> done(),
             false -> bad()
@@ -55,9 +53,7 @@ ArmLoad satisfies SelectedLoad {
         SelectedBodyCheck::require_tag(29u64);
         let source: u32 = 37;
         mutable loaded: u32 = 0;
-        asm {
-            ldr loaded, [source]
-        }
+        arm_load(@write loaded, source);
         transition loaded == 37 {
             true -> done(),
             false -> bad()
@@ -73,4 +69,16 @@ machine x86_entry() crashes? Trap {
 machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
+}
+
+asm machine x86_load(loaded: @write u32, source: u32)
+{
+    mov $loaded, [source];
+    ret;
+}
+
+asm machine arm_load(loaded: @write u32, source: u32)
+{
+    ldr $loaded, [source];
+    ret;
 }
