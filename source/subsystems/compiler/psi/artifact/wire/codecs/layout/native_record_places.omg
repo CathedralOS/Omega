@@ -1,4 +1,4 @@
-// Local operation-result places in a native scalar body. Keep field
+// Parameters and local operation-result places in a native scalar body. Keep field
 // identities separate from their positions in the packed record.
 use codecs/sections/structure/layout_catalog.omg as layout;
 use codecs/structural/structural_stores.omg as stores;
@@ -249,7 +249,20 @@ public data Place [copy] {
     live: bool;
 }
 
+// The call boundary carries a single plain, owned record. Keep the
+// storage id for call linking and its identity for the checked declaration.
+public data RecordParameter [copy] {
+    place: u64;
+    storage: u64;
+    identity: u32;
+    count: u64;
+    start: u64;
+    end: u64;
+}
+
 public data Locals {
+    retire: u64;
+    first_place: u64;
     slots: [Place; 64];
     roots: [u64; 64];
     root_count: u64;
@@ -276,10 +289,29 @@ public machine declarations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     records: @[|catalog|::StructuralRow],
-    locals: @mutable Locals
+    locals: @mutable Locals,
+    parameter: @mutable RecordParameter
 ) -> bool {
     let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
-    locals.count = n.value as u64;
+    // Rust numbers places from one in each machine. The Omega
+    // publisher can continue the module's numbering in the next body.
+    // For a parameterless caller the first operation owns the first
+    // place. Peek its ID, then let read_places validate every row.
+    let first: u64 = match {
+        parameter.place != 0 -> parameter.place - 1,
+        !n.ok || n.value == 0 -> 0,
+        _ -> {
+            mutable head: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable head, bytes);
+            match id.status == |codec|::CODEC_OK && id.value != 0 {
+                true -> id.value - 1,
+                false -> locals.slots.length
+            }
+        }
+    };
+    locals.first_place = first;
+    locals.count = first +| (n.value as u64);
+    locals.retire = 0;
     locals.total = 0;
     locals.case_count = 0;
     locals.established = 0;
@@ -289,7 +321,36 @@ public machine declarations(
     locals.selected_case = 0;
     locals.closed = false;
     locals.root_count = 0;
-    n.ok && locals.count <= locals.slots.length && read_places(bytes, pos, records, locals, 0, n.value as u64)
+    transition {
+        !n.ok || locals.count > locals.slots.length -> false,
+        parameter.place == 0 -> read_places(bytes, pos, records, locals, first, n.value as u64),
+        n.value == 0 || first >= locals.slots.length -> false,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
+            let decoded: |places|::ReadPlaceResult = |places|::decode_structural_place_kind(@mutable reader, bytes);
+            let row: u64 = record_index(records, parameter.storage, 0);
+            pos.offset = reader.offset;
+            transition {
+                id.status != |codec|::CODEC_OK || id.value != parameter.place || decoded.status != |codec|::CODEC_OK -> false,
+                decoded.value.tag != |places|::PLACE_PARAMETER || decoded.value.ordinal_or_pos != 0 || row >= records.length -> false,
+                !read_record(bytes, records, @records[row], locals, false) -> false,
+                _ -> {
+                    parameter.identity = records[row].header.identity;
+                    parameter.count = locals.total;
+                    locals.slots[first] = Place {
+                        storage: parameter.storage,
+                        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+                        count: locals.total,
+                        live: true,
+                        ..
+                    };
+                    locals.established = 1;
+                    read_places(bytes, pos, records, locals, first + 1, (n.value as u64) - 1)
+                }
+            }
+        }
+    }
 }
 
 machine read_places(
@@ -683,7 +744,8 @@ public machine establish(
     let invalid: Place = Place { .. };
     let id: u64 = result.prefix.slot_id;
     transition {
-        result.code != |results|::OK || id == 0 || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length -> invalid,
+        result.code != |results|::OK || id <= locals.first_place || id > locals.count || id > locals.slots.length || locals.established >= locals.slots.length ->
+            invalid,
         result.qualifications.count != 0 || result.projected_qualifications.count != 0 || result.additional_input_qualifications.count != 0 || result.qualification_establishments.count != 0 || result.claims.count != 0 ->
             invalid,
         _ -> {
@@ -907,13 +969,40 @@ public machine discard_root(
     pos: @mutable |cursor|::Cursor,
     dest: u64
 ) -> bool {
+    whole_cleanup(bytes, pos, dest, |operands|::TAG_CLEANUP_DISCARD_ROOT)
+}
+
+// A temporary passed by value can retire on the jump immediately
+// following the call. It is no longer available to subsequent blocks.
+public machine retire_argument(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    locals: @mutable Locals
+) -> bool {
+    let dest: u64 = locals.retire;
+    transition {
+        dest == 0 || dest > locals.slots.length || !stable_record(locals, dest) -> false,
+        !whole_cleanup(bytes, pos, dest, |operands|::TAG_CLEANUP_RETIRE_HOME) -> false,
+        _ -> {
+            locals.slots[dest - 1].live = false;
+            true
+        }
+    }
+}
+
+machine whole_cleanup(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    dest: u64,
+    tag: u8
+) -> bool {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     mutable action: |operands|::AffineCleanupAction;
     mutable transfers: [|operands|::ClaimTransfer; 0];
     mutable obligations: [u64; 0];
     let status: u8 = |operands|::decode_affine_cleanup_action(@mutable reader, bytes, @mutable action, @mutable transfers[..], @mutable obligations[..]);
     pos.offset = reader.offset;
-    status == |codec|::CODEC_OK && action.tag == |operands|::TAG_CLEANUP_DISCARD_ROOT && action.subject.place == dest && dest != 0
+    status == |codec|::CODEC_OK && action.tag == tag && action.subject.place == dest && dest != 0
 }
 
 // A Rust local binding can move a constructed value into a vacant home.

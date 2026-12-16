@@ -10,6 +10,7 @@ use {operation_operands}/integer_arithmetic.omg as integer;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
+use {psi_artifact_codec}/publication/declaration_tags.omg as selectors;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -389,6 +390,187 @@ machine compile_helper(
         @mutable state.image_output[..]
     );
     result.admitted && result.failed_stage == |driver|::STAGE_NONE
+}
+
+// The helper receives a pair in two registers. Its wire ValueId 1
+// must not collide with the incoming first field.
+public machine test_owned_record_call_preserves_field_order_and_parameter_identity(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap
+{
+    direct_call_input(bufs);
+    owned_pair(@mutable bufs.publish_input);
+    require_ok(compile_helper(bufs));
+    let call: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[2];
+    require_ok(call.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && call.call_arg_count == 2);
+    require_ok(call.call_arguments[0] == 1 && call.call_arguments[1] == 2);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_count == 2);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[0] == |abstract_ir|::SCALAR_TYPE_U64);
+    require_ok(bufs.bridge_workspace.input_program.functions[1].parameter_types[1] == |abstract_ir|::SCALAR_TYPE_U8);
+    require_ok(bufs.bridge_workspace.input_program.operations[3].left_value_id == 1);
+    require_ok(bufs.bridge_workspace.input_program.operations[3].result_value_id == 3);
+
+    bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_SHARED_BORROW;
+    require_ok(!compile_helper(bufs));
+    bufs.publish_input.struct_args[0].access = |selectors|::ACCESS_OWNED;
+
+    // A second declaration with identical scalar layout is not the
+    // type the caller supplied, even with a valid read in the helper.
+    let other: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::Alt");
+    bufs.publish_input.structural_types[1] = bufs.publish_input.structural_types[0];
+    bufs.publish_input.structural_types[1].id = 2;
+    bufs.publish_input.structural_types[1].name_start = other;
+    bufs.publish_input.structural_types[1].first_field = 2;
+    bufs.publish_input.structural_type_count = 2;
+    bufs.publish_input.structural_fields[2] = bufs.publish_input.structural_fields[0];
+    bufs.publish_input.structural_fields[2].id = 17;
+    bufs.publish_input.structural_fields[3] = bufs.publish_input.structural_fields[1];
+    bufs.publish_input.structural_fields[3].id = 18;
+    bufs.publish_input.structural_field_count = 4;
+    bufs.publish_input.structural_params[0].structural_type = 2;
+    bufs.publish_input.struct_ops[2].id_b = 17;
+    require_ok(!compile_helper(bufs));
+
+    // Publish the helper before main. Its parameter takes PlaceId 1,
+    // so the caller's first operation result now has PlaceId 2.
+    direct_call_input(bufs);
+    owned_pair(@mutable bufs.publish_input);
+    helper_first(@mutable bufs.publish_input);
+    require_ok(compile_helper(bufs));
+    require_ok(bufs.bridge_workspace.input_program.functions[0].parameter_count == 2);
+    require_ok(bufs.bridge_workspace.input_program.operations[3].call_arg_count == 2);
+
+    machine helper_first(
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) {
+        let caller: |canonical_publish|::PublishedMachineSpec = input.machines[0];
+        input.machines[0] = input.machines[1];
+        input.machines[1] = caller;
+        input.machines[0].id = 1;
+        input.machines[1].id = 2;
+        input.entry = |semantic_prefix|::CallableEntry::Machine { id: 2 };
+        input.struct_ops[1].id_a = 1;
+        let result: |canonical_publish|::PublishedStructuralPlace = input.structural_places[0];
+        input.structural_places[0] = input.structural_places[1];
+        input.structural_places[1] = result;
+        input.machines[0].first_structural_place = 0;
+        input.machines[1].first_structural_place = 1;
+        input.structural_places[0].place_id = 1;
+        input.structural_params[0].place_id = 1;
+        input.struct_ops[2].id_a = 1;
+        input.structural_places[1].place_id = 2;
+        input.struct_op_results[0].place_id = 2;
+        input.struct_args[0].place_id = 2;
+    }
+
+    machine owned_pair(
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    )
+        crashes? Trap
+    {
+        let name: u64 = |canonical_publish|::push_name_bytes(input, "root::Row");
+        let value: u64 = |canonical_publish|::push_name_bytes(input, "value");
+        let tag: u64 = |canonical_publish|::push_name_bytes(input, "tag");
+        input.structural_types[0] = |canonical_publish|::PublishedStructuralTypeSpec {
+            id: 1,
+            name_start: name,
+            name_len: 9,
+            multiplicity: 1,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            shape_tag: 1,
+            field_count: 2,
+            ..
+        };
+        input.structural_type_count = 1;
+        input.structural_fields[0] = |canonical_publish|::PublishedStructuralField {
+            id: 7,
+            name_start: value,
+            name_len: 5,
+            relevance: 1,
+            field_type: |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
+                kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
+                width: 64
+            }),
+            ..
+        };
+        input.structural_fields[1] = |canonical_publish|::PublishedStructuralField {
+            id: 8,
+            name_start: tag,
+            name_len: 3,
+            relevance: 1,
+            field_type: |canonical_publish|::field_type_scalar(|canonical_publish|::PublishedScalarSpec {
+                kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
+                width: 8
+            }),
+            ..
+        };
+        input.structural_field_count = 2;
+        input.ops[0] = input.ops[3];
+        input.ops[1].result.scalar_type = |scalar_body|::unsigned_type(8);
+        input.op_count = 2;
+        input.record_field_inits[0] = |canonical_publish|::PublishedRecordFieldInit {
+            field_id: 7,
+            value_tag: |structural|::RECORD_FIELD_SCALAR,
+            scalar_value: input.ops[0].result.id,
+            ..
+        };
+        input.record_field_inits[1] = |canonical_publish|::PublishedRecordFieldInit {
+            field_id: 8,
+            value_tag: |structural|::RECORD_FIELD_SCALAR,
+            scalar_value: input.ops[1].result.id,
+            ..
+        };
+        input.record_field_init_count = 2;
+        require_ok(|canonical_publish|::push_constructor(input, 3, 1, 0, 0, 2) == 1);
+        input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: |selectors|::ACCESS_OWNED, .. };
+        input.struct_arg_count = 1;
+        input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+            op_tag: |structural|::OP_CALL_STRUCTURAL_SCALAR,
+            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+            id_a: 2,
+            count_a: 1,
+            ..
+        };
+        input.ops[3] = |scalar_body|::ScalarOperation {
+            id: 4,
+            result: input.machines[0].result,
+            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+            constant: 1,
+            ..
+        };
+        input.blocks.rows[0].op_count = 4;
+        input.machines[0].structural_place_count = 1;
+
+        require_ok(|canonical_publish|::push_parameter_place(input, 0, 1, |selectors|::ACCESS_OWNED, false) == 2);
+        input.machine_param_order[0] = 1;
+        input.machine_param_order_count = 1;
+        input.machines[1].param_order_count = 1;
+        input.machines[1].first_structural_place = 1;
+        input.machines[1].structural_place_count = 1;
+        input.machines[1].structural_param_count = 1;
+        input.struct_ops[2] = |canonical_publish|::PublishedStructOp {
+            op_tag: |structural|::OP_SCALAR_STRUCTURAL_FIELD,
+            result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+            id_a: 2,
+            id_b: 7,
+            ..
+        };
+        input.machines[1].result.id = 1;
+        input.ops[4] = |scalar_body|::ScalarOperation {
+            id: 1,
+            result: input.machines[1].result,
+            kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+            constant: 2,
+            ..
+        };
+        input.blocks.rows[1].first_op = 4;
+        input.blocks.rows[1].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 1 };
+        input.struct_op_count = 3;
+        input.op_count = 5;
+    }
 }
 
 public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
@@ -4037,6 +4219,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         @mutable bufs.publish_input.blocks,
         0,
         2,
+        0,
         @mutable params[..0],
         @mutable bufs.publish_input.ops[..1027],
         @mutable args[..]
@@ -4060,6 +4243,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         @mutable bufs.publish_input.blocks,
         0,
         1,
+        0,
         @mutable params[..0],
         @mutable bufs.publish_input.ops[..2],
         @mutable args[..0]
@@ -4095,18 +4279,18 @@ public machine test_dense_value_capacity_and_invalid_references(
     mutable args: [u64; 1];
     seed(@mutable params[..], 0);
     args[0] = 3146 + 126 * 256;
-    let fit: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..127], @mutable ops[..0], @mutable args[..]);
+    let fit: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, 0, @mutable params[..127], @mutable ops[..0], @mutable args[..]);
     require_ok(fit && params[126].id == 127 && args[0] == 127);
     seed(@mutable params[..], 0);
-    let full: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..], @mutable ops[..0], @mutable args[..0]);
+    let full: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, 0, @mutable params[..], @mutable ops[..0], @mutable args[..0]);
     require_ok(!full);
     params[0].id = 3146;
     params[1].id = 3146;
-    let duplicate: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..2], @mutable ops[..0], @mutable args[..0]);
+    let duplicate: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, 0, @mutable params[..2], @mutable ops[..0], @mutable args[..0]);
     require_ok(!duplicate);
     params[0].id = 3146;
     args[0] = 3402;
-    let missing: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..1], @mutable ops[..0], @mutable args[..]);
+    let missing: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, 0, @mutable params[..1], @mutable ops[..0], @mutable args[..]);
     require_ok(!missing);
 
     machine seed(
