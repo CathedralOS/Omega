@@ -111,6 +111,7 @@ public data CanonicalPsiPublishWorkspace {
     boundaries: |boundary_calls|::Catalog;
     scratch: |canonical_publish|::CanonicalPublishScratch;
     byte_literal_count: u32;
+    block_byte_values: [u64; 256];
     value_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_INSTS];
     needs_value: [bool; |lowered_ir|::MAX_LOWERED_INSTS];
     local_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_LOCALS];
@@ -748,29 +749,40 @@ machine fixed_scalar_element(
     |storage|::fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, array))
 }
 
-// A fixed byte array owns its elements. Materialize one scalar per byte
-// and use the same array constructor as an explicit list of u8 values.
+// Each array owns its own place and ordered list of operands. The u8
+// constants are immutable and can be shared within a single basic block.
 // Only borrowed literals consume byte-sequence destination ordinals.
+data ByteArrayEmission [copy] {
+    place: u64;
+    constants: u64;
+}
+
 machine emit_byte_array(
     bytes: @[u8],
     storage: u64,
     state: MachineBlockState,
-    input: @mutable |canonical_publish|::CanonicalPublishInput
-) -> u64 {
+    input: @mutable |canonical_publish|::CanonicalPublishInput,
+    constants: @mutable [u64]
+) -> ByteArrayEmission {
     let first: u64 = input.struct_id_count;
     let target: u64 = input.op_count;
     transition {
-        target >= input.ops.length || bytes.length >= input.ops.length - target -> 0,
-        first > input.struct_ids.length || bytes.length > input.struct_ids.length - first -> 0,
-        !append_bytes(bytes, 0, state, input) -> 0,
-        _ -> |canonical_publish|::push_fixed_array(input, state.next_op_id +| bytes.length, storage, first, bytes.length)
+        first > input.struct_ids.length || bytes.length > input.struct_ids.length - first -> ByteArrayEmission { .. },
+        !append_bytes(bytes, 0, state, input, constants, target) -> ByteArrayEmission { .. },
+        _ -> {
+            let added: u64 = input.op_count -| target;
+            let place: u64 = |canonical_publish|::push_fixed_array(input, state.next_op_id +| added, storage, first, bytes.length);
+            ByteArrayEmission { place: place, constants: added }
+        }
     }
 
     machine append_bytes(
         data_bytes: @[u8],
         index: u64,
         base: MachineBlockState,
-        output: @mutable |canonical_publish|::CanonicalPublishInput
+        output: @mutable |canonical_publish|::CanonicalPublishInput,
+        constants: @mutable [u64],
+        start: u64
     ) -> bool
         requires index <= data_bytes.length
         terminates by data_bytes.length - index
@@ -781,15 +793,28 @@ machine emit_byte_array(
             index == data_bytes.length -> true,
             op >= output.ops.length || arg >= output.struct_ids.length -> false,
             _ -> {
-                let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
-                    id: base.next_value_id +| index,
-                    scalar_type: |scalar_body|::unsigned_type(8)
-                };
-                output.ops[op] = |scalar_body|::integer_constant(base.next_op_id +| index, value, data_bytes[index] as u64, 0);
-                output.op_count = op + 1;
-                output.struct_ids[arg] = value.id;
-                output.struct_id_count = arg + 1;
-                append_bytes(data_bytes, index + 1, base, output)
+                let byte: u64 = data_bytes[index] as u64;
+                transition byte < constants.length {
+                    false -> false,
+                    true -> {
+                        match constants[byte] == 0 {
+                            true -> {
+                                let added: u64 = op -| start;
+                                let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                                    id: base.next_value_id +| added,
+                                    scalar_type: |scalar_body|::unsigned_type(8)
+                                };
+                                output.ops[op] = |scalar_body|::integer_constant(base.next_op_id +| added, value, byte, 0);
+                                output.op_count = op + 1;
+                                constants[byte] = value.id;
+                            },
+                            false -> {}
+                        };
+                        output.struct_ids[arg] = constants[byte];
+                        output.struct_id_count = arg + 1;
+                        append_bytes(data_bytes, index + 1, base, output, constants, start)
+                    }
+                }
             }
         }
     }
@@ -1592,17 +1617,27 @@ machine emit_place(
                         |storage|::Declaration::Unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                         |storage|::Declaration::Full -> block_state_error(CANONICAL_PUB_CAPACITY),
                         |storage|::Declaration::Ready { id } -> {
-                            let place: u64 = emit_byte_array(@program.literal_bytes[a..end], id, state, @mutable workspace.input);
-                            transition place > 0 {
+                            let emitted: ByteArrayEmission = emit_byte_array(
+                                @program.literal_bytes[a..end],
+                                id,
+                                state,
+                                @mutable workspace.input,
+                                @mutable workspace.block_byte_values[..]
+                            );
+                            transition emitted.place > 0 {
                                 false -> block_state_error(CANONICAL_PUB_CAPACITY),
                                 true -> {
                                     workspace.value_places[slot] = |projection|::Place {
-                                        id: place,
+                                        id: emitted.place,
                                         storage: id,
                                         access: |declaration|::ACCESS_OWNED,
                                         ..
                                     };
-                                    block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id +| b), state.next_value_id +| b)
+                                    block_state_with_op_and_value(
+                                        state,
+                                        increment_u64_clamped(state.next_op_id +| emitted.constants),
+                                        state.next_value_id +| emitted.constants
+                                    )
                                 }
                             }
                         }
@@ -2506,6 +2541,8 @@ machine translate_program(
                         let first_op: u64 = workspace.input.op_count;
                         let inst_base: u64 = lowered_block.inst_start as u64;
                         let inst_count: u64 = lowered_block.inst_count as u64;
+                        // An earlier block need not dominate this one.
+                        workspace.block_byte_values = zero_value::<[u64; 256]>();
                         let ops_state: MachineBlockState = match inst_base <= |lowered_ir|::MAX_LOWERED_INSTS && inst_count <= |lowered_ir|::MAX_LOWERED_INSTS - inst_base {
                             true -> emit_block_ops(resolved, typed, verdict, program, inst_base, 0u64, inst_count, local_start, local_count, state, workspace),
                             false -> block_state_error(CANONICAL_PUB_CAPACITY)

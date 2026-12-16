@@ -1601,6 +1601,30 @@ public machine test_direct_application_publishes_fixed_byte_literals()
     require_ok(!(|envelope|::parse_through_check_text(mismatched, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_fixed_byte_operands_share_only_visible_constants()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine main() crashes? Trap { let a: [u8; 3] = \"A\\0A\"; let b: [u8; 3] = \"\\0BA\"; transition b[1] == 66u8 && a[2] == b[2] { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    require_ok(publication.publication.input.struct_id_count == 6);
+    require_ok(publication.publication.input.struct_ids[0] == 1 && publication.publication.input.struct_ids[1] == 2 && publication.publication.input.struct_ids[2] == 1);
+    require_ok(publication.publication.input.struct_ids[3] == 2 && publication.publication.input.struct_ids[4] == 3 && publication.publication.input.struct_ids[5] == 1);
+    // A later block must define its own constants even when another
+    // branch just emitted the same literal. Reuse the workspace as well.
+    let branches: @[u8] = "machine main() { let flag: bool = true; transition flag { true -> { let a: [u8; 2] = \"AA\"; }, false -> { let b: [u8; 2] = \"AA\"; } } }";
+    require_ok(|envelope|::parse_through_check_text(branches, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    require_ok(|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    require_ok(publication.publication.input.struct_id_count == 4);
+    require_ok(publication.publication.input.struct_ids[0] == publication.publication.input.struct_ids[1]);
+    require_ok(publication.publication.input.struct_ids[2] == publication.publication.input.struct_ids[3]);
+    require_ok(publication.publication.input.struct_ids[0] != publication.publication.input.struct_ids[2]);
+}
+
 public machine test_direct_application_reads_record_array()
     satisfies ResolvePipelineTests::run
     crashes? Trap

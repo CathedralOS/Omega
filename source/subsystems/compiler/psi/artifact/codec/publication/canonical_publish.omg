@@ -99,7 +99,9 @@ public const CANONICAL_MAX_EXTERNAL_EXITS: u64 = 32u64;
 public const CANONICAL_MAX_MACHINE_PARAM_ORDER: u64 = 512u64;
 public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 512u64;
 public const CANONICAL_MAX_STRUCTURAL_PARAMS: u64 = 512u64;
-public const CANONICAL_MAX_STRUCT_IDS: u64 = 1024u64;
+// The system Build alone supplies over 20,000 locator bytes. Every
+// occurrence needs an operand, including repeated references to one value.
+public const CANONICAL_MAX_STRUCT_IDS: u64 = 32768u64;
 public const CANONICAL_MAX_PATH_SEGS: u64 = 512u64;
 public const CANONICAL_MAX_PATH_QUALS: u64 = 128u64;
 public const CANONICAL_MAX_STRUCT_ARGS: u64 = 1024u64;
@@ -571,7 +573,7 @@ public data CanonicalPublishInput {
     structural_param_count: u64;
     structural_params: [PublishedStructuralParam; 512];
     struct_id_count: u64;
-    struct_ids: [u64; 1024];
+    struct_ids: [u64; CANONICAL_MAX_STRUCT_IDS];
     path_seg_count: u64;
     path_segs: [PublishedPathSeg; 512];
     path_qual_count: u64;
