@@ -302,7 +302,7 @@ struct TypeReferenceNodeStorage {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 struct TypeReferenceSpanStorage {
     type_reference_handles: RetainedArena<TypeReferenceHandle>,
-    constraints: RetainedArena<TypeConstraintNode>,
+    constraints: RetainedArena<DomainConstraintNode>,
 }
 
 impl TypeReferenceTable {
@@ -397,26 +397,26 @@ impl TypeReferenceTable {
 
     pub fn insert_constraints(
         &mut self,
-        constraints: impl IntoIterator<Item = TypeConstraintNode>,
-    ) -> HandleSpan<TypeConstraintNode> {
+        constraints: impl IntoIterator<Item = DomainConstraintNode>,
+    ) -> HandleSpan<DomainConstraintNode> {
         self.spans.constraints.insert_many(constraints)
     }
 
-    pub fn reserve_constraints(&mut self, count: u32) -> HandleSpan<TypeConstraintNode> {
+    pub fn reserve_constraints(&mut self, count: u32) -> HandleSpan<DomainConstraintNode> {
         if count == 0 {
             return HandleSpan::empty();
         }
         self.spans.constraints.insert_many(
-            std::iter::repeat_with(TypeConstraintNode::default)
+            std::iter::repeat_with(DomainConstraintNode::default)
                 .take(usize::try_from(count).expect("type constraint span count overflow")),
         )
     }
 
     pub fn set_constraint_at_offset(
         &mut self,
-        constraints: HandleSpan<TypeConstraintNode>,
+        constraints: HandleSpan<DomainConstraintNode>,
         offset: u32,
-        constraint: TypeConstraintNode,
+        constraint: DomainConstraintNode,
     ) {
         *self
             .spans
@@ -469,7 +469,7 @@ impl TypeReferenceTable {
         source_type_references: &Arena<TypeReference>,
         source_constraints: &Arena<DomainConstraint>,
         source_expressions: crate::source_resolved::expression::ExpressionSource<'_>,
-    ) -> HandleSpan<TypeConstraintNode> {
+    ) -> HandleSpan<DomainConstraintNode> {
         let source = source_constraints.span_or_empty(constraints);
         if source.is_empty() {
             return HandleSpan::empty();
@@ -482,7 +482,7 @@ impl TypeReferenceTable {
         );
 
         for (offset, constraint) in source.iter().enumerate() {
-            let constraint = TypeConstraintNode::from_tree(
+            let constraint = DomainConstraintNode::from_tree(
                 constraint,
                 self,
                 expressions,
@@ -513,7 +513,7 @@ impl TypeReferenceTable {
         self.spans.type_reference_handles.span_or_empty(span)
     }
 
-    pub fn constraints(&self, span: HandleSpan<TypeConstraintNode>) -> &[TypeConstraintNode] {
+    pub fn constraints(&self, span: HandleSpan<DomainConstraintNode>) -> &[DomainConstraintNode] {
         self.spans.constraints.span_or_empty(span)
     }
 
@@ -759,7 +759,7 @@ pub enum TypeReferenceNode {
     },
     Constrained {
         base_type: TypeReferenceHandle,
-        constraints: HandleSpan<TypeConstraintNode>,
+        constraints: HandleSpan<DomainConstraintNode>,
     },
     FixedArray {
         element_type: TypeReferenceHandle,
@@ -799,18 +799,13 @@ pub struct DomainConstraint {
     pub receiving_application: ReceivingApplicationHandle,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
-pub enum TypeConstraintNode {
-    Domain(DomainConstraintNode),
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default, record_storage::Record)]
 pub struct DomainConstraintNode {
     pub name: DiagnosticName,
     pub arguments: HandleSpan<TypeReferenceHandle>,
 }
 
-impl TypeConstraintNode {
+impl DomainConstraintNode {
     fn from_tree(
         constraint: &DomainConstraint,
         type_references: &mut TypeReferenceTable,
@@ -819,7 +814,7 @@ impl TypeConstraintNode {
         source_constraints: &Arena<DomainConstraint>,
         source_expressions: crate::source_resolved::expression::ExpressionSource<'_>,
     ) -> Self {
-        Self::Domain(DomainConstraintNode {
+        Self {
             name: constraint.name.clone(),
             arguments: type_references.insert_type_reference_handle_span_from_trees(
                 source_type_references.span_or_empty(constraint.arguments),
@@ -828,13 +823,7 @@ impl TypeConstraintNode {
                 source_constraints,
                 source_expressions,
             ),
-        })
-    }
-}
-
-impl Default for TypeConstraintNode {
-    fn default() -> Self {
-        Self::Domain(DomainConstraintNode::default())
+        }
     }
 }
 

@@ -11,7 +11,7 @@ pub(crate) fn lower_type_constraint_node_span_from_table(
     source_trees: &SymbolResolvedTrees,
     origins: Option<&GenericOriginIndex>,
     typed_trees: &mut typed::TypedTrees,
-    constraints: HandleSpan<resolved::types::TypeConstraintNode>,
+    constraints: HandleSpan<resolved::types::DomainConstraintNode>,
     exposure: Option<AuthoredDeclarationSelectionExposure>,
 ) -> Result<HandleSpan<typed::types::TypeConstraintNode>, Diagnostic> {
     if constraints.is_empty() {
@@ -20,26 +20,25 @@ pub(crate) fn lower_type_constraint_node_span_from_table(
     let source_constraints = type_references(source_trees).constraints(constraints);
     let mut lowered = Vec::with_capacity(source_constraints.len());
 
-    for constraint in source_constraints {
-        let constraint = match constraint {
-            resolved::types::TypeConstraintNode::Domain(domain) => {
-                let arguments = type_references(source_trees)
-                    .type_reference_handles(domain.arguments)
-                    .iter()
-                    .map(|argument| {
-                        super::table::lower_type_reference_handle_from_table_with_context(
-                            source_trees,
-                            origins,
-                            typed_trees,
-                            *argument,
-                            exposure,
-                        )
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                lower_domain_constraint_node(&domain.name, arguments, exposure)
-            }
-        };
-        lowered.push(constraint);
+    for domain in source_constraints {
+        let arguments = type_references(source_trees)
+            .type_reference_handles(domain.arguments)
+            .iter()
+            .map(|argument| {
+                super::table::lower_type_reference_handle_from_table_with_context(
+                    source_trees,
+                    origins,
+                    typed_trees,
+                    *argument,
+                    exposure,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        lowered.push(lower_domain_constraint_node(
+            &domain.name,
+            arguments,
+            exposure,
+        ));
     }
 
     Ok(typed_trees.type_reference_table.insert_constraints(lowered))
