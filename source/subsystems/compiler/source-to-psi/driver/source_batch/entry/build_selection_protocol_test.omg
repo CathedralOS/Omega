@@ -209,7 +209,7 @@ machine product(
 )
     crashes? Trap
 {
-    let bytes: @[u8] = "<build-prelude>/Build/mod.omg machine unrelated_module() { missing(); }public data Marker {}public data Plan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; machine enable_unsafe(a: u64) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 } machine unrelated_shared() { missing(); }";
+    let bytes: @[u8] = "<build-prelude>/Build/mod.omg machine unrelated_module() { missing(); }public data Marker {}public data Plan {} public data BuildPlan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; machine enable_unsafe(a: u64) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 } machine unrelated_shared() { missing(); }";
     verify_pages(entry, true, operation, error, bytes, 92, true, 0);
 }
 
@@ -437,6 +437,7 @@ machine verify_pages(
                             ) in |lower|::ModuleResult::Complete);
                             match row.requirement_symbol != 0 {
                                 true -> {
+                                    check(symbols.build_plan != 0);
                                     check(has_service(@program.service_closures[..], program.service_closure_count, row.requirement_symbol as u64));
                                     check(program.reach.counts[0] == 0 && program.entries.counts[0] == 0);
                                 },
