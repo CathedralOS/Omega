@@ -115,8 +115,8 @@ machine owner_of(
     }
 }
 
-// Both halves refer to the same declaration in the final service
-// catalog. Describing a service never adds it to the caller's reach.
+// Both halves refer to one checked selection. Only a Build-side
+// declaration can name a service in this artifact's catalog.
 public machine service_request(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -129,12 +129,18 @@ public machine service_request(
     transition {
         !catalog.collect_requests || occurrence == 0 || key >= typed.selections.length -> |requests|::Request::Unsupported,
         _ -> {
-            let requirement: u32 = |requests|::service_requirement(resolved, typed, occurrence, application);
-            let target: u64 = service(resolved, requirement, catalog, input);
-            transition {
-                target == 0 -> |requests|::Request::Unsupported,
-                application == typed.selections[key].prepare -> |requests|::Request::PrepareService { occurrence: occurrence, service: target },
-                _ -> |requests|::Request::DescribeService { occurrence: occurrence, service: target }
+            let prepare: bool = application == typed.selections[key].prepare;
+            transition |requests|::selected_requirement(resolved, typed, occurrence, application) {
+                |requests|::Requirement::Invalid -> |requests|::Request::Unsupported,
+                |requests|::Requirement::ProductService -> |requests|::product_service(typed, occurrence, prepare, @mutable catalog.requests.service_names),
+                |requests|::Requirement::Service { symbol } -> {
+                    let target: u64 = service(resolved, symbol, catalog, input);
+                    transition {
+                        target == 0 -> |requests|::Request::Unsupported,
+                        prepare -> |requests|::Request::PrepareService { occurrence: occurrence, service: target },
+                        _ -> |requests|::Request::DescribeService { occurrence: occurrence, service: target }
+                    }
+                }
             }
         }
     }
