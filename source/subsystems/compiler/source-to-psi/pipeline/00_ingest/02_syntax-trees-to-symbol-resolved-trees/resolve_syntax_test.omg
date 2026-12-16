@@ -312,8 +312,26 @@ public machine test_stored_slice_binds_only_explicit_uses_of_the_owning_lifetime
     tables.text.sources[0].generation = 2;
     check_view(source, @tables, single, false, @mutable resolved);
 
-    // The field still belongs to its case. Its borrow names the sum's binder.
+    // A domain on the borrowed slice preserves its own written binder.
     tables.text.sources[0].generation = 1;
+    tables.type_references.constraint_count = 1;
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Constrained { base_type: make_handle(1), constraints: single };
+    tables.type_references.nodes[4] = borrow(3, shared, outer);
+    check_view(source, @tables, single, true, @mutable resolved);
+    tables.type_references.nodes[4] = borrow(3, shared, make_ident(34, 39));
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.nodes[4] = borrow(3, shared, outer);
+    tables.type_references.constraint_count = 0;
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.constraint_count = 1;
+    tables.type_references.nodes[3] = |types|::TypeReferenceNode::Constrained {
+        base_type: |rel|::PageHandle { arena_index: 2, generation: 2 },
+        constraints: single
+    };
+    check_view(source, @tables, single, false, @mutable resolved);
+    tables.type_references.nodes[4] = borrow(1, shared, outer);
+
+    // The field still belongs to its case. Its borrow names the sum's binder.
     tables.payload_fields[0] = |decl|::DataField { name: make_ident(19, 23), type_reference: make_handle(4), .. };
     tables.payload_field_count = 1;
     tables.data_members[0] = |decl|::DataMember::Variant { name: make_ident(10, 14), payload: single, .. };
