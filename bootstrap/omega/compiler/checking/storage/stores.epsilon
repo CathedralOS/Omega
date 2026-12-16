@@ -86,14 +86,8 @@ machine OmegaScalarCompiler::check_match_subject_local(
     machine local_name(kind: i32) {
         transition self.value_cell(source, state_index, statement_offset,
             local.name.start, local.name.end) < 0 {
-            true -> local_scope(kind)
-            _ -> rejected(10, local.name.start)
-        }
-    }
-    machine local_scope(kind: i32) {
-        transition self.resolve_machine(source, local.name.start, local.name.end) < 0 {
             true -> local_storage(kind)
-            _ -> unsupported(local.name.start)
+            _ -> rejected(10, local.name.start)
         }
     }
     machine local_storage(kind: i32) {
@@ -122,15 +116,8 @@ machine OmegaScalarCompiler::check_typed_local(
     machine local_name() {
         transition self.value_cell(source, state_index, statement_offset,
             local.name.start, local.name.end) < 0 {
-            true -> local_scope()
-            _ -> rejected(10, local.name.start)
-        }
-    }
-
-    machine local_scope() {
-        transition self.resolve_machine(source, local.name.start, local.name.end) < 0 {
             true -> local_value()
-            _ -> unsupported(local.name.start)
+            _ -> rejected(10, local.name.start)
         }
     }
 
