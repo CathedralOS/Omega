@@ -157,6 +157,8 @@ public machine test_trapping_integer_inputs()
         mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 1 };
         let decoded: |catalog|::TrappingIntegerRead = |catalog|::decode_trapping_integer(@mutable reader, @buf[..]);
         require_ok(decoded.inputs.status);
+        require_true(decoded.is_conversion == unary);
+        require_true(decoded.is_shift == (primitive == 6 || primitive == 7));
         require_true(reader.offset == size && decoded.primitive == primitive && decoded.inputs.first == 41 && decoded.inputs.second == second);
         require_true(size >= 10 && size <= 18);
         reader.offset = 1;

@@ -8,7 +8,6 @@
 // with zero heap allocations and zero `crashes?`.
 
 use {psi_declaration_encoding}/error.omg as codec;
-use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
@@ -1180,13 +1179,12 @@ machine emit_trapping_integer_row(
             // Rust failure_carriers uses the right operand, shift count or
             // conversion source. For a binary primitive only the count may differ.
             let left: ScalarLookup = lookup_value_type(ws, trap.inputs.first, 0u64);
-            let shape: u8 = trap.exact.operands;
             let op_ty_res: ScalarLookup = match {
-                !left.found || shape == |scalar|::OPERANDS_EXACT_CAST -> left,
+                !left.found || trap.is_conversion -> left,
                 !scalar_type_eq(left.ty, res_ty) -> ScalarLookup { found: false, ty: res_ty },
                 _ -> {
                     let right: ScalarLookup = lookup_value_type(ws, trap.inputs.second, 0u64);
-                    match shape == |scalar|::OPERANDS_SHIFT || scalar_type_eq(right.ty, res_ty) {
+                    match trap.is_shift || scalar_type_eq(right.ty, res_ty) {
                         true -> right,
                         false -> ScalarLookup { found: false, ty: res_ty }
                     }
