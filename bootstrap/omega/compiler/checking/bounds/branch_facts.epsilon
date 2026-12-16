@@ -39,8 +39,18 @@ machine OmegaScalarCompiler::stable_predicate(@mutable self, state: i32, express
     machine indexed(row: OmegaIndexedExpressionSyntax) {
         transition self.value_kinds[expression] {
             OmegaCheckedValueKind::SliceRead -> indexed_slice(self.value_payloads[expression], row.index)
+            OmegaCheckedValueKind::IndexedRead -> indexed_array(self.index_plans[expression])
             _ -> return 0
         }
+    }
+    machine indexed_array(plan: OmegaIndexPlan) {
+        let first: i32 = self.state_first_parameter(state);
+        return (plan.schema == 1) && (plan.owner_state == state) &&
+            (self.stable_predicate(state, plan.selector) == 1) &&
+            (((plan.parent_root >= first) && (plan.parent_root - first < self.state_parameter_count(state)) &&
+              (self.immutable_aggregate_parameter(plan.parent_root) == 1)) ||
+             ((plan.parent_root >= 65536) && (plan.parent_root < 81920) &&
+              (self.parser.local_data_statements[plan.parent_root - 65536].is_mutable == 0)));
     }
     machine indexed_slice(slot: i32, index: i32) {
         let first: i32 = self.state_first_parameter(state);
@@ -640,9 +650,29 @@ machine OmegaScalarCompiler::check_match_value(
     return checked;
 }
 
+machine OmegaScalarCompiler::active_branch_facts_stable(@mutable self, state: i32) -> i32 {
+    transition (self.value_guard.condition >= 0) && (self.stable_predicate(state, self.value_guard.condition) == 0) {
+        true -> return 0
+        _ -> scan(self.first_operand_fact)
+    }
+    machine scan(cursor: i32) {
+        transition cursor < self.operand_fact_count {
+            true -> check_one(cursor, self.operand_facts[cursor].condition)
+            _ -> return 1
+        }
+    }
+    machine check_one(cursor: i32, cond: i32) {
+        transition (cond < 0) || (self.stable_predicate(state, cond) == 1) {
+            true -> scan(cursor + 1)
+            _ -> return 0
+        }
+    }
+}
+
 // At the next predicate, all preceding predicates in this run were false.
-// Later predicates and targets can call machines, so retain only facts about
-// immutable values. The caller restores the enclosing branch scope on exit.
+// Pure preceding predicates cannot mutate storage, so their negated facts
+// remain valid until an impure predicate, impure non-block target, or
+// mutating statement in a block arm expires volatile facts.
 machine OmegaScalarCompiler::check_predicate_arms(@mutable self, source: @[u8], owner: i32, state: i32,
     first: i32, last: i32, stable_start: i32) -> i32 {
     transition true { true -> arm(first, 0) }
@@ -662,6 +692,16 @@ machine OmegaScalarCompiler::check_predicate_arms(@mutable self, source: @[u8], 
         }
     }
     machine predicate(offset: i32, covered: i32, index: i32, expression: i32) {
+        transition self.pure_value(expression) {
+            1 -> predicate_check(offset, covered, index, expression)
+            _ -> predicate_impure(offset, covered, index, expression)
+        }
+    }
+    machine predicate_impure(offset: i32, covered: i32, index: i32, expression: i32) {
+        self.expire_volatile_facts(state);
+        transition true { true -> predicate_check(offset, covered, index, expression) }
+    }
+    machine predicate_check(offset: i32, covered: i32, index: i32, expression: i32) {
         transition self.check_value(source, owner, state, first, expression, 1) {
             1 -> target(offset, covered || self.predicate_is_true(expression), index, expression)
             _ -> return -1
@@ -683,12 +723,26 @@ machine OmegaScalarCompiler::check_predicate_arms(@mutable self, source: @[u8], 
         }
     }
     machine fallthrough(offset: i32, expression: i32) {
-        self.collect_stable_outcome(state, expression, 0);
-        transition self.operand_fact_count > stable_start { true -> select(offset) _ -> arm(self.next_transition_offset(state, offset), 0) }
+        transition self.pure_value(expression) {
+            1 -> fallthrough_pure(offset, expression)
+            _ -> fallthrough_impure(offset, expression)
+        }
     }
-    machine select(offset: i32) {
-        self.value_guard = self.operand_facts[stable_start];
-        self.first_operand_fact = stable_start + 1;
+    machine fallthrough_pure(offset: i32, expression: i32) {
+        self.enter_branch_outcome(state, expression, 0, 1);
+        transition true { true -> arm(self.next_transition_offset(state, offset), 0) }
+    }
+    machine fallthrough_impure(offset: i32, expression: i32) {
+        self.expire_volatile_facts(state);
+        self.collect_stable_outcome(state, expression, 0);
+        transition (self.value_guard.condition < 0) && (self.operand_fact_count > self.first_operand_fact) {
+            true -> promote(offset)
+            _ -> arm(self.next_transition_offset(state, offset), 0)
+        }
+    }
+    machine promote(offset: i32) {
+        self.value_guard = self.operand_facts[self.first_operand_fact];
+        self.first_operand_fact = self.first_operand_fact + 1;
         transition true { true -> arm(self.next_transition_offset(state, offset), 0) }
     }
     machine unreachable(offset: i32) {
@@ -712,7 +766,28 @@ machine OmegaScalarCompiler::check_guarded_transition(
         _ -> plain()
     }
     machine remaining(row: OmegaTransitionStatementSyntax) {
-        transition default_truth >= 0 { true -> candidate(row, row.subject, default_truth) _ -> plain() }
+        transition default_truth >= 0 { true -> candidate(row, row.subject, default_truth) _ -> always_target(row) }
+    }
+    machine always_target(row: OmegaTransitionStatementSyntax) {
+        transition row.target_kind {
+            OmegaTransitionTargetKind::Block{first, end} -> plain()
+            _ -> always_non_block(row)
+        }
+    }
+    machine always_non_block(row: OmegaTransitionStatementSyntax) {
+        transition self.pure_transition_target(row) {
+            1 -> plain()
+            _ -> plain_stable()
+        }
+    }
+    machine plain_stable() {
+        let outer: OmegaBranchFact = self.value_guard;
+        let first: i32 = self.first_operand_fact;
+        let count: i32 = self.operand_fact_count;
+        self.expire_volatile_facts(state_index);
+        let checked: i32 = self.check_transition_target(source, owner, state_index, before, index);
+        self.restore_branch_scope(outer, first, count);
+        return checked;
     }
     machine candidate(row: OmegaTransitionStatementSyntax, condition: i32, truth: i32) {
         transition row.target_kind {
@@ -725,16 +800,6 @@ machine OmegaScalarCompiler::check_guarded_transition(
         let first: i32 = self.first_operand_fact;
         let count: i32 = self.operand_fact_count;
         self.enter_branch_outcome(state_index, condition, truth, permits_volatile);
-        transition (stable_start >= 0) && (stable_start < count) {
-            true -> inherited(outer, first, count)
-            _ -> check(outer, first, count)
-        }
-    }
-    machine inherited(outer: OmegaBranchFact, first: i32, count: i32) {
-        self.first_operand_fact = stable_start;
-        transition true { true -> check(outer, first, count) }
-    }
-    machine check(outer: OmegaBranchFact, first: i32, count: i32) {
         let checked: i32 = self.check_transition_target(source, owner, state_index, before, index);
         self.restore_branch_scope(outer, first, count);
         return checked;

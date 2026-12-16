@@ -233,7 +233,7 @@ machine OmegaScalarCompiler::check_transition_body(@mutable self, source: @[u8],
     let outer_first: i32 = self.first_operand_fact;
     let outer_count: i32 = self.operand_fact_count;
     let ok: i32 = self.check_transition_statements(source, owner, state, base, first, end,
-        self.stable_predicate(state, outer.condition));
+        self.active_branch_facts_stable(state));
     self.restore_branch_scope(outer, outer_first, outer_count);
     return ok;
 }
