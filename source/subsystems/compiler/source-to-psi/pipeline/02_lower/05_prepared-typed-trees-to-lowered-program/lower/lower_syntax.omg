@@ -1474,12 +1474,26 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::Cast { expression } -> {
                                     let src_val: u32 = get_expr_val(val_map, expression.value);
-                                    let domain: u64 = match |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD
-                                            && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_REFERENCE {
-                                        true -> typed.membership_domains[slot] as u64,
-                                        false -> 0
+                                    let is_domain_add: bool = |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD;
+                                    let dom_sym: u32 = match is_domain_add && slot < typed.membership_domains.length {
+                                        true -> typed.membership_domains[slot],
+                                        false -> 0u32
                                     };
-                                    |lpir|::append_inst(program, block_id, |lpir|::OP_CAST, expr_ty, src_val, 0u32, domain)
+                                    let unchecked_param_domain: bool = dom_sym > 0u32 && (dom_sym as u64) <= typed.domain_predicates.length && typed.domain_predicates[(dom_sym - 1u32) as u64].facts.count > 0u32
+                                        && typed.domain_predicates[(dom_sym - 1u32) as u64].indices.count > 0u32;
+                                    match unchecked_param_domain {
+                                        true -> {
+                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, dom_sym);
+                                            |lpir|::VALUE_NONE
+                                        },
+                                        false -> {
+                                            let domain: u64 = match is_domain_add && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_REFERENCE {
+                                                true -> dom_sym as u64,
+                                                false -> 0
+                                            };
+                                            |lpir|::append_inst(program, block_id, |lpir|::OP_CAST, expr_ty, src_val, 0u32, domain)
+                                        }
+                                    }
                                 },
                                 |exprs|::ExpressionNode::Member { value } -> {
                                     let recv_val: u32 = get_expr_val(val_map, value.receiver);
