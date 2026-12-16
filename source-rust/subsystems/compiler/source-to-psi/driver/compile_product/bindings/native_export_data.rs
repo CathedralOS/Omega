@@ -297,6 +297,297 @@ pub(crate) struct PrivateCallbackSlotBinding {
 /// Validate that a resolved `const` declaration is an unrestricted, closed
 /// `CLayout<T>` or `LayoutStorage<T, Policy>` record eligible for foreign
 /// shared-library data export.
+/// Side-table counterpart of [`PreparedExportedDataObject`], carrying encoded
+/// constant bytes and target metadata with zero `TypedTrees` dependency.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTablePreparedExportedDataObject {
+    pub target: String,
+    pub declaration_path: String,
+    pub symbol: SymbolId,
+    pub bytes: Vec<u8>,
+    pub align: u32,
+}
+
+fn check_foreign_callable_contract_from_side_tables(
+    module: &terminal_psi::TerminalModule,
+    machine_symbols: &[(SymbolId, semantic_vocabulary::MachineId)],
+    symbol: SymbolId,
+    label: &str,
+    role: &str,
+    source_span: SourceSpan,
+) -> Result<(), Diagnostic> {
+    let Some(&(_, machine_id)) = machine_symbols.iter().find(|(sym, _)| *sym == symbol) else {
+        return Err(Diagnostic::error(format!(
+            "internal compiler error: {role} `{label}` is missing from the lowered Psi program"
+        ))
+        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+        .with_source_span(source_span));
+    };
+    let Some(machine) = module.machine(machine_id) else {
+        return Err(Diagnostic::error(format!(
+            "{role} `{label}` lost its checked Terminal machine record"
+        ))
+        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+        .with_source_span(source_span));
+    };
+    if machine
+        .contract
+        .crash_routes
+        .iter()
+        .any(|bucket| bucket.cause != CrashCause::Abort)
+    {
+        return Err(Diagnostic::error(format!(
+            "{role} `{label}` may unwind a non-abort Omega crash (`Trap`) across foreign frames; declare `crashes none` or abort-only boundary handling"
+        ))
+        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+        .with_source_span(source_span));
+    }
+    if machine.contract.published_may_suspend {
+        return Err(Diagnostic::error(format!(
+            "{role} `{label}` may suspend, which is forbidden across a foreign C ABI entry"
+        ))
+        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+        .with_source_span(source_span));
+    }
+    Ok(())
+}
+
+/// Side-table counterpart of `validate_foreign_callable_contracts`: verifies
+/// directly against `TerminalModule` (zero `TypedTrees`) that every exported
+/// foreign function, private callback, and data-relocation target machine is
+/// present, non-suspending, and abort-only on crash routes.
+#[allow(dead_code)]
+pub fn validate_foreign_callable_contracts_from_side_tables(
+    module: &terminal_psi::TerminalModule,
+    machine_symbols: &[(SymbolId, semantic_vocabulary::MachineId)],
+    export_machines: &[(SymbolId, &str, SourceSpan)],
+    callback_bindings: &[SideTablePrivateCallbackSlotBinding],
+    relocation_targets: &[(SymbolId, &str, SourceSpan)],
+) -> Result<(), Vec<Diagnostic>> {
+    let mut diagnostics = Vec::new();
+    let mut checked: Vec<SymbolId> = Vec::new();
+
+    for &(symbol, path, span) in export_machines {
+        if checked.contains(&symbol) {
+            continue;
+        }
+        checked.push(symbol);
+        if let Err(diagnostic) = check_foreign_callable_contract_from_side_tables(
+            module,
+            machine_symbols,
+            symbol,
+            path,
+            "exported foreign function",
+            span,
+        ) {
+            diagnostics.push(diagnostic);
+        }
+    }
+
+    for binding in callback_bindings {
+        if checked.contains(&binding.implementation_symbol) {
+            continue;
+        }
+        checked.push(binding.implementation_symbol);
+        if let Err(diagnostic) = check_foreign_callable_contract_from_side_tables(
+            module,
+            machine_symbols,
+            binding.implementation_symbol,
+            &binding.implementation_path,
+            "private callback",
+            binding.source_span,
+        ) {
+            diagnostics.push(diagnostic);
+        }
+    }
+
+    for &(symbol, path, span) in relocation_targets {
+        if checked.contains(&symbol) {
+            continue;
+        }
+        checked.push(symbol);
+        if let Err(diagnostic) = check_foreign_callable_contract_from_side_tables(
+            module,
+            machine_symbols,
+            symbol,
+            path,
+            "private callback",
+            span,
+        ) {
+            diagnostics.push(diagnostic);
+        }
+    }
+
+    if !diagnostics.is_empty() {
+        return Err(diagnostics);
+    }
+    Ok(())
+}
+
+/// Side-table counterpart of `materialize_exported_constants`: encodes scalar
+/// `const` exports directly from `PreparedSideTable` + frozen `SyntaxTrees`,
+/// with zero `TypedTrees` dependency.
+#[allow(dead_code)]
+pub fn materialize_exported_constants_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    prepared: &prepared_source::side_table::PreparedSideTable,
+    exports: &[SideTableAdmittedNativeExportConstant],
+) -> Result<Vec<SideTablePreparedExportedDataObject>, Vec<Diagnostic>> {
+    let mut objects: Vec<SideTablePreparedExportedDataObject> = Vec::with_capacity(exports.len());
+    let mut diagnostics = Vec::new();
+
+    for export in exports {
+        let target_name = export.target.canonical_name().to_owned();
+        if objects.iter().any(|existing| {
+            existing.target == target_name && existing.declaration_path == export.declaration_path
+        }) {
+            continue;
+        }
+        let Some(const_def) = syntax
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find_map(|handle| {
+                let Item::Const(definition) = syntax.root_item(handle) else {
+                    return None;
+                };
+                let sym = resolved.item_symbol(dense_index, handle)?;
+                (sym == export.symbol).then_some(definition)
+            })
+        else {
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "exported constant `{}` is not a const declaration in side-table syntax",
+                    export.declaration_path
+                ))
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                .with_source_span(export.source_span),
+            );
+            continue;
+        };
+        let Some(const_value) = prepared.symbol_const_value(export.symbol.raw()) else {
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "exported constant `{}` has no folded constant value in PreparedSideTable",
+                    export.declaration_path
+                ))
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                .with_source_span(export.source_span),
+            );
+            continue;
+        };
+        let type_name = match syntax
+            .type_references
+            .type_reference(const_def.type_reference)
+        {
+            syntax_trees::types::TypeReferenceNode::Named(ident) => ident.as_str(syntax),
+            _ => "",
+        };
+        let (byte_width, signed) = match type_name {
+            "bool" | "u8" => (1usize, false),
+            "i8" => (1usize, true),
+            "u16" => (2usize, false),
+            "i16" => (2usize, true),
+            "u32" => (4usize, false),
+            "i32" => (4usize, true),
+            "u64" | "usize" | "address" => (8usize, false),
+            "i64" | "isize" => (8usize, true),
+            _ => {
+                diagnostics.push(
+                    Diagnostic::error(format!(
+                        "exported constant `{}` has unsupported side-table scalar export type `{type_name}`",
+                        export.declaration_path
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(export.source_span),
+                );
+                continue;
+            }
+        };
+        let encoded_u64: u64 = match const_value {
+            prepared_source::side_table::PreparedConstValue::Uint(value) => {
+                if signed {
+                    let max = (1u64 << (byte_width * 8 - 1)) - 1;
+                    if value > max {
+                        diagnostics.push(
+                            Diagnostic::error(format!(
+                                "exported constant `{}` value {value} exceeds signed `{type_name}` range",
+                                export.declaration_path
+                            ))
+                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                            .with_source_span(export.source_span),
+                        );
+                        continue;
+                    }
+                } else if byte_width < 8 {
+                    let max = (1u64 << (byte_width * 8)) - 1;
+                    if value > max {
+                        diagnostics.push(
+                            Diagnostic::error(format!(
+                                "exported constant `{}` value {value} exceeds unsigned `{type_name}` range",
+                                export.declaration_path
+                            ))
+                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                            .with_source_span(export.source_span),
+                        );
+                        continue;
+                    }
+                }
+                value
+            }
+            prepared_source::side_table::PreparedConstValue::Int(value) => {
+                if !signed && value < 0 {
+                    diagnostics.push(
+                        Diagnostic::error(format!(
+                            "exported constant `{}` value {value} is negative for unsigned `{type_name}`",
+                            export.declaration_path
+                        ))
+                        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                        .with_source_span(export.source_span),
+                    );
+                    continue;
+                }
+                value as u64
+            }
+            prepared_source::side_table::PreparedConstValue::Bool(flag) => u64::from(flag),
+            _ => {
+                diagnostics.push(
+                    Diagnostic::error(format!(
+                        "exported constant `{}` has non-scalar folded value",
+                        export.declaration_path
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(export.source_span),
+                );
+                continue;
+            }
+        };
+        let bytes = encoded_u64.to_le_bytes()[..byte_width].to_vec();
+        objects.push(SideTablePreparedExportedDataObject {
+            target: target_name,
+            declaration_path: export.declaration_path.clone(),
+            symbol: export.symbol,
+            bytes,
+            align: byte_width as u32,
+        });
+    }
+
+    if !diagnostics.is_empty() {
+        return Err(diagnostics);
+    }
+    if objects.len() > 1 {
+        objects.sort_by(|left, right| {
+            left.target
+                .cmp(&right.target)
+                .then_with(|| left.declaration_path.cmp(&right.declaration_path))
+        });
+    }
+    Ok(objects)
+}
+
 pub(crate) fn validate_exported_data_const(
     typed: &TypedTrees,
     symbol: SymbolHandle,
@@ -793,6 +1084,7 @@ fn check_foreign_callable_contract<'a>(
         .with_source_span(source_span));
     };
     if machine
+        .contract
         .crash_routes
         .iter()
         .any(|bucket| bucket.cause != CrashCause::Abort)
@@ -804,7 +1096,7 @@ fn check_foreign_callable_contract<'a>(
         .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
         .with_source_span(source_span));
     }
-    if machine.published_may_suspend {
+    if machine.contract.published_may_suspend {
         let label = label();
         return Err(Diagnostic::error(format!(
             "{role} `{label}` may suspend, which is forbidden across a foreign C ABI entry"
@@ -1972,5 +2264,163 @@ machine on_event() { }
         assert_eq!(callbacks.len(), 1);
         assert_eq!(callbacks[0].slot_path, "MY_CALLBACK_SLOT");
         assert_eq!(callbacks[0].implementation_path, "on_event");
+    }
+
+    #[test]
+    fn side_table_foreign_callable_validation_and_constant_materialization_fail_closed() {
+        let source = "public const ANSWER: u32 = 42u32;
+public machine clean_fn() -> u32 reaches none { 7u32 }
+public machine trapping_fn() -> u32 crashes Trap { crash Trap; }";
+        let mut files = crate::source_inputs::SourceMap::default();
+        let sid = files
+            .add_checked_instance(
+                std::path::Path::new("pkg/main.omg").to_path_buf(),
+                source,
+                "pkg".into(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let parsed =
+            crate::ParsedStageSources::parse(std::sync::Arc::new(files.clone()), vec![sid], vec![])
+                .unwrap();
+        let syntax = std::sync::Arc::unwrap_or_clone(parsed.syntax.trees);
+        let req = crate::driver::side_table_pipeline::SideTablePipelineRequest::from_syntax_trees(
+            syntax.clone(),
+        );
+        let elaboration =
+            crate::driver::side_table_pipeline::lower_syntax_to_psi_via_side_tables(req, None)
+                .expect("side-table lowering succeeds");
+        let module = &elaboration.module;
+        let clean_machine = module
+            .machines
+            .iter()
+            .find(|m| {
+                m.contract
+                    .declaration
+                    .as_ref()
+                    .and_then(|d| module.identities.text(d.machine.identity()))
+                    == Some("clean_fn")
+            })
+            .expect("clean_fn lowered");
+        let trap_machine = module
+            .machines
+            .iter()
+            .find(|m| {
+                m.contract
+                    .declaration
+                    .as_ref()
+                    .and_then(|d| module.identities.text(d.machine.identity()))
+                    == Some("trapping_fn")
+            })
+            .expect("trapping_fn lowered");
+
+        let clean_sym = SymbolId::new(10).unwrap();
+        let trap_sym = SymbolId::new(11).unwrap();
+        let missing_sym = SymbolId::new(12).unwrap();
+        let mapping = vec![(clean_sym, clean_machine.id), (trap_sym, trap_machine.id)];
+
+        // Positive: abort-only, non-suspending machine passes.
+        validate_foreign_callable_contracts_from_side_tables(
+            module,
+            &mapping,
+            &[(clean_sym, "clean_fn", SourceSpan::default())],
+            &[],
+            &[],
+        )
+        .expect("clean foreign machine passes");
+
+        // Negative twins: Trap-crashing and missing machines fail closed.
+        let trap_err = validate_foreign_callable_contracts_from_side_tables(
+            module,
+            &mapping,
+            &[(trap_sym, "trapping_fn", SourceSpan::default())],
+            &[],
+            &[],
+        )
+        .expect_err("trapping_fn must fail closed");
+        assert!(
+            trap_err
+                .iter()
+                .any(|e| e.message.contains("non-abort Omega crash")),
+            "{trap_err:?}"
+        );
+
+        let missing_err = validate_foreign_callable_contracts_from_side_tables(
+            module,
+            &mapping,
+            &[(missing_sym, "missing_fn", SourceSpan::default())],
+            &[],
+            &[],
+        )
+        .expect_err("missing_fn must fail closed");
+        assert!(
+            missing_err
+                .iter()
+                .any(|e| e.message.contains("missing from the lowered Psi program")),
+            "{missing_err:?}"
+        );
+
+        // Positive + negative twin for materialize_exported_constants_from_side_tables:
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        );
+        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &typed.typed,
+        );
+        let answer_sym = typed
+            .ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find_map(|handle| {
+                matches!(typed.ast.root_item(handle), Item::Const(_))
+                    .then(|| typed.resolved.item_symbol(&typed.dense_index, handle))
+                    .flatten()
+            })
+            .expect("ANSWER const symbol");
+        let export = SideTableAdmittedNativeExportConstant {
+            target: semantic_vocabulary::source_selections::ProductTarget::LinuxX86_64,
+            symbol: answer_sym,
+            declaration_path: "ANSWER".to_owned(),
+            source_span: SourceSpan::default(),
+        };
+        let objects = materialize_exported_constants_from_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &prepared,
+            &[export],
+        )
+        .expect("ANSWER constant materializes");
+        assert_eq!(objects.len(), 1);
+        assert_eq!(objects[0].bytes, 42u32.to_le_bytes().to_vec());
+        assert_eq!(objects[0].align, 4);
+
+        let missing_const = SideTableAdmittedNativeExportConstant {
+            target: semantic_vocabulary::source_selections::ProductTarget::LinuxX86_64,
+            symbol: SymbolId::new(9999).unwrap(),
+            declaration_path: "MISSING".to_owned(),
+            source_span: SourceSpan::default(),
+        };
+        let err = materialize_exported_constants_from_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &prepared,
+            &[missing_const],
+        )
+        .expect_err("missing const must fail closed");
+        assert!(
+            err.iter()
+                .any(|e| e.message.contains("not a const declaration")),
+            "{err:?}"
+        );
     }
 }

@@ -70,6 +70,73 @@ impl SideTableProductRoots {
         }
     }
 
+    /// Side-table counterpart of `ProductRoots::layout_origins`: collects all
+    /// root bindings and validates applied test-adapter specializations against
+    /// [`PreparedSideTable`] with zero `TypedTrees` dependency.
+    pub(in super::super) fn layout_origins_from_side_tables(
+        &self,
+        prepared: &PreparedSideTable,
+    ) -> Result<Vec<SideTableRootBinding>, Vec<Diagnostic>> {
+        let lookup_adapter_symbol = |spec_id: SpecId| -> Result<SymbolId, Vec<Diagnostic>> {
+            let Some(spec) = prepared.specs.get(spec_id.zero_based_index()) else {
+                return Err(vec![
+                    Diagnostic::error(
+                        "test adapter specialization is missing from this Product's PreparedSideTable",
+                    )
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                ]);
+            };
+            SymbolId::new(spec.declaration_symbol_id).ok_or_else(|| {
+                vec![
+                    Diagnostic::error(
+                        "test adapter specialization carries an invalid Stage 02 SymbolId",
+                    )
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                ]
+            })
+        };
+        match self {
+            Self::Direct(bindings) => Ok(bindings.clone()),
+            Self::Applied { test, spec_id } => {
+                let adapter_symbol = lookup_adapter_symbol(*spec_id)?;
+                Ok(vec![
+                    test.clone(),
+                    SideTableRootBinding {
+                        slot: test.slot.clone(),
+                        implementation: test.implementation.clone(),
+                        implementation_symbol: adapter_symbol,
+                        source_span: test.source_span,
+                    },
+                ])
+            }
+            Self::Cohort { slots, .. } => {
+                let mut origins = Vec::with_capacity(slots.len() + 2);
+                let mut seen_adapters: Vec<SymbolId> = Vec::new();
+                for slot in slots {
+                    match slot {
+                        SideTableCohortTestBinding::Direct(binding) => {
+                            origins.push(binding.clone());
+                        }
+                        SideTableCohortTestBinding::Applied { test, spec_id } => {
+                            origins.push(test.clone());
+                            let adapter_symbol = lookup_adapter_symbol(*spec_id)?;
+                            if !seen_adapters.contains(&adapter_symbol) {
+                                seen_adapters.push(adapter_symbol);
+                                origins.push(SideTableRootBinding {
+                                    slot: test.slot.clone(),
+                                    implementation: test.implementation.clone(),
+                                    implementation_symbol: adapter_symbol,
+                                    source_span: test.source_span,
+                                });
+                            }
+                        }
+                    }
+                }
+                Ok(origins)
+            }
+        }
+    }
+
     /// Resolve applied test-adapter specializations directly against [`PreparedSideTable`]
     /// without touching `TypedTrees` or `PreparedTypedTrees`.
     pub(in super::super) fn specialized_from_side_table(
@@ -526,6 +593,48 @@ mod tests {
         assert_eq!(
             error[0].refusal_kind,
             Some(DriverRefusalKind::RegisteredTestInvalid.into())
+        );
+    }
+
+    #[test]
+    fn side_table_product_roots_layout_origins_resolves_and_fails_closed() {
+        use super::{SideTableProductRoots, SideTableRootBinding};
+        use prepared_source::side_table::{PreparedSideTable, SpecId};
+        use symbol_resolved_trees::side_table::SymbolId;
+
+        let mut prepared = PreparedSideTable::default();
+        let adapter_spec = prepared
+            .register_monomorphic_specialization(42, 0, false, 0, 0)
+            .expect("register monomorphic specialization");
+        let test_binding = SideTableRootBinding {
+            slot: "linux_x86_64::ProgramEntry".to_owned(),
+            implementation: "run_test".to_owned(),
+            implementation_symbol: SymbolId::new(7).unwrap(),
+            source_span: None,
+        };
+        let roots = SideTableProductRoots::Applied {
+            test: test_binding.clone(),
+            spec_id: adapter_spec,
+        };
+        let origins = roots
+            .layout_origins_from_side_tables(&prepared)
+            .expect("valid adapter spec resolves layout origins");
+        assert_eq!(origins.len(), 2);
+        assert_eq!(origins[0].implementation_symbol, SymbolId::new(7).unwrap());
+        assert_eq!(origins[1].implementation_symbol, SymbolId::new(42).unwrap());
+
+        let missing = SideTableProductRoots::Applied {
+            test: test_binding,
+            spec_id: SpecId::from_zero_based(99),
+        };
+        let err = missing
+            .layout_origins_from_side_tables(&prepared)
+            .expect_err("missing SpecId must fail closed");
+        assert!(
+            err.iter().any(|d| d
+                .message
+                .contains("missing from this Product's PreparedSideTable")),
+            "{err:?}"
         );
     }
 }

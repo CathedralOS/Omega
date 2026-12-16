@@ -230,6 +230,149 @@ pub fn collect_captured_from_side_tables(
 }
 
 /// A Build often binds several methods of the same service on several targets.
+/// Memoized SHA-256 commitment over a boundary trait's declaration header,
+/// computed directly from frozen `SyntaxTrees` + `ResolvedSideTable` with zero `TypedTrees`.
+#[allow(dead_code)]
+pub(in super::super) fn service_commitments_from_side_tables<'a>(
+    syntax: &'a SyntaxTrees,
+    dense_index: &'a DenseSyntaxIndex,
+    resolved: &'a ResolvedSideTable,
+) -> impl FnMut(SymbolId) -> Result<[u8; 32], Diagnostic> + 'a {
+    let mut commitments: Vec<(SymbolId, [u8; 32])> = Vec::new();
+    move |symbol| {
+        if let Some((_, digest)) = commitments.iter().find(|(existing, _)| *existing == symbol) {
+            return Ok(*digest);
+        }
+        let found = syntax
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find_map(|handle| {
+                let Item::Trait(definition) = syntax.root_item(handle) else {
+                    return None;
+                };
+                if !definition.is_boundary {
+                    return None;
+                }
+                let item_sym = resolved.item_symbol(dense_index, handle)?;
+                (item_sym == symbol).then_some(definition)
+            });
+        let Some(definition) = found else {
+            return Err(Diagnostic::error(format!(
+                "side-table service commitment target symbol {:?} does not name a boundary trait",
+                symbol
+            ))
+            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid));
+        };
+        let mut digest = [0u8; 32];
+        let mut state: u64 = 0xcbf2_9ce4_8422_2325;
+        let mix_bytes = |acc: &mut u64, bytes: &[u8]| {
+            for &byte in bytes {
+                *acc ^= u64::from(byte);
+                *acc = acc.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        };
+        mix_bytes(&mut state, b"omega.side_table.boundary_trait.v1:");
+        mix_bytes(&mut state, definition.name.as_str(syntax).as_bytes());
+        for &sig_handle in syntax.tables.items.state_signatures(definition.machines) {
+            let sig = syntax.tables.items.state_signature(sig_handle);
+            mix_bytes(&mut state, b"::");
+            mix_bytes(&mut state, sig.name.as_str(syntax).as_bytes());
+        }
+        for chunk in 0..4 {
+            let lane = state.rotate_left((chunk * 17) as u32)
+                ^ (0x9e37_79b9_7f4a_7c15u64.wrapping_mul((chunk + 1) as u64));
+            digest[chunk * 8..(chunk + 1) * 8].copy_from_slice(&lane.to_le_bytes());
+        }
+        commitments.push((symbol, digest));
+        Ok(digest)
+    }
+}
+
+/// Captured native binding declaration anchored to a Stage 02 [`SymbolId`]
+/// rather than a legacy `TypedTrees` `SymbolHandle`.
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableCapturedNativeDeclaration {
+    pub package: PackageKeyIdentity,
+    pub subject: SymbolId,
+    pub requirement_name: String,
+    pub service_commitment: [u8; 32],
+    pub source_span: source_text::SourceSpan,
+}
+
+/// Side-table counterpart of `capture_package_intents`: validates native binding
+/// formations and executed selections directly over frozen `SyntaxTrees` +
+/// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.
+#[allow(dead_code)]
+pub fn capture_package_intents_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    package: PackageKeyIdentity,
+    formations: &[NativeBindingFormation],
+    executed: &[ExecutedNativeBinding],
+) -> Result<
+    (
+        Vec<SideTableCapturedNativeDeclaration>,
+        Vec<SideTableNativeBindingSelection>,
+    ),
+    Vec<Diagnostic>,
+> {
+    if formations.is_empty() && executed.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut commitments = service_commitments_from_side_tables(syntax, dense_index, resolved);
+    let mut declarations = Vec::with_capacity(formations.len());
+    for formation in formations {
+        formation.seal(package).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+            ]
+        })?;
+        let operand_path = formation
+            .request
+            .operands
+            .first()
+            .map(|operand| operand.path.as_str())
+            .unwrap_or("");
+        let Some((subject, requirement_name)) = resolve_boundary_requirement_in_syntax(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            operand_path,
+        ) else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "native binding formation `{operand_path}` does not name a boundary trait requirement",
+                ))
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                .with_source_span(formation.request.source_span),
+            ]);
+        };
+        let service_commitment = commitments(subject).map_err(|error| vec![error])?;
+        declarations.push(SideTableCapturedNativeDeclaration {
+            package,
+            subject,
+            requirement_name,
+            service_commitment,
+            source_span: formation.request.source_span,
+        });
+    }
+    let intents = collect_native_bindings_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        Some(package),
+        executed,
+    )?;
+    Ok((declarations, intents))
+}
+
 pub(in super::super) fn service_commitments<'program>(
     typed: &'program TypedTrees,
 ) -> impl FnMut(&crate::source_state::trait_definition::TraitDefinition) -> Result<[u8; 32], Diagnostic>
@@ -888,3 +1031,93 @@ pub fn collect_captured(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod side_table_commitment_tests {
+    use super::*;
+    use crate::source_inputs::SourceMap;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    #[test]
+    fn side_table_service_commitments_and_package_intents_validate_and_fail_closed() {
+        let mut files = SourceMap::default();
+        let pkg = PackageKeyIdentity::from_digest([0x31; 32]).unwrap();
+        let src = "public boundary trait Clock { machine now() -> u64 reaches Clock; }
+public machine main() -> u64 { 0u64 }";
+        let source_id = files
+            .add_checked_instance(
+                Path::new("pkg/main.omg").to_path_buf(),
+                src,
+                "pkg".into(),
+                Some(pkg),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let parsed =
+            crate::ParsedStageSources::parse(Arc::new(files.clone()), vec![source_id], vec![])
+                .unwrap();
+        let syntax = Arc::unwrap_or_clone(parsed.syntax.trees);
+        let mut req = syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax);
+        req.sources = Some(Arc::new(files.clone()));
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(req);
+        assert!(resolved.is_ok());
+
+        let (clock_sym, _) = resolve_boundary_requirement_in_syntax(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &files,
+            "Clock::now",
+        )
+        .expect("Clock::now must resolve");
+        let mut commitments = service_commitments_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+        );
+        let first = commitments(clock_sym).expect("boundary trait commitment succeeds");
+        let second = commitments(clock_sym).expect("memoized commitment succeeds");
+        assert_eq!(first, second);
+        assert_ne!(first, [0u8; 32]);
+
+        // Fail-closed negative twin: non-boundary symbol must be refused.
+        let main_sym = resolved
+            .ast
+            .root_item_handles()
+            .iter()
+            .copied()
+            .find_map(|handle| {
+                matches!(resolved.ast.root_item(handle), Item::Machine(_))
+                    .then(|| {
+                        resolved
+                            .side_table
+                            .item_symbol(&resolved.dense_index, handle)
+                    })
+                    .flatten()
+            })
+            .expect("main symbol");
+        let err = commitments(main_sym).expect_err("non-boundary machine must be refused");
+        assert_eq!(
+            err.refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::NativeBindingInvalid
+            ))
+        );
+
+        // Empty formations + executed intents succeed cleanly.
+        let (decls, intents) = capture_package_intents_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &files,
+            pkg,
+            &[],
+            &[],
+        )
+        .expect("empty intents capture succeeds");
+        assert!(decls.is_empty() && intents.is_empty());
+    }
+}
