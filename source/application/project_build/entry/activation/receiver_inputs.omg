@@ -190,7 +190,7 @@ public machine invoke_compiled_build(
     work_budget: u64,
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
-    metadata: @mutable |publication|::PublishedEntryMetadata,
+    metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
