@@ -1,3 +1,5 @@
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+
 // 1:1 port of instruction-selection `selection/scalar_graph/arithmetic/`:
 //   - `boolean_value.rs`: comparison signedness, materialize-boolean selection,
 //     immediate LE->LT rewrite, and branchless mixed-signedness 64-bit integer
@@ -8,9 +10,9 @@ public const SCALAR_BOOL: u64 = 0u64;
 public const SCALAR_INT: u64 = 1u64;
 public const SCALAR_OTHER: u64 = 2u64;
 
-public const PRED_EQUAL: u64 = 0u64;
-public const PRED_LESS_THAN: u64 = 1u64;
-public const PRED_LESS_OR_EQUAL: u64 = 2u64;
+public const PRED_EQUAL: u64 = |ir|::COMPARE_EQUAL;
+public const PRED_LESS_THAN: u64 = |ir|::COMPARE_LESS_THAN;
+public const PRED_LESS_OR_EQUAL: u64 = |ir|::COMPARE_LESS_OR_EQUAL;
 
 public const MAT_EQ: u64 = 0u64;
 public const MAT_I64_LT: u64 = 1u64;

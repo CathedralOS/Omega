@@ -316,9 +316,14 @@ machine seed_control_call_and_storage_program(
         ..
     };
     input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
-        operation_kind: |abstract_ir|::ADMIT_OP_CMP_LT,
+        operation_kind: |abstract_ir|::ADMIT_OP_COMPARE,
+        comparison: |abstract_ir|::ScalarComparison {
+            predicate: |abstract_ir|::COMPARE_LESS_THAN,
+            left_type: |abstract_ir|::SCALAR_TYPE_U64,
+            right_type: |abstract_ir|::SCALAR_TYPE_U64
+        },
         result_value_id: 3u64,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
         register_class: |abstract_ir|::REG_CLASS_GPR64,
         left_value_id: 0u64,
         right_value_id: 1u64,

@@ -28,6 +28,10 @@ coordinates admission, instruction selection, rewrites, register allocation
 and frame planning. The stages under [pipeline/](pipeline/) exchange the
 program forms in [representations/](representations/).
 
+[Comparison selection](pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/boolean_value_and_conversion/compare.omg)
+uses both operand types for extension and signedness. The abstract
+operation always produces a boolean, including for mixed integer types.
+
 A block passes arguments to each successor independently. Admission preserves
 the argument and parameter pairs on the terminator. During selection,
 [scalar edge transfers](pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/edge_transfers/construction/scalar_bindings.omg)

@@ -1,0 +1,228 @@
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use boolean_value_and_conversion.omg as boolean;
+
+// Like boolean_value.rs, keep both carriers until we select the value
+// sequence. All temporary values die at the end of this comparison.
+public machine select_comparison(
+    op: @|ir|::AbstractOperationEntry,
+    first_temp: u64,
+    program: @mutable |selected|::SelectedInstructionProgram
+) -> u32 {
+    let pair: |ir|::ScalarComparison = op.comparison;
+    let pred: u64 = pair.predicate;
+    let left_signed: bool = |ir|::signed_integer(pair.left_type);
+    let right_signed: bool = |ir|::signed_integer(pair.right_type);
+    let result: u64 = op.result_value_id;
+    transition {
+        !|ir|::valid_comparison(pair, op.result_scalar_type, op.has_immediate) -> |selected|::SELECT_REFUSAL_INVALID_COMPARE,
+        op.has_immediate -> {
+            let plan: |boolean|::ImmediateComparePlan = |boolean|::plan_immediate_compare(
+                pred,
+                |ir|::is_integer(pair.left_type),
+                left_signed,
+                true,
+                op.immediate_magnitude,
+                true,
+                true
+            );
+            let opcode: u8 = match plan.cmp_kind == |boolean|::CMP_ZERO {
+                true -> |selected|::SEL_OP_CMP_ZERO,
+                false -> |selected|::SEL_OP_CMP_RI
+            };
+            status(compare(program, opcode, result, op.left_value_id, 0, plan.effective_imm, plan.materialize_kind))
+        },
+        _ -> {
+            mutable next: u64 = first_temp;
+            let left: u64 = normalize(program, op.left_value_id, pair.left_type, @mutable next);
+            let right: u64 = normalize(program, op.right_value_id, pair.right_type, @mutable next);
+            transition {
+                left >= |selected|::MAX_SELECTED_VREGS || right >= |selected|::MAX_SELECTED_VREGS -> |selected|::SELECT_REFUSAL_CAPACITY,
+                left_signed == right_signed -> status(registers(program, result, left, right, pred, left_signed)),
+                next > |selected|::MAX_SELECTED_VREGS - 3 -> |selected|::SELECT_REFUSAL_CAPACITY,
+                _ -> status(mixed_integer(program, result, left, right, pred, left_signed, next))
+            }
+        }
+    }
+
+    machine status(
+        ok: bool
+    ) -> u32 {
+        match ok {
+            true -> |selected|::SELECT_OK,
+            false -> |selected|::SELECT_REFUSAL_CAPACITY
+        }
+    }
+}
+
+machine normalize(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    value: u64,
+    ty: u8,
+    next: @mutable u64
+) -> u64 {
+    let bits: u16 = |ir|::integer_bits(ty);
+    let signed: bool = |ir|::signed_integer(ty);
+    let temp: u64 = $next;
+    transition {
+        bits == 0 || bits == 64 -> value,
+        temp >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
+        _ -> {
+            let opcode: u8 = match {
+                signed && bits == 8 -> |selected|::SEL_OP_SEXT_I8,
+                signed && bits == 16 -> |selected|::SEL_OP_SEXT_I16,
+                signed -> |selected|::SEL_OP_SEXT_I32,
+                bits == 8 -> |selected|::SEL_OP_ZEXT_U8,
+                bits == 16 -> |selected|::SEL_OP_ZEXT_U16,
+                _ -> |selected|::SEL_OP_ZEXT_U32
+            };
+            $next = temp + 1;
+            match append(
+                    program,
+                    |selected|::SelectedInstructionEntry {
+                        opcode: opcode,
+                        register_class: |selected|::SEL_REG_CLASS_GPR64,
+                        destination_vreg: temp,
+                        source_left_vreg: value,
+                        ..
+                    }
+                ) {
+                true -> temp,
+                false -> |selected|::MAX_SELECTED_VREGS
+            }
+        }
+    }
+}
+
+machine mixed_integer(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    result: u64,
+    left: u64,
+    right: u64,
+    predicate: u64,
+    signed_left: bool,
+    zero: u64
+) -> bool
+    requires zero <= |selected|::MAX_SELECTED_VREGS - 3
+{
+    let sign: u64 = zero + 1;
+    let raw: u64 = zero + 2;
+    let signed: u64 = match signed_left {
+        true -> left,
+        false -> right
+    };
+    let ordered: bool = signed_left && predicate != |boolean|::PRED_EQUAL;
+    let combine: u64 = match ordered {
+        true -> |boolean|::PRED_LESS_OR_EQUAL,
+        false -> |boolean|::PRED_LESS_THAN
+    };
+    // A negative left operand wins an ordering test. In every other
+    // mixed case a negative signed operand makes the predicate false.
+    let first: u64 = match ordered {
+        true -> zero,
+        false -> signed
+    };
+    let second: u64 = match ordered {
+        true -> signed,
+        false -> zero
+    };
+    append(
+        program,
+        |selected|::SelectedInstructionEntry {
+            opcode: |selected|::SEL_OP_MOV_IMM64,
+            register_class: |selected|::SEL_REG_CLASS_GPR64,
+            destination_vreg: zero,
+            ..
+        }
+    ) && registers(program, sign, first, second, combine, true) && registers(program, raw, left, right, predicate, false) && registers(
+        program,
+        result,
+        sign,
+        raw,
+        combine,
+        false
+    )
+}
+
+machine
+    registers(program: @mutable |selected|::SelectedInstructionProgram, result: u64, left: u64, right: u64, pred: u64, signed: bool)
+    -> bool
+{
+    compare(program, |selected|::SEL_OP_CMP_RR, result, left, right, 0, |boolean|::materialize_comparison(pred, signed))
+}
+
+machine compare(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    opcode: u8,
+    result: u64,
+    left: u64,
+    right: u64,
+    immediate: u64,
+    condition: u64
+) -> bool {
+    let materialize: u8 = (condition & 255) as u8;
+    match program.target_arch == |selected|::SEL_ARCH_ALPHA {
+        true ->
+            append(
+                program,
+                |selected|::SelectedInstructionEntry {
+                    opcode: match opcode == |selected|::SEL_OP_CMP_RR {
+                        true -> |selected|::SEL_OP_ALPHA_COMPARE_RR,
+                        false -> |selected|::SEL_OP_ALPHA_COMPARE_RI
+                    },
+                    register_class: |selected|::SEL_REG_CLASS_GPR64,
+                    source_left_vreg: left,
+                    source_right_vreg: right,
+                    destination_vreg: result,
+                    immediate_value: immediate,
+                    auxiliary_kind: materialize,
+                    ..
+                }
+            ),
+        false ->
+            append(
+                program,
+                |selected|::SelectedInstructionEntry {
+                    opcode: opcode,
+                    register_class: |selected|::SEL_REG_CLASS_FLAGS,
+                    source_left_vreg: left,
+                    source_right_vreg: right,
+                    immediate_value: immediate,
+                    writes_flags: true,
+                    ..
+                }
+            ) && append(
+                program,
+                |selected|::SelectedInstructionEntry {
+                    opcode: |selected|::SEL_OP_MAT_BOOL,
+                    register_class: |selected|::SEL_REG_CLASS_GPR64,
+                    destination_vreg: result,
+                    auxiliary_kind: materialize,
+                    reads_flags: true,
+                    ..
+                }
+            )
+    }
+}
+
+machine append(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    instruction: |selected|::SelectedInstructionEntry
+) -> bool {
+    let at: u64 = program.instruction_count;
+    let dst: u64 = instruction.destination_vreg;
+    transition at < program.instructions.length && dst < |selected|::MAX_SELECTED_VREGS {
+        false -> false,
+        true -> {
+            program.instructions[at] = instruction;
+            program.instruction_count = at + 1;
+            match program.vreg_count <= dst {
+                true -> {
+                    program.vreg_count = dst + 1;
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}

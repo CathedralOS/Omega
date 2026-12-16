@@ -1714,7 +1714,7 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
     //   block 1: v1 = -1i64 (0xFFFF_FFFF_FFFF_FFFF); v2 = 0i64; v3 = (v1 < v2); branch v3 -> block 2 / block 3
     //   block 2: v4 = 1i64; return v4
     //   block 3: v5 = 2i64; return v5
-    // Verify Stage 00 receives SCALAR_TYPE_I64 (3) on the compare op and Stage 01 selects signed LT (1), NOT unsigned LO (2).
+    // Keep signed i64 operands and a boolean comparison result through admission.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
@@ -1861,7 +1861,7 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
     );
     require_ok(pub_res.ok && pub_res.written > 0u64 && pub_res.written <= 16384u64);
 
-    // 1. Linux x86-64 ELF64: signed i64 compare produces SCALAR_TYPE_I64 (3); Stage 02 evaluates
+    // 1. Linux x86-64 ELF64: Stage 02 evaluates
     //    `-1i64 < 0i64` as signed-true and folds the fused branch to `SEL_TERM_JUMP` (3) -> block 2
     //    (unsigned `<` would have folded false to block 3).
     let elf_x64: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
@@ -1871,7 +1871,10 @@ public machine test_signed_i64_compare_and_shr_preserves_signedness_through_five
         @mutable bufs.image_output[..]
     );
     require_ok(elf_x64.admitted && elf_x64.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.input_program.operations[2].result_scalar_type == 3u8);
+    let signed_lt: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[2];
+    require_ok(signed_lt.operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && signed_lt.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(signed_lt.comparison.predicate == |abstract_ir|::COMPARE_LESS_THAN);
+    require_ok(signed_lt.comparison.left_type == |abstract_ir|::SCALAR_TYPE_I64 && signed_lt.comparison.right_type == |abstract_ir|::SCALAR_TYPE_I64);
     require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[0].terminator_kind == 3u8 && bufs.bridge_workspace.pipeline_workspace.bound_program.terminators[0].taken_target_block == 2u64);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8);
 
@@ -3370,8 +3373,7 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
     //   - narrow u8 bitwise NOT (normalized via ZEXT 8)
     //   - narrow u8 SHL (shift count masked & 7, result normalized via ZEXT 8)
     //   - narrow i8 arithmetic SHR (shift count masked & 7, operand sign-extended via SEXT 8)
-    //   - mixed signed/unsigned mathematical comparisons `i8 < u64` (OR with `signed < 0`)
-    //     and `u64 < i8` (AND with `!(signed < 0)`).
+    //   - mixed signed/unsigned mathematical comparisons in both operand orders.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let main_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
@@ -3669,7 +3671,7 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
         @mutable bufs.image_output[..]
     );
     require_ok(x64_res.admitted && x64_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 19u64);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 12u64);
     require_ok(bufs.bridge_workspace.input_program.operations[6].operation_kind == 21u8 && bufs.bridge_workspace.input_program.operations[6].immediate_magnitude == 8u64); // ZEXT 8 after u8 add
     require_ok(bufs.bridge_workspace.input_program.operations[8].operation_kind == 21u8 && bufs.bridge_workspace.input_program.operations[8].immediate_magnitude == 8u64); // ZEXT 8 after u8 bitwise NOT
     require_ok(bufs.bridge_workspace.input_program.operations[9].operation_kind == 7u8 && bufs.bridge_workspace.input_program.operations[9].has_immediate
@@ -3683,12 +3685,13 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[14].shift_site.right);
     require_ok(bufs.bridge_workspace.input_program.operations[11].operation_kind == 21u8 && bufs.bridge_workspace.input_program.operations[11].immediate_magnitude == 8u64); // ZEXT 8 after u8 SHL
     require_ok(bufs.bridge_workspace.input_program.operations[13].operation_kind == 22u8 && bufs.bridge_workspace.input_program.operations[13].immediate_magnitude == 8u64); // SEXT 8 before i8 SHR
-    require_ok(bufs.bridge_workspace.input_program.operations[16].operation_kind == 14u8 && bufs.bridge_workspace.input_program.operations[16].has_immediate
-        && bufs.bridge_workspace.input_program.operations[16].immediate_magnitude == 0u64); // CMP_LT(0) sign test
-    require_ok(bufs.bridge_workspace.input_program.operations[18].operation_kind == 8u8); // BIT_OR for signed < unsigned
-    require_ok(bufs.bridge_workspace.input_program.operations[23].operation_kind == 7u8); // BIT_AND for unsigned < signed
+    let first: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[15];
+    let second: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[16];
+    require_ok(first.operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && first.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(first.comparison.left_type == |abstract_ir|::SCALAR_TYPE_I8 && first.comparison.right_type == |abstract_ir|::SCALAR_TYPE_U64);
+    require_ok(second.operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && second.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(second.comparison.left_type == first.comparison.right_type && second.comparison.right_type == first.comparison.left_type);
 
-    // 2. Linux ARM64 ELF64: identical 5-stage emission with native AArch64 logical immediates & CMP #0.
     let arm_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         @bufs.psiart_bytes[0u64..pub_ok.written],
         |target_profile_mod|::PROFILE_LINUX_ARM64,
@@ -3696,7 +3699,7 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
         @mutable bufs.image_output[..]
     );
     require_ok(arm_res.admitted && arm_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 19u64);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 12u64);
 }
 
 public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
@@ -3967,7 +3970,7 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
     );
     require_ok(pub_ok.ok && pub_ok.written > 0u64 && pub_ok.written <= 16384u64);
 
-    // Both targets receive the same eight operations in the callee.
+    // The last operation in the entry block compares two signed bytes.
     let x64_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         @bufs.psiart_bytes[0u64..pub_ok.written],
         |target_profile_mod|::PROFILE_LINUX_X64,
@@ -3975,7 +3978,10 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
         @mutable bufs.image_output[..]
     );
     require_ok(x64_res.admitted && x64_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 8);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 6);
+    let last: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10];
+    require_ok(last.psi_operation == 5 && last.operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && last.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
+    require_ok(last.comparison.left_type == |abstract_ir|::SCALAR_TYPE_I8 && last.comparison.right_type == |abstract_ir|::SCALAR_TYPE_I8);
     // The helper starts numbering again at one. Its result IDs start at five.
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[5].psi_operation == 1);
     require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[6].psi_operation == 2);
@@ -3994,7 +4000,7 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
         @mutable bufs.image_output[..]
     );
     require_ok(arm_res.admitted && arm_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 8);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 6);
 }
 
 public machine test_dense_value_capacity_and_invalid_references(
