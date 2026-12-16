@@ -348,6 +348,16 @@ enum SourceSelection {
     Explicit(Vec<bool>),
 }
 
+#[inline]
+fn paths_equal(left: &std::path::Path, right: &std::path::Path) -> bool {
+    left.as_os_str() == right.as_os_str() || left == right
+}
+
+#[inline]
+fn same_source(left: &Arc<str>, right: &Arc<str>) -> bool {
+    Arc::ptr_eq(left, right) || left == right
+}
+
 #[derive(Debug, Default, record_storage::Record)]
 pub struct SourceCatalogue {
     backing: SourceMap,
@@ -408,9 +418,10 @@ impl SourceCatalogue {
                         && file.origin == origin
                         && file.resolution_stratum == resolution_stratum
                         && file.package_identity == package_identity
-                        && file.path == path
-                        && file.package_root == package_root
-                        && (Arc::ptr_eq(&file.source, &source) || file.source == source)
+                        && file.source.len() == source.len()
+                        && paths_equal(&file.path, &path)
+                        && paths_equal(&file.package_root, &package_root)
+                        && same_source(&file.source, &source)
                 })
                 .map(|file| file.source_id);
             let existing = selected.next();
@@ -695,9 +706,10 @@ impl SourceMap {
                 && file.origin == origin
                 && file.resolution_stratum == resolution_stratum
                 && file.package_identity == package_identity
-                && file.path == path
-                && file.package_root == package_root
-                && (Arc::ptr_eq(&file.source, &source) || file.source == source)
+                && file.source.len() == source.len()
+                && paths_equal(&file.path, &path)
+                && paths_equal(&file.package_root, &package_root)
+                && same_source(&file.source, &source)
         });
         if let Some(position) = retained {
             if let SourceSelection::Explicit(selected) = &mut self.selection
@@ -1038,9 +1050,10 @@ impl SourceMap {
                     existing.origin == origin
                         && existing.resolution_stratum == resolution_stratum
                         && existing.package_identity == package_identity
-                        && existing.path == path
-                        && existing.package_root == package_root
-                        && (Arc::ptr_eq(&existing.source, &source) || existing.source == source)
+                        && existing.source.len() == source.len()
+                        && paths_equal(&existing.path, &path)
+                        && paths_equal(&existing.package_root, &package_root)
+                        && same_source(&existing.source, &source)
                 })
             })
             .flatten();
@@ -1267,6 +1280,28 @@ impl SourceMap {
             Ok(entries) => Ok(entries.as_slice()),
             Err(error) => Err(error.clone()),
         }
+    }
+
+    /// Sorted `(SourceId, [u8; 32])` toolchain identity table for the selected
+    /// toolchain files matching `keep`, reusing the digests computed at admission.
+    pub fn toolchain_source_identities_matching(
+        &self,
+        mut keep: impl FnMut(&SourceFile) -> bool,
+    ) -> Result<Vec<(SourceId, [u8; 32])>, String> {
+        let mut identities = Vec::new();
+        for source in &self.files {
+            let file = &source.file;
+            if !self.selection.includes(file.source_id) || !keep(file) {
+                continue;
+            }
+            if let Some(digest) = source.toolchain_digest() {
+                identities.push((file.source_id, digest.clone()?));
+            }
+        }
+        if !identities.windows(2).all(|pair| pair[0].0.0 <= pair[1].0.0) {
+            identities.sort_unstable_by_key(|(source_id, _)| source_id.0);
+        }
+        Ok(identities)
     }
 
     pub fn text_at(&self, source_span: SourceSpan) -> &str {
@@ -2621,5 +2656,61 @@ mod identity_tests {
             (pkg_a, "self", pkg_a),
         ]);
         assert!(!masked.equivalent_selected_for_base_reuse(&broken));
+    }
+
+    #[test]
+    fn toolchain_source_identities_matching_agrees_with_recomputation_and_scopes_errors() {
+        let mut sources = SourceMap::default();
+        let core_root = PathBuf::from("/toolchain/core");
+        let contract_root = PathBuf::from("/toolchain/contracts");
+        sources.add_with_metadata(
+            core_root.join("values.omg"),
+            "data CoreValue {}".to_owned(),
+            core_root.clone(),
+            None,
+            SourceOrigin::Toolchain,
+        );
+        sources.add_with_metadata(
+            contract_root.join("entry.omg"),
+            "data EntryContract {}".to_owned(),
+            contract_root.clone(),
+            None,
+            SourceOrigin::ToolchainLibrary,
+        );
+        sources.add_with_metadata(
+            PathBuf::from("/workspace/main.omg"),
+            "machine main() {}".to_owned(),
+            PathBuf::from("/workspace"),
+            None,
+            SourceOrigin::User,
+        );
+        // A toolchain file outside its declared package root has an invalid custody identity.
+        sources.add_with_metadata(
+            PathBuf::from("/other/bad.omg"),
+            "data Bad {}".to_owned(),
+            core_root.clone(),
+            None,
+            SourceOrigin::Toolchain,
+        );
+
+        let filtered = sources
+            .toolchain_source_identities_matching(|file| file.package_root != core_root)
+            .unwrap();
+        let recomputed = source_admission::source_identity::toolchain_source_identities(
+            sources
+                .selected_files()
+                .filter(|file| file.package_root != core_root),
+        )
+        .unwrap();
+        assert_eq!(filtered, recomputed);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].0, SourceId(1));
+
+        // Including the invalid toolchain file still reports its error.
+        assert!(
+            sources
+                .toolchain_source_identities_matching(|_| true)
+                .is_err()
+        );
     }
 }
