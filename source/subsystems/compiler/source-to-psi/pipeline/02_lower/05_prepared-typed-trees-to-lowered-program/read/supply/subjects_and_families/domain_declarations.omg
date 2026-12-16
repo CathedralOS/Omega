@@ -346,7 +346,7 @@ machine check_constituent(
 
 machine push_constituents_rev(
     world: @mutable DomainWorld,
-    stack: @mutable [DomainWorkItem; 16],
+    stack: @mutable [DomainWorkItem],
     sp: @mutable u64,
     domain_idx: u64,
     start: u64,
@@ -367,7 +367,7 @@ machine push_constituents_rev(
                         true -> res.status,
                         false -> {
                             let cur_sp: u64 = $sp;
-                            match (cur_sp < 16u64) && (res.member_index < 8u64) {
+                            match (cur_sp < stack.length) && (res.member_index < 8u64) {
                                 false -> 17u64,
                                 true -> {
                                     let member_sym: u64 = world.domains[res.member_index].symbol;
@@ -421,7 +421,7 @@ machine validate_alias_header(
 
 machine visit_loop(
     world: @mutable DomainWorld,
-    stack: @mutable [DomainWorkItem; 16],
+    stack: @mutable [DomainWorkItem],
     sp: @mutable u64,
     root_symbol: u64,
     steps_left: u64
@@ -437,7 +437,7 @@ machine visit_loop(
             },
         false -> {
             let top_idx: u64 = cur_sp - 1u64;
-            match top_idx < 16u64 {
+            match top_idx < stack.length {
                 false -> 17u64,
                 true -> {
                     let item: DomainWorkItem = stack[top_idx];
@@ -558,7 +558,7 @@ public machine subject_domain(
                                 blank
                             ];
                             mutable sp: u64 = 1u64;
-                            visit_loop(world, @mutable stack, @mutable sp, root_symbol, 64u64)
+                            visit_loop(world, @mutable stack[..], @mutable sp, root_symbol, 64u64)
                         }
                     }
                 }

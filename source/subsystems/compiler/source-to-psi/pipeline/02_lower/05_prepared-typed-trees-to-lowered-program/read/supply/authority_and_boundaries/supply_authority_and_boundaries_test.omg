@@ -92,10 +92,10 @@ public machine test_authorized_and_representation_reads()
     // Planned domain refuses Read, Replace, and Write distinctly; Open allows all.
     let open_d: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let plan_d: [u64; 4] = [1u64, 0u64, 0u64, 0u64];
-    assert_true(|auth|::authorized_domains(@open_d, 1u64, |auth|::access_read(), @domains) == |auth|::auth_ok());
-    assert_true(|auth|::authorized_domains(@plan_d, 1u64, |auth|::access_read(), @domains) == |auth|::err_planned_read());
-    assert_true(|auth|::authorized_domains(@plan_d, 1u64, |auth|::access_replace(), @domains) == |auth|::err_planned_replace());
-    assert_true(|auth|::authorized_domains(@plan_d, 1u64, |auth|::access_write(), @domains) == |auth|::err_planned_write());
+    assert_true(|auth|::authorized_domains(@open_d[..], 1u64, |auth|::access_read(), @domains[..]) == |auth|::auth_ok());
+    assert_true(|auth|::authorized_domains(@plan_d[..], 1u64, |auth|::access_read(), @domains[..]) == |auth|::err_planned_read());
+    assert_true(|auth|::authorized_domains(@plan_d[..], 1u64, |auth|::access_replace(), @domains[..]) == |auth|::err_planned_replace());
+    assert_true(|auth|::authorized_domains(@plan_d[..], 1u64, |auth|::access_write(), @domains[..]) == |auth|::err_planned_write());
 
     // Representation read checks: AtomicCell(Open) ok, AtomicCell(Planned) refused, Opaque refused, Reference unserved.
     let v_ok: |auth|::ValueDesc = |auth|::ValueDesc {
@@ -126,10 +126,10 @@ public machine test_authorized_and_representation_reads()
         domain_count: 0u64,
         domains: [0u64, 0u64, 0u64, 0u64]
     };
-    assert_true(|auth|::representation_read_authorized(v_ok, @domains, @records) == |auth|::auth_ok());
-    assert_true(|auth|::representation_read_authorized(v_pl, @domains, @records) == |auth|::err_planned_read());
-    assert_true(|auth|::representation_read_authorized(v_op, @domains, @records) == |auth|::err_opaque_rep_read());
-    assert_true(|auth|::representation_read_authorized(v_rf, @domains, @records) == |auth|::err_unserved_rep_read());
+    assert_true(|auth|::representation_read_authorized(v_ok, @domains[..], @records[..]) == |auth|::auth_ok());
+    assert_true(|auth|::representation_read_authorized(v_pl, @domains[..], @records[..]) == |auth|::err_planned_read());
+    assert_true(|auth|::representation_read_authorized(v_op, @domains[..], @records[..]) == |auth|::err_opaque_rep_read());
+    assert_true(|auth|::representation_read_authorized(v_rf, @domains[..], @records[..]) == |auth|::err_unserved_rep_read());
 }
 
 public machine test_zero_established_and_field_construction()
@@ -199,11 +199,11 @@ public machine test_zero_established_and_field_construction()
         domains: [0u64, 0u64, 0u64, 0u64]
     };
 
-    assert_true(|auth|::check_zero_established(empty_v, true, @domains, @records) == |auth|::auth_ok());
-    assert_true(|auth|::check_zero_established(sh_view_v, true, @domains, @records) == |auth|::auth_ok());
-    assert_true(|auth|::check_zero_established(erased_v, true, @domains, @records) == |auth|::err_zero_erased_witness());
-    assert_true(|auth|::check_zero_established(mut_view_v, true, @domains, @records) == |auth|::err_zero_mutable_view());
-    assert_true(|auth|::check_zero_established(restricted_rec, false, @domains, @records) == |auth|::err_zero_authority());
+    assert_true(|auth|::check_zero_established(empty_v, true, @domains[..], @records[..]) == |auth|::auth_ok());
+    assert_true(|auth|::check_zero_established(sh_view_v, true, @domains[..], @records[..]) == |auth|::auth_ok());
+    assert_true(|auth|::check_zero_established(erased_v, true, @domains[..], @records[..]) == |auth|::err_zero_erased_witness());
+    assert_true(|auth|::check_zero_established(mut_view_v, true, @domains[..], @records[..]) == |auth|::err_zero_mutable_view());
+    assert_true(|auth|::check_zero_established(restricted_rec, false, @domains[..], @records[..]) == |auth|::err_zero_authority());
 
     // Standalone predicated scalar fails establishment; plain scalar needs no field construction.
     let pred_scalar: |auth|::ValueDesc = |auth|::ValueDesc {
@@ -213,9 +213,9 @@ public machine test_zero_established_and_field_construction()
         domain_count: 1u64,
         domains: [2u64, 0u64, 0u64, 0u64]
     };
-    assert_true(|auth|::check_zero_established(pred_scalar, true, @domains, @records) == |auth|::err_zero_unestablished_domain());
-    assert_true(!|auth|::zero_needs_field_construction(plain_scalar(), @domains, @records));
-    assert_true(|auth|::zero_needs_field_construction(restricted_rec, @domains, @records));
+    assert_true(|auth|::check_zero_established(pred_scalar, true, @domains[..], @records[..]) == |auth|::err_zero_unestablished_domain());
+    assert_true(!|auth|::zero_needs_field_construction(plain_scalar(), @domains[..], @records[..]));
+    assert_true(|auth|::zero_needs_field_construction(restricted_rec, @domains[..], @records[..]));
 }
 
 public machine test_boundary_applications_slots_and_dispatch()
