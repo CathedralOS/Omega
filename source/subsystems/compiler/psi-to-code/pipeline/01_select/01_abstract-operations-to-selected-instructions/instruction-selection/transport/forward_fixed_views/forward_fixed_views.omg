@@ -303,7 +303,7 @@ machine path_clear_loop(
             let clob: bool = inst_clobbers_mask(mid, view_mask);
             let src_conflict: bool = mid.src_fixed_view != NO_VIEW && views_conflict(mid.src_fixed_view, mid.src_view_mask, view, view_mask);
             let dst_conflict: bool = mid.dst_fixed_view != NO_VIEW && views_conflict(mid.dst_fixed_view, mid.dst_view_mask, view, view_mask);
-            let def_vreg_conflict: bool = mid.has_dst && mid.dst_reg < vregs.length && (vregs[mid.dst_reg].fixed_view_mask & view_mask) != 0u64;
+            let def_vreg_conflict: bool = mid.has_dst && (mid.dst_reg >= vregs.length || (vregs[mid.dst_reg].fixed_view_mask & view_mask) != 0u64);
             match clob || src_conflict || dst_conflict || def_vreg_conflict {
                 true -> false,
                 false -> path_clear_loop(insts, vregs, cur_idx + 1u64, limit, view, view_mask)
@@ -425,7 +425,7 @@ machine seed_entry_sources_loop(
         true -> {},
         false -> {
             let v: VregInfo = vregs[idx];
-            match v.entry_fixed_view != NO_VIEW && v.total_defs == 0u64 && v.single_block && !v.used_in_term && !has_conflicting_source_loop(
+            match v.entry_fixed_view != NO_VIEW && v.entry_view_mask != 0u64 && v.total_defs == 0u64 && v.single_block && !v.used_in_term && !has_conflicting_source_loop(
                     sources,
                     0u64,
                     idx,
@@ -482,6 +482,10 @@ machine bump_source_use(
         true -> v.total_uses + 1u64,
         false -> v.total_uses
     };
+    let next_max_use: u64 = match v.max_non_term_use_idx == NO_IDX || use_pos > v.max_non_term_use_idx {
+        true -> use_pos,
+        false -> v.max_non_term_use_idx
+    };
     vregs[idx] = VregInfo {
         class_id: v.class_id,
         scalar_type: v.scalar_type,
@@ -494,7 +498,7 @@ machine bump_source_use(
         use_ambiguous: v.use_ambiguous,
         single_use_idx: v.single_use_idx,
         single_use_view: v.single_use_view,
-        max_non_term_use_idx: use_pos,
+        max_non_term_use_idx: next_max_use,
         fixed_view_mask: v.fixed_view_mask
     };
 }
@@ -565,14 +569,11 @@ machine forward_step_loop(
                                             let orig_v: VregInfo = vregs[a.source_reg];
                                             let dist_ok: bool = idx >= a.copy_inst_idx && idx - a.copy_inst_idx <= MAX_FORWARD_WINDOW;
                                             let max_use_ok: bool = orig_v.max_non_term_use_idx == NO_IDX || orig_v.max_non_term_use_idx < idx;
-                                            let use_limit: u64 = match dst_v.single_use_idx < len {
-                                                true -> dst_v.single_use_idx,
-                                                false -> len
-                                            };
+                                            let use_limit: u64 = dst_v.single_use_idx;
                                             match dst_v.total_uses == 1u64 && dst_v.single_block && !dst_v.use_ambiguous && dst_v.single_use_idx > idx
-                                                    && dst_v.single_use_view == a.fixed_view && dist_ok && orig_v.class_id == dst_v.class_id && orig_v.scalar_type == dst_v.scalar_type
-                                                    && orig_v.single_block && !orig_v.used_in_term && max_use_ok && use_limit <= insts.length
-                                                    && idx + 1u64 <= use_limit {
+                                                    && dst_v.single_use_idx < len && dst_v.single_use_view == a.fixed_view && dist_ok && orig_v.class_id == dst_v.class_id
+                                                    && orig_v.scalar_type == dst_v.scalar_type && orig_v.single_block && !orig_v.used_in_term
+                                                    && max_use_ok && use_limit <= insts.length && idx + 1u64 <= use_limit {
                                                 false -> {},
                                                 true ->
                                                     match path_clear_loop(insts, vregs, idx + 1u64, use_limit, a.fixed_view, a.view_mask) {
@@ -676,7 +677,10 @@ machine forward_step_loop(
                                         false -> {}
                                     }
                                 },
-                                false -> {}
+                                false -> {
+                                    clear_aliases_loop(aliases, 0u64);
+                                    clear_sources_loop(sources, 0u64);
+                                }
                             }
                         },
                         false -> {}
@@ -685,7 +689,8 @@ machine forward_step_loop(
             };
 
             // Record fixed-view Def results (skipping NormalizedForeignCall).
-            match inst.kind != INST_NORMALIZED_FOREIGN_CALL && inst.has_dst && !inst.has_tied_or_early && inst.dst_fixed_view != NO_VIEW && inst.dst_reg < vregs.length {
+            match inst.kind != INST_NORMALIZED_FOREIGN_CALL && inst.has_dst && !inst.has_tied_or_early && inst.dst_fixed_view != NO_VIEW && inst.dst_view_mask != 0u64
+                    && inst.dst_reg < vregs.length {
                 true -> {
                     let dv: VregInfo = vregs[inst.dst_reg];
                     match dv.total_defs == 1u64 && dv.entry_fixed_view == NO_VIEW && dv.single_block && !dv.used_in_term && !has_conflicting_source_loop(
