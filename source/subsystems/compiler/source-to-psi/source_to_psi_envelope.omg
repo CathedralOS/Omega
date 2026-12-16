@@ -586,8 +586,8 @@ machine local_receiver(
     }
 }
 
-// An arm binding reads the saved subject, which is also checked below.
-// The publisher checks the field against the layout and the active case.
+// Check each receiver, including saved arm subjects. Stage 07
+// resolves its ordinal in the immediately enclosing declaration.
 machine direct_field(
     roots: @|parser|::ParsedRootItems,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -596,11 +596,15 @@ machine direct_field(
 ) -> bool {
     let id: u64 = member.receiver.arena_index as u64;
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
-            && scalar_value(ty) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
+            && (scalar_value(ty) || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_DATA) && id > 0 && id <= roots.tables.expressions.count
+            && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
         false -> false,
         true ->
-            (roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Name || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::SavedSubject)
-                && |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_DATA
+            (roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Name || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Member
+                || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::SavedSubject) && |tside|::type_kind(
+                @typed.pool,
+                typed.expr_types[id - 1]
+            ) == |tside|::TY_KIND_DATA
     }
 }
 
@@ -624,7 +628,7 @@ machine supported_local_store(
                         || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA),
                 |values|::ExpressionNode::Member { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;
-                    local_receiver(workspace, receiver) && direct_field(roots, @workspace.typed, value, type_id)
+                    scalar_value(type_id) && local_receiver(workspace, receiver) && direct_field(roots, @workspace.typed, value, type_id)
                 },
                 _ -> false
             }

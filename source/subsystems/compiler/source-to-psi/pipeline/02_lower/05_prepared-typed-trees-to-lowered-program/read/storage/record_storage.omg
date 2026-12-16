@@ -313,7 +313,8 @@ public machine plain_storage(
         transition {
             count == 0 -> true,
             first == 0 || first > tables.payload_field_count || first > tables.payload_fields.length -> false,
-            !direct_field(tables, resolved, typed, tables.payload_fields[first - 1], defaulting) -> false,
+            !direct_field(tables, resolved, typed, tables.payload_fields[first - 1], match defaulting { true -> FieldUse::Default, false -> FieldUse::Payload }) ->
+                false,
             _ -> payload_fields(tables, resolved, typed, first + 1, count - 1, defaulting)
         }
     }
@@ -334,7 +335,17 @@ public machine plain_storage(
             true -> {
                 let member: |decl|::DataMember = tables.data_members[slot];
                 let supported: bool = match member {
-                    |decl|::DataMember::Field { value } -> direct_field(tables, resolved, typed, value, defaulting),
+                    |decl|::DataMember::Field { value } ->
+                        direct_field(
+                            tables,
+                            resolved,
+                            typed,
+                            value,
+                            match defaulting {
+                                true -> FieldUse::Default,
+                                false -> FieldUse::Record
+                            }
+                        ),
                     |decl|::DataMember::Variant { identity, payload, retired,.. } ->
                         !identity.some && retired.count == 0 && payload_fields(
                             tables,
@@ -355,12 +366,20 @@ public machine plain_storage(
     }
 }
 
+// Explicit record construction checks every root declaration separately.
+// It supplies the child value even when that child has no default.
+data FieldUse [copy] {
+    case Default;
+    case Record;
+    case Payload;
+}
+
 machine direct_field(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     field: |decl|::DataField,
-    defaulting: bool
+    context: FieldUse
 ) -> bool {
     let ref: u64 = field.type_reference.arena_index as u64;
     transition !field.is_erased && field.type_reference.generation == tables.text.sources[0].generation && ref > 0 && ref <= tables.type_references.count
@@ -370,10 +389,12 @@ machine direct_field(
             let ty: u32 = typed.type_ref_types[ref - 1];
             let node: |references|::TypeReferenceNode = tables.type_references.nodes[ref - 1];
             transition node {
-                |references|::TypeReferenceNode::Named { .. } -> named(tables, resolved, typed, ref, ty, defaulting),
+                |references|::TypeReferenceNode::Named { .. } -> named(tables, resolved, typed, ref, ty, context),
                 |references|::TypeReferenceNode::FixedArray { element_type, length } ->
-                    defaulting && element_type.generation == field.type_reference.generation && same_extent(length, |types|::array_length(@typed.pool, ty))
-                        && named(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), true),
+                    context in FieldUse::Default && element_type.generation == field.type_reference.generation && same_extent(
+                        length,
+                        |types|::array_length(@typed.pool, ty)
+                    ) && named(tables, resolved, typed, element_type.arena_index as u64, |types|::type_data_a(@typed.pool, ty), context),
                 _ -> false
             }
         }
@@ -395,7 +416,7 @@ machine direct_field(
         typed: @|types|::TypedSyntaxSideTable,
         ref: u64,
         ty: u32,
-        defaulting: bool
+        context: FieldUse
     ) -> bool {
         transition ref > 0 && ref <= tables.type_references.count && ref <= tables.type_references.nodes.length && ref <= resolved.type_syms.length
                 && ref <= typed.type_ref_types.length && typed.type_ref_types[ref - 1] == ty && tables.type_references.nodes[ref - 1] in |references|::TypeReferenceNode::Named {
@@ -411,7 +432,8 @@ machine direct_field(
                             resolved.symbol_kind[slot] == |symbols|::KIND_BUILTIN_TYPE ->
                                 ty == |types|::TYPE_BOOL || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_INT,
                             _ ->
-                                defaulting && resolved.symbol_kind[slot] == |symbols|::KIND_DATA && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA
+                                (context in FieldUse::Default || (context in FieldUse::Record && resolved.symbol_parent[slot] == |symbols|::ROOT_SYMBOL))
+                                    && resolved.symbol_kind[slot] == |symbols|::KIND_DATA && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA
                                     && |types|::type_data_a(@typed.pool, ty) as u64 == symbol
                         }
                     }
