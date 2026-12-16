@@ -1298,6 +1298,7 @@ public machine publish_for_entry(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
+    workspace.boundaries.requests.entry_id = 0;
     let entry: u64 = select_entry(resolved, program, entry_name);
     publish_selected(resolved, typed, program, verdict, custody, entry, |typed_table|::TYPE_NONE, entry_name.length == 0, workspace, output)
 }
@@ -1316,10 +1317,32 @@ public machine publish_build_entry(
     workspace: @mutable CanonicalPsiPublishWorkspace,
     output: @mutable [u8]
 ) -> CanonicalPsiCustodyPublishResult {
+    workspace.boundaries.requests.entry_id = 0;
     let record: u32 = |build_entry|::receiver_type(resolved, typed, program, machine_id, machine_symbol, build_plan_symbol);
     transition record == |typed_table|::TYPE_NONE {
         true -> failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
-        false -> publish_selected(resolved, typed, program, verdict, custody, machine_id as u64, record, false, workspace, output)
+        false -> {
+            let published: CanonicalPsiCustodyPublishResult = publish_selected(
+                resolved,
+                typed,
+                program,
+                verdict,
+                custody,
+                machine_id as u64,
+                record,
+                false,
+                workspace,
+                output
+            );
+            match published.result.ok {
+                true -> {
+                    workspace.boundaries.requests.entry_id = machine_id as u64;
+                    workspace.boundaries.requests.fingerprint = published.fingerprint;
+                },
+                false -> {}
+            };
+            published
+        }
     }
 }
 
@@ -1354,6 +1377,7 @@ machine publish_selected(
                                             |canonical_publish|::reset_publish_input(@mutable workspace.input);
                                             workspace.storage_types = zero_value::<|storage|::TypeMap>();
                                             workspace.boundaries = zero_value::<|boundary_calls|::Catalog>();
+                                            workspace.boundaries.collect_requests = receiver_type != |typed_table|::TYPE_NONE;
                                             reset_value_remap(@mutable workspace.value_places, @mutable workspace.val_remap, @mutable workspace.val_types, 0u64);
                                             workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
                                             mark_value_uses(program, @mutable workspace.needs_value[..], 0);
@@ -1375,7 +1399,7 @@ machine publish_selected(
                                                 translate_error != CANONICAL_PUB_OK -> failed_custody_result(translate_error, 0, 0),
                                                 !|boundary_calls|::publish_reach(program, resolved, entry_id, @mutable workspace.boundaries, @mutable workspace.input, 0) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_OPERAND, 0, 0),
-                                                workspace.input.boundary_machine_count != 0 && (!custody.is_portable_artifact || !default_entry) ->
+                                                workspace.input.boundary_machine_count != 0 && (!custody.is_portable_artifact || (!default_entry && (!workspace.boundaries.collect_requests || workspace.boundaries.requests.refused || workspace.boundaries.requests.count == 0))) ->
                                                     failed_custody_result(CANONICAL_PUB_CUSTODY_REFUSED, 0, 0),
                                                 receiver_type != |typed_table|::TYPE_NONE && !|build_entry|::matches_parameter(@workspace.input, @workspace.storage_types, entry_id, receiver_type) ->
                                                     failed_custody_result(CANONICAL_PUB_INVALID_ENTRY, 0, 0),
@@ -2305,6 +2329,7 @@ machine publish_selected(
                                     typed,
                                     program,
                                     inst_slot,
+                                    state.machine_id,
                                     state.next_op_id,
                                     output,
                                     result_shape,

@@ -1,0 +1,126 @@
+// Source-owned companions for the installed dependency requests. A boundary
+// declaration can be shared by many invocations. The host needs the emitted
+// machine and operation as well as the boundary to identify a particular call.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use production/stored_views.omg as views;
+
+public data Request [copy] {
+    case Unsupported;
+    case RegisterPath;
+    case RegisterBundled;
+    case RegisterGit;
+}
+
+public data Call [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    boundary_id: u64;
+    request: Request;
+}
+
+// These rows belong to a single successful Build publication. They are
+// never serialized or reconstructed by inspecting names in portable Psi.
+public data Companions {
+    entry_id: u64;
+    fingerprint: [u8; 32];
+    count: u64;
+    calls: [Call; |codec|::CANONICAL_MAX_STRUCT_OPS];
+    refused: bool;
+}
+
+machine installed_record(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    ty: u32,
+    name: @[u8]
+) -> bool {
+    let kind: u8 = |types|::type_kind(@typed.pool, ty);
+    let symbol: u32 = |types|::type_data_a(@typed.pool, ty);
+    let slot: u64 = (symbol as u64) -| 1;
+    transition {
+        kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
+        kind == |types|::TY_KIND_GENERIC_INSTANCE && (!|types|::valid_data_application(typed, ty) || |types|::type_data_c(@typed.pool, ty) != 0) -> false,
+        symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
+        _ ->
+            resolved.build_prelude_data[slot] && resolved.symbol_kind[slot] == |symbols|::KIND_DATA && resolved.symbol_parent[slot] == |symbols|::ROOT_SYMBOL
+                && |symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], name)
+    }
+}
+
+machine shared(
+    pool: @|types|::TypePool,
+    ty: u32
+) -> u32 {
+    match |types|::type_kind(pool, ty) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(pool, ty) == |types|::REF_ACCESS_SHARED {
+        true -> |types|::type_data_a(pool, ty),
+        false -> |types|::TYPE_NONE
+    }
+}
+
+// The caller has checked the closed, nonwaiting requirement and its
+// operands. Match its applied signature in source order before the wire
+// separates scalars from structural arguments.
+public machine classify(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    member: u32,
+    signature: u32
+) -> Request {
+    let owner: u32 = resolved.request_protocol;
+    let slot: u64 = (member as u64) -| 1;
+    let first: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
+    let count: u64 = |types|::type_data_b(@typed.pool, signature) as u64;
+    let result: u32 = |types|::type_data_c(@typed.pool, signature);
+    let limit: u64 = typed.pool.args_count as u64;
+    transition {
+        owner == 0 || member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.boundary_owner.length ->
+            Request::Unsupported,
+        resolved.symbol_parent[slot] != owner || typed.boundary_owner[slot] != owner || resolved.symbol_kind[slot] != |symbols|::KIND_STATE ->
+            Request::Unsupported,
+        |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || (count != 6 && count != 9) -> Request::Unsupported,
+        first > limit || count > limit - first || first > typed.pool.args.length || count > typed.pool.args.length - first -> Request::Unsupported,
+        !installed_record(resolved, typed, result, "DependencyRegistration") -> Request::Unsupported,
+        _ -> {
+            let name: u32 = resolved.symbol_name[slot];
+            let formals: @[u32] = @typed.pool.args[first..first + count];
+            transition formals.length == 6 || formals.length == 9 {
+                false -> Request::Unsupported,
+                true -> {
+                    let plan: u32 = shared(@typed.pool, formals[0]);
+                    let filesystem: u32 = shared(@typed.pool, formals[formals.length - 1]);
+                    transition {
+                        !installed_record(resolved, typed, plan, "BuildPlan") || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan ->
+                            Request::Unsupported,
+                        formals[1] != |types|::TYPE_BOOL || !|views|::shared_bytes(@typed.pool, formals[2]) || !|views|::shared_bytes(@typed.pool, formals[3]) ->
+                            Request::Unsupported,
+                        !installed_record(resolved, typed, formals[formals.length - 2], "DependencyOptions") || !installed_record(resolved, typed, filesystem, "ChildFilesystem") ->
+                            Request::Unsupported,
+                        formals.length == 6 && |symbols|::name_equals(@resolved.names, name, "register_path_dependency") -> Request::RegisterPath,
+                        formals.length == 6 && |symbols|::name_equals(@resolved.names, name, "register_bundled_dependency") -> Request::RegisterBundled,
+                        formals.length == 9 && |symbols|::name_equals(@resolved.names, name, "register_git_dependency") && |views|::shared_bytes(@typed.pool, formals[4]) && formals[5] == |types|::TYPE_BOOL && |views|::shared_bytes(@typed.pool, formals[6]) ->
+                            Request::RegisterGit,
+                        _ -> Request::Unsupported
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine retain(
+    companions: @mutable Companions,
+    call: Call
+) {
+    let index: u64 = companions.count;
+    transition {
+        index >= companions.calls.length || call.machine_id == 0 || call.operation_id == 0 || call.boundary_id == 0 || call.request in Request::Unsupported -> {
+            companions.refused = true;
+        },
+        _ -> {
+            companions.calls[index] = call;
+            companions.count = index + 1;
+        }
+    }
+}

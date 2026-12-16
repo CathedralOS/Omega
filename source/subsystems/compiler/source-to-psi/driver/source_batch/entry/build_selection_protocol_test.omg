@@ -77,7 +77,7 @@ machine verify(
 )
     crashes? Trap
 {
-    let bytes: @[u8] = "<build-prelude>public data Plan {} public data Entry {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine bind(a: u64) reaches none; machine bind_description(a: u64, e: Entry) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b }";
+    let bytes: @[u8] = "<build-prelude>public data Plan {} public data Entry {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine bind(a: u64) reaches none; machine bind_description(a: u64, e: Entry) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public boundary trait BuildRequestOperations { machine artifact_only(b: @Plan) reaches none; }";
     verify_protocol(entry, installed, operation, error, bytes);
 }
 
@@ -286,6 +286,9 @@ machine verify_pages(
         |resolve_batch|::ModuleResult::Complete -> {
             check(resolution_error == 0);
             check((symbols.selection_protocol != 0) == installed && (symbols.selection_receiver != 0) == installed);
+            let request_name: u32 = |side|::lookup_name_id(@symbols.names, "BuildRequestOperations");
+            check((symbols.request_protocol != 0) == (installed && request_name != 0));
+            check(symbols.request_protocol == 0 || symbols.request_protocol != symbols.selection_protocol);
             let result: |type_batch|::ModuleResult = |type_batch|::type_with_entry(
                 entry,
                 @main.roots,
