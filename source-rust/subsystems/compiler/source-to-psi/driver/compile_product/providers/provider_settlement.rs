@@ -1,5 +1,6 @@
 //! Resolves provider bodies during source checking. Targets supply only
 //! declared numeric capabilities; native ABI planning and codegen run later.
+use crate::compile_product::provider_declarations::SideTableProviderSelection;
 use crate::driver::judge_lowered_source;
 use checked_program_to_psi as production;
 use checked_program_to_psi::{
@@ -9,9 +10,109 @@ use checked_program_to_psi::{
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_source_publication::source_roster;
 use prepared_typed_trees_to_lowered_program::LoweredRosterClosure;
+use symbol_resolved_trees::side_table::SymbolId;
 
 #[cfg(test)]
 mod tests;
+
+/// Side-table counterpart of `Supply` pairing a boundary slot [`SymbolId`] with
+/// its admitted provider [`SymbolId`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SideTableSupply {
+    pub slot: SymbolId,
+    pub provider: SymbolId,
+}
+
+/// Side-table counterpart of [`ChosenDefaultLayout`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableChosenDefaultLayout {
+    pub target: String,
+    pub selection: SideTableProviderSelection,
+}
+
+/// Side-table counterpart of [`ProviderWork`], decoupled from `TypedTrees`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SideTableProviderWork {
+    Complete,
+    JudgeProviders(Vec<SideTableSupply>),
+    PrepareLayouts(Vec<SideTableChosenDefaultLayout>),
+}
+
+/// Project a [`SideTableProviderSelection`] into its [`SideTableSupply`].
+pub fn selected_supply_from_side_tables(selection: &SideTableProviderSelection) -> SideTableSupply {
+    SideTableSupply {
+        slot: selection.subject.symbol,
+        provider: selection.provider.symbol,
+    }
+}
+
+/// Determine remaining provider work for `target` directly over Stage 02
+/// [`SymbolId`]s without `TypedTrees`.
+pub fn settle_provider_work_from_side_tables(
+    required_slots: &[SymbolId],
+    judged_providers: &[SymbolId],
+    explicit: &[SideTableProviderSelection],
+    defaults: &[SideTableProviderSelection],
+    prepared_defaults: &[SideTableChosenDefaultLayout],
+    target: &str,
+) -> SideTableProviderWork {
+    let mut missing_layouts = Vec::new();
+    let mut pending_supplies = Vec::new();
+
+    for &slot in required_slots {
+        let explicit_match = explicit.iter().find(|selection| {
+            selection.subject.symbol == slot
+                && selection
+                    .target
+                    .is_none_or(|choice_target| choice_target.canonical_name() == target)
+        });
+        if let Some(selection) = explicit_match {
+            if !judged_providers.contains(&selection.provider.symbol) {
+                let supply = selected_supply_from_side_tables(selection);
+                if !pending_supplies.contains(&supply) {
+                    pending_supplies.push(supply);
+                }
+            }
+            continue;
+        }
+        let default_match = defaults.iter().find(|selection| {
+            selection.subject.symbol == slot
+                && selection
+                    .target
+                    .is_none_or(|choice_target| choice_target.canonical_name() == target)
+        });
+        if let Some(selection) = default_match {
+            let chosen = SideTableChosenDefaultLayout {
+                target: target.to_owned(),
+                selection: selection.clone(),
+            };
+            if !prepared_defaults.contains(&chosen) {
+                if !missing_layouts.contains(&chosen) {
+                    missing_layouts.push(chosen);
+                }
+            } else if !judged_providers.contains(&selection.provider.symbol) {
+                let supply = selected_supply_from_side_tables(selection);
+                if !pending_supplies.contains(&supply) {
+                    pending_supplies.push(supply);
+                }
+            }
+        }
+    }
+
+    if !missing_layouts.is_empty() {
+        let mut combined = prepared_defaults.to_vec();
+        for layout in missing_layouts {
+            if !combined.contains(&layout) {
+                combined.push(layout);
+            }
+        }
+        SideTableProviderWork::PrepareLayouts(combined)
+    } else if !pending_supplies.is_empty() {
+        SideTableProviderWork::JudgeProviders(pending_supplies)
+    } else {
+        SideTableProviderWork::Complete
+    }
+}
 
 /// Iterate the single bound slot or all coordinates of an operator family in
 /// canonical order. The roster and the default predictor see the same slots.

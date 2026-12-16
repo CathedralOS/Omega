@@ -7,8 +7,89 @@ use crate::declaration_selection::{
 use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::ProductDeclarationLookup;
 use diagnostics::{Diagnostic, DriverRefusalKind};
+use semantic_vocabulary::source_selections::ProductTarget;
 use std::sync::Arc;
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
+use syntax_trees::item::Item;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+
+/// Side-table counterpart of [`ProviderSelectionIdentity`] keyed by Stage 02 [`SymbolId`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableProviderSelectionIdentity {
+    pub symbol: SymbolId,
+    pub path: String,
+}
+
+/// Side-table counterpart of `ProviderSelection` keyed by Stage 02 [`SymbolId`]s,
+/// decoupled from `TypedTrees`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableProviderSelection {
+    pub subject: SideTableProviderSelectionIdentity,
+    pub provider: SideTableProviderSelectionIdentity,
+    pub target: Option<ProductTarget>,
+    pub source_span: source_text::SourceSpan,
+}
+
+/// Resolve a provider slot (boundary trait) or provider implementation
+/// (conformance / data / machine) directly from frozen `SyntaxTrees` +
+/// `ResolvedSideTable` + `SourceMap`, without `TypedTrees`.
+pub(crate) fn resolve_provider_operand_in_syntax(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    path: &str,
+    is_subject: bool,
+) -> Option<SideTableProviderSelectionIdentity> {
+    let tail_name = path.rsplit("::").next().unwrap_or(path);
+    let mut matches = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let symbol = resolved.item_symbol(dense_index, handle)?;
+            let span = match syntax.root_item(handle) {
+                Item::Trait(definition)
+                    if is_subject
+                        && definition.is_boundary
+                        && definition.name.as_str(syntax) == tail_name =>
+                {
+                    definition.name.source_span()
+                }
+                Item::Conformance(conformance) if !is_subject => {
+                    let alias = conformance
+                        .alias
+                        .as_ref()
+                        .filter(|alias| alias.as_str(syntax) == tail_name)?;
+                    alias.source_span()
+                }
+                Item::Data(data) if !is_subject && data.name.as_str(syntax) == tail_name => {
+                    data.name.source_span()
+                }
+                Item::Machine(machine)
+                    if !is_subject && machine.name.as_str(syntax) == tail_name =>
+                {
+                    machine.name.source_span()
+                }
+                _ => return None,
+            };
+            let file = sources.get(span.source_id)?;
+            if !sources.source_is_selected(span.source_id)
+                || file.dependency_scope != source_provenance::DependencyScope::Product
+            {
+                return None;
+            }
+            Some(SideTableProviderSelectionIdentity {
+                symbol,
+                path: path.to_owned(),
+            })
+        });
+    match (matches.next(), matches.next()) {
+        (Some(found), None) => Some(found),
+        _ => None,
+    }
+}
 
 /// Evaluate any computed operation-record constants referenced as Build
 /// providers and materialize each evaluated record as its checked conformance.
