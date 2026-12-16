@@ -524,6 +524,9 @@ machine callee(
 // Keep the selected helper page alive with its module. Nested declarations
 // use indices in this page, independent of the entry and calling pages.
 public data Shapes {
+    // The provider, helper and vocabulary need separate occurrences until
+    // lowering consumes them. Preparation rewrites all three before use.
+    prepared: [|preparation|::PreparedPage; 3];
     policy: PolicyBody;
     binding: |bindings|::ResolvedPage;
     types: |pages|::TypedPage;
@@ -909,7 +912,6 @@ public machine prepare_policy(
             provider.generation = generation;
             provider.module_scope = entry.module_scope;
             |pages|::save_page(typed, @mutable provider);
-            mutable facts: [|preparation|::PreparedPage; 3];
             let ready: bool = |preparation|::prepare_forwarding_call(
                 @workspace.page.roots,
                 @entry,
@@ -927,7 +929,7 @@ public machine prepare_policy(
                 plan.root_syms[root],
                 plan.helper,
                 site,
-                @mutable facts[..],
+                @mutable helpers.prepared[..],
                 @mutable helpers.policy.lowered.facts
             );
             transition ready && |lowering|::lower_policy(
@@ -942,7 +944,7 @@ public machine prepare_policy(
                     @helpers.parsed,
                     @helpers.binding,
                     @helpers.types,
-                    @facts[..],
+                    @helpers.prepared[..],
                     @mutable workspace.symbols,
                     typed,
                     @mutable helpers.policy.lowered
