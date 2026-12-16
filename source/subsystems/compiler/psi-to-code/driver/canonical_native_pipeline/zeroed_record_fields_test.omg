@@ -483,6 +483,7 @@ machine prepare_array_storage(
         }
     };
     let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: bufs.publish_input.op_count, scalar_type: word };
+    require_ok(value.id <= 3 && extent > 0);
     let read: u64 = value.id + 1;
     // Stage 07 appends the projection before publishing a read of its segment range.
     bufs.publish_input.path_segs[0] = |canonical_publish|::PublishedPathSeg { tag: |selectors|::SEG_FIXED_INDEX, u64_a: extent - 1, .. };
