@@ -28,6 +28,12 @@ public data ScalarFloatRange [copy] {
     maximum_inclusive: bool;
 }
 
+machine float_format_valid(
+    format: u8
+) -> bool {
+    format == FLOAT_FMT_BINARY32 || format == FLOAT_FMT_BINARY64
+}
+
 // Check NaN for Binary32 (low 32 bits) and Binary64.
 public machine float_is_nan(
     v: IeeeFloatVal
@@ -39,11 +45,15 @@ public machine float_is_nan(
             let frac: u64 = b & 8388607u64;
             exp == 255u64 && frac != 0u64
         },
-        false -> {
-            let exp: u64 = (v.bits / 4503599627370496u64) & 2047u64;
-            let frac: u64 = v.bits & 4503599627370495u64;
-            exp == 2047u64 && frac != 0u64
-        }
+        false ->
+            match v.format == FLOAT_FMT_BINARY64 {
+                true -> {
+                    let exp: u64 = (v.bits / 4503599627370496u64) & 2047u64;
+                    let frac: u64 = v.bits & 4503599627370495u64;
+                    exp == 2047u64 && frac != 0u64
+                },
+                false -> false
+            }
     }
 }
 
@@ -81,14 +91,15 @@ machine float_order_key(
 public machine float_range_ordered(
     r: ScalarFloatRange
 ) -> bool {
-    r.minimum.format == r.maximum.format && !float_is_nan(r.minimum) && !float_is_nan(r.maximum) && float_order_key(r.minimum) <= float_order_key(r.maximum)
+    float_format_valid(r.minimum.format) && r.minimum.format == r.maximum.format && !float_is_nan(r.minimum) && !float_is_nan(r.maximum) && float_order_key(r.minimum) <= float_order_key(r.maximum)
 }
 
 public machine float_range_contains(
     r: ScalarFloatRange,
     value: IeeeFloatVal
 ) -> bool {
-    match value.format != r.minimum.format || float_is_nan(value) || float_is_nan(r.minimum) || float_is_nan(r.maximum) {
+    match !float_format_valid(r.minimum.format) || r.minimum.format != r.maximum.format || value.format != r.minimum.format || float_is_nan(value)
+            || float_is_nan(r.minimum) || float_is_nan(r.maximum) {
         true -> false,
         false -> {
             let cand: u64 = float_order_key(value);
@@ -112,12 +123,12 @@ public data ScalarIntegerRange [copy] {
 public machine int_range_ordered(
     r: ScalarIntegerRange
 ) -> bool {
-    match r.int_kind == INT_KIND_ADDRESS {
-        true -> false,
+    match r.int_kind == INT_KIND_SIGNED {
+        true -> r.min_signed <= r.max_signed,
         false ->
-            match r.int_kind == INT_KIND_SIGNED {
-                true -> r.min_signed <= r.max_signed,
-                false -> r.min_unsigned <= r.max_unsigned
+            match r.int_kind == INT_KIND_UNSIGNED {
+                true -> r.min_unsigned <= r.max_unsigned,
+                false -> false
             }
     }
 }
