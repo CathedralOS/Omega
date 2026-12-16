@@ -151,6 +151,9 @@ pub(crate) struct SideTableContext<'a> {
     pub records: IdTable<StructuralTypeId, RecordType>,
     /// Ordered list of machines/states/specializations to lower.
     pub machine_plans: Vec<LoweredMachinePlan>,
+    /// Flat lookup from `ItemHandle` to lowered `MachineId` (covers nested machines inside
+    /// `ConformanceMember` blocks where Stage 02 does not assign a non-zero `item_symbol`).
+    item_to_machine: Vec<(ItemHandle, MachineId)>,
     /// Interned service names indexed by 1-based `ServiceId`.
     service_names: Vec<String>,
 }
@@ -201,6 +204,7 @@ impl<'a> SideTableContext<'a> {
             record_metadata: IdTable::default(),
             records: IdTable::default(),
             machine_plans: Vec::new(),
+            item_to_machine: Vec::new(),
             service_names: Vec::new(),
         }
     }
@@ -376,6 +380,24 @@ impl<'a> SideTableContext<'a> {
             .find_map(|(entry_name, machine_id)| (entry_name == name).then_some(*machine_id))
     }
 
+    pub(crate) fn bind_item_machine(&mut self, item_handle: ItemHandle, machine_id: MachineId) {
+        if let Some((_, existing)) = self
+            .item_to_machine
+            .iter_mut()
+            .find(|(handle, _)| *handle == item_handle)
+        {
+            *existing = machine_id;
+        } else {
+            self.item_to_machine.push((item_handle, machine_id));
+        }
+    }
+
+    pub(crate) fn machine_for_item_handle(&self, item_handle: ItemHandle) -> Option<MachineId> {
+        self.item_to_machine
+            .iter()
+            .find_map(|&(handle, machine_id)| (handle == item_handle).then_some(machine_id))
+    }
+
     fn resolve_nested_machine_in_current(
         &self,
         current_source: MachineSource,
@@ -385,10 +407,15 @@ impl<'a> SideTableContext<'a> {
         for nested_handle in machine_decl.nested_machines.handles() {
             if let Item::Machine(nested_decl) = self.syntax.items.item(nested_handle)
                 && nested_decl.name.as_str(self.syntax) == name
-                && let Some(sym) = self.resolved.item_symbol(self.dense_index, nested_handle)
-                && let Some(machine_id) = self.machine_for_symbol(sym.raw())
             {
-                return Some(machine_id);
+                if let Some(sym) = self.resolved.item_symbol(self.dense_index, nested_handle)
+                    && let Some(machine_id) = self.machine_for_symbol(sym.raw())
+                {
+                    return Some(machine_id);
+                }
+                if let Some(machine_id) = self.machine_for_item_handle(nested_handle) {
+                    return Some(machine_id);
+                }
             }
         }
         None
