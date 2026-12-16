@@ -39,12 +39,20 @@ public const CHECK_REFUSAL_TERMINATION_CEILING: u8 = 22;
 public const CHECK_REFUSAL_MUST_SUSPEND: u8 = 23;
 public const CHECK_REFUSAL_MUST_BLOCK: u8 = 24;
 
+// A minimum extent or a range of possible indices is not an exact
+// diagnostic. The refusal owns these facts independently of proof slots.
+public data RefusedIndex [copy] {
+    case Unknown;
+    case Exact(index: u64, length: u64);
+}
+
 public data CheckRefusal [copy] {
     kind: u8;
     machine_index: u32;
     block_index: u32;
     inst_index: u32;
     related_id: u32;
+    subscript: RefusedIndex;
 }
 
 // Mathematical endpoints for single-word signed and unsigned values.
@@ -129,7 +137,8 @@ public machine record_refusal(
                 machine_index: machine_index,
                 block_index: block_index,
                 inst_index: inst_index,
-                related_id: related_id
+                related_id: related_id,
+                subscript: RefusedIndex::Unknown
             };
         },
         false -> {}
@@ -160,7 +169,8 @@ public machine init_checked_verdict(
         machine_index: 0u32,
         block_index: 0u32,
         inst_index: 0u32,
-        related_id: 0u32
+        related_id: 0u32,
+        subscript: RefusedIndex::Unknown
     };
 }
 
