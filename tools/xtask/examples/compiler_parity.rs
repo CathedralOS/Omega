@@ -1,5 +1,7 @@
 //! Linux x86-64. Run with mbx run -p xtask --example compiler_parity -- [--interchange] <rust-cli> <hosted-cli>.
 //! Use --interchange to test saved Psi in both directions instead of source calls and proofs.
+//! Use --supplied for two bundled libraries handed to an interpreted successor.
+//! Add --explicit-alias after --supplied to require renaming the first dependency.
 //! From the repository root, use --self-host <stage-1-cli> <new-directory> to
 //! build and launch the next two generations, keeping the binaries for replay.
 //! A generic rejection does not establish that a proof obligation failed.
@@ -589,6 +591,122 @@ machine build(builder: @mutable BuildPlan) {{
         failures
     }
 
+    fn supplied_packages(dir: &Path, compilers: &[PathBuf], explicit_alias: bool) -> usize {
+        // Registry names and import names differ from the directory names.
+        let library = dir.join("library");
+        fs::create_dir(&library).unwrap();
+        let installed = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+        assert!(
+            Command::new("cp")
+                .arg("-R")
+                .arg(installed.join("core"))
+                .arg(installed.join("build"))
+                .arg(&library)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::write(
+            library.join("packages.tsv"),
+            "alpha\tfirst_dir\nbeta\tsecond_dir\n",
+        )
+        .unwrap();
+        for (name, folder, answer) in [("alpha", "first_dir", 41), ("beta", "second_dir", 2)] {
+            let root = library.join(folder);
+            fs::create_dir(&root).unwrap();
+            fs::write(
+                root.join("build.omg"),
+                format!(r#"machine build(b: @mutable BuildPlan) {{ b.product = BuildProduct::Package {{ name: "{name}" }}; }}"#),
+            )
+            .unwrap();
+            fs::write(
+                root.join("value.omg"),
+                format!("public machine answer() -> u64 {{ {answer} }}"),
+            )
+            .unwrap();
+        }
+
+        let project = dir.join("consumer");
+        fs::create_dir(&project).unwrap();
+        // Test the successor independently of the predecessor's ability to
+        // publish a mutable DependencyDescription. Both paths use both inputs.
+        let (first, registration) = if explicit_alias {
+            (
+                "math",
+                r#"mutable desc: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "alpha" });
+    |dependency|::with_alias(@mutable desc, "math");
+    _ = |dependency|::add(builder, desc);"#,
+            )
+        } else {
+            (
+                "alpha",
+                r#"_ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "alpha" }));"#,
+            )
+        };
+        fs::write(
+            project.join("build.omg"),
+            format!(
+                r#"use {{omega}}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {{
+    {registration}
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled {{ name: "beta" }}));
+    builder.product = BuildProduct::InterpretedBuild {{ entry: "next.omg" }};
+}}"#
+            ),
+        )
+        .unwrap();
+        let mut failures = 0;
+        for expected in [41, 2] {
+            fs::write(
+                project.join("next.omg"),
+                format!(
+                    r#"use {{{first}}}/value.omg as selected;
+use {{beta}}/value.omg as other;
+machine build(builder: @mutable BuildPlan) {{
+    let first: u64 = |selected|::answer();
+    let second: u64 = |other|::answer();
+    transition first == {expected} && second == 2 && builder.arguments.length == 0 {{
+        true -> {{ builder.product = BuildProduct::Package {{ name: "verified" }}; }},
+        false -> {{}}
+    }}
+}}"#
+                ),
+            )
+            .unwrap();
+            for (index, cli) in compilers.iter().enumerate() {
+                let out = format!("out-{index}-{expected}");
+                let result = Command::new("timeout")
+                    .arg("180")
+                    .arg(cli)
+                    .args([
+                        "build",
+                        "--target",
+                        "linux_x86_64",
+                        "--build-dir",
+                        &out,
+                        "build.omg",
+                        "--build-args",
+                        "parent",
+                    ])
+                    .current_dir(&project)
+                    .env("OMEGA_LIBRARY_ROOT", &library)
+                    .output()
+                    .unwrap();
+                let valid = if expected == 41 {
+                    result.status.success() && result.stderr.is_empty()
+                } else {
+                    result.status.code() == Some(1)
+                        && message(&result).contains("Build returned no project role")
+                };
+                if !valid || project.join(out).join("omega-program").exists() {
+                    eprintln!("{cli:?} supplied package, first == {expected}: {result:?}");
+                    failures += 1;
+                }
+            }
+        }
+        failures
+    }
+
     fn activation_diagnostics(dir: &Path, compilers: &[PathBuf]) -> usize {
         let mut total = 0;
         let mut failures = 0;
@@ -912,11 +1030,19 @@ machine build(builder: @mutable BuildPlan) {{
         return self_host(&args[0], &args[1]);
     }
     let saved = paths.next_if(|arg| arg == "--interchange").is_some();
+    let supplied = !saved && paths.next_if(|arg| arg == "--supplied").is_some();
+    let explicit_alias = supplied && paths.next_if(|arg| arg == "--explicit-alias").is_some();
     let args: Vec<_> = paths.map(|p| fs::canonicalize(p).unwrap()).collect();
     assert_eq!(args.len(), 2, "supply Rust and hosted compiler paths");
     assert_ne!(args[0], args[1]);
     let root = Scratch(env::temp_dir().join(format!("omega-parity-{}", std::process::id())));
     fs::create_dir(&root.0).unwrap();
+    if supplied {
+        let failures = supplied_packages(&root.0, &args, explicit_alias);
+        assert_eq!(failures, 0, "supplied package checks failed");
+        println!("All four supplied package checks passed");
+        return;
+    }
     let mut failures = 0;
     if !saved {
         let dir = root.0.join("source");
