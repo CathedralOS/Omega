@@ -854,6 +854,7 @@ pub(super) fn split_x86_tbl_u8x16(
         }
     }
 
+    let (has_settlements, settled_blocks) = collect_settled_blocks(function);
     let mut sanitized_map: StampMap<VirtualRegisterId> = StampMap::new();
     let mut has_sanitized = false;
     let mut insertions: Vec<(usize, usize, SelectedInstruction)> = Vec::new();
@@ -871,6 +872,16 @@ pub(super) fn split_x86_tbl_u8x16(
         let Some(&site) = def_sites.get(idx.0) else {
             continue;
         };
+        let (b_idx, pos) = match site {
+            DefSite::AfterInst {
+                block_idx,
+                inst_pos,
+            } => (block_idx, inst_pos + 1),
+            DefSite::BlockStart { block_idx } => (block_idx, 0),
+        };
+        if has_settlements && settled_blocks.contains(function.blocks[b_idx].id.0) {
+            continue;
+        }
         let san_id = SelectedInstructionId(*next_inst_id);
         *next_inst_id += 1;
         let san_vreg = VirtualRegisterId(*next_vreg_id);
@@ -895,13 +906,6 @@ pub(super) fn split_x86_tbl_u8x16(
             implicit_defs: sanitize_row.implicit_defs.clone(),
             clobbers: sanitize_row.clobbers.clone(),
             provenance: SelectedInstructionProvenance::default(),
-        };
-        let (b_idx, pos) = match site {
-            DefSite::AfterInst {
-                block_idx,
-                inst_pos,
-            } => (block_idx, inst_pos + 1),
-            DefSite::BlockStart { block_idx } => (block_idx, 0),
         };
         insertions.push((b_idx, pos, san_inst));
         sanitized_map.insert(idx.0, san_vreg);
@@ -1224,8 +1228,12 @@ pub(super) fn forward_split_store32_to_load64(
         u64::from(a) < b_end && u64::from(b) < a_end
     };
 
+    let (has_settlements, settled_blocks) = collect_settled_blocks(function);
     let mut stores32: FlatMap<(LocalStorageSlotId, u32), SplitStore32Val> = FlatMap::new();
     for block in &mut function.blocks {
+        if has_settlements && settled_blocks.contains(block.id.0) {
+            continue;
+        }
         stores32.clear();
         let mut out: Vec<SelectedInstruction> = Vec::with_capacity(block.instructions.len());
 
@@ -3048,6 +3056,7 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
         }
     };
 
+    let (has_settlements, settled_blocks) = collect_settled_blocks(function);
     let mut any_changed = false;
     let mut vreg_rebinds: Vec<(
         VirtualRegisterId,
@@ -3057,7 +3066,7 @@ pub(super) fn pair_aarch64_packed_128_frame_transfers(
     )> = Vec::new();
     for block in &mut function.blocks {
         let len = block.instructions.len();
-        if len < 2 {
+        if len < 2 || (has_settlements && settled_blocks.contains(block.id.0)) {
             continue;
         }
         let mut consumed = vec![false; len];
