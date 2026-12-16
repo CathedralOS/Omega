@@ -147,7 +147,8 @@ machine structural_argument(
 ) -> bool {
     let access: u8 = match {
         |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_REFERENCE -> |projection|::borrow_access(|types|::type_data_b(@typed.pool, ty)),
-        |projection|::nominal(@typed.pool, ty) && place.seg_count == 0 -> |tags|::ACCESS_OWNED,
+        (|projection|::nominal(@typed.pool, ty) || |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_ARRAY) && place.seg_count == 0 ->
+            |tags|::ACCESS_OWNED,
         _ -> 0
     };
     let at: u64 = input.struct_arg_count;
