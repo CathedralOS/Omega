@@ -64,6 +64,7 @@ public const MIX_STATUS_INVALID_CLASS_SPAN: u8 = 21u8;
 public const MIX_STATUS_INVALID_PICK: u8 = 22u8;
 public const MIX_STATUS_UNPROVEN_EQUIVALENCE: u8 = 23u8;
 public const MIX_STATUS_UNBOUND_EXPRESSION: u8 = 24u8;
+public const MIX_STATUS_SELECTION_MISMATCH: u8 = 25u8;
 
 public data MixedCostResult [copy] {
     supported: bool;
@@ -1824,6 +1825,108 @@ machine bind_stream(
     }
 }
 
+// Return the forms length for absent or invalid selections.
+machine selected_form_index(
+    classes: @[MixedGraphClass],
+    picks: @[u32],
+    index: u64,
+    form_count: u64
+) -> u64 {
+    match index < classes.length && index < picks.length && picks[index] < classes[index].forms_len {
+        false -> form_count,
+        true -> (classes[index].forms_start as u64) + (picks[index] as u64)
+    }
+}
+
+// Equivalent alternatives can have different prices. Match the retained
+// instruction to the specific member the extractor claims it selected.
+machine check_retained_choices(
+    retained: @[MixedInstRow],
+    demands: @[u32],
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    picks: @[u32],
+    position: u64
+) -> bool
+    requires position <= retained.length
+    terminates by retained.length - position
+{
+    transition position >= retained.length {
+        true -> true,
+        false -> {
+            let row: MixedInstRow = retained[position];
+            let selected: u64 = selected_form_index(classes, picks, row.result_class as u64, forms.length);
+            let consumed: bool = slice_contains_u32_loop(demands, demands.length, row.destination, 0u64) || internal_reads_loop(
+                retained,
+                row.destination,
+                0u64,
+                0u64
+            ) != 0u64;
+            match consumed && selected < forms.length && row_matches_form(retained, position, classes, forms, forms[selected]) {
+                false -> false,
+                true -> check_retained_choices(retained, demands, classes, forms, picks, position + 1u64)
+            }
+        }
+    }
+}
+
+// Derive demand from actual producers and operands. Scanning only
+// graph edges would allow disconnected cycles to justify their picks.
+machine class_selection_matches(
+    retained: @[MixedInstRow],
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    picks: @[u32],
+    target: u64,
+    position: u64
+) -> bool
+    requires position <= retained.length
+    requires target < picks.length
+    terminates by retained.length - position
+{
+    transition position >= retained.length {
+        true -> picks[target] == MIX_PICK_NONE,
+        false -> {
+            let index: u64 = retained[position].result_class as u64;
+            let selected: u64 = selected_form_index(classes, picks, index, forms.length);
+            match selected < forms.length {
+                false -> false,
+                true -> {
+                    let form: MixedGraphForm = forms[selected];
+                    let first: bool = form.child_count >= 1u8 && (form.child0 as u64) == target;
+                    let second: bool = form.child_count >= 2u8 && (form.child1 as u64) == target;
+                    let third: bool = form.child_count >= 3u8 && (form.child2 as u64) == target;
+                    match index == target || first || second || third {
+                        true -> picks[target] != MIX_PICK_NONE,
+                        false -> class_selection_matches(retained, classes, forms, picks, target, position + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_selected_classes(
+    retained: @[MixedInstRow],
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    picks: @[u32],
+    index: u64
+) -> bool
+    requires index <= picks.length
+    terminates by picks.length - index
+{
+    transition index >= picks.length {
+        true -> true,
+        false -> {
+            match class_selection_matches(retained, classes, forms, picks, index, 0u64) {
+                false -> false,
+                true -> check_selected_classes(retained, classes, forms, picks, index + 1u64)
+            }
+        }
+    }
+}
+
 public machine verify_packed_isolated(
     original: @[MixedInstRow],
     retained: @[MixedInstRow],
@@ -1924,7 +2027,17 @@ public machine verify_packed_isolated(
         true -> isolation,
         false ->
             match bind_stream(original, demand_regs, roots, classes, forms, 0u64) && bind_stream(retained, demand_regs, roots, classes, forms, 0u64) {
-                true -> MIX_STATUS_OK,
+                true ->
+                    match check_retained_choices(retained, demand_regs, classes, forms, picks, 0u64) && check_selected_classes(
+                            retained,
+                            classes,
+                            forms,
+                            picks,
+                            0u64
+                        ) {
+                        true -> MIX_STATUS_OK,
+                        false -> MIX_STATUS_SELECTION_MISMATCH
+                    },
                 false -> MIX_STATUS_UNBOUND_EXPRESSION
             }
     }
