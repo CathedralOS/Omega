@@ -130,6 +130,23 @@ machine builtin_type_id_for_name(
         |rside|::name_equals(names, name_id, "address") -> |tside|::TYPE_ADDRESS,
         |rside|::name_equals(names, name_id, "str") -> |tside|::TYPE_STR,
         |rside|::name_equals(names, name_id, "Never") -> |tside|::TYPE_NEVER,
+        |rside|::name_equals(names, name_id, "Unit") -> |tside|::TYPE_UNIT,
+        |rside|::name_equals(names, name_id, "usize") -> |tside|::TYPE_U64,
+        |rside|::name_equals(names, name_id, "isize") -> |tside|::TYPE_I64,
+        |rside|::name_equals(names, name_id, "AtomicBool") -> |tside|::TYPE_BOOL,
+        |rside|::name_equals(names, name_id, "AtomicU8") -> |tside|::TYPE_U8,
+        |rside|::name_equals(names, name_id, "AtomicU16") -> |tside|::TYPE_U16,
+        |rside|::name_equals(names, name_id, "AtomicU32") -> |tside|::TYPE_U32,
+        |rside|::name_equals(names, name_id, "AtomicU64") -> |tside|::TYPE_U64,
+        |rside|::name_equals(names, name_id, "AtomicU128") -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 0u32, 128u32, 0u32),
+        |rside|::name_equals(names, name_id, "AtomicI8") -> |tside|::TYPE_I8,
+        |rside|::name_equals(names, name_id, "AtomicI16") -> |tside|::TYPE_I16,
+        |rside|::name_equals(names, name_id, "AtomicI32") -> |tside|::TYPE_I32,
+        |rside|::name_equals(names, name_id, "AtomicI64") -> |tside|::TYPE_I64,
+        |rside|::name_equals(names, name_id, "AtomicI128") -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_INT, 1u32, 128u32, 0u32),
+        |rside|::name_equals(names, name_id, "AtomicAddress") -> |tside|::TYPE_ADDRESS,
+        |rside|::name_equals(names, name_id, "AtomicUsize") -> |tside|::TYPE_U64,
+        |rside|::name_equals(names, name_id, "AtomicIsize") -> |tside|::TYPE_I64,
         // BuiltinTypeAtom::Int is the proof type of embed, already interned
         // with zero payload. UInt has its own identity. Neither has a width.
         |rside|::name_equals(names, name_id, "Int") -> {

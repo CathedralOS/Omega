@@ -702,7 +702,7 @@ machine resolve_cast_domain_symbol(
                 let sym: u32 = item.symbol;
                 let domain_ty: u32 = |type_declarations|::get_sym_type(typed, sym);
                 let matches_sym: bool = item.leaf_name == leaf && sym > 0 && (sym as u64) <= |rside|::MAX_SYMBOLS && resolved.symbol_kind[(sym - 1) as u64] == |rside|::KIND_DOMAIN
-                    && domain_carrier_matches(@typed.pool, domain_ty, carrier_ty) && (!want_generic || item.generic);
+                    && domain_carrier_matches(@typed.pool, domain_ty, carrier_ty);
                 transition matches_sym {
                     false -> select_domain(resolved, leaf, carrier_ty, want_generic, typed, remaining - 1, found),
                     true -> {
@@ -871,6 +871,7 @@ machine resolve_qualified_name_member(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
     members: |rel|::PageHandleSpan
 ) -> u32 {
     let count: u64 = members.count as u64;
@@ -892,7 +893,7 @@ machine resolve_qualified_name_member(
                     let member_name: u32 = lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, member_ident);
                     transition owner_name == 0 || member_name == 0 {
                         true -> |rside|::SYMBOL_NONE,
-                        false -> scan_owners(resolved, owner_name, member_name, 0, limit)
+                        false -> scan_owners(resolved, typed, owner_name, member_name, 0, limit)
                     }
                 }
             }
@@ -901,6 +902,7 @@ machine resolve_qualified_name_member(
 
     machine scan_owners(
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
         owner_name: u32,
         member_name: u32,
         index: u64,
@@ -913,12 +915,30 @@ machine resolve_qualified_name_member(
             false -> |rside|::SYMBOL_NONE,
             true -> {
                 let kind: u8 = resolved.symbol_kind[index];
+                let head_trait: u32 = match kind == |rside|::KIND_GENERIC_PARAM && index < resolved.implementation_heads.length {
+                    true -> resolved.implementation_heads[index].selected_trait,
+                    false -> |rside|::SYMBOL_NONE
+                };
+                let param_ty: u32 = match kind == |rside|::KIND_GENERIC_PARAM {
+                    true -> |type_declarations|::get_sym_type(typed, (index + 1) as u32),
+                    false -> |tside|::TYPE_NONE
+                };
+                let param_ty_kind: u8 = |tside|::type_kind(@typed.pool, param_ty);
+                let impl_trait: u32 = match {
+                    head_trait != |rside|::SYMBOL_NONE -> head_trait,
+                    kind == |rside|::KIND_GENERIC_PARAM && (param_ty_kind == |tside|::TY_KIND_DATA || param_ty_kind == |tside|::TY_KIND_GENERIC_INSTANCE || param_ty_kind == |tside|::TY_KIND_CONST_IMPLEMENTATION) ->
+                        |tside|::type_data_a(@typed.pool, param_ty),
+                    _ -> |rside|::SYMBOL_NONE
+                };
                 let is_owner: bool = resolved.symbol_name[index] == owner_name && (kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_DATA || kind == |rside|::KIND_CONFORMANCE
-                    || kind == |rside|::KIND_DOMAIN);
+                    || kind == |rside|::KIND_DOMAIN || impl_trait != |rside|::SYMBOL_NONE);
                 transition is_owner {
-                    false -> scan_owners(resolved, owner_name, member_name, index + 1, limit),
+                    false -> scan_owners(resolved, typed, owner_name, member_name, index + 1, limit),
                     true -> {
-                        let owner_sym: u32 = (index + 1) as u32;
+                        let owner_sym: u32 = match impl_trait != |rside|::SYMBOL_NONE {
+                            true -> impl_trait,
+                            false -> (index + 1) as u32
+                        };
                         let child_state: u32 = |rside|::find_child_by_name_and_kind(resolved, owner_sym, member_name, |rside|::KIND_STATE);
                         let child: u32 = match child_state != |rside|::SYMBOL_NONE {
                             true -> child_state,
@@ -926,7 +946,7 @@ machine resolve_qualified_name_member(
                         };
                         transition child != |rside|::SYMBOL_NONE {
                             true -> child,
-                            false -> scan_owners(resolved, owner_name, member_name, index + 1, limit)
+                            false -> scan_owners(resolved, typed, owner_name, member_name, index + 1, limit)
                         }
                     }
                 }
@@ -3201,6 +3221,25 @@ machine record_destination(
 // The parser consumes the reference access before parsing the target.
 // For a shared scalar view, every bit pattern is valid on both sides.
 // Leave layout-dependent and domain-qualified storage to their own checks.
+machine view_recast_admitted(
+    pool: @|tside|::TypePool,
+    cast: |exprs|::TableCastExpression,
+    source: u32,
+    target: u32
+) -> bool {
+    let is_ref: bool = |tside|::type_kind(pool, source) == |tside|::TY_KIND_REFERENCE;
+    let src_access: u32 = |tside|::type_data_b(pool, source);
+    let target_kind: u8 = |tside|::type_kind(pool, target);
+    let access_ok: bool = match {
+        cast.form.recast_access == |semantics|::REF_MUTABLE -> src_access == |tside|::REF_ACCESS_MUTABLE,
+        cast.form.recast_access == |semantics|::REF_SHARED -> src_access == |tside|::REF_ACCESS_SHARED || src_access == |tside|::REF_ACCESS_MUTABLE,
+        _ -> false
+    };
+    let structural_view: bool = target_kind == |tside|::TY_KIND_DATA || target_kind == |tside|::TY_KIND_GENERIC_INSTANCE || target_kind == |tside|::TY_KIND_ARRAY
+        || target_kind == |tside|::TY_KIND_SLICE;
+    shared_scalar_view(pool, cast, source, target) || (is_ref && access_ok && structural_view)
+}
+
 machine shared_scalar_view(
     pool: @|tside|::TypePool,
     cast: |exprs|::TableCastExpression,
@@ -3271,7 +3310,7 @@ machine finish_expression_type(
                             let raw_sym: u32 = resolved.expr_syms[slot];
                             let sym: u32 = match raw_sym != |rside|::SYMBOL_NONE {
                                 true -> raw_sym,
-                                false -> resolve_qualified_name_member(source, tables, resolved, members)
+                                false -> resolve_qualified_name_member(source, tables, resolved, typed, members)
                             };
                             let local_lookup: |local_ty|::LookupTypeResult = |local_ty|::lookup_local_type_open(
                                 @local_ctx.table,
@@ -3547,12 +3586,16 @@ machine finish_expression_type(
                                     let invalid_proof: bool = kind == |tside|::TY_KIND_MATHEMATICAL_INTEGER && (typed.projection.machine_symbol == 0
                                         || expression.form.tag != |semantics|::CAST_FORM_VALUE || !|projections|::is_natural(typed, dst_ty));
                                     let recast: bool = |semantics|::cast_form_is_recast(expression.form);
+                                    let recast_access: u32 = match expression.form.recast_access == |semantics|::REF_MUTABLE {
+                                        true -> |tside|::REF_ACCESS_MUTABLE,
+                                        false -> |tside|::REF_ACCESS_SHARED
+                                    };
                                     match {
-                                        src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE || kind == |tside|::TY_KIND_POLICY_INTEGER || invalid_proof || (recast && !shared_scalar_view(@typed.pool, expression, src_ty, dst_ty)) -> {
+                                        src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE || kind == |tside|::TY_KIND_POLICY_INTEGER || invalid_proof || (recast && !view_recast_admitted(@typed.pool, expression, src_ty, dst_ty)) -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, dst_ty, src_ty);
                                             |tside|::TYPE_NONE
                                         },
-                                        recast -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, dst_ty, |tside|::REF_ACCESS_SHARED, 0),
+                                        recast -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, dst_ty, recast_access, 0),
                                         _ -> dst_ty
                                     }
                                 }

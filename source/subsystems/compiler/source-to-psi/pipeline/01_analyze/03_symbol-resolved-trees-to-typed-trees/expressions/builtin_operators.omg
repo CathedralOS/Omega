@@ -32,7 +32,9 @@ machine plain_integer_operand(
             match tables.expressions.nodes[index - 1] {
                 |exprs|::ExpressionNode::Integer { value,.. } -> value.has_landing,
                 |exprs|::ExpressionNode::Name { .. } -> plain_binding(tables, resolved, parameters, resolved.expr_syms[index - 1], typed, address_operation),
-                |exprs|::ExpressionNode::Member { .. } -> address_operation && plain_field(tables, resolved, operand, typed),
+                |exprs|::ExpressionNode::Member { .. } ->
+                    (index <= typed.member_fields.length && index <= typed.expr_types.length && typed.member_fields[index - 1] == 0 && typed.expr_types[index - 1] == |tside|::TYPE_U64)
+                        || plain_field(tables, resolved, operand, typed),
                 _ -> false
             }
     }
@@ -230,6 +232,26 @@ public machine address(
     }
 }
 
+machine is_type_operand(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    operand: |rel|::PageHandle
+) -> bool {
+    let index: u64 = operand.arena_index as u64;
+    transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length {
+        false -> false,
+        true ->
+            match tables.expressions.nodes[index - 1] {
+                |exprs|::ExpressionNode::TypeExpression { .. } -> true,
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let sym_kind: u8 = |type_declarations|::lookup_symbol_kind(resolved, resolved.expr_syms[index - 1]);
+                    sym_kind == |rside|::KIND_GENERIC_PARAM || sym_kind == |rside|::KIND_BUILTIN_TYPE || sym_kind == |rside|::KIND_DATA || sym_kind == |rside|::KIND_TYPE_ALIAS
+                },
+                _ -> false
+            }
+    }
+}
+
 // As in expressions/operator_calls.rs::core_application, comparing two
 // exact fixed integers does not require a common arithmetic carrier. Keep
 // address integers (width zero) and anonymous landing on the ordinary path.
@@ -272,6 +294,9 @@ public machine comparison(
                 ..
             }) == |sel_op|::CORE_MEANING_BUILTIN,
         expression.operator in |exprs|::BinaryOperator::Equal || expression.operator in |exprs|::BinaryOperator::NotEqual -> {
+            let lhs_is_type: bool = is_type_operand(tables, resolved, expression.left);
+            let rhs_is_type: bool = is_type_operand(tables, resolved, expression.right);
+            let type_equation: bool = left != |tside|::TYPE_NONE && right != |tside|::TYPE_NONE && (lhs_is_type || rhs_is_type);
             let pair: |sel_eq|::EqualityOperandPairOutcome = |call_item|::classify_equality_pair_canonical(
                 left,
                 right,
@@ -280,7 +305,7 @@ public machine comparison(
                 false,
                 left == right
             );
-            compatible && pair.action != |sel_eq|::EQ_OPERAND_PAIR_MISMATCH
+            type_equation || (compatible && pair.action != |sel_eq|::EQ_OPERAND_PAIR_MISMATCH)
         },
         _ -> compatible && |tside|::is_numeric_type(@typed.pool, left)
     };
