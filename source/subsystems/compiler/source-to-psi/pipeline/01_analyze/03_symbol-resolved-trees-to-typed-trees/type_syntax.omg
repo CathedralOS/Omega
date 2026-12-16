@@ -1897,7 +1897,7 @@ machine direct_signature(
     let args: |rel|::PageHandleSpan = call.machine_arguments;
     transition {
         owner == 0 || owner > |rside|::MAX_SYMBOLS -> raw,
-        resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || !resolved.generic_binders[owner - 1].plain_types || |rside|::overloaded(resolved, symbol) ->
+        resolved.symbol_kind[owner - 1] != |rside|::KIND_MACHINE || resolved.type_parameters[owner - 1].count == 0 || (!resolved.generic_binders[owner - 1].plain_types && args.count > 0) || |rside|::overloaded(resolved, symbol) ->
             raw,
         args.count > resolved.type_parameters[owner - 1].count -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, resolved.type_parameters[owner - 1].count, args.count);

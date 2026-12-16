@@ -108,6 +108,87 @@ public machine test_constructor_lengths_keep_only_their_own_spans()
     check(typed.pool.args_count == 6 && typed.refusal.kind == |types|::TYPE_REFUSAL_INVALID_HANDLE);
 }
 
+public machine test_const_generic_call_inference_and_array_equation_twins()
+    satisfies InferredArgumentTests::run
+    crashes? Trap
+{
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+    |symbols|::init_side_table(@mutable resolved);
+    let gate_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Gate");
+    let read_name: u32 = |symbols|::intern_name(@mutable resolved.names, "read_gate");
+    let sel_name: u32 = |symbols|::intern_name(@mutable resolved.names, "Selected");
+    let gate_sym: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_DATA, |symbols|::ROOT_SYMBOL, gate_name, false, 0, 0, 4);
+    let owner: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_MACHINE, |symbols|::ROOT_SYMBOL, read_name, false, 0, 5, 14);
+    let binder: u32 = |symbols|::insert_symbol_raw(@mutable resolved, |symbols|::KIND_GENERIC_PARAM, owner, sel_name, false, 0, 15, 23);
+    check(gate_sym != 0 && owner != 0 && binder != 0);
+
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.count = 1;
+    tables.expressions.handle_count = 1;
+    tables.expressions.expression_handles[0] = |rel|::PageHandle { generation: 1, arena_index: 1 };
+
+    mutable typed: |types|::TypedSyntaxSideTable;
+    |types|::init_typed_side_table(@mutable typed);
+    let binder_ty: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_PARAM, binder, 0, 0);
+    let formal_arg_start: u32 = typed.pool.args_count;
+    check(|types|::append_type_arg(@mutable typed.pool, binder_ty));
+    let formal_gate: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, gate_sym, formal_arg_start, 1);
+    let formal_ref: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, formal_gate, |types|::REF_ACCESS_SHARED, 0);
+    let sig_start: u32 = typed.pool.args_count;
+    check(|types|::append_type_arg(@mutable typed.pool, formal_ref));
+    let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, sig_start, 1, |types|::TYPE_U8);
+
+    let zero_const: u32 = |types|::intern_u64_argument(@mutable typed.pool, 0);
+    let actual_arg_start: u32 = typed.pool.args_count;
+    check(|types|::append_type_arg(@mutable typed.pool, zero_const));
+    let actual_gate: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_GENERIC_INSTANCE, gate_sym, actual_arg_start, 1);
+    let actual_ref: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_REFERENCE, actual_gate, |types|::REF_ACCESS_SHARED, 0);
+    typed.expr_types[0] = actual_ref;
+
+    let params: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
+        start: |rel|::PageHandle { generation: 1, arena_index: 1 },
+        count: 1
+    };
+    let args: |rel|::PageHandleSpan = |rel|::PageHandleSpan {
+        start: |rel|::PageHandle { generation: 1, arena_index: 1 },
+        count: 1
+    };
+    let inferred: u32 = |inference|::complete_arguments(
+        @tables,
+        @resolved,
+        owner,
+        params,
+        signature,
+        |types|::TYPE_NONE,
+        |types|::TYPE_NONE,
+        args,
+        @mutable typed
+    );
+    check(inferred != |types|::TYPE_NONE && |types|::type_kind(@typed.pool, inferred) == |types|::TY_KIND_GENERIC_INSTANCE);
+    let inf_base: u64 = |types|::type_data_b(@typed.pool, inferred) as u64;
+    check(inf_base < typed.pool.args.length);
+    match inf_base < typed.pool.args.length {
+        true -> check(typed.pool.args[inf_base] == zero_const),
+        false -> check(false)
+    };
+
+    // Negative twin: mismatched argument type must fail closed (return TYPE_NONE).
+    typed.expr_types[0] = |types|::TYPE_U64;
+    let refused: u32 = |inference|::complete_arguments(
+        @tables,
+        @resolved,
+        owner,
+        params,
+        signature,
+        |types|::TYPE_NONE,
+        |types|::TYPE_NONE,
+        args,
+        @mutable typed
+    );
+    check(refused == |types|::TYPE_NONE);
+}
+
 machine apply(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
