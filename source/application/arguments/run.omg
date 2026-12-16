@@ -7,6 +7,7 @@ use {cli_options}/subcommands.omg as tokens;
 
 data RunParseState {
     help: bool;
+    tests: bool;
     has_root: bool;
     root_len: u64;
     root_is_psi_ext: bool;
@@ -57,8 +58,10 @@ machine finalize_run(
                     false,
                     false,
                     state.has_trusted_artifact,
-                    state.has_max_bytes
+                    state.has_max_bytes,
+                    state.tests
                 ) {
+                |policies|::RunFlagValidation::TestsRequireSource -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::TestsRequireSource },
                 |policies|::RunFlagValidation::TrustedRequiresSavedPsi ->
                     |request|::Invocation::RunUsage {
                         reason: |request|::RunUsageReason::TrustedArtifactRequiresPsi
@@ -70,6 +73,7 @@ machine finalize_run(
                         true ->
                             |request|::Invocation::RunSource {
                                 length: state.root_len,
+                                tests: state.tests,
                                 has_work_budget: state.has_work_budget,
                                 work_budget: state.work_budget,
                                 target_arg_index: state.target_arg_index
@@ -119,6 +123,15 @@ machine parse_run_loop(
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateHelp },
                                 false -> {
                                     state.help = true;
+                                    parse_run_loop(args, output, scratch, state)
+                                }
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--tests") -> {
+                            transition state.tests {
+                                true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateTests },
+                                false -> {
+                                    state.tests = true;
                                     parse_run_loop(args, output, scratch, state)
                                 }
                             }
@@ -267,6 +280,7 @@ public machine parse_run(
     mutable scratch: [u8; 4096];
     mutable state: RunParseState = RunParseState {
         help: false,
+        tests: false,
         has_root: false,
         root_len: 0u64,
         root_is_psi_ext: false,
