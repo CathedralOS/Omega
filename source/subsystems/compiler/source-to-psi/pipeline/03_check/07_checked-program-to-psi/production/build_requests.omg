@@ -5,11 +5,13 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use production/stored_views.omg as views;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use production/product_queries.omg as queries;
 use production/root_bindings.omg as roots;
 use production/provider_bindings.omg as providers;
+use production/group_bindings.omg as groups;
 
 public data Request [copy] {
     case Unsupported;
@@ -44,6 +46,7 @@ public data Companions {
     fingerprint: [u8; 32];
     roots: |roots|::Bindings;
     providers: |providers|::Bindings;
+    groups: |groups|::Bindings;
     service_names: |symbols|::NamePool;
     count: u64;
     calls: [Call; |codec|::CANONICAL_MAX_STRUCT_OPS];
@@ -281,6 +284,38 @@ machine option_member(
     }
 }
 
+// The tests facet has no selection helper. Its only runtime inputs
+// are the shared tests field and the activation minted by prepare_tests.
+public machine test_group(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    occurrence: u32,
+    application: u32
+) -> bool {
+    let id: u64 = occurrence as u64;
+    transition {
+        id == 0 || id > typed.selection_count || id > typed.selections.length || resolved.selection_protocol == 0 -> false,
+        _ -> {
+            let row: |types|::BuildSelection = typed.selections[id - 1];
+            transition {
+                row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_TEST_GROUP_REGISTRATION -> false,
+                row.protocol != |ops|::SEL_PROTO_REGISTER_TEST_GROUP || !|types|::valid_test_group(typed, row) -> false,
+                application != row.prepare && application != row.commit -> false,
+                !selection_member(resolved, typed, row.prepare, |ops|::SEL_PROTO_PREPARE_TESTS) || !selection_member(resolved, typed, row.commit, row.protocol) ->
+                    false,
+                application == row.prepare -> true,
+                _ -> {
+                    let signature: u32 = |types|::applied_boundary_signature(typed, row.commit);
+                    let result: u32 = |types|::type_data_c(@typed.pool, signature);
+                    let settings: u32 = |types|::type_data_a(@typed.pool, result);
+                    installed_record(resolved, typed, |groups|::settings_inputs(resolved, typed, program, settings), "TestInvocationInputs")
+                }
+            }
+        }
+    }
+}
+
 machine selection_member(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -304,11 +339,16 @@ machine selection_member(
                 resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || typed.boundary_owner[slot] != resolved.selection_protocol ->
                     false,
                 !|symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], |ops|::selection_protocol_requirement_name(protocol)) -> false,
+                protocol == |ops|::SEL_PROTO_PREPARE_TESTS ->
+                    result == |types|::TYPE_U64 && installed_record(resolved, typed, shared(@typed.pool, argument), "BuildTests"),
                 protocol == |ops|::SEL_PROTO_PREPARE -> {
                     let plan: u32 = shared(@typed.pool, argument);
                     result == |types|::TYPE_U64 && installed_record(resolved, typed, plan, "BuildPlan") && |types|::type_data_a(@typed.pool, plan) == resolved.build_plan
                 },
                 argument != |types|::TYPE_U64 -> false,
+                protocol == |ops|::SEL_PROTO_REGISTER_TEST_GROUP ->
+                    |types|::type_kind(@typed.pool, result) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(@typed.pool, result) == |types|::REF_ACCESS_MUTABLE
+                        && installed_record(resolved, typed, |types|::type_data_a(@typed.pool, result), "TestGroupSettings"),
                 protocol == |ops|::SEL_PROTO_SELECT || protocol == |ops|::SEL_PROTO_BIND || protocol == |ops|::SEL_PROTO_ENABLE_UNSAFE ->
                     result == |types|::TYPE_UNIT,
                 protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE -> installed_record(resolved, typed, result, "BoundaryServiceReference"),

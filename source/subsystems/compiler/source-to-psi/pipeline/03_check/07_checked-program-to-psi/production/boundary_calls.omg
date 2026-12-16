@@ -14,6 +14,7 @@ use production/build_requests.omg as requests;
 use production/product_queries.omg as queries;
 use production/root_bindings.omg as roots;
 use production/provider_bindings.omg as providers;
+use production/group_bindings.omg as groups;
 use production/machine_results.omg;
 use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
 use production/storage_types.omg as storage;
@@ -23,6 +24,7 @@ public data Catalog {
     requests: |requests|::Companions;
     pending_roots: |roots|::Pending;
     pending_providers: |roots|::Pending;
+    pending_groups: |roots|::Pending;
     applications: [u32; |codec|::CANONICAL_MAX_BOUNDARY_MACHINES];
     owners: [u32; |codec|::CANONICAL_MAX_SERVICES];
 }
@@ -194,6 +196,7 @@ public machine emit(
             let owner: u32 = owner_of(resolved, typed, row, provider, shape, input);
             let selected: bool = owner != 0 && owner == resolved.selection_protocol;
             let binding: bool = selected && catalog.collect_requests && |requests|::path_binding(resolved, typed, inst.selection, inst.arg_a);
+            let grouping: bool = selected && catalog.collect_requests && |requests|::test_group(resolved, typed, program, inst.selection, inst.arg_a);
             let request: |requests|::Request = match {
                 selected && catalog.collect_requests && row.description_protocol != 0 -> {
                     let query: |queries|::Query = |queries|::retain(
@@ -210,7 +213,7 @@ public machine emit(
                         false -> |requests|::Request::Unsupported
                     }
                 },
-                binding || selecting -> |requests|::Request::Unsupported,
+                binding || selecting || grouping -> |requests|::Request::Unsupported,
                 selected -> selection_request(resolved, typed, inst.selection, inst.arg_a, catalog, input),
                 catalog.collect_requests -> |requests|::classify(resolved, typed, row.symbol, signature),
                 _ -> |requests|::Request::Unsupported
@@ -241,8 +244,11 @@ public machine emit(
                 _ -> |codec|::boundary_call_result_scalar(result.scalar_type)
             };
             transition {
-                row.description_protocol != 0 && (binding || selecting || !(request in |requests|::Request::ProductQuery)) -> |args|::Emitted { .. },
-                selected && !binding && !selecting && (request in |requests|::Request::Unsupported) -> |args|::Emitted { .. },
+                row.description_protocol != 0 && (binding || selecting || grouping || !(request in |requests|::Request::ProductQuery)) -> |args|::Emitted { .. },
+                selected && !binding && !selecting && !grouping && (request in |requests|::Request::Unsupported) -> |args|::Emitted { .. },
+                shape.referent != 0 && !grouping -> |args|::Emitted { .. },
+                grouping && inst.type_id != |types|::TYPE_U64 && (shape.referent == 0 || shape.storage == 0 || shape.multiplicity != |tags|::MULTIPLICITY_AFFINE) ->
+                    |args|::Emitted { .. },
                 !selected && inst.selection != 0 -> |args|::Emitted { .. },
                 owner == 0 || !|args|::append(typed, program, values, carriers, places, moves, input, rows, 0) -> |args|::Emitted { .. },
                 _ -> {
@@ -253,11 +259,13 @@ public machine emit(
                     let emitted: |args|::Emitted = |args|::finish(input, rows, start, op, id, result, shape.storage);
                     match {
                         !emitted.ok || !catalog.collect_requests -> {},
-                        binding || selecting -> {
+                        binding || selecting || grouping -> {
                             let site: |roots|::Site = |roots|::Site { machine_id: machine_id, operation_id: op, boundary_id: id };
-                            let kept: bool = match binding {
-                                true -> |roots|::retain(typed, program, slot, site, @mutable catalog.pending_roots, @mutable catalog.requests.roots),
-                                false ->
+                            let kept: bool = match {
+                                grouping ->
+                                    |groups|::retain(resolved, typed, program, slot, site, @mutable catalog.pending_groups, @mutable catalog.requests.groups),
+                                binding -> |roots|::retain(typed, program, slot, site, @mutable catalog.pending_roots, @mutable catalog.requests.roots),
+                                _ ->
                                     |providers|::retain(
                                         typed,
                                         program,

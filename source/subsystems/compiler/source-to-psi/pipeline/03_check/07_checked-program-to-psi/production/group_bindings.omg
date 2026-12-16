@@ -1,0 +1,203 @@
+// The host receives registration sites in preparation order. Each row
+// belongs to this publication, even when a selection is lowered twice.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use production/root_bindings.omg as roots;
+
+public data Binding [copy] {
+    prepare: |roots|::Site;
+    registration: |roots|::Site;
+    request: |types|::ProductOperands;
+}
+
+public data Bindings {
+    names: |symbols|::NamePool;
+    rows: [Binding; |codec|::CANONICAL_MAX_STRUCT_OPS];
+    count: u64;
+}
+
+// The plan may grow new fields. Require the actual projected field,
+// not a second record with the same tests layout.
+machine tests_field(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    loan: |ir|::LoweredInst,
+    value: u64
+) -> bool {
+    let field: u64 = loan.arg_a as u64;
+    let plan: u64 = resolved.build_plan as u64;
+    transition {
+        loan.op != |ir|::OP_BORROW || loan.arg_b != |types|::REF_ACCESS_SHARED || field == 0 || field >= value || field > program.insts.length -> false,
+        plan == 0 || plan > program.records.length || plan > resolved.build_prelude_data.length || !resolved.build_prelude_data[plan - 1] -> false,
+        _ -> {
+            let read: |ir|::LoweredInst = program.insts[field - 1];
+            let base: u64 = read.arg_a as u64;
+            transition {
+                read.op != |ir|::OP_FIELD_READ || read.type_id != |types|::type_data_a(@typed.pool, loan.type_id) -> false,
+                base == 0 || base >= field || base > program.insts.length -> false,
+                _ -> {
+                    let receiver: u32 = |types|::reference_carrier(@typed.pool, program.insts[base - 1].type_id);
+                    let kind: u8 = |types|::type_kind(@typed.pool, receiver);
+                    (kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE) && |types|::type_data_a(@typed.pool, receiver) == resolved.build_plan
+                        && field_type(resolved, program, resolved.build_plan, read.arg_b, "tests") == read.type_id
+                }
+            }
+        }
+    }
+}
+
+machine field_type(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    owner: u32,
+    index: u32,
+    name: @[u8]
+) -> u32 {
+    let id: u64 = owner as u64;
+    transition {
+        id == 0 || id > program.records.length -> 0,
+        _ ->
+            match program.records[id - 1] {
+                |ir|::SourceRecord::Fields { first, count } -> {
+                    let at: u64 = (first as u64) + (index as u64);
+                    transition {
+                        index >= count || at >= program.fields.length || at >= (program.field_count as u64) -> 0,
+                        _ -> {
+                            let field: |ir|::SourceField = program.fields[at];
+                            let key: u64 = field.symbol as u64;
+                            transition {
+                                field.erased || key == 0 || key > resolved.symbol_kind.length || field.symbol > resolved.symbol_count -> 0,
+                                resolved.symbol_kind[key - 1] != |symbols|::KIND_FIELD || resolved.symbol_parent[key - 1] != owner -> 0,
+                                !|symbols|::name_equals(@resolved.names, resolved.symbol_name[key - 1], name) -> 0,
+                                _ -> field.type_id
+                            }
+                        }
+                    }
+                },
+                _ -> 0
+            }
+    }
+}
+
+machine field_count(
+    program: @|ir|::LoweredProgram,
+    symbol: u32
+) -> u32 {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || id > program.records.length -> 0,
+        _ ->
+            match program.records[id - 1] {
+                |ir|::SourceRecord::Fields { count,.. } -> count,
+                _ -> 0
+            }
+    }
+}
+
+// Check the returned configuration before handing its carrier to the host.
+public machine settings_inputs(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    settings: u32
+) -> u32 {
+    let owner: u32 = |types|::type_data_a(@typed.pool, settings);
+    let inputs: u32 = field_type(resolved, program, owner, 1, "inputs");
+    let nested: u32 = |types|::type_data_a(@typed.pool, inputs);
+    transition {
+        field_count(program, owner) != 2 || field_type(resolved, program, owner, 0, "disabled") != |types|::TYPE_BOOL -> 0,
+        field_count(program, nested) != 1 || field_type(resolved, program, nested, 0, "private_filesystem") != |types|::TYPE_BOOL -> 0,
+        _ -> inputs
+    }
+}
+
+public machine retain(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    site: |roots|::Site,
+    pending: @mutable |roots|::Pending,
+    bindings: @mutable Bindings
+) -> bool
+    requires slot < program.insts.length
+{
+    let inst: |ir|::LoweredInst = program.insts[slot];
+    let id: u64 = inst.selection as u64;
+    let first: u64 = inst.arg_b as u64;
+    transition {
+        site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
+        id == 0 || id > typed.selection_count || id > typed.selections.length || inst.op != |ir|::OP_BOUNDARY_CALL -> false,
+        inst.imm_u64 != 1 || first >= (program.arg_count as u64) || first >= program.args.length -> false,
+        _ -> {
+            let row: |types|::BuildSelection = typed.selections[id - 1];
+            let value: u64 = program.args[first] as u64;
+            let producer: u64 = value -| 1;
+            transition {
+                value == 0 || producer >= slot || producer >= program.insts.length -> false,
+                inst.arg_a == row.prepare -> {
+                    let loan: |ir|::LoweredInst = program.insts[producer];
+                    let tests: u32 = |types|::type_data_a(@typed.pool, |types|::type_data_a(@typed.pool, loan.type_id));
+                    let valid: bool = match row.receiver {
+                        |types|::SelectionReceiver::Tests { shared } -> loan.type_id == shared,
+                        _ -> false
+                    };
+                    valid && tests_field(resolved, typed, program, loan, value) && field_count(program, tests) == 1 && field_type(
+                        resolved,
+                        program,
+                        tests,
+                        0,
+                        "disabled"
+                    ) == |types|::TYPE_BOOL && prepare(typed, row.operands, slot, site, pending, bindings)
+                },
+                inst.arg_a != row.commit -> false,
+                _ -> {
+                    let index: u64 = |roots|::lookup(program, value, inst.selection, row.prepare, pending);
+                    transition {
+                        index == 0 || index > bindings.count || index > bindings.rows.length -> false,
+                        bindings.rows[index - 1].prepare.machine_id != site.machine_id || !|roots|::consume(value, pending) -> false,
+                        _ -> {
+                            bindings.rows[index - 1].registration = site;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prepare(
+    typed: @|types|::TypedSyntaxSideTable,
+    request: |types|::ProductOperands,
+    slot: u64,
+    site: |roots|::Site,
+    pending: @mutable |roots|::Pending,
+    bindings: @mutable Bindings
+) -> bool {
+    let at: u64 = bindings.count;
+    transition {
+        at >= bindings.rows.length -> false,
+        _ -> {
+            mutable saved: |types|::ProductOperands = request;
+            saved.subject.name = |roots|::keep(@typed.selection_names, request.subject.name, @mutable bindings.names);
+            match request.provider.name != 0 {
+                true -> {
+                    saved.provider.name = |roots|::keep(@typed.selection_names, request.provider.name, @mutable bindings.names);
+                },
+                false -> {}
+            };
+            transition {
+                saved.subject.name == 0 || (request.provider.name != 0 && saved.provider.name == 0) || !|roots|::remember(slot, at, pending) -> false,
+                _ -> {
+                    bindings.rows[at] = Binding { prepare: site, request: saved, .. };
+                    bindings.count = at + 1;
+                    true
+                }
+            }
+        }
+    }
+}
