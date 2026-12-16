@@ -3030,3 +3030,34 @@ machine main() {
         "samples/spec/language/atomic_param_swap_and_bool/positive/main.omg"
     ));
 }
+
+#[test]
+fn trait_param_nominal_domains_and_target_family_contract_twins() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for rel in [
+        "samples/programs/algorithms/binary_search_viz/main.omg",
+        "samples/programs/algorithms/bubble_sort/main.omg",
+        "samples/programs/basics/print_number/main.omg",
+        "samples/programs/gui/image_viewer/main.omg",
+        "samples/spec/language/target_family_callback_guarantee/local/main.omg",
+        "samples/spec/language/target_family_callback_guarantee/target_body/main.omg",
+        "samples/spec/language/target_family_contract_operand/local/main.omg",
+        "samples/spec/language/target_family_contract_operand/target_body/main.omg",
+    ] {
+        let _ = publish_sample_entry_with_imports(&root, rel, &library_root)
+            .unwrap_or_else(|err| panic!("expected positive sample {rel} to publish: {err:?}"));
+    }
+    for rel in [
+        "samples/spec/language/task_activation_surface/invalid_unqualified_task/main.omg",
+        "samples/spec/language/target_family_callback_guarantee/invalid_local/main.omg",
+        "samples/spec/language/target_family_callback_guarantee/invalid_target_body/main.omg",
+        "samples/spec/language/target_family_contract_operand/invalid_local/main.omg",
+        "samples/spec/language/target_family_contract_operand/invalid_target_body/main.omg",
+    ] {
+        assert!(
+            publish_sample_entry_with_imports(&root, rel, &library_root).is_err(),
+            "expected negative sample {rel} to fail closed"
+        );
+    }
+}
