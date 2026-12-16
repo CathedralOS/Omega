@@ -284,13 +284,112 @@ struct SpecLookupIndex {
     indexed_specs: usize,
 }
 
-/// Open-addressed hash table indexing [`PreparedSideTable::closed_calls`] by
-/// `(caller_spec, local_expression_index)` in O(1) without hash maps or `Vec::insert`.
+/// Flat power-of-two open-addressed index (`0 = empty`, `1..=N = 1-based entry index`)
+/// backing sparse side-table vectors in O(1) amortized time without `HashMap`/`BTreeMap`
+/// or `Vec::insert` shifts.
 #[derive(Debug, Clone, Default)]
-struct ClosedCallIndex {
-    /// 1-based indices into [`PreparedSideTable::closed_calls`] (`0` = empty slot).
+struct SparseEntryIndex {
     buckets: Vec<u32>,
-    indexed_calls: usize,
+    indexed_len: usize,
+}
+
+impl SparseEntryIndex {
+    fn rebuild<T, K: Copy + Eq>(
+        &mut self,
+        entries: &[T],
+        min_entries: usize,
+        key_of: impl Fn(&T) -> K,
+        hash_key: impl Fn(K) -> usize,
+    ) {
+        let needed = entries.len().max(min_entries);
+        let capacity = needed.saturating_mul(2).next_power_of_two().max(16);
+        self.buckets.clear();
+        self.buckets.resize(capacity, 0);
+        let mask = capacity - 1;
+        for (index, entry) in entries.iter().enumerate() {
+            let key = key_of(entry);
+            let mut bucket = hash_key(key) & mask;
+            loop {
+                let slot = self.buckets[bucket];
+                if slot == 0 || key_of(&entries[(slot - 1) as usize]) == key {
+                    // Later entries win on duplicate keys, matching reverse-linear fallback.
+                    self.buckets[bucket] = (index as u32) + 1;
+                    break;
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        self.indexed_len = entries.len();
+    }
+
+    /// Inserts or updates `entry` by key in O(1) amortized time.
+    /// Returns `true` when a new entry was appended, or `false` when updated in place.
+    fn record<T, K: Copy + Eq>(
+        &mut self,
+        entries: &mut Vec<T>,
+        entry: T,
+        key_of: impl Fn(&T) -> K,
+        hash_key: impl Fn(K) -> usize,
+    ) -> bool {
+        assert!(
+            entries.len() < u32::MAX as usize,
+            "sparse prepared side-table exceeds u32"
+        );
+        if self.indexed_len != entries.len()
+            || self.buckets.is_empty()
+            || (entries.len() + 1).saturating_mul(2) > self.buckets.len()
+        {
+            self.rebuild(entries, entries.len() + 1, &key_of, &hash_key);
+        }
+        let key = key_of(&entry);
+        let mask = self.buckets.len() - 1;
+        let mut bucket = hash_key(key) & mask;
+        loop {
+            let slot = self.buckets[bucket];
+            if slot == 0 {
+                entries.push(entry);
+                self.buckets[bucket] = entries.len() as u32;
+                self.indexed_len = entries.len();
+                return true;
+            }
+            let position = (slot - 1) as usize;
+            if key_of(&entries[position]) == key {
+                entries[position] = entry;
+                return false;
+            }
+            bucket = (bucket + 1) & mask;
+        }
+    }
+
+    #[inline]
+    fn find<T, K: Copy + Eq>(
+        &self,
+        entries: &[T],
+        key: K,
+        key_of: impl Fn(&T) -> K,
+        hash_key: impl Fn(K) -> usize,
+    ) -> Option<usize> {
+        if entries.is_empty() {
+            return None;
+        }
+        if self.indexed_len == entries.len() && !self.buckets.is_empty() {
+            let mask = self.buckets.len() - 1;
+            let mut bucket = hash_key(key) & mask;
+            loop {
+                let slot = self.buckets[bucket];
+                if slot == 0 {
+                    return None;
+                }
+                let position = (slot - 1) as usize;
+                if key_of(&entries[position]) == key {
+                    return Some(position);
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        // Fallback if `entries` was mutated directly outside the indexed setters.
+        entries.iter().rposition(|entry| key_of(entry) == key)
+    }
 }
 
 /// Fail-closed Stage 04 preparation refusal kinds (mirrors `PREP_REFUSAL_*` in Omega).
@@ -368,12 +467,18 @@ pub struct PreparedSideTable {
     pub const_values: Vec<PreparedConstValue>,
     /// Side pool of rich encoded constants referenced by [`PreparedConstValue::EvaluatedRef`].
     pub evaluated_constants: Vec<EvaluatedConstant>,
-    /// Sparse sorted declaration constant values keyed by `symbol_id`.
+    /// Sparse declaration constant values keyed by `symbol_id`.
     pub symbol_consts: Vec<SymbolConstEntry>,
-    /// Sparse sorted monomorphic expression constant values keyed by `expression_slot`.
+    /// Open-addressed hash index over [`Self::symbol_consts`] for O(1) lookup and update.
+    symbol_consts_index: SparseEntryIndex,
+    /// Sparse monomorphic expression constant values keyed by `expression_slot`.
     pub expression_consts: Vec<ExpressionConstEntry>,
-    /// Sparse sorted constant evaluation cycle states keyed by `symbol_id`.
+    /// Open-addressed hash index over [`Self::expression_consts`] for O(1) lookup and update.
+    expression_consts_index: SparseEntryIndex,
+    /// Sparse constant evaluation cycle states keyed by `symbol_id`.
     pub const_eval_states: Vec<SymbolConstEvalStateEntry>,
+    /// Open-addressed hash index over [`Self::const_eval_states`] for O(1) lookup and update.
+    const_eval_states_index: SparseEntryIndex,
 
     /// Dense specialization headers indexed by 1-based [`SpecId`].
     pub specs: Vec<SpecializationEntry>,
@@ -395,7 +500,7 @@ pub struct PreparedSideTable {
     /// `(caller_spec, local_expression_index)`.
     pub closed_calls: Vec<ClosedCallEntry>,
     /// Open-addressed hash index over [`Self::closed_calls`] for O(1) lookup and update.
-    closed_call_index: ClosedCallIndex,
+    closed_call_index: SparseEntryIndex,
     /// Flat sorted provider bindings keyed by `(requirement_symbol_id, specialization)`.
     pub provider_bindings: Vec<ProviderBindingEntry>,
     /// Fail-closed Stage 04 preparation refusals in insertion order.
@@ -494,130 +599,109 @@ impl PreparedSideTable {
         }
     }
 
-    /// Records or updates the evaluated constant bound to declaration `symbol_id`,
-    /// keeping `symbol_consts` sorted by `symbol_id` for O(log K) lookup.
+    /// Records or updates the evaluated constant bound to declaration `symbol_id` in O(1)
+    /// amortized time using the flat open-addressed index.
     /// Returns `false` if `symbol_id == NONE_SENTINEL`.
     pub fn record_symbol_const(&mut self, symbol_id: u32, value_id: ConstValueId) -> bool {
         if symbol_id == NONE_SENTINEL {
             return false;
         }
-        let entry = SymbolConstEntry {
-            symbol_id,
-            value_id,
-        };
-        if self
-            .symbol_consts
-            .last()
-            .is_none_or(|last| last.symbol_id < symbol_id)
-        {
-            self.symbol_consts.push(entry);
-            return true;
-        }
-        match self
-            .symbol_consts
-            .binary_search_by_key(&symbol_id, |existing| existing.symbol_id)
-        {
-            Ok(position) => self.symbol_consts[position] = entry,
-            Err(position) => self.symbol_consts.insert(position, entry),
-        }
+        self.symbol_consts_index.record(
+            &mut self.symbol_consts,
+            SymbolConstEntry {
+                symbol_id,
+                value_id,
+            },
+            |existing| existing.symbol_id,
+            hash_u32_key,
+        );
         true
     }
 
-    /// Looks up the [`ConstValueId`] for declaration `symbol_id` in O(log K).
+    /// Looks up the [`ConstValueId`] for declaration `symbol_id` in O(1).
     #[inline]
     pub fn symbol_const_id(&self, symbol_id: u32) -> Option<ConstValueId> {
         if symbol_id == NONE_SENTINEL {
             return None;
         }
-        let position = self
-            .symbol_consts
-            .binary_search_by_key(&symbol_id, |entry| entry.symbol_id)
-            .ok()?;
+        let position = self.symbol_consts_index.find(
+            &self.symbol_consts,
+            symbol_id,
+            |entry| entry.symbol_id,
+            hash_u32_key,
+        )?;
         Some(self.symbol_consts[position].value_id)
     }
 
-    /// Looks up the [`PreparedConstValue`] for declaration `symbol_id` in O(log K).
+    /// Looks up the [`PreparedConstValue`] for declaration `symbol_id` in O(1).
     #[inline]
     pub fn symbol_const_value(&self, symbol_id: u32) -> Option<PreparedConstValue> {
         let value_id = self.symbol_const_id(symbol_id)?;
         self.const_value(value_id)
     }
 
-    /// Records or updates the evaluated constant bound to monomorphic `expression_slot`,
-    /// keeping `expression_consts` sorted by `expression_slot` for O(log K) lookup.
+    /// Records or updates the evaluated constant bound to monomorphic `expression_slot` in O(1)
+    /// amortized time using the flat open-addressed index.
     pub fn record_expression_const(&mut self, expression_slot: u32, value_id: ConstValueId) {
-        let entry = ExpressionConstEntry {
-            expression_slot,
-            value_id,
-        };
-        if self
-            .expression_consts
-            .last()
-            .is_none_or(|last| last.expression_slot < expression_slot)
-        {
-            self.expression_consts.push(entry);
-            return;
-        }
-        match self
-            .expression_consts
-            .binary_search_by_key(&expression_slot, |existing| existing.expression_slot)
-        {
-            Ok(position) => self.expression_consts[position] = entry,
-            Err(position) => self.expression_consts.insert(position, entry),
-        }
+        self.expression_consts_index.record(
+            &mut self.expression_consts,
+            ExpressionConstEntry {
+                expression_slot,
+                value_id,
+            },
+            |existing| existing.expression_slot,
+            hash_u32_key,
+        );
     }
 
-    /// Looks up the [`ConstValueId`] for monomorphic `expression_slot` in O(log K).
+    /// Looks up the [`ConstValueId`] for monomorphic `expression_slot` in O(1).
     #[inline]
     pub fn expression_const_id(&self, expression_slot: u32) -> Option<ConstValueId> {
-        let position = self
-            .expression_consts
-            .binary_search_by_key(&expression_slot, |entry| entry.expression_slot)
-            .ok()?;
+        let position = self.expression_consts_index.find(
+            &self.expression_consts,
+            expression_slot,
+            |entry| entry.expression_slot,
+            hash_u32_key,
+        )?;
         Some(self.expression_consts[position].value_id)
     }
 
-    /// Looks up the [`PreparedConstValue`] for monomorphic `expression_slot` in O(log K).
+    /// Looks up the [`PreparedConstValue`] for monomorphic `expression_slot` in O(1).
     #[inline]
     pub fn expression_const_value(&self, expression_slot: u32) -> Option<PreparedConstValue> {
         let value_id = self.expression_const_id(expression_slot)?;
         self.const_value(value_id)
     }
 
-    /// Records or updates the constant evaluation cycle state for `symbol_id`.
+    /// Records or updates the constant evaluation cycle state for `symbol_id` in O(1) amortized time.
     /// Returns `false` if `symbol_id == NONE_SENTINEL`.
     pub fn set_const_eval_state(&mut self, symbol_id: u32, state: ConstEvalState) -> bool {
         if symbol_id == NONE_SENTINEL {
             return false;
         }
-        let entry = SymbolConstEvalStateEntry { symbol_id, state };
-        if self
-            .const_eval_states
-            .last()
-            .is_none_or(|last| last.symbol_id < symbol_id)
-        {
-            self.const_eval_states.push(entry);
-            return true;
-        }
-        match self
-            .const_eval_states
-            .binary_search_by_key(&symbol_id, |existing| existing.symbol_id)
-        {
-            Ok(position) => self.const_eval_states[position] = entry,
-            Err(position) => self.const_eval_states.insert(position, entry),
-        }
+        self.const_eval_states_index.record(
+            &mut self.const_eval_states,
+            SymbolConstEvalStateEntry { symbol_id, state },
+            |existing| existing.symbol_id,
+            hash_u32_key,
+        );
         true
     }
 
-    /// Looks up the constant evaluation state for `symbol_id` in O(log K),
+    /// Looks up the constant evaluation state for `symbol_id` in O(1),
     /// defaulting to [`ConstEvalState::Unvisited`].
     #[inline]
     pub fn const_eval_state(&self, symbol_id: u32) -> ConstEvalState {
         if symbol_id == NONE_SENTINEL {
             return ConstEvalState::Unvisited;
         }
-        self.const_eval_states
-            .binary_search_by_key(&symbol_id, |entry| entry.symbol_id)
+        self.const_eval_states_index
+            .find(
+                &self.const_eval_states,
+                symbol_id,
+                |entry| entry.symbol_id,
+                hash_u32_key,
+            )
             .map_or(ConstEvalState::Unvisited, |position| {
                 self.const_eval_states[position].state
             })
@@ -1058,40 +1142,6 @@ impl PreparedSideTable {
     // Closed call targets
     // -------------------------------------------------------------------------
 
-    fn rebuild_closed_call_index(&mut self, min_capacity: usize) {
-        let capacity = min_capacity
-            .max(self.closed_calls.len().saturating_mul(2))
-            .next_power_of_two()
-            .max(64);
-        let mask = capacity - 1;
-        let mut buckets = vec![0u32; capacity];
-        for (slot_index, entry) in self.closed_calls.iter().enumerate() {
-            let mut bucket =
-                hash_closed_call_key(entry.caller_spec, entry.local_expression_index) & mask;
-            loop {
-                let raw = buckets[bucket];
-                if raw == 0 {
-                    buckets[bucket] =
-                        u32::try_from(slot_index + 1).expect("closed call index exceeds u32");
-                    break;
-                }
-                let existing = &self.closed_calls[(raw - 1) as usize];
-                if existing.caller_spec == entry.caller_spec
-                    && existing.local_expression_index == entry.local_expression_index
-                {
-                    buckets[bucket] =
-                        u32::try_from(slot_index + 1).expect("closed call index exceeds u32");
-                    break;
-                }
-                bucket = (bucket + 1) & mask;
-            }
-        }
-        self.closed_call_index = ClosedCallIndex {
-            buckets,
-            indexed_calls: self.closed_calls.len(),
-        };
-    }
-
     /// Records or updates the resolved call target for `(caller_spec, local_expression_index)`
     /// in O(1) amortized time using the flat open-addressed index (zero `Vec::insert` memmoves).
     pub fn record_closed_call(
@@ -1106,42 +1156,21 @@ impl PreparedSideTable {
         if local_expression_index >= entry.body_expression_count {
             return false;
         }
-        let record = ClosedCallEntry {
-            caller_spec,
-            local_expression_index,
-            target,
-        };
-        let next_len = self.closed_calls.len().saturating_add(1);
-        if self.closed_call_index.indexed_calls != self.closed_calls.len()
-            || self.closed_call_index.buckets.is_empty()
-            || next_len.saturating_mul(2) > self.closed_call_index.buckets.len()
-        {
-            self.rebuild_closed_call_index(next_len.saturating_mul(2));
+        let inserted = self.closed_call_index.record(
+            &mut self.closed_calls,
+            ClosedCallEntry {
+                caller_spec,
+                local_expression_index,
+                target,
+            },
+            |existing| (existing.caller_spec, existing.local_expression_index),
+            hash_closed_call_key,
+        );
+        if inserted {
+            self.metrics.call_sites_bound_count =
+                self.metrics.call_sites_bound_count.saturating_add(1);
         }
-        let mask = self.closed_call_index.buckets.len() - 1;
-        let mut bucket = hash_closed_call_key(caller_spec, local_expression_index) & mask;
-        loop {
-            let raw = self.closed_call_index.buckets[bucket];
-            if raw == 0 {
-                let slot_index = self.closed_calls.len();
-                self.closed_calls.push(record);
-                self.closed_call_index.buckets[bucket] =
-                    u32::try_from(slot_index + 1).expect("closed call index exceeds u32");
-                self.closed_call_index.indexed_calls = self.closed_calls.len();
-                self.metrics.call_sites_bound_count =
-                    self.metrics.call_sites_bound_count.saturating_add(1);
-                return true;
-            }
-            let slot_index = (raw - 1) as usize;
-            let existing = &self.closed_calls[slot_index];
-            if existing.caller_spec == caller_spec
-                && existing.local_expression_index == local_expression_index
-            {
-                self.closed_calls[slot_index] = record;
-                return true;
-            }
-            bucket = (bucket + 1) & mask;
-        }
+        true
     }
 
     /// Looks up the resolved [`PreparedCallTarget`] for `(caller_spec, local_expression_index)`
@@ -1153,36 +1182,13 @@ impl PreparedSideTable {
         caller_spec: SpecId,
         local_expression_index: u32,
     ) -> Option<PreparedCallTarget> {
-        if self.closed_calls.is_empty() {
-            return None;
-        }
-        if self.closed_call_index.indexed_calls == self.closed_calls.len()
-            && !self.closed_call_index.buckets.is_empty()
-        {
-            let mask = self.closed_call_index.buckets.len() - 1;
-            let mut bucket = hash_closed_call_key(caller_spec, local_expression_index) & mask;
-            loop {
-                let raw = self.closed_call_index.buckets[bucket];
-                if raw == 0 {
-                    return None;
-                }
-                let entry = &self.closed_calls[(raw - 1) as usize];
-                if entry.caller_spec == caller_spec
-                    && entry.local_expression_index == local_expression_index
-                {
-                    return Some(entry.target);
-                }
-                bucket = (bucket + 1) & mask;
-            }
-        }
-        self.closed_calls
-            .iter()
-            .rev()
-            .find(|entry| {
-                entry.caller_spec == caller_spec
-                    && entry.local_expression_index == local_expression_index
-            })
-            .map(|entry| entry.target)
+        let position = self.closed_call_index.find(
+            &self.closed_calls,
+            (caller_spec, local_expression_index),
+            |entry| (entry.caller_spec, entry.local_expression_index),
+            hash_closed_call_key,
+        )?;
+        Some(self.closed_calls[position].target)
     }
 
     // -------------------------------------------------------------------------
@@ -1307,15 +1313,107 @@ const fn provider_binding_key(
 }
 
 #[inline]
-const fn hash_closed_call_key(caller_spec: SpecId, local_expression_index: u32) -> usize {
-    let mixed = (caller_spec.raw() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        ^ (local_expression_index as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+const fn hash_u32_key(key: u32) -> usize {
+    let mut mixed = (key as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    mixed ^= mixed >> 30;
+    mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    (mixed ^ (mixed >> 27)) as usize
+}
+
+#[inline]
+const fn hash_closed_call_key(key: (SpecId, u32)) -> usize {
+    let mixed = (key.0.raw() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (key.1 as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     (mixed ^ (mixed >> 30)) as usize
 }
 
 #[cfg(test)]
 mod spec_lookup_index_tests {
     use super::*;
+
+    #[test]
+    fn const_sparse_indices_handle_rehashes_updates_and_external_mutation() {
+        let mut table = PreparedSideTable::new();
+        let mut ids = Vec::new();
+        for value in 0..120u64 {
+            ids.push(table.push_const_value(PreparedConstValue::Uint(value)));
+        }
+        let replacement_id = table.push_const_value(PreparedConstValue::Int(-999));
+
+        // Insert out-of-order across multiple power-of-two rehashes for all three const tables.
+        for step in (0..120u32).rev() {
+            let sym = step * 5 + 1;
+            let expr = step * 7 + 3;
+            assert!(table.record_symbol_const(sym, ids[step as usize]));
+            table.record_expression_const(expr, ids[step as usize]);
+            let state = if step % 2 == 0 {
+                ConstEvalState::Evaluated
+            } else {
+                ConstEvalState::InProgress
+            };
+            assert!(table.set_const_eval_state(sym, state));
+        }
+        assert_eq!(table.symbol_consts.len(), 120);
+        assert_eq!(table.expression_consts.len(), 120);
+        assert_eq!(table.const_eval_states.len(), 120);
+
+        // In-place updates preserve table lengths and overwrite values.
+        assert!(table.record_symbol_const(42 * 5 + 1, replacement_id));
+        table.record_expression_const(42 * 7 + 3, replacement_id);
+        assert!(table.set_const_eval_state(42 * 5 + 1, ConstEvalState::InProgress));
+        assert_eq!(table.symbol_consts.len(), 120);
+        assert_eq!(table.expression_consts.len(), 120);
+        assert_eq!(table.const_eval_states.len(), 120);
+
+        for step in 0..120u32 {
+            let sym = step * 5 + 1;
+            let expr = step * 7 + 3;
+            if step == 42 {
+                assert_eq!(table.symbol_const_id(sym), Some(replacement_id));
+                assert_eq!(table.expression_const_id(expr), Some(replacement_id));
+                assert_eq!(table.const_eval_state(sym), ConstEvalState::InProgress);
+            } else {
+                assert_eq!(table.symbol_const_id(sym), Some(ids[step as usize]));
+                assert_eq!(table.expression_const_id(expr), Some(ids[step as usize]));
+                let expected_state = if step % 2 == 0 {
+                    ConstEvalState::Evaluated
+                } else {
+                    ConstEvalState::InProgress
+                };
+                assert_eq!(table.const_eval_state(sym), expected_state);
+            }
+        }
+        assert_eq!(table.symbol_const_id(999_999), None);
+        assert_eq!(table.expression_const_id(999_999), None);
+        assert_eq!(table.const_eval_state(999_999), ConstEvalState::Unvisited);
+
+        // Direct external mutation falls back cleanly and self-heals on next record_*.
+        table.symbol_consts.push(SymbolConstEntry {
+            symbol_id: 88_888,
+            value_id: replacement_id,
+        });
+        table.expression_consts.push(ExpressionConstEntry {
+            expression_slot: 77_777,
+            value_id: replacement_id,
+        });
+        table.const_eval_states.push(SymbolConstEvalStateEntry {
+            symbol_id: 88_888,
+            state: ConstEvalState::InProgress,
+        });
+        assert_eq!(table.symbol_const_id(88_888), Some(replacement_id));
+        assert_eq!(table.expression_const_id(77_777), Some(replacement_id));
+        assert_eq!(table.const_eval_state(88_888), ConstEvalState::InProgress);
+
+        assert!(table.record_symbol_const(88_889, ids[0]));
+        table.record_expression_const(77_778, ids[1]);
+        assert!(table.set_const_eval_state(88_889, ConstEvalState::Evaluated));
+        assert_eq!(table.symbol_const_id(88_888), Some(replacement_id));
+        assert_eq!(table.symbol_const_id(88_889), Some(ids[0]));
+        assert_eq!(table.expression_const_id(77_777), Some(replacement_id));
+        assert_eq!(table.expression_const_id(77_778), Some(ids[1]));
+        assert_eq!(table.const_eval_state(88_888), ConstEvalState::InProgress);
+        assert_eq!(table.const_eval_state(88_889), ConstEvalState::Evaluated);
+    }
 
     #[test]
     fn closed_call_index_handles_rehashes_updates_and_external_mutation() {
