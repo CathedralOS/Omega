@@ -264,8 +264,8 @@ machine forward_loop(
     acc: SubjectSpec,
     pos: u64,
     idx_cursor: u64,
-    remap_is_lit: @[bool; 2],
-    remap_val: @[u64; 2]
+    remap_is_lit: @[bool],
+    remap_val: @[u64]
 ) -> ForwardResult
     requires pos <= 4u64
     terminates by 4u64 - pos
@@ -287,7 +287,7 @@ machine forward_loop(
                             forward_loop(callee, next_acc, pos + 1u64, idx_cursor, remap_is_lit, remap_val)
                         },
                         true -> {
-                            transition (idx_cursor < callee.index_len && idx_cursor < 2u64) {
+                            transition (idx_cursor < callee.index_len && idx_cursor < remap_is_lit.length && idx_cursor < remap_val.length) {
                                 false -> {
                                     ForwardResult { ok: false, fast_path: false, subject: acc }
                                 },
@@ -332,8 +332,8 @@ machine forward_loop(
 public machine subject_forwarded(
     callee: SubjectSpec,
     parent: SubjectSpec,
-    remap_is_lit: @[bool; 2],
-    remap_val: @[u64; 2]
+    remap_is_lit: @[bool],
+    remap_val: @[u64]
 ) -> ForwardResult {
     // Zero-copy fast path matching Rust backport: whole parent & static callee path.
     transition (parent.path_len == 0u64 && parent.index_len == 0u64 && callee.index_len == 0u64) {

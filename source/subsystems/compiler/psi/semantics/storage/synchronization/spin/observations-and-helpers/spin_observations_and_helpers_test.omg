@@ -154,10 +154,10 @@ public machine test_scalar_expression_dag_evaluation_and_traps()
         s0,
         s0
     ];
-    let o_empty: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_ok, 0u64, @cells_ok, @params_ok);
+    let o_empty: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_ok[..], 0u64, @cells_ok[..], @params_ok[..]);
     assert_true(!o_empty.failed && o_empty.last_status == |seh|::RES_OK);
 
-    let o_ok: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_ok, 3u64, @cells_ok, @params_ok);
+    let o_ok: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_ok[..], 3u64, @cells_ok[..], @params_ok[..]);
     assert_true(!o_ok.failed && o_ok.last_status == |seh|::RES_OK && o_ok.last_value == 1u64);
 
     // Non-trapping apply over absent cell yields RES_ERR_ABSENT without aborting evaluation;
@@ -196,7 +196,7 @@ public machine test_scalar_expression_dag_evaluation_and_traps()
         s0,
         s0
     ];
-    let o_abs: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_absent, 2u64, @cells_ok, @params_ok);
+    let o_abs: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_absent[..], 2u64, @cells_ok[..], @params_ok[..]);
     assert_true(!o_abs.failed && o_abs.last_status == |seh|::RES_ERR_ABSENT);
 
     let steps_trap: [|seh|::ExprStep; 16] = [
@@ -233,7 +233,7 @@ public machine test_scalar_expression_dag_evaluation_and_traps()
         s0,
         s0
     ];
-    let o_trap: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_trap, 2u64, @cells_ok, @params_ok);
+    let o_trap: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_trap[..], 2u64, @cells_ok[..], @params_ok[..]);
     assert_true(o_trap.failed && o_trap.fail_cause == |seh|::RES_ERR_UNPROVED);
 }
 
@@ -377,7 +377,7 @@ public machine test_scalar_helper_inlining_and_cycle_rollback()
         claim_transfer_count: 0u64,
         completion_receipt_count: 0u64
     };
-    let r_ok: |seh|::HelperInlineResult = |seh|::inline_scalar_helper(@machines, @blocks, g_ok, 1u64, true);
+    let r_ok: |seh|::HelperInlineResult = |seh|::inline_scalar_helper(@machines[..], @blocks[..], g_ok, 1u64, true);
     assert_true(r_ok.inlined && r_ok.result_reads_cell && r_ok.accum_delta == 10u64 && r_ok.steps_emitted == 3u64);
 
     let g_cyc: |seh|::HelperCallGate = |seh|::HelperCallGate {
@@ -387,7 +387,7 @@ public machine test_scalar_helper_inlining_and_cycle_rollback()
         claim_transfer_count: 0u64,
         completion_receipt_count: 0u64
     };
-    let r_cyc: |seh|::HelperInlineResult = |seh|::inline_scalar_helper(@machines, @blocks, g_cyc, 1u64, true);
+    let r_cyc: |seh|::HelperInlineResult = |seh|::inline_scalar_helper(@machines[..], @blocks[..], g_cyc, 1u64, true);
     assert_true(!r_cyc.inlined && r_cyc.result_reads_cell && r_cyc.steps_emitted == 1u64);
 
     // Non-direct boundary call falls back immediately to UnresolvedCall
@@ -398,7 +398,7 @@ public machine test_scalar_helper_inlining_and_cycle_rollback()
         claim_transfer_count: 0u64,
         completion_receipt_count: 0u64
     };
-    let r_bnd: |seh|::HelperInlineResult = |seh|::inline_scalar_helper(@machines, @blocks, g_bnd, 1u64, false);
+    let r_bnd: |seh|::HelperInlineResult = |seh|::inline_scalar_helper(@machines[..], @blocks[..], g_bnd, 1u64, false);
     assert_true(!r_bnd.inlined && !r_bnd.result_reads_cell && r_bnd.steps_emitted == 1u64);
 }
 
@@ -451,7 +451,7 @@ public machine test_retry_observation_dag_and_word_merge()
         b0,
         b0
     ];
-    let d1: |ror|::DagCheckResult = |ror|::validate_retry_dag_topological(@single_blocks, 0u64, true, 1u64 << 1u64);
+    let d1: |ror|::DagCheckResult = |ror|::validate_retry_dag_topological(@single_blocks[..], 0u64, true, 1u64 << 1u64);
     assert_true(d1.ok && d1.fast_single_block && d1.visited_count == 1u64);
 
     // Case 2: Multi-block diamond (header 0 -> Cond(1, 2); 1 -> Jump(3); 2 -> Jump(3); 3 -> Cond(0, return_block 4))
@@ -513,7 +513,7 @@ public machine test_retry_observation_dag_and_word_merge()
         b0,
         b0
     ];
-    let d2: |ror|::DagCheckResult = |ror|::validate_retry_dag_topological(@diamond_blocks, 0u64, false, 0u64);
+    let d2: |ror|::DagCheckResult = |ror|::validate_retry_dag_topological(@diamond_blocks[..], 0u64, false, 0u64);
     assert_true(d2.ok && !d2.fast_single_block && d2.visited_count == 5u64);
 
     // Case 3: Internal non-header cycle (0 -> 1, 1 -> Cond(2, 0), 2 -> Jump(1)) rejected by Kahn's check
@@ -567,7 +567,7 @@ public machine test_retry_observation_dag_and_word_merge()
         b0,
         b0
     ];
-    let d3: |ror|::DagCheckResult = |ror|::validate_retry_dag_topological(@cyc_blocks, 0u64, false, 0u64);
+    let d3: |ror|::DagCheckResult = |ror|::validate_retry_dag_topological(@cyc_blocks[..], 0u64, false, 0u64);
     assert_true(!d3.ok);
 
     // Case 4: No atomic load anywhere -> immediately rejected
@@ -605,7 +605,7 @@ public machine test_retry_observation_dag_and_word_merge()
         b0,
         b0
     ];
-    assert_true(!|ror|::validate_retry_dag_topological(@no_load, 0u64, false, 0u64).ok);
+    assert_true(!|ror|::validate_retry_dag_topological(@no_load[..], 0u64, false, 0u64).ok);
 
     // merge_edge_word checks
     let wb1: |ror|::WordTag = |ror|::WordTag { kind: |ror|::WORD_BOOL, id: 1u64, can_be_boolean: true };
@@ -666,7 +666,7 @@ public machine test_retry_dag_rejects_full_16_block_cycle_and_oob_successors()
         },
         chain_jump_block(14u64, false)
     ];
-    assert_true(!|ror|::validate_retry_dag_topological(@full_cycle, 0u64, false, 0u64).ok);
+    assert_true(!|ror|::validate_retry_dag_topological(@full_cycle[..], 0u64, false, 0u64).ok);
 
     // Single-block fast path must reject OOB successor (>= 16) rather than treating it as an external exit.
     let oob_single: [|ror|::ObsBlockRow; 16] = [
@@ -695,7 +695,7 @@ public machine test_retry_dag_rejects_full_16_block_cycle_and_oob_successors()
         b0,
         b0
     ];
-    assert_true(!|ror|::validate_retry_dag_topological(@oob_single, 0u64, true, 1u64).ok);
+    assert_true(!|ror|::validate_retry_dag_topological(@oob_single[..], 0u64, true, 1u64).ok);
 
     // Multi-block path must also reject OOB successor (>= 16) when retry_region_mask is active.
     let oob_multi: [|ror|::ObsBlockRow; 16] = [
@@ -732,7 +732,7 @@ public machine test_retry_dag_rejects_full_16_block_cycle_and_oob_successors()
         b0,
         b0
     ];
-    assert_true(!|ror|::validate_retry_dag_topological(@oob_multi, 0u64, true, 3u64).ok);
+    assert_true(!|ror|::validate_retry_dag_topological(@oob_multi[..], 0u64, true, 3u64).ok);
 }
 
 public machine test_scalar_expressions_fail_closed_on_unknown_tags_and_step_len()
@@ -764,7 +764,7 @@ public machine test_scalar_expressions_fail_closed_on_unknown_tags_and_step_len(
 
     // step_len > 16 fails closed instead of truncating.
     let steps_empty: [|seh|::ExprStep; 16] = [s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0, s0];
-    let o_len: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_empty, 17u64, @cells_ok, @params_ok);
+    let o_len: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_empty[..], 17u64, @cells_ok[..], @params_ok[..]);
     assert_true(o_len.failed && o_len.fail_cause == |seh|::RES_ERR_UNPROVED);
 
     // Unknown step.kind fails closed as RES_ERR_UNPROVED (and aborts when can_trap).
@@ -794,7 +794,7 @@ public machine test_scalar_expressions_fail_closed_on_unknown_tags_and_step_len(
         s0,
         s0
     ];
-    let o_bad_kind: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_bad_kind, 1u64, @cells_ok, @params_ok);
+    let o_bad_kind: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_bad_kind[..], 1u64, @cells_ok[..], @params_ok[..]);
     assert_true(o_bad_kind.failed && o_bad_kind.fail_cause == |seh|::RES_ERR_UNPROVED);
 
     // Unknown input.kind fails closed as RES_ERR_UNPROVED.
@@ -824,7 +824,7 @@ public machine test_scalar_expressions_fail_closed_on_unknown_tags_and_step_len(
         s0,
         s0
     ];
-    let o_bad_in: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_bad_input, 1u64, @cells_ok, @params_ok);
+    let o_bad_in: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_bad_input[..], 1u64, @cells_ok[..], @params_ok[..]);
     assert_true(!o_bad_in.failed && o_bad_in.last_status == |seh|::RES_ERR_UNPROVED);
 
     // Unknown CellReading.status (>= 3) maps to RES_ERR_UNPROVED rather than RES_ERR_ABSENT.
@@ -862,6 +862,6 @@ public machine test_scalar_expressions_fail_closed_on_unknown_tags_and_step_len(
         s0,
         s0
     ];
-    let o_bad_st: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_bad_status, 2u64, @cells_ok, @params_ok);
+    let o_bad_st: |seh|::EvalOutcome = |seh|::evaluate_expressions(@steps_bad_status[..], 2u64, @cells_ok[..], @params_ok[..]);
     assert_true(!o_bad_st.failed && o_bad_st.last_status == |seh|::RES_ERR_UNPROVED);
 }

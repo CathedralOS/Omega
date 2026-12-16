@@ -71,14 +71,14 @@ machine mask_has(
 }
 
 public machine find_retry_header(
-    blocks: @[ObsBlockRow; 16],
+    blocks: @[ObsBlockRow],
     entry: u64
 ) -> u64 {
-    transition (entry < 16u64) {
+    transition (entry < blocks.length) {
         false -> entry,
         true -> {
             let b: ObsBlockRow = blocks[entry];
-            let is_trampoline: bool = b.present && b.ops_empty && b.cleanup_empty && b.term_kind == TERM_JUMP && b.succ0 < 16u64;
+            let is_trampoline: bool = b.present && b.ops_empty && b.cleanup_empty && b.term_kind == TERM_JUMP && b.succ0 < blocks.length;
             transition (is_trampoline) {
                 true -> b.succ0,
                 false -> entry
@@ -122,13 +122,15 @@ machine unprocessed16(
 }
 
 machine any_atomic_load_loop(
-    blocks: @[ObsBlockRow; 16],
+    blocks: @[ObsBlockRow],
     idx: u64
 ) -> bool
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
 {
-    transition (idx < 16u64) {
+    transition (idx < blocks.length) {
         false -> false,
         true -> {
             let b: ObsBlockRow = blocks[idx];
@@ -176,10 +178,10 @@ machine record_internal_edge(
     header: u64,
     has_retry_region: bool,
     retry_region_mask: u64,
-    indeg: @mutable [u64; 16],
+    indeg: @mutable [u64],
     st: EdgeUpdate
 ) -> EdgeUpdate {
-    transition (!st.ok || target >= 16u64) {
+    transition (!st.ok || target >= 16u64 || target >= indeg.length) {
         true -> EdgeUpdate {
                 ok: false,
                 pending_mask: st.pending_mask,
@@ -235,11 +237,11 @@ machine record_internal_edge(
 }
 
 machine build_indegrees_loop(
-    blocks: @[ObsBlockRow; 16],
+    blocks: @[ObsBlockRow],
     header: u64,
     has_retry_region: bool,
     retry_region_mask: u64,
-    indeg: @mutable [u64; 16],
+    indeg: @mutable [u64],
     st: EdgeUpdate,
     unprocessed: u64
 ) -> CountState
@@ -256,49 +258,58 @@ machine build_indegrees_loop(
             }
         },
         true -> {
-            let cbit: u64 = bit_of(cur);
-            let rest: EdgeUpdate = EdgeUpdate {
-                ok: st.ok,
-                pending_mask: st.pending_mask & (st.pending_mask ^ cbit),
-                reachable_mask: st.reachable_mask,
-                reachable_count: st.reachable_count
-            };
-            let b: ObsBlockRow = blocks[cur];
-            transition (!b.present) {
-                true -> {
-                    CountState {
+            transition (cur >= blocks.length) {
+                true -> CountState {
                         ok: false,
-                        reachable_mask: rest.reachable_mask,
-                        reachable_count: rest.reachable_count
-                    }
-                },
+                        reachable_mask: st.reachable_mask,
+                        reachable_count: st.reachable_count
+                    },
                 false -> {
-                    let next_st: EdgeUpdate = match b.term_kind == TERM_JUMP {
-                        true -> record_internal_edge(b.succ0, header, has_retry_region, retry_region_mask, indeg, rest),
-                        false ->
-                            match b.term_kind == TERM_COND {
-                                true -> {
-                                    let st1: EdgeUpdate = record_internal_edge(b.succ0, header, has_retry_region, retry_region_mask, indeg, rest);
-                                    record_internal_edge(b.succ1, header, has_retry_region, retry_region_mask, indeg, st1)
-                                },
-                                false -> rest
-                            }
+                    let cbit: u64 = bit_of(cur);
+                    let rest: EdgeUpdate = EdgeUpdate {
+                        ok: st.ok,
+                        pending_mask: st.pending_mask & (st.pending_mask ^ cbit),
+                        reachable_mask: st.reachable_mask,
+                        reachable_count: st.reachable_count
                     };
-                    transition (!next_st.ok) {
-                        true -> CountState {
+                    let b: ObsBlockRow = blocks[cur];
+                    transition (!b.present) {
+                        true -> {
+                            CountState {
                                 ok: false,
-                                reachable_mask: next_st.reachable_mask,
-                                reachable_count: next_st.reachable_count
-                            },
+                                reachable_mask: rest.reachable_mask,
+                                reachable_count: rest.reachable_count
+                            }
+                        },
                         false -> {
-                            let next_unproc: u64 = unprocessed16(next_st.reachable_mask, next_st.pending_mask);
-                            transition (next_unproc < unprocessed) {
-                                true -> build_indegrees_loop(blocks, header, has_retry_region, retry_region_mask, indeg, next_st, next_unproc),
-                                false -> CountState {
+                            let next_st: EdgeUpdate = match b.term_kind == TERM_JUMP {
+                                true -> record_internal_edge(b.succ0, header, has_retry_region, retry_region_mask, indeg, rest),
+                                false ->
+                                    match b.term_kind == TERM_COND {
+                                        true -> {
+                                            let st1: EdgeUpdate = record_internal_edge(b.succ0, header, has_retry_region, retry_region_mask, indeg, rest);
+                                            record_internal_edge(b.succ1, header, has_retry_region, retry_region_mask, indeg, st1)
+                                        },
+                                        false -> rest
+                                    }
+                            };
+                            transition (!next_st.ok) {
+                                true -> CountState {
                                         ok: false,
                                         reachable_mask: next_st.reachable_mask,
                                         reachable_count: next_st.reachable_count
+                                    },
+                                false -> {
+                                    let next_unproc: u64 = unprocessed16(next_st.reachable_mask, next_st.pending_mask);
+                                    transition (next_unproc < unprocessed) {
+                                        true -> build_indegrees_loop(blocks, header, has_retry_region, retry_region_mask, indeg, next_st, next_unproc),
+                                        false -> CountState {
+                                                ok: false,
+                                                reachable_mask: next_st.reachable_mask,
+                                                reachable_count: next_st.reachable_count
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -320,10 +331,10 @@ machine release_succ_edge(
     header: u64,
     has_retry_region: bool,
     retry_region_mask: u64,
-    indeg: @mutable [u64; 16],
+    indeg: @mutable [u64],
     ks: KahnStep
 ) -> KahnStep {
-    transition (!ks.ok || target >= 16u64) {
+    transition (!ks.ok || target >= 16u64 || target >= indeg.length) {
         true -> {
             KahnStep {
                 ok: false,
@@ -381,11 +392,11 @@ machine release_succ_edge(
 }
 
 machine kahn_topo_loop(
-    blocks: @[ObsBlockRow; 16],
+    blocks: @[ObsBlockRow],
     header: u64,
     has_retry_region: bool,
     retry_region_mask: u64,
-    indeg: @mutable [u64; 16],
+    indeg: @mutable [u64],
     ks: KahnStep,
     done: u64
 ) -> DagCheckResult
@@ -415,55 +426,81 @@ machine kahn_topo_loop(
                     }
                 },
                 true -> {
-                    let cbit: u64 = bit_of(cur);
-                    let rest: KahnStep = KahnStep {
-                        ok: ks.ok,
-                        ready_mask: ks.ready_mask & (ks.ready_mask ^ cbit),
-                        saw_return: ks.saw_return,
-                        saw_retry: ks.saw_retry
-                    };
-                    let b: ObsBlockRow = blocks[cur];
-                    transition (!b.present || !b.cleanup_empty) {
-                        true -> {
+                    transition (cur >= blocks.length) {
+                        true ->
                             DagCheckResult {
                                 ok: false,
                                 fast_single_block: false,
                                 visited_count: done,
-                                saw_return: rest.saw_return,
-                                saw_retry_backedge: rest.saw_retry
-                            }
-                        },
+                                saw_return: ks.saw_return,
+                                saw_retry_backedge: ks.saw_retry
+                            },
                         false -> {
-                            transition (b.term_kind == TERM_RETURN_UNIT) {
+                            let cbit: u64 = bit_of(cur);
+                            let rest: KahnStep = KahnStep {
+                                ok: ks.ok,
+                                ready_mask: ks.ready_mask & (ks.ready_mask ^ cbit),
+                                saw_return: ks.saw_return,
+                                saw_retry: ks.saw_retry
+                            };
+                            let b: ObsBlockRow = blocks[cur];
+                            transition (!b.present || !b.cleanup_empty) {
                                 true -> {
-                                    let ks1: KahnStep = KahnStep {
-                                        ok: true,
-                                        ready_mask: rest.ready_mask,
-                                        saw_return: true,
-                                        saw_retry: rest.saw_retry
-                                    };
-                                    kahn_topo_loop(blocks, header, has_retry_region, retry_region_mask, indeg, ks1, done + 1u64)
+                                    DagCheckResult {
+                                        ok: false,
+                                        fast_single_block: false,
+                                        visited_count: done,
+                                        saw_return: rest.saw_return,
+                                        saw_retry_backedge: rest.saw_retry
+                                    }
                                 },
                                 false -> {
-                                    transition (b.term_kind == TERM_JUMP) {
+                                    transition (b.term_kind == TERM_RETURN_UNIT) {
                                         true -> {
-                                            let ks1: KahnStep = release_succ_edge(b.succ0, header, has_retry_region, retry_region_mask, indeg, rest);
+                                            let ks1: KahnStep = KahnStep {
+                                                ok: true,
+                                                ready_mask: rest.ready_mask,
+                                                saw_return: true,
+                                                saw_retry: rest.saw_retry
+                                            };
                                             kahn_topo_loop(blocks, header, has_retry_region, retry_region_mask, indeg, ks1, done + 1u64)
                                         },
                                         false -> {
-                                            transition (b.term_kind == TERM_COND) {
+                                            transition (b.term_kind == TERM_JUMP) {
                                                 true -> {
                                                     let ks1: KahnStep = release_succ_edge(b.succ0, header, has_retry_region, retry_region_mask, indeg, rest);
-                                                    let ks2: KahnStep = release_succ_edge(b.succ1, header, has_retry_region, retry_region_mask, indeg, ks1);
-                                                    kahn_topo_loop(blocks, header, has_retry_region, retry_region_mask, indeg, ks2, done + 1u64)
+                                                    kahn_topo_loop(blocks, header, has_retry_region, retry_region_mask, indeg, ks1, done + 1u64)
                                                 },
                                                 false -> {
-                                                    DagCheckResult {
-                                                        ok: false,
-                                                        fast_single_block: false,
-                                                        visited_count: done,
-                                                        saw_return: rest.saw_return,
-                                                        saw_retry_backedge: rest.saw_retry
+                                                    transition (b.term_kind == TERM_COND) {
+                                                        true -> {
+                                                            let ks1: KahnStep = release_succ_edge(
+                                                                b.succ0,
+                                                                header,
+                                                                has_retry_region,
+                                                                retry_region_mask,
+                                                                indeg,
+                                                                rest
+                                                            );
+                                                            let ks2: KahnStep = release_succ_edge(
+                                                                b.succ1,
+                                                                header,
+                                                                has_retry_region,
+                                                                retry_region_mask,
+                                                                indeg,
+                                                                ks1
+                                                            );
+                                                            kahn_topo_loop(blocks, header, has_retry_region, retry_region_mask, indeg, ks2, done + 1u64)
+                                                        },
+                                                        false -> {
+                                                            DagCheckResult {
+                                                                ok: false,
+                                                                fast_single_block: false,
+                                                                visited_count: done,
+                                                                saw_return: rest.saw_return,
+                                                                saw_retry_backedge: rest.saw_retry
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -480,7 +517,7 @@ machine kahn_topo_loop(
 }
 
 public machine validate_retry_dag_topological(
-    blocks: @[ObsBlockRow; 16],
+    blocks: @[ObsBlockRow],
     entry: u64,
     has_retry_region: bool,
     retry_region_mask: u64
@@ -498,7 +535,7 @@ public machine validate_retry_dag_topological(
         },
         false -> {
             let header: u64 = find_retry_header(blocks, entry);
-            transition (header < 16u64) {
+            transition (header < 16u64 && header < blocks.length) {
                 false -> {
                     DagCheckResult {
                         ok: false,
@@ -535,8 +572,10 @@ public machine validate_retry_dag_topological(
                                         true -> true,
                                         false ->
                                             match hb.term_kind == TERM_JUMP {
-                                                true -> hb.succ0 < 16u64,
-                                                false -> hb.term_kind == TERM_COND && hb.succ0 < 16u64 && hb.succ1 < 16u64
+                                                true -> hb.succ0 < 16u64 && hb.succ0 < blocks.length,
+                                                false ->
+                                                    hb.term_kind == TERM_COND && hb.succ0 < 16u64 && hb.succ0 < blocks.length && hb.succ1 < 16u64
+                                                        && hb.succ1 < blocks.length
                                             }
                                     };
                                     let saw_ret: bool = hb.term_kind == TERM_RETURN_UNIT || (hb.term_kind == TERM_JUMP && hb.succ0 < 16u64 && has_retry_region
@@ -583,7 +622,7 @@ public machine validate_retry_dag_topological(
                                         header,
                                         has_retry_region,
                                         retry_region_mask,
-                                        @mutable indeg,
+                                        @mutable indeg[..],
                                         init_eu,
                                         unprocessed16(init_eu.reachable_mask, init_eu.pending_mask)
                                     );
@@ -609,7 +648,7 @@ public machine validate_retry_dag_topological(
                                                 header,
                                                 has_retry_region,
                                                 retry_region_mask,
-                                                @mutable indeg,
+                                                @mutable indeg[..],
                                                 ks0,
                                                 0u64
                                             );

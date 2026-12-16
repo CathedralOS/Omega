@@ -164,7 +164,7 @@ machine verify_observation_and_orbits(
         succ0: 0u64,
         succ1: 1u64
     };
-    let dag_check: |retry_region|::DagCheckResult = |retry_region|::validate_retry_dag_topological(@obs_blocks, 0u64, true, 1u64);
+    let dag_check: |retry_region|::DagCheckResult = |retry_region|::validate_retry_dag_topological(@obs_blocks[..], 0u64, true, 1u64);
     let empty_step: |spin_expr|::ExprStep = |spin_expr|::ExprStep {
         kind: |spin_expr|::STEP_LOAD,
         cell_slot: 0u64,
@@ -244,7 +244,7 @@ machine verify_observation_and_orbits(
         empty_reading,
         empty_reading
     ];
-    let expr_eval: |spin_expr|::EvalOutcome = |spin_expr|::evaluate_expressions(@expr_steps, 2u64, @cell_readings, @param_readings);
+    let expr_eval: |spin_expr|::EvalOutcome = |spin_expr|::evaluate_expressions(@expr_steps[..], 2u64, @cell_readings[..], @param_readings[..]);
     let helper_allowed: bool = |spin_expr|::is_direct_helper_call(|spin_expr|::HelperCallGate {
         is_local_machine: request.helper_is_local_machine,
         target_machine: 1u64,
