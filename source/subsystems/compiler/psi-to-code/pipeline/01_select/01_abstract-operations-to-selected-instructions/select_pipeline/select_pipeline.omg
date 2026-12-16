@@ -653,10 +653,8 @@ machine select_integer_arithmetic(
     );
     let use_imm: bool = inline_imm || (immediate && operation.right_value_id == 0 && !operation.immediate_negative);
     let pos: u64 = out_selected.instruction_count;
-    let alpha: bool = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
-    let alpha_form: bool = add_sub || op == |integer|::OP_MULTIPLY;
     transition {
-        !|abstract_ir|::is_integer(operation.result_scalar_type) || (sat && (!carrier.some || operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || (alpha && !alpha_form))) ->
+        !|abstract_ir|::is_integer(operation.result_scalar_type) || (sat && (!carrier.some || operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64)) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
         !note_vreg_use(state, operation.left_value_id, block_id, pos) || (!use_imm && !note_vreg_use(state, operation.right_value_id, block_id, pos)) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
