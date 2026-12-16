@@ -556,7 +556,7 @@ machine emit_integer_site(
     let lhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_a, left, @workspace.input, state.first_op);
     let rhs_fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_b, right, @workspace.input, state.first_op);
     transition {
-        target >= |canonical_publish|::CANONICAL_MAX_OPS || index >= |canonical_publish|::CANONICAL_MAX_STRUCT_OPS -> block_state_error(CANONICAL_PUB_CAPACITY),
+        target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length -> block_state_error(CANONICAL_PUB_CAPACITY),
         left == 0 || right == 0 || !is_local_integer(value) || !is_local_integer(rhs) || !|scalar_body|::same_type(value, ty) || (!shift && !|scalar_body|::same_type(value, rhs)) ->
             block_state_error(CANONICAL_PUB_INVALID_OPERAND),
         safety != 0 && !|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, safety, left, right, value, rhs, lhs_fact, rhs_fact) ->
@@ -630,7 +630,7 @@ machine emit_exact_cast(
         !is_fixed_integer_scalar(source_type) || !is_fixed_integer_scalar(target_type) || |storage|::fixed_storage_scalar(instruction.type_id) == |typed_table|::TYPE_NONE ->
             block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
         slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[slot] -> block_state_error(CANONICAL_PUB_UNSUPPORTED_OP),
-        target >= |canonical_publish|::CANONICAL_MAX_OPS || index >= |canonical_publish|::CANONICAL_MAX_STRUCT_OPS -> block_state_error(CANONICAL_PUB_CAPACITY),
+        target >= workspace.input.ops.length || index >= workspace.input.struct_ops.length -> block_state_error(CANONICAL_PUB_CAPACITY),
         _ -> {
             let carrier: u32 = |storage|::fixed_storage_scalar(program.insts[operand - 1].type_id);
             let fact: |facts|::OperandFact = |evidence|::fact(verdict, instruction.arg_a, source, @workspace.input, state.first_op);

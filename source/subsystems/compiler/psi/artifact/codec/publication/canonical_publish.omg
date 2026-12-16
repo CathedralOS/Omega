@@ -103,7 +103,11 @@ public const CANONICAL_MAX_STRUCT_ARGS: u64 = 1024u64;
 public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 192u64;
 public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 128u64;
 public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = 512u64;
+// Existing host and Build companion tables use this request budget.
 public const CANONICAL_MAX_STRUCT_OPS: u64 = 1024u64;
+// A single selection can emit both a preparation and a commit. Each
+// dispatch uses one operation slot and one structural payload row.
+public const CANONICAL_MAX_STRUCT_OP_ROWS: u64 = CANONICAL_MAX_OPS;
 public const CANONICAL_MAX_BLOCK_EXTS: u64 = 512u64;
 public const CANONICAL_MAX_CASE_SUCCS: u64 = 96u64;
 public const CANONICAL_MAX_DECL_MIXED_PARAMS: u64 = 64u64;
@@ -507,7 +511,7 @@ public data CanonicalPublishInput {
     param_count: u64;
     params: [PublishedParameter; 1024];
     op_count: u64;
-    ops: [|scalar|::ScalarOperation; 2048];
+    ops: [|scalar|::ScalarOperation; CANONICAL_MAX_OPS];
     arg_count: u64;
     args: [u64; 1024];
     name_len: u64;
@@ -582,7 +586,7 @@ public data CanonicalPublishInput {
     struct_op_result_count: u64;
     struct_op_results: [PublishedStructOpResult; 512];
     struct_op_count: u64;
-    struct_ops: [PublishedStructOp; 1024];
+    struct_ops: [PublishedStructOp; CANONICAL_MAX_STRUCT_OP_ROWS];
     block_ext_count: u64;
     block_exts: [PublishedBlockExt; 512];
     case_succ_count: u64;
@@ -1327,7 +1331,7 @@ machine direct_call_callee(
 ) -> u64 {
     transition {
         |scalar|::direct_call(op.kind) -> op.callee,
-        op.kind == OP_STRUCTURAL_DISPATCH && input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS && op.constant < input.struct_op_count -> {
+        op.kind == OP_STRUCTURAL_DISPATCH && input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS && op.constant < input.struct_op_count -> {
             let sop: PublishedStructOp = input.struct_ops[op.constant];
             match is_struct_direct_call_tag(sop.op_tag) {
                 true -> sop.id_a,
@@ -1342,7 +1346,7 @@ machine boundary_call_target(
     input: @CanonicalPublishInput,
     op: |scalar|::ScalarOperation
 ) -> u64 {
-    transition op.kind == OP_STRUCTURAL_DISPATCH && input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS && op.constant < input.struct_op_count {
+    transition op.kind == OP_STRUCTURAL_DISPATCH && input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS && op.constant < input.struct_op_count {
         false -> 0u64,
         true -> {
             let sop: PublishedStructOp = input.struct_ops[op.constant];
@@ -4412,7 +4416,7 @@ machine build_identities(
     let d1_pools_ok: bool = input.machine_param_order_count <= CANONICAL_MAX_MACHINE_PARAM_ORDER && input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES
         && input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS && input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS && input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
         && input.path_qual_count <= CANONICAL_MAX_PATH_QUALS && input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS && input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
-        && input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS && input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS && input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS
+        && input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS && input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS && input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
         && input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS && input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS;
     transition d1_pools_ok && input.machine_count <= CANONICAL_MAX_MACHINES && input.param_count <= CANONICAL_MAX_PARAMS && input.op_count <= CANONICAL_MAX_OPS
             && input.arg_count <= CANONICAL_MAX_ARGS && input.name_len <= CANONICAL_MAX_NAMES && input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
@@ -4436,7 +4440,7 @@ machine build_identities(
         requires input.name_len <= CANONICAL_MAX_NAMES, input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
         requires input.machine_param_order_count <= CANONICAL_MAX_MACHINE_PARAM_ORDER, input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES
         requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS, input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
     {
         transition input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS && input.domain_prereq_count <= CANONICAL_MAX_DOMAIN_PREREQS
                 && input.domain_route_count <= CANONICAL_MAX_DOMAIN_ROUTES && input.service_count <= CANONICAL_MAX_SERVICES && input.service_parent_count <= CANONICAL_MAX_SERVICE_PARENTS
@@ -4461,7 +4465,7 @@ machine build_identities(
         requires input.root_service_reach_concrete_count <= CANONICAL_MAX_ROOT_REACH
         requires input.machine_param_order_count <= CANONICAL_MAX_MACHINE_PARAM_ORDER, input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES
         requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS, input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
     {
         transition input.boundary_machine_count <= CANONICAL_MAX_BOUNDARY_MACHINES && input.boundary_param_order_count <= CANONICAL_MAX_BOUNDARY_PARAM_ORDER
                 && input.boundary_scalar_param_count <= CANONICAL_MAX_BOUNDARY_SCALAR_PARAMS && input.boundary_struct_param_count <= CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS
@@ -5775,7 +5779,7 @@ machine build_identities(
         requires input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES
         requires input.machine_param_order_count <= CANONICAL_MAX_MACHINE_PARAM_ORDER, input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES
         requires input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS, input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
         terminates by input.machine_count - machine_index
     {
         transition machine_index == input.machine_count {
@@ -5898,7 +5902,7 @@ machine validate_machine_effects_and_ranks(
         && input.structural_place_count <= CANONICAL_MAX_STRUCTURAL_PLACES && input.structural_param_count <= CANONICAL_MAX_STRUCTURAL_PARAMS
         && input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS && input.path_seg_count <= CANONICAL_MAX_PATH_SEGS && input.path_qual_count <= CANONICAL_MAX_PATH_QUALS
         && input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS && input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS && input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS
-        && input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS && input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS && input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
+        && input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS && input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS && input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
         && input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS;
     match counts_ok {
         false -> false,
@@ -7428,7 +7432,7 @@ machine validate_machine_effects_and_ranks(
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS
         requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
         requires input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
     {
         transition op.id != 0u64 && op.constant < input.struct_op_count {
             false -> false,
@@ -7674,7 +7678,7 @@ machine validate_machine_effects_and_ranks(
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS
         requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
         requires input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
         terminates by count - offset
     {
         transition offset == count {
@@ -7716,7 +7720,7 @@ machine validate_machine_effects_and_ranks(
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS
         requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
         requires input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS
         terminates by spec.block_count - idx
     {
@@ -7773,7 +7777,7 @@ machine validate_machine_effects_and_ranks(
         requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
         requires input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS
         requires input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
     {
         let pof: u64 = spec.first_param_order as u64;
@@ -7826,7 +7830,7 @@ machine validate_machine_effects_and_ranks(
         requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
         requires input.cleanup_action_count <= CANONICAL_MAX_CLEANUP_ACTIONS
         requires input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS
-        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS
+        requires input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
         terminates by input.machine_count - m_idx
     {
@@ -8218,7 +8222,7 @@ machine publish_empty_frame(
             _ -> {
                 let op: |scalar|::ScalarOperation = input.ops[first + offset];
                 transition {
-                    op.kind == OP_STRUCTURAL_DISPATCH && (op.constant >= input.struct_op_count || op.constant >= CANONICAL_MAX_STRUCT_OPS || opaque_write_frame(input.struct_ops[op.constant], parameters)) ->
+                    op.kind == OP_STRUCTURAL_DISPATCH && (op.constant >= input.struct_op_count || op.constant >= CANONICAL_MAX_STRUCT_OP_ROWS || opaque_write_frame(input.struct_ops[op.constant], parameters)) ->
                         false,
                     _ -> operations(input, parameters, first, count, offset + 1)
                 }
@@ -11256,7 +11260,7 @@ machine encode_semantic_module(
         op: |scalar|::ScalarOperation
     ) -> |codec_bytes|::WriteResult {
         let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
-        transition input.struct_op_count <= CANONICAL_MAX_STRUCT_OPS && op.constant < input.struct_op_count && op.constant < CANONICAL_MAX_STRUCT_OPS
+        transition input.struct_op_count <= CANONICAL_MAX_STRUCT_OP_ROWS && op.constant < input.struct_op_count && op.constant < CANONICAL_MAX_STRUCT_OP_ROWS
                 && input.struct_op_result_count <= CANONICAL_MAX_STRUCT_OP_RESULTS && input.struct_id_count <= CANONICAL_MAX_STRUCT_IDS && input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
                 && input.path_qual_count <= CANONICAL_MAX_PATH_QUALS && input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS && input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
                 && input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS && input.arg_count <= CANONICAL_MAX_ARGS && input.name_len <= CANONICAL_MAX_NAMES
