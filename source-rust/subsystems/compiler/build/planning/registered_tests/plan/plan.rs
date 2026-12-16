@@ -32,7 +32,6 @@ pub(super) fn side_table_test_product_ready(
         && module.program_entry_contract(target_name).is_ok()
         && module.interfaces.external_providers.is_empty()
         && provider_work_ready
-        && compiled.has_complete_boundary_provider_supply()
 }
 
 fn can_publish_single_test_via_side_tables(

@@ -559,6 +559,15 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
+    pub(crate) fn unbind_record(&mut self, symbol_id: u32) {
+        if symbol_id == 0 {
+            return;
+        }
+        if let Some(slot) = self.symbol_to_record.get_mut((symbol_id - 1) as usize) {
+            *slot = None;
+        }
+    }
+
     #[inline]
     pub(crate) fn record_for_symbol(&self, symbol_id: u32) -> Option<StructuralTypeId> {
         if symbol_id == 0 {

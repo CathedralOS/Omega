@@ -23,6 +23,7 @@ pub(crate) fn lower_declarations_and_signatures(
     context: &mut SideTableContext<'_>,
     entry_specialization: Option<SpecId>,
     extra_root_symbols: &[u32],
+    provider_conformance_symbols: &[u32],
 ) -> Checked<IdTable<MachineId, Signature>> {
     let bootstrap_machine = MachineId::new(1).expect("entry machine id");
 
@@ -185,8 +186,18 @@ pub(crate) fn lower_declarations_and_signatures(
         let Some(record_id) = context.record_for_symbol(symbol_id) else {
             continue;
         };
+        let is_imported_data = has_multiple_sources
+            && Some(definition.name.source_span().source_id) != primary_source_id;
         let data_requires =
-            lower_data_requires(context, bootstrap_machine, record_id, definition, &[])?;
+            match lower_data_requires(context, bootstrap_machine, record_id, definition, &[]) {
+                Ok(requires) => requires,
+                Err(_) if is_imported_data => {
+                    context.unbind_record(symbol_id);
+                    skipped_data_symbols.push(symbol_id);
+                    continue;
+                }
+                Err(err) => return Err(err),
+            };
         if let Some(record_row) = context.records.get_mut(record_id) {
             record_row.requires = data_requires;
         }
@@ -200,6 +211,7 @@ pub(crate) fn lower_declarations_and_signatures(
                 primary_source_id,
                 &machine_sources,
                 extra_root_symbols,
+                provider_conformance_symbols,
                 entry_specialization.is_none(),
             ))
         } else {
@@ -1384,6 +1396,7 @@ fn collect_reachable_machine_sources(
     primary_source_id: Option<source_text::SourceId>,
     all_sources: &[(u32, MachineSource)],
     extra_root_symbols: &[u32],
+    provider_conformance_symbols: &[u32],
     seed_primary_file: bool,
 ) -> ReachableProgramInfo {
     let mut reachable: Vec<MachineSource> = Vec::new();
@@ -1448,6 +1461,25 @@ fn collect_reachable_machine_sources(
         {
             reachable.push(extra_source);
             worklist.push(extra_source);
+        }
+    }
+    // Seed all member machines of Build-selected provider conformances.
+    for &conformance_symbol in provider_conformance_symbols {
+        if let Some(item_handle) = context.item_for_symbol(conformance_symbol)
+            && matches!(context.syntax.items.item(item_handle), Item::Conformance(_))
+        {
+            for &(_, candidate) in all_sources {
+                if matches!(
+                    candidate,
+                    MachineSource::ConformanceMember {
+                        conformance_item, ..
+                    } if conformance_item == item_handle
+                ) && !reachable.contains(&candidate)
+                {
+                    reachable.push(candidate);
+                    worklist.push(candidate);
+                }
+            }
         }
     }
     if reachable.is_empty() {
@@ -2472,10 +2504,13 @@ fn register_boundary_trait_method(
     }
     let qualified = format!("{trait_name}::{method_name}");
     let boundary_id = context.register_boundary(0, None, qualified, signature);
-    if terminates_guarantee && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
-        boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
-            premises: Vec::new(),
-        };
+    if let Some(boundary) = context.boundaries.rows.get_mut(boundary_id) {
+        boundary.kind = semantic_vocabulary::BoundaryRequirementKind::Trait;
+        if terminates_guarantee {
+            boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            };
+        }
     }
     Some(boundary_id)
 }

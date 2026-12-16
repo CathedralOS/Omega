@@ -288,50 +288,6 @@ impl SideTableCompiledProduct {
             })
         })
     }
-
-    /// Returns `true` when `self.psi` carries published provider selections for
-    /// all explicit Build provider/native supplies and invoked non-intrinsic
-    /// boundary requirements.
-    pub fn has_complete_boundary_provider_supply(&self) -> bool {
-        let module = self.psi.semantic_module();
-        if !module.interfaces.provider_selections.is_empty() {
-            return true;
-        }
-        if !self.prepared.providers.is_empty() || !self.prepared.native_supplies.is_empty() {
-            return false;
-        }
-        let is_intrinsic = |boundary_id: semantic_vocabulary::BoundaryMachineId| {
-            module
-                .boundary_machine(boundary_id)
-                .is_some_and(|boundary| {
-                    boundary.numeric_intrinsic.is_some()
-                        || boundary.declaration.as_ref().is_some_and(|declaration| {
-                            matches!(
-                                declaration.execution,
-                                terminal_psi::CheckedBoundaryExecution::NumericPrimitive
-                                    | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
-                            )
-                        })
-                })
-        };
-        !module.machines.iter().any(|machine| {
-            machine.blocks.iter().any(|block| {
-                let op_calls_non_intrinsic = block.operations.iter().any(|operation| {
-                    matches!(
-                        operation.kind.external_reach(),
-                        Some(terminal_psi::ExternalReach::Boundary(boundary_id))
-                            if !is_intrinsic(boundary_id)
-                    )
-                });
-                let term_calls_non_intrinsic = matches!(
-                    block.terminator.external_reach(),
-                    Some((_, terminal_psi::ExternalReach::Boundary(boundary_id)))
-                        if !is_intrinsic(boundary_id)
-                );
-                op_calls_non_intrinsic || term_calls_non_intrinsic
-            })
-        })
-    }
 }
 
 fn publish_side_table_behavior_exclusion(
@@ -819,26 +775,179 @@ pub fn compile_product_via_side_tables(
             }
         }
     }
-    let (mut elaboration, extra_root_machines) = timings.record_result(stages::LOWER, || {
-        prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots(
-            prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
-                syntax: &typed.ast,
-                dense_index: &typed.dense_index,
-                resolved: &typed.resolved,
-                typed: &typed.typed,
-                prepared: &prepared_side_table,
-                entry_specialization,
-            },
-            &extra_root_symbols,
-            address_type,
-        )
-        .map_err(|refusal| {
-            vec![Diagnostic::error(format!(
-                "side-table lowering refused ({:?} at {:?}: {})",
-                refusal.reason, refusal.site, refusal.detail
-            ))]
-        })
-    })?;
+
+    struct PreparedSideTableProviderMethod {
+        method_name: String,
+        requirement_name: String,
+        parameter_types: Vec<String>,
+        result_type: Option<String>,
+    }
+    struct PreparedSideTableProviderSelection {
+        target_name: String,
+        schema_name: String,
+        trait_symbol_id: u32,
+        provider_name: String,
+        conformance_symbol_id: u32,
+        package: Option<semantic_vocabulary::PackageKeyIdentity>,
+        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody,
+        methods: Vec<PreparedSideTableProviderMethod>,
+    }
+
+    let mut fallback_targets: Vec<&str> = source
+        .product
+        .calling_targets
+        .iter()
+        .chain(source.product.realization_targets.iter())
+        .copied()
+        .collect();
+    fallback_targets.sort_unstable();
+    fallback_targets.dedup();
+
+    let mut provider_conformance_symbols: Vec<u32> = Vec::new();
+    let mut prepared_provider_selections: Vec<PreparedSideTableProviderSelection> = Vec::new();
+    for selection in prepared_product
+        .providers
+        .iter()
+        .chain(prepared_product.default_providers.iter())
+    {
+        let Some(trait_def) = typed.ast.root_item_handles().iter().find_map(|&handle| {
+            if typed.resolved.item_symbol(&typed.dense_index, handle)
+                != Some(selection.subject.symbol)
+            {
+                return None;
+            }
+            match typed.ast.root_item(handle) {
+                syntax_trees::item::Item::Trait(trait_def) if trait_def.is_boundary => {
+                    Some(trait_def)
+                }
+                _ => None,
+            }
+        }) else {
+            continue;
+        };
+        let Some(conformance) = typed.ast.root_item_handles().iter().find_map(|&handle| {
+            if typed.resolved.item_symbol(&typed.dense_index, handle)
+                != Some(selection.provider.symbol)
+            {
+                return None;
+            }
+            match typed.ast.root_item(handle) {
+                syntax_trees::item::Item::Conformance(conformance) => Some(conformance),
+                _ => None,
+            }
+        }) else {
+            continue;
+        };
+        let conf_sym = selection.provider.symbol.raw();
+        if !provider_conformance_symbols.contains(&conf_sym) {
+            provider_conformance_symbols.push(conf_sym);
+        }
+        let schema_name = trait_def.name.as_str(&typed.ast).to_owned();
+        let provider_name = conformance
+            .alias
+            .as_ref()
+            .map(|alias| alias.as_str(&typed.ast))
+            .unwrap_or_else(|| {
+                selection
+                    .provider
+                    .path
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or(&selection.provider.path)
+            })
+            .to_owned();
+        let package = source
+            .parsed
+            .files
+            .get(conformance.trait_name.source_span().source_id)
+            .and_then(|file| file.package_identity)
+            .or(source.product.subject);
+        let custody = match package {
+            Some(pkg) => semantic_vocabulary::compiler_evaluation::DeclarationCustody::Package(pkg),
+            None => semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+        };
+        let mut methods = Vec::new();
+        for &sig_handle in typed.ast.items.state_signatures(trait_def.machines) {
+            let sig = typed.ast.items.state_signature(sig_handle);
+            let method_name = sig.name.as_str(&typed.ast).to_owned();
+            let requirement_name = format!("{schema_name}::{method_name}");
+            let mut parameter_types = Vec::new();
+            for &param_handle in typed.ast.items.state_parameters(sig.parameters) {
+                let param = typed.ast.items.state_parameter(param_handle);
+                let ty_name = type_ref_leaf_name(param.type_reference)
+                    .unwrap_or("value")
+                    .to_owned();
+                parameter_types.push(ty_name);
+            }
+            let result_type = sig.return_type.is_valid().then(|| {
+                type_ref_leaf_name(sig.return_type)
+                    .unwrap_or("value")
+                    .to_owned()
+            });
+            methods.push(PreparedSideTableProviderMethod {
+                method_name,
+                requirement_name,
+                parameter_types,
+                result_type,
+            });
+        }
+        if methods.is_empty() {
+            continue;
+        }
+        let target_names: Vec<&str> = match selection.target {
+            Some(target) => vec![target.canonical_name()],
+            None => fallback_targets.clone(),
+        };
+        for target_name in target_names {
+            if prepared_provider_selections
+                .iter()
+                .any(|row| row.target_name == target_name && row.schema_name == schema_name)
+            {
+                continue;
+            }
+            prepared_provider_selections.push(PreparedSideTableProviderSelection {
+                target_name: target_name.to_owned(),
+                schema_name: schema_name.clone(),
+                trait_symbol_id: selection.subject.symbol.raw(),
+                provider_name: provider_name.clone(),
+                conformance_symbol_id: conf_sym,
+                package,
+                custody,
+                methods: methods
+                    .iter()
+                    .map(|method| PreparedSideTableProviderMethod {
+                        method_name: method.method_name.clone(),
+                        requirement_name: method.requirement_name.clone(),
+                        parameter_types: method.parameter_types.clone(),
+                        result_type: method.result_type.clone(),
+                    })
+                    .collect(),
+            });
+        }
+    }
+
+    let (mut elaboration, extra_root_machines, conformance_members) =
+        timings.record_result(stages::LOWER, || {
+            prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
+                prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+                    syntax: &typed.ast,
+                    dense_index: &typed.dense_index,
+                    resolved: &typed.resolved,
+                    typed: &typed.typed,
+                    prepared: &prepared_side_table,
+                    entry_specialization,
+                },
+                &extra_root_symbols,
+                &provider_conformance_symbols,
+                address_type,
+            )
+            .map_err(|refusal| {
+                vec![Diagnostic::error(format!(
+                    "side-table lowering refused ({:?} at {:?}: {})",
+                    refusal.reason, refusal.site, refusal.detail
+                ))]
+            })
+        })?;
     stats.record_lowered_elaboration(&elaboration);
 
     let physical_param_slices: Vec<Vec<&str>> = prepared_entry_contracts
@@ -879,6 +988,70 @@ pub fn compile_product_via_side_tables(
         &entry_contract_inputs,
         address_type,
     );
+    if !prepared_provider_selections.is_empty() {
+        let param_slices: Vec<Vec<Vec<&str>>> = prepared_provider_selections
+            .iter()
+            .map(|sel| {
+                sel.methods
+                    .iter()
+                    .map(|method| method.parameter_types.iter().map(String::as_str).collect())
+                    .collect()
+            })
+            .collect();
+        let method_inputs: Vec<
+            Vec<prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput<'_>>,
+        > = prepared_provider_selections
+            .iter()
+            .zip(param_slices.iter())
+            .map(|(sel, sel_params)| {
+                sel.methods
+                    .iter()
+                    .zip(sel_params.iter())
+                    .filter_map(|(method, params)| {
+                        let candidate_machine = conformance_members
+                            .iter()
+                            .find(|member| {
+                                member.conformance_symbol_id == sel.conformance_symbol_id
+                                    && member.method_name == method.method_name
+                            })
+                            .map(|member| member.machine_id)?;
+                        Some(
+                            prepared_typed_trees_to_lowered_program::SideTableProviderMethodInput {
+                                method_name: method.method_name.as_str(),
+                                requirement_name: method.requirement_name.as_str(),
+                                candidate_machine,
+                                parameter_types: params.as_slice(),
+                                result_type: method.result_type.as_deref(),
+                            },
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let provider_inputs: Vec<
+            prepared_typed_trees_to_lowered_program::SideTableProviderSelectionInput<'_>,
+        > = prepared_provider_selections
+            .iter()
+            .zip(method_inputs.iter())
+            .filter(|(_, methods)| !methods.is_empty())
+            .map(|(sel, methods)| {
+                prepared_typed_trees_to_lowered_program::SideTableProviderSelectionInput {
+                    target_name: sel.target_name.as_str(),
+                    schema_name: sel.schema_name.as_str(),
+                    trait_symbol_id: sel.trait_symbol_id,
+                    provider_name: sel.provider_name.as_str(),
+                    conformance_symbol_id: sel.conformance_symbol_id,
+                    package: sel.package,
+                    custody: sel.custody,
+                    methods: methods.as_slice(),
+                }
+            })
+            .collect();
+        prepared_typed_trees_to_lowered_program::attach_side_table_provider_selections(
+            &mut elaboration,
+            &provider_inputs,
+        );
+    }
     let entry_selection_declarations: Vec<
         semantic_vocabulary::source_selections::SelectionDeclaration,
     > = prepared_entry_contracts
