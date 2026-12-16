@@ -51,6 +51,7 @@ public const SUCC_STRUCT_EDGE_RESIDENT: u64 = 1u64;
 public const SUCC_STRUCT_UNSUPPORTED: u64 = 2u64;
 public const SUCC_CASE_PAYLOAD_REG: u64 = 3u64;
 public const SUCC_CASE_PAYLOAD_UNMAT: u64 = 4u64;
+public const SUCC_CASE_BORROWED_DISPATCH_POINTER: u64 = 5u64;
 
 public const U64_MAX: u64 = 18446744073709551615u64;
 
@@ -833,6 +834,17 @@ machine scan_succ_bindings_step(
                             },
                         4u64 ->
                             match bind.parameter_vreg == vreg.id {
+                                true ->
+                                    SuccScanState {
+                                        ok: false,
+                                        retains_edge_address: state.retains_edge_address,
+                                        uses: state.uses,
+                                        end_of_block_uses: state.end_of_block_uses
+                                    },
+                                false -> state
+                            },
+                        5u64 ->
+                            match bind.argument_vreg == vreg.id {
                                 true ->
                                     SuccScanState {
                                         ok: false,
