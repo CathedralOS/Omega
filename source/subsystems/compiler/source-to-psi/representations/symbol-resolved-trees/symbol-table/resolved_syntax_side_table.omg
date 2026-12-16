@@ -181,6 +181,13 @@ public data GenericBinders [copy] {
     lifetimes: u32;
 }
 
+// Both endpoints are declaration symbols, independent of the syntax page.
+// Applied services require their own identity after argument substitution.
+public data BoundaryParent [copy] {
+    child: u32;
+    parent: u32;
+}
+
 public data ResolvedSyntaxSideTable {
     // Selected file imports are private to their importer. Each imported
     // file has its own scope, even if two files export the same type name.
@@ -210,6 +217,11 @@ public data ResolvedSyntaxSideTable {
     first_fixed_core: u32;
     symbol_is_public: [bool; MAX_SYMBOLS];
     symbol_is_boundary_trait: [bool; MAX_SYMBOLS];
+    // A concrete child can require an applied parent. Never publish its
+    // plain edges as a complete service identity without substitution.
+    has_applied_boundary_parent: [bool; MAX_SYMBOLS];
+    boundary_parents: [BoundaryParent; 256];
+    boundary_parent_count: u64;
     generic_binders: [GenericBinders; MAX_SYMBOLS];
     symbol_decl_index: [u32; MAX_SYMBOLS];
     // Authored machine name spans, indexed by symbol rather than interned text.
@@ -785,6 +797,7 @@ public machine insert_symbol_raw(
             resolved.symbol_name[slot] = name_id;
             resolved.symbol_is_public[slot] = is_public;
             resolved.symbol_is_boundary_trait[slot] = false;
+            resolved.has_applied_boundary_parent[slot] = false;
             resolved.generic_binders[slot] = GenericBinders { .. };
             resolved.module_is_foundation[slot] = false;
             resolved.module_isa_file[slot] = 0;
@@ -888,6 +901,7 @@ public machine init_side_table(
     resolved.names.count = 0u32;
     resolved.names.byte_len = 0u32;
     resolved.symbol_count = 0u32;
+    resolved.boundary_parent_count = 0;
     resolved.domain_count = 0u64;
     resolved.refusal = ResolveRefusal {
         kind: REFUSAL_NONE,

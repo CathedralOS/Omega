@@ -4167,6 +4167,110 @@ machine resolve_access_policy(
     }
 }
 
+machine valid_service_application(
+    node: |types|::TypeReferenceNode,
+    generic: bool
+) -> bool {
+    let status: u32 = match node {
+        |types|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
+            |service_reaches|::validate_service_application(generic, arguments.count != 0, lifetime_arguments.count != 0),
+        _ -> |service_reaches|::validate_service_application(generic, false, false)
+    };
+    status == |service_reaches|::REACH_OK
+}
+
+// selections/service_reaches.rs registers the direct boundary parents
+// after indexing every trait. Ordinary requirements do not grant reach.
+public machine resolve_boundary_parents(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    signatures: @|machines|::MachinePage,
+    parameters: @|machines|::ParameterPage,
+    declaration: |machines|::TraitDefinition,
+    owner: u32,
+    resolved: @mutable ResolvedSyntaxSideTable
+) {
+    mutable stack: WorkStack;
+    stack.len = 0;
+    let first: u64 = resolved.boundary_parent_count;
+    let start: |rel|::PageHandle = declaration.parents.start;
+    transition start.generation == tables.text.sources[0].generation {
+        true -> {
+            bind_parents(source, tables, declaration, owner, first, start.arena_index as u64, declaration.parents.count, @mutable stack, resolved);
+            drain_worklist(source, tables, signatures, parameters, @mutable stack, resolved);
+        },
+        false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, declaration.span.span.start, declaration.span.span.end, owner, 0)
+    }
+
+    machine bind_parents(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        declaration: |machines|::TraitDefinition,
+        owner: u32,
+        first: u64,
+        index: u64,
+        remaining: u32,
+        stack: @mutable WorkStack,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        terminates by remaining
+    {
+        let span: |rel|::SyntaxSpan = declaration.span.span;
+        transition {
+            remaining == 0 || !is_ok(resolved) -> {},
+            index == 0 || index > tables.type_references.arguments.length || index > tables.type_references.argument_count ->
+                record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+            _ -> {
+                let reference: |rel|::PageHandle = tables.type_references.arguments[index - 1];
+                let parent: u32 = bind_trait_reference(source, tables, reference, span, owner, stack, resolved);
+                let symbol: u64 = parent as u64;
+                let node: u64 = reference.arena_index as u64;
+                let applied: bool = symbol != 0 && symbol <= MAX_SYMBOLS && (resolved.type_parameters[symbol - 1].count != 0 || resolved.generic_binders[symbol - 1].lifetimes != 0);
+                let next: u64 = resolved.boundary_parent_count;
+                match {
+                    !is_ok(resolved) -> {},
+                    symbol == 0 || symbol > resolved.symbol_is_boundary_trait.length ->
+                        record_refusal(resolved, REFUSAL_UNDECLARED_TYPE, span.start, span.end, parent, owner),
+                    !resolved.symbol_is_boundary_trait[symbol - 1] -> {},
+                    node == 0 || node > tables.type_references.nodes.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                    !valid_service_application(tables.type_references.nodes[node - 1], applied) ->
+                        record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, parent, owner),
+                    declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 -> {},
+                    applied ->
+                        match owner != 0 && (owner as u64) <= resolved.has_applied_boundary_parent.length {
+                            true -> {
+                                resolved.has_applied_boundary_parent[(owner - 1) as u64] = true;
+                            },
+                            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0)
+                        },
+                    already_bound(@resolved.boundary_parents[..], first, next, parent) -> {},
+                    next >= resolved.boundary_parents.length -> record_refusal(resolved, REFUSAL_CAPACITY, span.start, span.end, parent, owner),
+                    _ -> {
+                        resolved.boundary_parents[next] = |rside|::BoundaryParent { child: owner, parent: parent };
+                        resolved.boundary_parent_count = next + 1;
+                    }
+                };
+                bind_parents(source, tables, declaration, owner, first, index + 1, remaining - 1, stack, resolved)
+            }
+        }
+    }
+
+    machine already_bound(
+        edges: @[|rside|::BoundaryParent],
+        index: u64,
+        end: u64,
+        parent: u32
+    ) -> bool
+        terminates by end
+    {
+        transition {
+            end == 0 || end > edges.length || index >= end -> false,
+            edges[end - 1].parent == parent -> true,
+            _ -> already_bound(edges, index, end - 1, parent)
+        }
+    }
+}
+
 public machine resolve_conformance_header(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -4518,13 +4622,7 @@ machine bind_service_reaches(
                 at == 0 || at > tables.type_references.nodes.length -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
                 _ -> {
                     let generic: bool = resolved.type_parameters[id - 1].count != 0 || resolved.generic_binders[id - 1].lifetimes != 0;
-                    let node: |types|::TypeReferenceNode = tables.type_references.nodes[at - 1];
-                    let status: u32 = match node {
-                        |types|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } ->
-                            |service_reaches|::validate_service_application(generic, arguments.count != 0, lifetime_arguments.count != 0),
-                        _ -> |service_reaches|::validate_service_application(generic, false, false)
-                    };
-                    transition status == |service_reaches|::REACH_OK {
+                    transition valid_service_application(tables.type_references.nodes[at - 1], generic) {
                         true -> bind_service_reaches(source, tables, first + 1, count - 1, span, owner, stack, resolved),
                         false -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, target, owner)
                     }
