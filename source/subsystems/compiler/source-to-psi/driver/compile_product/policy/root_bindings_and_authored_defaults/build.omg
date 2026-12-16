@@ -1,8 +1,19 @@
+use {omega}/build/dependency.omg;
+use imported_member_test.omg as imported;
 use root_bindings_and_authored_defaults_test.omg as binding_default_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "compiler_driver_root_bindings_and_authored_defaults" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/symbol-resolved-trees/symbol-table" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/syntax-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../build/evaluation/result" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../build/evaluation/host/results" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../psi-to-code/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/source-files/custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../../foundation/source-text" }));
+    _ = builder.tests.group::<|imported|::ImportedMemberTests::run, |imported|::with_product>();
     _ = builder.tests.group::<|binding_default_tests|::CompilerDriverRootBindingsAndAuthoredDefaultsTests::run>();
 }
