@@ -615,25 +615,14 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
             kind: |cfg|::INST_FLOAT32_TO_BITS,
             src_vreg: 0,
             dst_vreg: 1,
-            has_fixed_or_early_clobber: false,
-            has_distinct_other_scratch: false,
-            dst_used_after_rewrite: false
+            ..
         },
-        |cfg|::RoundtripInstRow {
-            kind: |cfg|::INST_COPY_I64,
-            src_vreg: 1,
-            dst_vreg: 2,
-            has_fixed_or_early_clobber: false,
-            has_distinct_other_scratch: false,
-            dst_used_after_rewrite: false
-        },
+        |cfg|::RoundtripInstRow { kind: |cfg|::INST_COPY_I64, src_vreg: 1, dst_vreg: 2, .. },
         |cfg|::RoundtripInstRow {
             kind: |cfg|::INST_BITS_TO_FLOAT32,
             src_vreg: 2,
             dst_vreg: 3,
-            has_fixed_or_early_clobber: false,
-            has_distinct_other_scratch: false,
-            dst_used_after_rewrite: false
+            ..
         }
     ];
 
@@ -665,17 +654,13 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
             kind: |cfg|::INST_FLOAT64_TO_BITS,
             src_vreg: 35,
             dst_vreg: 36,
-            has_fixed_or_early_clobber: false,
-            has_distinct_other_scratch: false,
-            dst_used_after_rewrite: false
+            ..
         },
         |cfg|::RoundtripInstRow {
             kind: |cfg|::INST_BITS_TO_FLOAT64,
             src_vreg: 36,
             dst_vreg: 37,
-            has_fixed_or_early_clobber: false,
-            has_distinct_other_scratch: false,
-            dst_used_after_rewrite: false
+            ..
         }
     ];
     mutable defs40: [u64; 40];
@@ -1056,4 +1041,101 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
             _ -> {}
         }
     }
+}
+
+public machine test_cfg_cleanup_float_settlements_flags_provenance_and_spills()
+    satisfies CallInliningTests::run
+    crashes? Trap
+{
+    // 1. Float minmax diamond: positive twin matches, each #19213 hazard refuses.
+    mutable base_diamond: |cfg|::FloatMinMaxDiamondInput;
+    base_diamond.is_x86_64 = true;
+    base_diamond.has_float_and_jump_rows = true;
+    base_diamond.c_is_source_cond_branch = true;
+    base_diamond.branch_targets_distinct = true;
+    base_diamond.branch_edges_clean = true;
+    base_diamond.branch_work_units_equal = true;
+    base_diamond.cmp_tail_kind = |cfg|::CMP_TAIL_COMPARE_ZERO;
+    base_diamond.cmp_op = |cfg|::FLOAT_CMP_LESS;
+    base_diamond.cmp_lhs_vreg = 2u64;
+    base_diamond.cmp_rhs_vreg = 3u64;
+    base_diamond.cmp_bool_single_use_clean = true;
+    base_diamond.true_edge_has_psi_edge = true;
+    base_diamond.arms_same_join_and_work = true;
+    base_diamond.binding_count = 1u64;
+    base_diamond.true_arm_args[0u64] = 2u64;
+    base_diamond.false_arm_args[0u64] = 3u64;
+    require_true(|cfg|::classify_float_minmax_diamond(@base_diamond).matched);
+
+    mutable settled_diamond: |cfg|::FloatMinMaxDiamondInput = base_diamond;
+    settled_diamond.cond_or_arm_has_settlement = true;
+    require_true(!|cfg|::classify_float_minmax_diamond(@settled_diamond).matched);
+
+    mutable flag_join_diamond: |cfg|::FloatMinMaxDiamondInput = base_diamond;
+    flag_join_diamond.join_reads_flags_on_entry = true;
+    require_true(!|cfg|::classify_float_minmax_diamond(@flag_join_diamond).matched);
+
+    mutable pinned_diamond: |cfg|::FloatMinMaxDiamondInput = base_diamond;
+    pinned_diamond.popped_has_pinned_or_tied_or_origin_dep = true;
+    require_true(!|cfg|::classify_float_minmax_diamond(@pinned_diamond).matched);
+
+    mutable spill_diamond: |cfg|::FloatMinMaxDiamondInput = base_diamond;
+    spill_diamond.cmp_bool_or_materialize_used_by_spill_or_edge = true;
+    require_true(!|cfg|::classify_float_minmax_diamond(@spill_diamond).matched);
+
+    // 2. Float-bit roundtrip cancellation: positive twin aliases + deletes 2 xfers,
+    //    negative twins guard tied operands, origin dependents, non-empty provenance, and spill/edge refs.
+    let defs: [u64; 4] = [1u64, 1u64, 1u64, 1u64];
+    let classes: [u64; 4] = [2u64, 1u64, 1u64, 2u64];
+
+    // Negative twin: tied operand on BitsToFloat32 blocks BOTH alias and deletion.
+    let tied_insts: [|cfg|::RoundtripInstRow; 2] = [
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_FLOAT32_TO_BITS,
+            src_vreg: 0u64,
+            dst_vreg: 1u64,
+            ..
+        },
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_BITS_TO_FLOAT32,
+            src_vreg: 1u64,
+            dst_vreg: 2u64,
+            has_tied_operand: true,
+            ..
+        }
+    ];
+    let tied_res: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@tied_insts[..], @defs[..], @classes[..], false);
+    require_true(tied_res.alias_count == 0u64 && tied_res.deleted_count == 1u64);
+
+    // Negative twins for dead-transfer deletion: origin dependent, non-empty provenance, spill/edge ref.
+    let guarded_insts: [|cfg|::RoundtripInstRow; 3] = [
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_FLOAT32_TO_BITS,
+            src_vreg: 0u64,
+            dst_vreg: 1u64,
+            has_origin_dependent: true,
+            ..
+        },
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_BITS_TO_FLOAT32,
+            src_vreg: 1u64,
+            dst_vreg: 2u64,
+            has_non_empty_provenance: true,
+            ..
+        },
+        |cfg|::RoundtripInstRow {
+            kind: |cfg|::INST_FLOAT64_TO_BITS,
+            src_vreg: 2u64,
+            dst_vreg: 3u64,
+            dst_referenced_by_spill_or_edge: true,
+            ..
+        }
+    ];
+    let guarded_res: |cfg|::RoundtripBlockResult = |cfg|::cancel_float_bit_roundtrips_block(@guarded_insts[..], @defs[..], @classes[..], false);
+    require_true(guarded_res.deleted_count == 0u64);
+
+    mutable retain_defs: [u64; 4] = defs;
+    let retain_out: |cfg|::RoundtripRetainOutcome = |cfg|::retain_roundtrip_block_and_decrement_defs(@guarded_insts[..], false, @mutable retain_defs[..]);
+    require_true(retain_out.deleted_count == 0u64 && retain_out.still_has_xfer);
+    require_true(retain_defs[1u64] == 1u64 && retain_defs[2u64] == 1u64 && retain_defs[3u64] == 1u64);
 }
