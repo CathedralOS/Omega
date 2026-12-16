@@ -3375,3 +3375,58 @@ public machine test_deref_store_through_immutable_write_ref_local_and_refusals()
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_IMMUTABLE_STORE);
 }
+
+public machine test_boundary_call_enforces_trap_and_abort_crash_contracts()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let first: u32 = typed.pool.args_count;
+    let signature: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, first, 0u32, |tside|::TYPE_U64);
+    typed.sym_types[1] = signature;
+    typed.boundary_owner[1] = 1u32;
+    typed.boundary_crashes[1] = |tside|::BOUNDARY_CRASH_TRAP;
+    _ = |tside|::retain_boundary_application(@mutable typed, 2u32, 0u32, 0u32, signature, 0u64, 0u64);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let blk: u32 = |lpir|::append_block(@mutable program);
+    let call_val: u32 = |lpir|::append_inst(@mutable program, blk, |lpir|::OP_BOUNDARY_CALL, |tside|::TYPE_U64, 1u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, blk, |lpir|::TERM_RETURN, call_val, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: blk,
+        block_count: 1u32,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // Negative twin 1: caller without `crashes? Trap` calling `BOUNDARY_CRASH_TRAP` requirement is refused.
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+
+    // Positive 1: caller declaring unconditional `crashes? Trap` is admitted.
+    program.crash_routes[0] = |lpir|::LoweredCrashRoute {
+        machine_id: 1u32,
+        cause: |lpir|::CRASH_TRAP,
+        unconditional: true,
+        guaranteed: false
+    };
+    program.crash_route_count = 1u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 2: caller declaring `crashes? Trap` calling `BOUNDARY_CRASH_ABORT` requirement is refused.
+    typed.boundary_crashes[1] = |tside|::BOUNDARY_CRASH_ABORT;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH);
+
+    // Positive 2: caller declaring unconditional `crashes? Abort` is admitted.
+    program.crash_routes[0].cause = |lpir|::CRASH_ABORT;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+}
