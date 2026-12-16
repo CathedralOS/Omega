@@ -55,7 +55,7 @@ public machine test_wave_scheduler_and_outcomes()
         apply_outcome: |order|::outcome_local_only()
     };
 
-    let sum_a: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs, @deps, 3u64, 4u64);
+    let sum_a: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs[..], @deps[..], 3u64, 4u64);
     assert_true(sum_a.used_wave_mode);
     assert_true(sum_a.wave_count == 3u64);
     assert_true(sum_a.replan_count == 0u64);
@@ -82,7 +82,7 @@ public machine test_wave_scheduler_and_outcomes()
         read_len: 1u64,
         apply_outcome: |order|::outcome_affects_callers()
     };
-    let sum_b: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs, @deps, 3u64, 4u64);
+    let sum_b: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs[..], @deps[..], 3u64, 4u64);
     assert_true(sum_b.used_wave_mode);
     assert_true(sum_b.wave_count == 3u64);
     assert_true(sum_b.replan_count == 1u64);
@@ -109,7 +109,7 @@ public machine test_wave_scheduler_and_outcomes()
         read_len: 1u64,
         apply_outcome: |order|::outcome_unchanged()
     };
-    let sum_c: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@cyc_specs, @cyc_deps, 2u64, 4u64);
+    let sum_c: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@cyc_specs[..], @cyc_deps[..], 2u64, 4u64);
     assert_true(sum_c.used_wave_mode);
     assert_true(sum_c.wave_count == 2u64);
     assert_true(sum_c.applied_count == 2u64);
@@ -147,7 +147,7 @@ public machine test_sequential_fallback_and_walk_refusal()
         apply_outcome: |order|::outcome_analysis_invariant()
     };
 
-    let sum: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs, @deps, 3u64, 1u64);
+    let sum: |order|::ScheduleSummary = |order|::plan_then_apply_from_advance_outcomes(@specs[..], @deps[..], 3u64, 1u64);
     assert_true(!sum.used_wave_mode);
     assert_true(sum.applied_count == 3u64);
     assert_true(sum.committed_edits == 3u64);
@@ -168,19 +168,19 @@ public machine test_sequential_fallback_and_walk_refusal()
     let r1: |order|::WalkRefusal = |order|::walk_refusal_new(|order|::affine_err_unavailable(), |order|::site_operation(), 1u64, false);
     assert_true(r1.reason_kind == |order|::reason_unestablished());
     assert_true(r1.detail_tag == |order|::detail_unavailable());
-    let o1: |order|::OriginLookup = |order|::walk_refusal_origin(r1, true, @mut_ops, 3u64, @mut_edges, 2u64);
+    let o1: |order|::OriginLookup = |order|::walk_refusal_origin(r1, true, @mut_ops[..], 3u64, @mut_edges[..], 2u64);
     assert_true(o1.found && (o1.origin_id == 200u64));
 
     let r2: |order|::WalkRefusal = |order|::walk_refusal_new(|order|::affine_err_unconsumed(), |order|::site_edge(), 0u64, true);
     assert_true(r2.reason_kind == |order|::reason_violation());
     assert_true(r2.detail_tag == |order|::detail_unconsumed_join());
-    let o2: |order|::OriginLookup = |order|::walk_refusal_origin(r2, true, @mut_ops, 3u64, @mut_edges, 2u64);
+    let o2: |order|::OriginLookup = |order|::walk_refusal_origin(r2, true, @mut_ops[..], 3u64, @mut_edges[..], 2u64);
     assert_true(o2.found && (o2.origin_id == 400u64));
 
     let r3: |order|::WalkRefusal = |order|::walk_refusal_new(|order|::affine_err_malformed(), |order|::site_machine(), 0u64, false);
     assert_true(r3.reason_kind == |order|::reason_foreign_identity());
     assert_true(r3.detail_tag == |order|::detail_malformed());
-    let o3: |order|::OriginLookup = |order|::walk_refusal_origin(r3, true, @mut_ops, 3u64, @mut_edges, 2u64);
+    let o3: |order|::OriginLookup = |order|::walk_refusal_origin(r3, true, @mut_ops[..], 3u64, @mut_edges[..], 2u64);
     assert_true(!o3.found);
 }
 
@@ -244,9 +244,9 @@ public machine test_same_rank_computation_and_purity()
         right_val: 0u64
     };
 
-    assert_true(|rank|::same_rank_computation(@nodes, 3u64, 4u64, 8u64).equal);
-    assert_true(!|rank|::same_rank_computation(@nodes, 3u64, 5u64, 8u64).equal);
-    assert_true(!|rank|::same_rank_computation(@nodes, 3u64, 4u64, 1u64).equal);
+    assert_true(|rank|::same_rank_computation(@nodes[..], 3u64, 4u64, 8u64).equal);
+    assert_true(!|rank|::same_rank_computation(@nodes[..], 3u64, 5u64, 8u64).equal);
+    assert_true(!|rank|::same_rank_computation(@nodes[..], 3u64, 4u64, 1u64).equal);
 
     // Fixed bound checks.
     let rv_a: |rank|::RankValue = |rank|::RankValue { integer_type: 1u64, value_id: 3u64 };
@@ -261,11 +261,11 @@ public machine test_same_rank_computation_and_purity()
     mutable after_arr: [|rank|::RankValue; 8];
     before_arr[0u64] = rv_a;
     after_arr[0u64] = rv_b;
-    assert_true(|rank|::check_non_tail_rank_validity(@before_arr, 1u64, @after_arr, 1u64, 0u64, 0u64) == |rank|::non_tail_ok());
-    assert_true(|rank|::check_non_tail_rank_validity(@before_arr, 1u64, @after_arr, 2u64, 0u64, 0u64) == |rank|::non_tail_err_arity());
-    assert_true(|rank|::check_non_tail_rank_validity(@before_arr, 1u64, @after_arr, 1u64, 1u64, 0u64) == |rank|::non_tail_err_bound_arity());
+    assert_true(|rank|::check_non_tail_rank_validity(@before_arr[..], 1u64, @after_arr[..], 1u64, 0u64, 0u64) == |rank|::non_tail_ok());
+    assert_true(|rank|::check_non_tail_rank_validity(@before_arr[..], 1u64, @after_arr[..], 2u64, 0u64, 0u64) == |rank|::non_tail_err_arity());
+    assert_true(|rank|::check_non_tail_rank_validity(@before_arr[..], 1u64, @after_arr[..], 1u64, 1u64, 0u64) == |rank|::non_tail_err_bound_arity());
     after_arr[0u64] = rv_c;
-    assert_true(|rank|::check_non_tail_rank_validity(@before_arr, 1u64, @after_arr, 1u64, 0u64, 0u64) == |rank|::non_tail_err_carrier());
+    assert_true(|rank|::check_non_tail_rank_validity(@before_arr[..], 1u64, @after_arr[..], 1u64, 0u64, 0u64) == |rank|::non_tail_err_carrier());
 
     // Ranking call purity & cycle checks.
     mutable head_members: [u64; 8];
@@ -285,7 +285,7 @@ public machine test_same_rank_computation_and_purity()
         service_reach_count: 0u64,
         sync_entry_count: 0u64
     };
-    assert_true(|rank|::check_ranking_call_purity(5u64, @head_members, 2u64, pure_callee) == |rank|::call_rank_ok());
+    assert_true(|rank|::check_ranking_call_purity(5u64, @head_members[..], 2u64, pure_callee) == |rank|::call_rank_ok());
 
     let cyclic_callee: |rank|::CalleePurityInfo = |rank|::CalleePurityInfo {
         callee_id: 8u64,
@@ -301,7 +301,7 @@ public machine test_same_rank_computation_and_purity()
         service_reach_count: 0u64,
         sync_entry_count: 0u64
     };
-    assert_true(|rank|::check_ranking_call_purity(5u64, @head_members, 2u64, cyclic_callee) == |rank|::call_rank_err_same_cycle());
+    assert_true(|rank|::check_ranking_call_purity(5u64, @head_members[..], 2u64, cyclic_callee) == |rank|::call_rank_err_same_cycle());
 
     let crashing_callee: |rank|::CalleePurityInfo = |rank|::CalleePurityInfo {
         callee_id: 9u64,
@@ -317,7 +317,7 @@ public machine test_same_rank_computation_and_purity()
         service_reach_count: 0u64,
         sync_entry_count: 0u64
     };
-    assert_true(|rank|::check_ranking_call_purity(5u64, @head_members, 2u64, crashing_callee) == |rank|::call_rank_err_impure());
+    assert_true(|rank|::check_ranking_call_purity(5u64, @head_members[..], 2u64, crashing_callee) == |rank|::call_rank_err_impure());
 }
 
 public machine test_publish_rankings_fast_paths_and_comparisons()
@@ -388,18 +388,18 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
 
     // 1. No block ranks -> early exit without building tables.
     let s0: |rank|::PublishRankingSummary = |rank|::publish_rankings(
-        @nodes,
+        @nodes[..],
         8u64,
-        @block_ranks,
+        @block_ranks[..],
         3u64,
         1u64,
-        @heads,
+        @heads[..],
         0u64,
-        @succ_xfers,
+        @succ_xfers[..],
         0u64,
-        @asm_xfers,
+        @asm_xfers[..],
         0u64,
-        @edges,
+        @edges[..],
         0u64
     );
     assert_true(s0.ok && s0.early_exit_no_ranks && !s0.prepared_tables);
@@ -418,18 +418,18 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
         rank: |rank|::RankValue { integer_type: 1u64, value_id: 3u64 }
     };
     let s1: |rank|::PublishRankingSummary = |rank|::publish_rankings(
-        @nodes,
+        @nodes[..],
         8u64,
-        @block_ranks,
+        @block_ranks[..],
         3u64,
         0u64,
-        @heads,
+        @heads[..],
         0u64,
-        @succ_xfers,
+        @succ_xfers[..],
         0u64,
-        @asm_xfers,
+        @asm_xfers[..],
         0u64,
-        @edges,
+        @edges[..],
         0u64
     );
     assert_true(s1.ok && s1.early_exit_no_cycles && !s1.prepared_tables);
@@ -454,18 +454,18 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
     edges[2u64] = |rank|::CycleEdge { edge_id: 102u64, source_block: 2u64, target_block: 0u64 };
 
     let s2: |rank|::PublishRankingSummary = |rank|::publish_rankings(
-        @nodes,
+        @nodes[..],
         8u64,
-        @block_ranks,
+        @block_ranks[..],
         3u64,
         1u64,
-        @heads,
+        @heads[..],
         1u64,
-        @succ_xfers,
+        @succ_xfers[..],
         2u64,
-        @asm_xfers,
+        @asm_xfers[..],
         0u64,
-        @edges,
+        @edges[..],
         3u64
     );
     assert_true(s2.ok && s2.prepared_tables);
@@ -482,18 +482,18 @@ public machine test_publish_rankings_fast_paths_and_comparisons()
         rank: |rank|::RankValue { integer_type: 1u64, value_id: 5u64 }
     };
     let s3: |rank|::PublishRankingSummary = |rank|::publish_rankings(
-        @nodes,
+        @nodes[..],
         8u64,
-        @block_ranks,
+        @block_ranks[..],
         3u64,
         1u64,
-        @heads,
+        @heads[..],
         1u64,
-        @succ_xfers,
+        @succ_xfers[..],
         2u64,
-        @asm_xfers,
+        @asm_xfers[..],
         1u64,
-        @edges,
+        @edges[..],
         3u64
     );
     assert_true(s3.ok);
