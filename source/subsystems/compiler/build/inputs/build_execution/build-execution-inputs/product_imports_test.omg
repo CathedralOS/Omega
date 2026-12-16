@@ -1,0 +1,124 @@
+use product_imports.omg as product;
+use build_imports.omg as authored;
+use {build_inputs}/package_construction.omg as bytes;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {build_evaluation_result}/executed_bindings.omg as executed;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+
+public trait ProductImportTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine span(
+    start: u64,
+    end: u64
+) -> |rel|::SyntaxSourceSpan {
+    |rel|::SyntaxSourceSpan {
+        source_id: 0,
+        span: |rel|::SyntaxSpan { start: start, end: end }
+    }
+}
+
+machine name(
+    start: u64,
+    end: u64
+) -> |ids|::Identifier {
+    |ids|::ident_source_backed(1, span(start, end))
+}
+
+public machine test_only_the_executed_alias_selects_a_deferred_local_file()
+    satisfies ProductImportTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "use old.omg; use src/main.omg as app; bind";
+    mutable roots: |executed|::Executed;
+    mutable output: |authored|::EntryImports;
+    mutable members: [|ids|::Identifier; 3] = [name(4, 7), name(17, 20), name(21, 25)];
+    mutable items: [|imports|::UseItem; 2];
+    items[0] = |imports|::UseItem {
+        components: |rel|::page_handle_span(0, 1, 1),
+        alias: name(4, 7),
+        span: span(0, 11),
+        ..
+    };
+    items[1] = |imports|::UseItem {
+        components: |rel|::page_handle_span(1, 3, 1),
+        alias: name(33, 36),
+        span: span(13, 36),
+        ..
+    };
+    let slot: u32 = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::ProgramEntry");
+    let implementation: u32 = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[0] = |tickets|::Request {
+        source_id: 0,
+        start: 38,
+        end: 42,
+        slot: slot,
+        implementation: implementation
+    };
+    roots.count = 1;
+    check(|product|::select_local(source, 0, 1, @items[..], @members[..], @roots, @mutable output) in |product|::Selection::Local);
+    check(output.count == 1 && output.local_count == 1 && output.edges[0].ordinal == 1);
+    check(output.used == 12 && |bytes|::bytes_equal(@output.paths[..12], "src/main.omg"));
+    roots.count = 2;
+    roots.rows[1] = roots.rows[0];
+    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::start");
+    check(|product|::select_local(source, 0, 1, @items[..], @members[..], @roots, @mutable output) in |product|::Selection::Local);
+    check(output.count == 1 && output.local_count == 1);
+    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|old|::other");
+    refused(source, @items[..], @members[..], @roots, @mutable output);
+    roots.count = 1;
+    roots.rows[0].source_id = 9;
+    refused(source, @items[..], @members[..], @roots, @mutable output);
+    roots.rows[0].source_id = 0;
+    roots.rows[0].end = 43;
+    refused(source, @items[..], @members[..], @roots, @mutable output);
+    roots.rows[0].end = 42;
+    members[2].source_gen = 2;
+    refused(source, @items[..], @members[..], @roots, @mutable output);
+    members[2].source_gen = 1;
+    items[1].root = name(17, 20);
+    refused(source, @items[..], @members[..], @roots, @mutable output);
+    items[1].root = |ids|::Identifier { .. };
+    items[1].components.count = 3;
+    refused(source, @items[..], @members[..], @roots, @mutable output);
+    items[1].components.count = 2;
+    roots.rows[0].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::");
+    refused(source, @items[..], @members[..], @roots, @mutable output);
+    roots.rows[0].implementation = |symbols|::intern_name(@mutable roots.names, "|old|::entry");
+    check(|product|::select_local(source, 0, 1, @items[..], @members[..], @roots, @mutable output) in |product|::Selection::Local);
+    check(output.used == 7 && |bytes|::bytes_equal(@output.paths[..7], "old.omg"));
+    roots.count = 0;
+    refused(source, @items[..], @members[..], @roots, @mutable output);
+}
+
+machine refused(
+    source: @[u8],
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier],
+    roots: @|executed|::Executed,
+    output: @mutable |authored|::EntryImports
+)
+    crashes? Trap
+{
+    check(|product|::select_local(source, 0, 1, items, members, roots, output) in |product|::Selection::Refused);
+    check(output.count == 0 && output.local_count == 0 && output.used == 0);
+}

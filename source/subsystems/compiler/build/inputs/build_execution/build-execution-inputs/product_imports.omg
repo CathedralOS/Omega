@@ -1,0 +1,119 @@
+// source_symbols/table/lookup.rs::product_file_selection. A deferred local
+// import is relative to the Build file that executed the binding. Use its
+// parsed alias and path components, never a path supplied by the interpreter.
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {build_evaluation_result}/executed_bindings.omg as executed;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_inputs}/package_construction.omg as bytes;
+use build_imports.omg as authored;
+
+public data Selection [copy] {
+    case Local(ordinal: u64);
+    case Refused;
+}
+
+// One local Product page. Keep unsupported combinations closed before
+// opening any file, including roots from another Build page or alias.
+public machine select_local(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier],
+    roots: @|executed|::Executed,
+    output: @mutable |authored|::EntryImports
+) -> Selection {
+    output.count = 0;
+    output.local_count = 0;
+    output.used = 0;
+    mutable starts: [u64; |authored|::IMPORT_CAPACITY];
+    mutable lengths: [u64; |authored|::IMPORT_CAPACITY];
+    let count: u64 = items.length;
+    transition {
+        generation == 0 || count == 0 || count > starts.length || count > lengths.length -> Selection::Refused,
+        roots.count == 0 || roots.count > roots.rows.length -> Selection::Refused,
+        !(|imports|::check_parsed_imports(source, source_id, generation, items, members, @mutable starts[..count], @mutable lengths[..count]) in |imports|::FileImportCheck::Valid) ->
+            Selection::Refused,
+        _ -> {
+            let first: @[u8] = |executed|::path(@roots.names, roots.rows[0].implementation);
+            let i: u64 = find(source, items, first, 0);
+            transition i < items.length {
+                false -> Selection::Refused,
+                true -> {
+                    let item: |imports|::UseItem = items[i];
+                    let begin: u64 = item.alias.source_span.span.start;
+                    let end: u64 = item.alias.source_span.span.end;
+                    let at: u64 = (item.components.start.arena_index as u64) -| 1;
+                    let limit: u64 = at + (item.components.count as u64);
+                    transition {
+                        item.root.kind != |ids|::IDENT_KIND_MISSING || begin >= end || end > source.length -> Selection::Refused,
+                        at >= limit || limit > members.length -> Selection::Refused,
+                        !all_local(roots, source_id, source.length, @source[begin..end], 0) -> Selection::Refused,
+                        !|authored|::request(source, source_id, generation, item.root, @members[at..limit], i, output) -> Selection::Refused,
+                        _ -> Selection::Local { ordinal: i }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine matches(
+    path: @[u8],
+    alias: @[u8]
+) -> bool {
+    let n: u64 = alias.length;
+    transition {
+        n == 0 || path.length <= 4 || n >= path.length - 4 -> false,
+        path[0] != 124 || path[n + 1] != 124 || path[n + 2] != 58 || path[n + 3] != 58 -> false,
+        _ -> |bytes|::bytes_equal(@path[1..n + 1], alias)
+    }
+}
+
+machine find(
+    source: @[u8],
+    items: @[|imports|::UseItem],
+    path: @[u8],
+    i: u64
+) -> u64
+    requires i <= items.length
+    terminates by items.length - i
+{
+    transition i == items.length {
+        true -> i,
+        false -> {
+            let start: u64 = items[i].alias.source_span.span.start;
+            let end: u64 = items[i].alias.source_span.span.end;
+            transition {
+                start >= end || end > source.length -> items.length,
+                matches(path, @source[start..end]) -> i,
+                _ -> find(source, items, path, i + 1)
+            }
+        }
+    }
+}
+
+machine all_local(
+    roots: @|executed|::Executed,
+    source_id: u64,
+    length: u64,
+    alias: @[u8],
+    i: u64
+) -> bool
+    requires i <= roots.count
+    terminates by roots.count - i
+{
+    transition {
+        i == roots.count -> true,
+        i >= roots.rows.length -> false,
+        _ -> {
+            let row: |tickets|::Request = roots.rows[i];
+            transition {
+                row.source_id != source_id || row.start >= row.end || row.end > length -> false,
+                !matches(|executed|::path(@roots.names, row.implementation), alias) -> false,
+                _ -> all_local(roots, source_id, length, alias, i + 1)
+            }
+        }
+    }
+}
