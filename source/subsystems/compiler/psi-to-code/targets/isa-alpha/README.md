@@ -61,9 +61,9 @@ saturating products use the same minimum and maximum instructions as narrow
 sums. Saturating 64-bit multiplication, records, service calls and Abort
 exits fail emission.
 
-The hosted register pipeline currently admits up to eight functions, eight
-register arguments per call, and 512 operations after expansion. The source
-bridge has separate tables for 1,024 parameters and 1,024 argument references
-across the entire program. The [bootstrap
+The encoder uses the bound program limits of 128 functions, 2,048 blocks
+and 8,192 instructions. Each function can receive eight register arguments.
+The source bridge has separate tables for 1,024 parameters and 1,024
+argument references across the entire program. The [bootstrap
 roadmap](../../../../../../TASKS_BOOTSTRAP.md) tracks the package and runtime
 support needed to build the compiler itself.

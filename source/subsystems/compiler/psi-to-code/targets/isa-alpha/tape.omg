@@ -1,5 +1,7 @@
 // Alpha operands follow bootstrap/alpha/SEMANTICS.md. Offsets are absolute
 // byte positions in the raw tape. The seed supplies its own length header.
+use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
+
 public const HALT: u8 = 0;
 public const IMM: u8 = 1;
 public const MOV: u8 = 2;
@@ -23,8 +25,8 @@ public const MAX_BYTES: u64 = 16777212;
 public data Tape {
     writing: bool;
     length: u64;
-    labels: [u64; 512];
-    functions: [u64; 8];
+    labels: [u64; |bound|::MAX_BOUND_BLOCKS];
+    functions: [u64; |bound|::MAX_BOUND_FUNCTIONS];
 }
 
 public machine byte(

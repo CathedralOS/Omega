@@ -105,7 +105,7 @@ public machine enter(
     program: @|bound|::BoundFramedMachineProgram,
     index: u64
 ) -> bool
-    requires index < 8
+    requires index < |bound|::MAX_BOUND_FUNCTIONS
 {
     let func: |bound|::BoundFunctionEntry = program.functions[index];
     transition {
@@ -133,14 +133,14 @@ public machine enter(
         fn_index: u64,
         arg: u64
     ) -> bool
-        requires fn_index < 8 && arg <= 8
-        terminates by 8 - arg
+        requires fn_index < |bound|::MAX_BOUND_FUNCTIONS && arg <= |alpha|::ARGUMENT_COUNT
+        terminates by |alpha|::ARGUMENT_COUNT - arg
     {
         transition {
             arg >= |alpha|::ARGUMENT_COUNT -> true,
             (row.parameter_move_mask & (1u8 <<% (arg as u8))) == 0 -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
             _ -> {
-                let item: |bound|::ParameterMove = source.parameter_moves[fn_index * 8 + arg];
+                let item: |bound|::ParameterMove = source.parameter_moves[fn_index * |alpha|::ARGUMENT_COUNT + arg];
                 transition arg < row.parameter_count && item.source == |alpha|::ARGUMENT_FIRST +% (arg as u8) && item.destination >= |alpha|::CALLEE_SAVED_FIRST
                         && write_home(cursor, bytes, row, item.destination, item.spill_slot, item.source) {
                     true -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
