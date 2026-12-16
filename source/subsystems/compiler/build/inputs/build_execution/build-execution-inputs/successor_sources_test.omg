@@ -1,0 +1,78 @@
+use successor_sources.omg as successor;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+
+public trait SuccessorTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine file(
+    offset: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        path: |custody|::TextSpan { start: offset, len: 5 },
+        source: |custody|::TextSpan { start: offset +| 5, len: 1 },
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        dependency_scope: |provenance|::DEP_SCOPE_BUILD,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        ..
+    }
+}
+
+public machine test_follow_only_the_returned_entry_and_reject_a_cycle()
+    satisfies SuccessorTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "a.omgAb.omgBh.omgH";
+    let files: [|custody|::SourceFile; 3] = [file(0), file(6), file(12)];
+    let entries: [bool; 3] = [true, true, false];
+    mutable chain: |successor|::ClosedChain;
+    check(|successor|::select("b.omg", 1, @entries[..], @files[..], pool, 1, @mutable chain) in |successor|::Selection::NeedsJoin);
+    check(|successor|::select("b.omg", 0, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::InvalidCapture);
+    check(|successor|::select("h.omg", 2, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::Missing);
+    check(|successor|::captured("h.omg", 2, @files[..], pool) in |successor|::Selection::Selected);
+    match |successor|::select("b.omg", 1, @entries[..], @files[..], pool, 0, @mutable chain) {
+        |successor|::Selection::Selected { source } -> check(source.start == 11 && source.len == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|successor|::select("a.omg", 0, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::Selected);
+    check(|successor|::select("b.omg", 1, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::Repeated);
+}
+
+public machine test_missing_or_foreign_source_never_consumes_an_entry()
+    satisfies SuccessorTests::run
+    crashes? Trap
+{
+    let pool: @[u8] = "a.omgA";
+    let entries: [bool; 1] = [true];
+    mutable files: [|custody|::SourceFile; 1];
+    mutable chain: |successor|::ClosedChain;
+    check(|successor|::select("a.omg", 0, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::Missing);
+    files[0] = file(0);
+    check(|successor|::select("a.omg", 1, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::Missing);
+    check(|successor|::select("../a.omg", 0, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::Missing);
+    check(|successor|::select("a.omg", 0, @entries[..], @files[..], "a.omg", 0, @mutable chain) in |successor|::Selection::InvalidCapture);
+    files[0].origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+    check(|successor|::select("a.omg", 0, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::InvalidCapture);
+    files[0] = file(0);
+    files[0].has_package_identity = true;
+    check(|successor|::select("a.omg", 0, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::InvalidCapture);
+    files[0] = file(0);
+    check(|successor|::select("a.omg", 0, @entries[..], @files[..], pool, 0, @mutable chain) in |successor|::Selection::Selected);
+}

@@ -1,0 +1,77 @@
+// project_build.rs::ReturnedPlanningStage::finish_successor. A closed
+// handoff keeps the original package capture and has no supplied libraries,
+// provider choices or unsafe atoms. In that scope a reservation slot uniquely
+// identifies the remaining input, the canonical relative file name.
+use build_imports.omg as imports;
+use {build_inputs}/package_construction.omg as bytes;
+use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {source_admission}/custody.omg;
+
+public data ClosedChain {
+    visited: [bool; |imports|::IMPORT_CAPACITY];
+}
+
+public data Selection [copy] {
+    case Missing;
+    case InvalidCapture;
+    case NeedsJoin;
+    case Repeated;
+    case Selected(source: |custody|::TextSpan);
+}
+
+// Entry reservations and their local imports share one index. An import
+// can supply a helper, but cannot select a stage by itself. The caller
+// lends only the retained prefixes of the file table and original bytes.
+public machine select(
+    path: @[u8],
+    slot: u64,
+    entries: @[bool],
+    files: @[|custody|::SourceFile],
+    pool: @[u8],
+    request_count: u64,
+    chain: @mutable ClosedChain
+) -> Selection {
+    transition {
+        request_count != 0 -> Selection::NeedsJoin,
+        slot >= entries.length || slot >= chain.visited.length || !entries[slot] -> Selection::Missing,
+        !|declarations|::build_entry_is_valid(path) -> Selection::Missing,
+        _ -> {
+            let found: Selection = captured(path, slot, files, pool);
+            transition {
+                !(found in Selection::Selected) -> found,
+                chain.visited[slot] -> Selection::Repeated,
+                _ -> {
+                    chain.visited[slot] = true;
+                    found
+                }
+            }
+        }
+    }
+}
+
+public machine captured(
+    path: @[u8],
+    slot: u64,
+    files: @[|custody|::SourceFile],
+    pool: @[u8]
+) -> Selection {
+    transition slot >= files.length {
+        true -> Selection::Missing,
+        false -> {
+            let file: |custody|::SourceFile = files[slot];
+            let start: u64 = file.path.start;
+            let length: u64 = file.path.len;
+            let body: |custody|::TextSpan = file.source;
+            transition {
+                length == 0 -> Selection::Missing,
+                file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> Selection::InvalidCapture,
+                file.has_package_identity || file.resolution_stratum != |custody|::STRATUM_BASE -> Selection::InvalidCapture,
+                start > pool.length || length > pool.length - start -> Selection::InvalidCapture,
+                !|bytes|::bytes_equal(@pool[start..start + length], path) -> Selection::InvalidCapture,
+                body.start > pool.length || body.len > pool.length - body.start -> Selection::InvalidCapture,
+                _ -> Selection::Selected { source: body }
+            }
+        }
+    }
+}

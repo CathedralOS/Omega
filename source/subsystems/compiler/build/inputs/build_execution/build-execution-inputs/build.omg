@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use build_execution_inputs_test.omg as test;
+use successor_sources_test.omg as successors;
 
 machine build(
     builder: @mutable BuildPlan
@@ -25,4 +26,5 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/typed-trees/type_records/type_system_indices" })
     );
     _ = builder.tests.group::<|test|::BuildExecutionInputsTests::run>();
+    _ = builder.tests.group::<|successors|::SuccessorTests::run>();
 }
