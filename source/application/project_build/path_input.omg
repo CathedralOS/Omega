@@ -12,6 +12,7 @@ use {wire}/record_views.omg as views;
 use arguments/build_inputs.omg as capture;
 use project_build/build_inputs.omg as inventory;
 use project_build/build_sources.omg as sources;
+use project_build/staged_entry.omg as staged;
 use read_file.omg as input;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/memory/run.omg;
@@ -50,13 +51,7 @@ public machine retain(
     crashes? Trap
     crashes? Abort
 {
-    // A refused request must leave neither a prepared page nor a successor
-    // from the previous child eligible for evaluation.
-    inputs.prepared.file_count = 0;
-    inputs.successors.reservations.requests.local_count = 0;
-    inputs.successors.captured.used = 0;
-    inputs.retained = 0;
-    inputs.source_length = 0;
+    invalidate(inputs);
     transition {
         child.count != 0 || child.used != 0 || child.arguments.cursor.count != 0 || child.arguments.cursor.used != 0 || !(child.issue in |capture|::Issue::None) ->
             Result::InvalidInventory,
@@ -92,6 +87,99 @@ public machine retain(
                 _ -> Result::Refused { reason: resolved }
             }
         }
+    }
+}
+
+machine invalidate(
+    inputs: @mutable |sources|::Workspace
+) {
+    // A refused request must leave neither a prepared page nor a successor
+    // from the previous child eligible for evaluation.
+    inputs.prepared.file_count = 0;
+    inputs.successors.reservations.requests.local_count = 0;
+    inputs.successors.captured.used = 0;
+    inputs.retained = 0;
+    inputs.source_length = 0;
+}
+
+// An ExternalLocal parent has its own canonical root. It can name a
+// sibling outside that directory. Never call this as a fallback when a
+// workspace request fails. The selected root is absolute in path[..end].
+public machine retain_external(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    requester: @[u8],
+    child: @|capture|::Inventory,
+    path: @mutable [u8],
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace
+) -> Result
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    invalidate(inputs);
+    mutable candidate: [u8; 4096];
+    let selected: |paths|::Resolution = |paths|::external_candidate(host, identity, structural_type, requester, @mutable candidate[..]);
+    transition selected {
+        |paths|::Resolution::Selected { slot, alias, length } -> {
+            transition {
+                child.count != 0 || child.used != 0 || child.arguments.cursor.count != 0 || child.arguments.cursor.used != 0 || !(child.issue in |capture|::Issue::None) ->
+                    Result::InvalidInventory,
+                length == 0 || length > candidate.length || path.length == 0 -> Result::Capacity,
+                !|bytes|::no_nul(requester) -> Result::InvalidRoot,
+                !blocks? canonical(requester) -> Result::InvalidRoot,
+                _ -> {
+                    // Reject links in the authored walk before canonicalization
+                    // can hide them. The implicit inventory checks build.omg too.
+                    let entry: |wire|::WriteResult = |wire|::write_bytes(@mutable candidate[..], length, "/build.omg");
+                    transition {
+                        !entry.ok || entry.next_pos <= length || entry.next_pos > candidate.length -> Result::Capacity,
+                        !blocks? |inventory|::admits_import(child, @candidate[..entry.next_pos], 1) -> Result::Unavailable,
+                        _ -> {
+                            let end: u64 = blocks? resolve_directory(@candidate[..length], path);
+                            transition {
+                                end <= 1 || end >= path.length || path[0] != 47 -> Result::InvalidRoot,
+                                |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: end }, requester) ->
+                                    Result::Refused { reason: |paths|::Resolution::SelfDependency },
+                                _ -> blocks? capture_entry(slot, alias, path, 1, end, child, parsed, inputs)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> Result::Refused { reason: selected }
+    }
+}
+
+machine resolve_directory(
+    candidate: @[u8],
+    path: @mutable [u8]
+) -> u64
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+{
+    transition |bytes|::no_nul(candidate) {
+        false -> 0,
+        true -> blocks? checked_directory(candidate, path)
+    }
+}
+
+machine checked_directory(
+    candidate: @[u8],
+    path: @mutable [u8]
+) -> u64
+    requires |bytes|::no_nul(candidate)
+    reaches |auth|::FilesystemMetadataQuery
+    blocks?
+{
+    match blocks? |fs|::Filesystem::canonicalize(candidate as + |host_paths|::Path, path) {
+        |fs|::UnitResult::Ok -> |staged|::terminated_length(path, 0),
+        _ -> 0
     }
 }
 

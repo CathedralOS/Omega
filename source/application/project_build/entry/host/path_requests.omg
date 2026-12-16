@@ -1,12 +1,13 @@
 // An executed Build names a dependency relative to the issuing manifest.
-// Resolve only within the caller's held source root. A successful resolution
-// neither opens the directory nor prepares the registration.
+// The caller selects the requester's lineage. Resolving the spelling
+// neither opens a directory nor prepares the registration.
 use host/dependency_requests.omg as requests;
 use {build_host_requests}/registrations.omg;
 use {build_inputs_declarations_and_library}/build_declarations.omg as declarations;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {source_acquisition_selection}/selection.omg;
 use {wire}/record_views.omg as views;
+use {wire}/codec_bytes.omg as bytes;
 
 public data Resolution [copy] {
     case InvalidRequest;
@@ -26,6 +27,30 @@ public machine resolve(
     host: @|requests|::Host,
     identity: u64,
     structural_type: u64,
+    base_dir: @[u8],
+    output: @mutable [u8]
+) -> Resolution {
+    select(host, identity, structural_type, false, base_dir, output)
+}
+
+// dependencies/source/local.rs::external_local_dependency_root. Only the
+// source host can select this lineage. Keep parent components intact until
+// the filesystem resolves the candidate against the issuing package root.
+public machine external_candidate(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    requester: @[u8],
+    output: @mutable [u8]
+) -> Resolution {
+    select(host, identity, structural_type, true, requester, output)
+}
+
+machine select(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    absolute_root: bool,
     base_dir: @[u8],
     output: @mutable [u8]
 ) -> Resolution {
@@ -50,6 +75,7 @@ public machine resolve(
                         start - first != row.alias.length || end - start != row.locator.length -> Resolution::InvalidRequest,
                         !owns_span(@host.dependencies[..count], slot, first, end, host.used) -> Resolution::InvalidRequest,
                         first != start && !|declarations|::project_name_is_valid(@host.text[first..start]) -> Resolution::InvalidRequest,
+                        absolute_root -> local_root(base_dir, @host.text[start..end], output, slot, row.alias),
                         _ -> normalize(base_dir, @host.text[start..end], output, slot, row.alias)
                     }
                 }
@@ -106,6 +132,61 @@ machine normalize(
                 !|selection|::source_snapshot_path_is_canonical(@output[..length], false) -> Resolution::InvalidPath,
                 _ -> Resolution::Selected { slot: slot, alias: alias, length: length }
             }
+        }
+    }
+}
+
+// Linux paths can be absolute or relative. The caller still has to
+// authenticate the canonical requester and acquire the selected directory.
+machine local_root(
+    requester: @[u8],
+    locator: @[u8],
+    output: @mutable [u8],
+    slot: u64,
+    alias: |views|::FieldSpan
+) -> Resolution {
+    transition {
+        requester.length == 0 || requester[0] != 47 || !|declarations|::is_valid_utf8(requester) -> Resolution::InvalidBase,
+        locator.length == 0 || !printable(locator, 0) || !|declarations|::is_valid_utf8(locator) -> Resolution::InvalidPath,
+        locator[0] == 47 -> copy_path(output, 0, locator, slot, alias),
+        _ -> {
+            let root: |bytes|::WriteResult = |bytes|::write_bytes(output, 0, requester);
+            transition {
+                !root.ok || requester.length >= output.length -> Resolution::Capacity,
+                requester[requester.length - 1] == 47 -> copy_path(output, requester.length, locator, slot, alias),
+                _ -> {
+                    output[requester.length] = 47;
+                    copy_path(output, requester.length + 1, locator, slot, alias)
+                }
+            }
+        }
+    }
+
+    machine copy_path(
+        out: @mutable [u8],
+        offset: u64,
+        text: @[u8],
+        at: u64,
+        name: |views|::FieldSpan
+    ) -> Resolution {
+        let part: |bytes|::WriteResult = |bytes|::write_bytes(out, offset, text);
+        match part.ok {
+            true -> Resolution::Selected { slot: at, alias: name, length: part.next_pos },
+            false -> Resolution::Capacity
+        }
+    }
+
+    machine printable(
+        text: @[u8],
+        i: u64
+    ) -> bool
+        requires i <= text.length
+        terminates by text.length - i
+    {
+        transition {
+            i == text.length -> true,
+            text[i] < 32 || text[i] == 127 -> false,
+            _ -> printable(text, i + 1)
         }
     }
 }
