@@ -1,5 +1,5 @@
 // WebAssembly deterministic CFG stackifier primitives:
-// - conflict-free parallel edge-copy cycle breaker (`emit_parallel_edge_copies`)
+// - operand-stack parallel assignment (`emit_parallel_edge_copies`)
 // - single-pass O(V + E) multi-entry SCC irreducibility detector (`is_any_scc_irreducible`)
 // - natural-loop max RPO extent discovery (`compute_natural_loop_max_pos`)
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/cfg/
@@ -12,12 +12,10 @@ public const NO_ENTRY_NODE: u64 = 0xFFFFFFFFFFFFFFFFu64;
 public data CopyPair [copy] {
     dst_local: u32;
     src_local: u32;
-    val_type: u8;
 }
 
 public data ParallelCopyResult [copy] {
     op_count: u64;
-    next_temp_local: u32;
     ok: bool;
 }
 
@@ -26,216 +24,47 @@ public data CfgEdgePair [copy] {
     dst_node: u64;
 }
 
-machine find_free_copy_index(
-    pending: @[CopyPair],
-    pending_len: u64
-) -> u64
-    requires pending_len <= pending.length
-    ensures result <= pending_len
-{
-    outer(pending, pending_len, 0u64)
-
-    machine outer(
-        items: @[CopyPair],
-        count: u64,
-        candidate_index: u64
-    ) -> u64
-        requires count <= items.length
-        requires candidate_index <= count
-        ensures result <= count
-        terminates by count - candidate_index
-    {
-        transition candidate_index >= count {
-            true -> count,
-            _ -> {
-                let candidate_dst: u32 = items[candidate_index].dst_local;
-                match is_read_as_source(items, count, candidate_dst, 0u64) {
-                    false -> candidate_index,
-                    _ -> outer(items, count, candidate_index + 1u64)
-                }
-            }
-        }
-    }
-
-    machine is_read_as_source(
-        items: @[CopyPair],
-        count: u64,
-        target_local: u32,
-        scan_index: u64
-    ) -> bool
-        requires count <= items.length
-        requires scan_index <= count
-        terminates by count - scan_index
-    {
-        transition scan_index >= count {
-            true -> false,
-            _ ->
-                match items[scan_index].src_local == target_local {
-                    true -> true,
-                    _ -> is_read_as_source(items, count, target_local, scan_index + 1u64)
-                }
-        }
-    }
-}
-
-machine rewrite_pending_source(
-    pending: @mutable [CopyPair],
-    pending_len: u64,
-    old_local: u32,
-    new_local: u32
-)
-    requires pending_len <= pending.length
-{
-    step(pending, pending_len, old_local, new_local, 0u64)
-
-    machine step(
-        items: @mutable [CopyPair],
-        count: u64,
-        from_local: u32,
-        to_local: u32,
-        item_index: u64
-    )
-        requires count <= items.length
-        requires item_index <= count
-        terminates by count - item_index
-    {
-        transition item_index >= count {
-            true -> {},
-            _ -> {
-                match items[item_index].src_local == from_local {
-                    true -> {
-                        let cur: CopyPair = items[item_index];
-                        items[item_index] = CopyPair {
-                            dst_local: cur.dst_local,
-                            src_local: to_local,
-                            val_type: cur.val_type
-                        };
-                    },
-                    _ -> {}
-                };
-                step(items, count, from_local, to_local, item_index + 1u64)
-            }
-        }
-    }
-}
-
-// Emits conflict-free parallel local assignments `(dst <- src)` into `ops_out`,
-// allocating temporary cycle-breaker locals starting at `first_temp_local` only
-// when permutation cycles occur.
+// Read every source before overwriting any destination. Reverse stores
+// consume exactly those values, including for repeated sources and cycles
+// of different types. An identity needs neither a load nor a store.
 public machine emit_parallel_edge_copies(
     pairs: @[CopyPair],
-    scratch_pending: @mutable [CopyPair],
-    first_temp_local: u32,
-    ops_out: @mutable [|am|::WasmOp],
-    start_op_cursor: u64
+    out: @mutable [|am|::WasmOp]
 ) -> ParallelCopyResult {
-    match (pairs.length > scratch_pending.length) || (start_op_cursor > ops_out.length) || (pairs.length > 0x3FFFFFFFFFFFFFFFu64) {
-        true -> ParallelCopyResult { ok: false, op_count: 0u64, next_temp_local: first_temp_local },
-        _ -> {
-            let pending_count: u64 = filter_non_identity(pairs, scratch_pending, 0u64, 0u64);
-            match pending_count == 0u64 {
-                true -> ParallelCopyResult { ok: true, op_count: 0u64, next_temp_local: first_temp_local },
-                _ -> {
-                    let step_budget: u64 = (pending_count * 2u64) + 1u64;
-                    resolve(scratch_pending, pending_count, first_temp_local, ops_out, start_op_cursor, start_op_cursor, step_budget)
-                }
-            }
-        }
+    let reads: ParallelCopyResult = transfer(pairs, out, 0, true);
+    transition {
+        !reads.ok || reads.op_count > out.length -> ParallelCopyResult { .. },
+        _ -> transfer(pairs, out, reads.op_count, false)
     }
 
-    machine filter_non_identity(
-        src_pairs: @[CopyPair],
-        dst_pending: @mutable [CopyPair],
-        read_index: u64,
-        write_count: u64
-    ) -> u64
-        requires src_pairs.length <= dst_pending.length
-        requires read_index <= src_pairs.length
-        requires write_count <= read_index
-        ensures result <= src_pairs.length
-        terminates by src_pairs.length - read_index
-    {
-        transition read_index >= src_pairs.length {
-            true -> write_count,
-            _ -> {
-                let entry: CopyPair = src_pairs[read_index];
-                match entry.dst_local == entry.src_local {
-                    true -> filter_non_identity(src_pairs, dst_pending, read_index + 1u64, write_count),
-                    _ -> {
-                        dst_pending[write_count] = entry;
-                        filter_non_identity(src_pairs, dst_pending, read_index + 1u64, write_count + 1u64)
-                    }
-                }
-            }
-        }
-    }
-
-    machine resolve(
-        pending: @mutable [CopyPair],
-        pending_len: u64,
-        next_temp: u32,
-        ops: @mutable [|am|::WasmOp],
-        base_cursor: u64,
-        write_cursor: u64,
-        remaining_steps: u64
+    machine transfer(
+        pairs: @[CopyPair],
+        output: @mutable [|am|::WasmOp],
+        cursor: u64,
+        read: bool
     ) -> ParallelCopyResult
-        requires pending_len <= pending.length
-        requires base_cursor <= write_cursor
-        requires write_cursor <= ops.length
-        terminates by remaining_steps
+        requires cursor <= output.length
+        terminates by pairs.length
     {
-        transition pending_len == 0u64 {
-            true -> ParallelCopyResult {
-                    ok: true,
-                    op_count: write_cursor - base_cursor,
-                    next_temp_local: next_temp
-                },
-            _ -> {
-                transition remaining_steps == 0u64 {
-                    true -> ParallelCopyResult { ok: false, op_count: 0u64, next_temp_local: next_temp },
-                    _ ->
-                        match write_cursor < ops.length {
-                            false -> ParallelCopyResult { ok: false, op_count: 0u64, next_temp_local: next_temp },
-                            _ -> {
-                                let write_next: u64 = write_cursor + 1u64;
-                                match write_next < ops.length {
-                                    false -> ParallelCopyResult { ok: false, op_count: 0u64, next_temp_local: next_temp },
-                                    _ -> {
-                                        let next_after_pair: u64 = write_next + 1u64;
-                                        let free_index: u64 = find_free_copy_index(@pending[..], pending_len);
-                                        match free_index < pending_len {
-                                            true -> {
-                                                let chosen: CopyPair = pending[free_index];
-                                                let last_index: u64 = pending_len - 1u64;
-                                                pending[free_index] = pending[last_index];
-                                                ops[write_cursor] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, chosen.src_local);
-                                                ops[write_next] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, chosen.dst_local);
-                                                resolve(pending, last_index, next_temp, ops, base_cursor, next_after_pair, remaining_steps - 1u64)
-                                            },
-                                            _ ->
-                                                match next_temp == 0xFFFFFFFFu32 {
-                                                    true -> ParallelCopyResult { ok: false, op_count: 0u64, next_temp_local: next_temp },
-                                                    _ -> {
-                                                        let cycle_dst: u32 = pending[0u64].dst_local;
-                                                        ops[write_cursor] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, cycle_dst);
-                                                        ops[write_next] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, next_temp);
-                                                        rewrite_pending_source(pending, pending_len, cycle_dst, next_temp);
-                                                        resolve(
-                                                            pending,
-                                                            pending_len,
-                                                            next_temp + 1u32,
-                                                            ops,
-                                                            base_cursor,
-                                                            next_after_pair,
-                                                            remaining_steps - 1u64
-                                                        )
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+        transition pairs.length == 0 {
+            true -> ParallelCopyResult { ok: true, op_count: cursor },
+            false -> {
+                let pair: CopyPair = match read {
+                    true -> pairs[0],
+                    false -> pairs[pairs.length - 1]
+                };
+                transition {
+                    pair.dst_local == pair.src_local && read -> transfer(@pairs[1..], output, cursor, read),
+                    pair.dst_local == pair.src_local -> transfer(@pairs[..pairs.length - 1], output, cursor, read),
+                    cursor >= output.length -> ParallelCopyResult { .. },
+                    read -> {
+                        output[cursor] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, pair.src_local);
+                        transfer(@pairs[1..], output, cursor + 1, read)
+                    },
+                    _ -> {
+                        output[cursor] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, pair.dst_local);
+                        transfer(@pairs[..pairs.length - 1], output, cursor + 1, read)
+                    }
                 }
             }
         }
