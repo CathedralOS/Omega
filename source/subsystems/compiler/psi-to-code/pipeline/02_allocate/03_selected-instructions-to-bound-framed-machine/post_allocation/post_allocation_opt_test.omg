@@ -1152,3 +1152,55 @@ public machine test_find_declared_form_wide_slice_and_single_rule_slice()
     );
     require_ok(run_one.status == |opt|::OPT_STATUS_OK && run_one.executions[0u64].action_count == 1u64 && plan.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 1u32);
 }
+
+public machine test_store64_frame_preserves_live_condition_flags()
+    satisfies PostAllocationOptTests::run
+    crashes? Trap
+{
+    let flags_bit: u64 = 1u64;
+    let rules: [u16; 1] = [|opt|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION];
+    // Negative twin: FAMILY_STORE64 conservatively declares FLAGS clobber on the rare
+    // dynamic-alignment path, so it must NOT kill live FLAGS before a FLAGS-reading instruction.
+    mutable plan_s64: |opt|::PostAllocationPlan;
+    plan_s64.target_architecture = |opt|::ARCH_X86_64;
+    plan_s64.function_count = 1u64;
+    plan_s64.functions[0u64].machine_id = 1u32;
+    plan_s64.functions[0u64].block_count = 1u64;
+    plan_s64.functions[0u64].successor_block_count = 1u64;
+    plan_s64.functions[0u64].blocks[0u64].block_id = 0u32;
+    plan_s64.functions[0u64].blocks[0u64].instruction_count = 3u64;
+    plan_s64.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_instruction(1u32, 0u64, 0u64, 0u64, |opt|::FAMILY_MATERIALIZE_I64, 0u32);
+    plan_s64.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_instruction(2u32, 0u64, 0u64, flags_bit, |opt|::FAMILY_STORE64, 0u32);
+    plan_s64.functions[0u64].blocks[0u64].instructions[2u64] = make_opt_instruction(3u32, flags_bit, 0u64, 0u64, |opt|::FAMILY_OTHER, 0u32);
+    mutable effects: |opt|::PreAllocationEffectPlan;
+    effects.function_count = 1u64;
+    effects.functions[0u64].machine_id = 1u32;
+    effects.functions[0u64].block_count = 1u64;
+    effects.functions[0u64].blocks[0u64].block_id = 0u32;
+    effects.functions[0u64].blocks[0u64].instruction_count = 3u64;
+    effects.functions[0u64].blocks[0u64].instructions[0u64] = make_opt_effect_row(1u32, |opt|::KIND_MATERIALIZE_I64_SIGNED, 0u64, true, flags_bit);
+    effects.functions[0u64].blocks[0u64].instructions[1u64] = make_opt_effect_row(2u32, |opt|::KIND_OTHER, 0u64, false, 0u64);
+    effects.functions[0u64].blocks[0u64].instructions[2u64] = make_opt_effect_row(3u32, |opt|::KIND_OTHER, 0u64, false, 0u64);
+    let run_s64: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
+        @mutable plan_s64,
+        @effects,
+        @rules[..],
+        1u64,
+        make_generous_budget()
+    );
+    require_ok(|opt|::may_preserve_clobbers_family(|opt|::FAMILY_STORE64) && run_s64.status == |opt|::OPT_STATUS_OK && run_s64.executions[0u64].action_count == 0u64
+        && plan_s64.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 0u32);
+
+    // Positive twin: an ordinary clobbering instruction (FAMILY_OTHER) genuinely kills FLAGS,
+    // so MaterializeI64(0) IS rewritten to xor-zero.
+    mutable plan_kill: |opt|::PostAllocationPlan = plan_s64;
+    plan_kill.functions[0u64].blocks[0u64].instructions[1u64].alternative_family = |opt|::FAMILY_OTHER;
+    let run_kill: |opt|::PostAllocationOptimizationRun = |opt|::execute_post_allocation_machine_optimizations(
+        @mutable plan_kill,
+        @effects,
+        @rules[..],
+        1u64,
+        make_generous_budget()
+    );
+    require_ok(run_kill.status == |opt|::OPT_STATUS_OK && run_kill.executions[0u64].action_count == 1u64 && plan_kill.functions[0u64].blocks[0u64].instructions[0u64].alternative_variant == 1u32);
+}

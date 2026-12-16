@@ -406,6 +406,7 @@ fn rewrite_declared_forms(
                     continue;
                 }
                 let instruction = &mut function.blocks[block_index].instructions[index];
+                let baseline_family = instruction.alternative.key.family;
                 actions.push(PostAllocationMachineAction {
                     function: function_index,
                     block: block_index,
@@ -414,6 +415,12 @@ fn rewrite_declared_forms(
                     selected: form.key,
                 });
                 apply_form(instruction, form);
+                if !form.encoded.implicit_unit_uses.is_empty()
+                    || may_preserve_clobbers_family(baseline_family)
+                        != may_preserve_clobbers_family(form.key.family)
+                {
+                    table = None;
+                }
                 usage.commits = usage.commits.saturating_add(1);
             }
         }
@@ -711,17 +718,14 @@ fn reads_any(instruction: &PostAllocationMachineInstruction, units: &[RegisterUn
     })
 }
 
-fn rewrites_every(
-    instruction: &PostAllocationMachineInstruction,
-    units: &[RegisterUnitId],
-) -> bool {
-    // FrameAddress and Load*/Store*Frame only clobber condition_flags on the
+fn may_preserve_clobbers_family(family: selected_instructions::MachineAlternativeFamily) -> bool {
+    // FrameAddress and Load*/Store*Frame/Store64 only clobber condition_flags on the
     // rare dynamic stack-alignment path (`alignment > 16`); on ordinary frames
     // they emit `lea` / `mov [rsp+disp]` and preserve live flags (which
     // `#10393` relies on when rematerializing `FrameAddress` across live
     // flags). Never treat their conservative clobber set as a must-kill.
-    let may_preserve_clobbers = matches!(
-        instruction.alternative.key.family,
+    matches!(
+        family,
         selected_instructions::MachineAlternativeFamily::FrameAddress
             | selected_instructions::MachineAlternativeFamily::Load8Frame
             | selected_instructions::MachineAlternativeFamily::Load16Frame
@@ -730,13 +734,21 @@ fn rewrites_every(
             | selected_instructions::MachineAlternativeFamily::Store8Frame
             | selected_instructions::MachineAlternativeFamily::Store16Frame
             | selected_instructions::MachineAlternativeFamily::Store32Frame
+            | selected_instructions::MachineAlternativeFamily::Store64
             | selected_instructions::MachineAlternativeFamily::PackedLoad128Frame
             | selected_instructions::MachineAlternativeFamily::PackedStore128Frame
             | selected_instructions::MachineAlternativeFamily::PackedLoad128FramePair
             | selected_instructions::MachineAlternativeFamily::PackedStore128FramePair
             | selected_instructions::MachineAlternativeFamily::LoadFloat64Frame
             | selected_instructions::MachineAlternativeFamily::StoreFloat64Frame
-    );
+    )
+}
+
+fn rewrites_every(
+    instruction: &PostAllocationMachineInstruction,
+    units: &[RegisterUnitId],
+) -> bool {
+    let may_preserve_clobbers = may_preserve_clobbers_family(instruction.alternative.key.family);
     !units.is_empty()
         && units.iter().all(|unit| {
             instruction.unit_defs.contains(unit)
@@ -1160,6 +1172,58 @@ mod tests {
             function.blocks[0].instructions[0].alternative.key.variant,
             0
         );
+    }
+
+    #[test]
+    fn store64_frame_does_not_kill_live_condition_flags() {
+        let mut store64 = instruction(2, &[], &[]);
+        store64.unit_clobbers = vec![FLAGS].into();
+        let mut alt = (*store64.alternative).clone();
+        alt.key.family = selected_instructions::MachineAlternativeFamily::Store64;
+        store64.alternative = std::sync::Arc::new(alt);
+        let (function, rows) = roster(vec![(
+            vec![
+                instruction(1, &[], &[]),
+                store64,
+                instruction(3, &[FLAGS], &[]),
+            ],
+            vec![
+                effects(1, zero(), true),
+                effects(2, seven(), false),
+                effects(3, seven(), false),
+            ],
+        )]);
+        let (result, function, _) = run(function, rows, vec![vec![]]);
+        let execution = result.unwrap();
+        assert!(
+            execution.actions().is_empty(),
+            "Store64 conservatively declares FLAGS clobber on the dynamic-alignment path, \
+             so it must not be treated as killing live FLAGS before a branch"
+        );
+        assert_eq!(
+            function.blocks[0].instructions[0].alternative.key.variant,
+            0
+        );
+
+        // Positive twin: an ordinary clobbering instruction genuinely kills FLAGS and permits xor-zero.
+        let mut killer = instruction(2, &[], &[]);
+        killer.unit_clobbers = vec![FLAGS].into();
+        let (pos_fn, pos_rows) = roster(vec![(
+            vec![
+                instruction(1, &[], &[]),
+                killer,
+                instruction(3, &[FLAGS], &[]),
+            ],
+            vec![
+                effects(1, zero(), true),
+                effects(2, seven(), false),
+                effects(3, seven(), false),
+            ],
+        )]);
+        let (pos_res, pos_fn, _) = run(pos_fn, pos_rows, vec![vec![]]);
+        let pos_exec = pos_res.unwrap();
+        assert_eq!(pos_exec.actions().len(), 1);
+        assert_eq!(pos_fn.blocks[0].instructions[0].alternative.key.variant, 1);
     }
 
     #[test]
