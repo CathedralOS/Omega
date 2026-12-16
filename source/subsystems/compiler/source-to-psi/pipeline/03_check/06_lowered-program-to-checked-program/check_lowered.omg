@@ -103,6 +103,7 @@ data MachineCheckWorkspace {
     val_kb_value: [u64; |lpir|::MAX_LOWERED_INSTS];
     val_kb_width: [u32; |lpir|::MAX_LOWERED_INSTS];
     val_origin_local: [u32; |lpir|::MAX_LOWERED_INSTS];
+    val_ctor_origin: [u32; |lpir|::MAX_LOWERED_INSTS];
     val_projection_writable: [bool; |lpir|::MAX_LOWERED_INSTS];
     val_origin_has_field: [bool; |lpir|::MAX_LOWERED_INSTS];
     val_origin_field_offset: [u64; |lpir|::MAX_LOWERED_INSTS];
@@ -283,6 +284,7 @@ machine reset_machine_workspace(
                 workspace.val_kb_value[value_slot] = 0u64;
                 workspace.val_kb_width[value_slot] = 0u32;
                 workspace.val_origin_local[value_slot] = |lpir|::LOCAL_NONE;
+                workspace.val_ctor_origin[value_slot] = |lpir|::VALUE_NONE;
                 workspace.val_projection_writable[value_slot] = false;
                 workspace.val_origin_has_field[value_slot] = false;
                 workspace.val_origin_field_offset[value_slot] = 0u64;
@@ -602,6 +604,7 @@ data BlockEntry [copy] {
 }
 
 machine merge_predecessor_local_states(
+    program: @|lpir|::LoweredProgram,
     local_start: u64,
     local_count: u64,
     block_local_slot: u64,
@@ -616,11 +619,12 @@ machine merge_predecessor_local_states(
     transition {
         pred_begin > pred_end || pred_end > MAX_MACHINE_EDGES -> BlockEntry::Capacity,
         !has_predecessor(pred_begin, pred_end, workspace) -> BlockEntry::Unreached,
-        !merge_all_locals(local_start, 0u64, local_count, pred_begin, pred_end, workspace, states) -> BlockEntry::Capacity,
+        !merge_all_locals(program, local_start, 0u64, local_count, pred_begin, pred_end, workspace, states) -> BlockEntry::Capacity,
         _ -> BlockEntry::Reached
     }
 
     machine merge_all_locals(
+        program: @|lpir|::LoweredProgram,
         local_start: u64,
         offset: u64,
         local_count: u64,
@@ -638,6 +642,7 @@ machine merge_predecessor_local_states(
             true -> {
                 let global_slot: u64 = local_start + offset;
                 let merged: bool = merge_one_local(
+                    program,
                     pred_begin,
                     pred_end,
                     local_count,
@@ -654,7 +659,7 @@ machine merge_predecessor_local_states(
                 );
                 transition merged {
                     false -> false,
-                    true -> merge_all_locals(local_start, offset + 1u64, local_count, pred_begin, pred_end, workspace, states)
+                    true -> merge_all_locals(program, local_start, offset + 1u64, local_count, pred_begin, pred_end, workspace, states)
                 }
             }
         }
@@ -681,6 +686,7 @@ machine merge_predecessor_local_states(
     }
 
     machine merge_one_local(
+        program: @|lpir|::LoweredProgram,
         edge_index: u64,
         pred_end: u64,
         local_count: u64,
@@ -721,6 +727,7 @@ machine merge_predecessor_local_states(
                     pred_slot >= MAX_MACHINE_BLOCKS -> false,
                     !workspace.block_checked[pred_slot] ->
                         merge_one_local(
+                            program,
                             edge_index + 1u64,
                             pred_end,
                             local_count,
@@ -748,18 +755,21 @@ machine merge_predecessor_local_states(
                             true -> workspace.cfg_edges[edge - 1].target_block,
                             false -> 0
                         };
-                        let range: |cverdict|::Interval = |branch_bounds|::narrow(
-                            workspace.branches[pred_slot],
-                            target,
-                            global_slot + 1,
-                            workspace.exit_ranges[cell_slot]
-                        );
+                        let pred_branch: |branch_bounds|::Branch = workspace.branches[pred_slot];
+                        let has_branch_local: bool = pred_branch.left.local != 0u32 || pred_branch.right.local != 0u32;
+                        let narrow_local: u64 = match workspace.exit_init[cell_slot] && has_branch_local && !program.locals[global_slot].is_mutable
+                                && !program.locals[global_slot].is_param {
+                            true -> |branch_bounds|::canonical_local(program, (global_slot + 1u64) as u32) as u64,
+                            false -> global_slot + 1u64
+                        };
+                        let range: |cverdict|::Interval = |branch_bounds|::narrow(pred_branch, target, narrow_local, workspace.exit_ranges[cell_slot]);
                         let pred_mask: u64 = workspace.exit_kb_mask[cell_slot];
                         let pred_val: u64 = workspace.exit_kb_value[cell_slot];
                         let pred_width: u32 = workspace.exit_kb_width[cell_slot];
                         match !has_seed {
                             true ->
                                 merge_one_local(
+                                    program,
                                     edge_index + 1u64,
                                     pred_end,
                                     local_count,
@@ -781,6 +791,7 @@ machine merge_predecessor_local_states(
                                 let merged_mask: u64 = acc_kb_mask & pred_mask & agree_bits;
                                 let merged_value: u64 = acc_kb_value & merged_mask;
                                 merge_one_local(
+                                    program,
                                     edge_index + 1u64,
                                     pred_end,
                                     local_count,
@@ -2021,26 +2032,117 @@ machine index_proved_below_length(
     }
 }
 
+machine ctor_field_origin(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    workspace: @MachineCheckWorkspace,
+    recv_val: u32,
+    field_offset: u32,
+    want_case: u64
+) -> u32 {
+    let direct: u32 = resolve_immutable_local_init(program, block_idx, recv_val);
+    let src: u32 = match direct > 0u32 && ((direct - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && workspace.val_ctor_origin[(direct - 1u32) as u64] != |lpir|::VALUE_NONE {
+        true -> workspace.val_ctor_origin[(direct - 1u32) as u64],
+        false -> direct
+    };
+    let resolved: u32 = resolve_immutable_local_init(program, block_idx, src);
+    transition resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
+        true -> |lpir|::VALUE_NONE,
+        false -> {
+            let ctor: |lpir|::LoweredInst = program.insts[(resolved - 1u32) as u64];
+            let matches_ctor: bool = (want_case == 0u64 && ctor.op == |lpir|::OP_STRUCT_INIT) || (want_case != 0u64 && ctor.op == |lpir|::OP_CASE_INIT
+                && ctor.imm_u64 == want_case);
+            let field_pos: u64 = field_offset as u64;
+            let arg_idx: u64 = (ctor.arg_a as u64) +| field_pos;
+            match matches_ctor && field_pos < (ctor.arg_b as u64) && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                true -> program.args[arg_idx],
+                false -> |lpir|::VALUE_NONE
+            }
+        }
+    }
+}
+
 machine apply_field_bounds(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
-    receiver_type: u32,
+    block_idx: u32,
+    receiver_val: u32,
     field_offset: u32,
     active_case: u32,
     carrier: |cverdict|::Interval,
     current: |cverdict|::Interval
 ) -> |cverdict|::Interval {
-    let owner_type: u32 = |tside|::reference_carrier(@typed.pool, receiver_type);
-    let owner_kind: u8 = |tside|::type_kind(@typed.pool, owner_type);
-    let is_record: bool = owner_kind == |tside|::TY_KIND_DATA || owner_kind == |tside|::TY_KIND_GENERIC_INSTANCE;
     transition {
-        !is_record || !carrier.known || program.field_bound_count == 0 || program.field_bound_count > program.field_bounds.length -> current,
-        _ -> scan_field_bounds(program, |tside|::type_data_a(@typed.pool, owner_type), field_offset, active_case, carrier, current, 0u64)
+        !carrier.known || program.field_bound_count == 0 || program.field_bound_count > program.field_bounds.length -> current,
+        _ -> scan_field_bounds(program, typed, block_idx, receiver_val, field_offset, active_case, carrier, current, 0u64)
+    }
+
+    machine step_parent(
+        program: @|lpir|::LoweredProgram,
+        block_idx: u32,
+        current_val: u32,
+        expected_offset: u32
+    ) -> u32 {
+        let resolved: u32 = resolve_immutable_local_init(program, block_idx, current_val);
+        transition resolved == 0u32 || ((resolved - 1u32) as u64) >= program.insts.length {
+            true -> 0u32,
+            false -> {
+                let step_inst: |lpir|::LoweredInst = program.insts[(resolved - 1u32) as u64];
+                match step_inst.op == |lpir|::OP_FIELD_READ && step_inst.imm_u64 == 0u64 && step_inst.arg_b == expected_offset {
+                    true -> step_inst.arg_a,
+                    false -> 0u32
+                }
+            }
+        }
+    }
+
+    machine owner_matches(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        current_val: u32,
+        owner: u32
+    ) -> bool {
+        transition current_val == 0u32 || ((current_val - 1u32) as u64) >= program.insts.length {
+            true -> false,
+            false -> {
+                let recv_inst: |lpir|::LoweredInst = program.insts[(current_val - 1u32) as u64];
+                let owner_type: u32 = |tside|::reference_carrier(@typed.pool, recv_inst.type_id);
+                let owner_kind: u8 = |tside|::type_kind(@typed.pool, owner_type);
+                (owner_kind == |tside|::TY_KIND_DATA || owner_kind == |tside|::TY_KIND_GENERIC_INSTANCE) && |tside|::type_data_a(@typed.pool, owner_type) == owner
+            }
+        }
+    }
+
+    machine matches_path(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        block_idx: u32,
+        receiver_val: u32,
+        bound: |lpir|::FieldBound
+    ) -> bool {
+        transition {
+            bound.depth == 1u64 -> owner_matches(program, typed, receiver_val, bound.owner),
+            bound.depth == 2u64 -> owner_matches(program, typed, step_parent(program, block_idx, receiver_val, bound.offsets[1]), bound.owner),
+            bound.depth == 3u64 -> {
+                let p1: u32 = step_parent(program, block_idx, receiver_val, bound.offsets[1]);
+                let p2: u32 = step_parent(program, block_idx, p1, bound.offsets[2]);
+                owner_matches(program, typed, p2, bound.owner)
+            },
+            bound.depth == 4u64 -> {
+                let p1: u32 = step_parent(program, block_idx, receiver_val, bound.offsets[1]);
+                let p2: u32 = step_parent(program, block_idx, p1, bound.offsets[2]);
+                let p3: u32 = step_parent(program, block_idx, p2, bound.offsets[3]);
+                owner_matches(program, typed, p3, bound.owner)
+            },
+            _ -> false
+        }
     }
 
     machine scan_field_bounds(
         program: @|lpir|::LoweredProgram,
-        owner: u32,
+        typed: @|tside|::TypedSyntaxSideTable,
+        block_idx: u32,
+        receiver_val: u32,
         field_offset: u32,
         active_case: u32,
         carrier: |cverdict|::Interval,
@@ -2055,8 +2157,8 @@ machine apply_field_bounds(
             false -> {
                 let bound: |lpir|::FieldBound = program.field_bounds[index];
                 let case_ok: bool = bound.sufficient_case == 0u32 || (active_case != 0u32 && bound.sufficient_case == active_case);
-                let matches_field: bool = bound.owner == owner && case_ok && bound.depth == 1u64 && bound.offsets[0] == field_offset && (bound.lower
-                    || bound.upper);
+                let matches_field: bool = case_ok && bound.depth >= 1u64 && bound.depth <= 4u64 && bound.offsets[0] == field_offset && (bound.lower
+                    || bound.upper) && matches_path(program, typed, block_idx, receiver_val, bound);
                 let next: |cverdict|::Interval = match matches_field {
                     false -> acc,
                     true -> {
@@ -2087,7 +2189,7 @@ machine apply_field_bounds(
                         }
                     }
                 };
-                scan_field_bounds(program, owner, field_offset, active_case, carrier, next, index + 1u64)
+                scan_field_bounds(program, typed, block_idx, receiver_val, field_offset, active_case, carrier, next, index + 1u64)
             }
         }
     }
@@ -2096,10 +2198,16 @@ machine apply_field_bounds(
 machine array_init_element_range(
     program: @|lpir|::LoweredProgram,
     block_idx: u32,
+    workspace: @MachineCheckWorkspace,
     verdict: @|cverdict|::CheckedProgramVerdict,
     collection_val: u32
 ) -> |cverdict|::Interval {
-    let resolved_val: u32 = resolve_immutable_local_init(program, block_idx, collection_val);
+    let direct_val: u32 = resolve_immutable_local_init(program, block_idx, collection_val);
+    let ctor_val: u32 = match direct_val > 0u32 && ((direct_val - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && workspace.val_ctor_origin[(direct_val - 1u32) as u64] != |lpir|::VALUE_NONE {
+        true -> workspace.val_ctor_origin[(direct_val - 1u32) as u64],
+        false -> direct_val
+    };
+    let resolved_val: u32 = resolve_immutable_local_init(program, block_idx, ctor_val);
     transition resolved_val == 0u32 || ((resolved_val - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS {
         true -> |cverdict|::Interval { .. },
         false -> {
@@ -3598,16 +3706,27 @@ machine check_instruction(
                     record_projection(typed, inst, inst_slot, recv_slot, workspace);
                     let active_case: u32 = verdict.payload_case[inst_slot];
                     let case_proved: bool = inst.imm_u64 == 0u64 || (active_case != 0u32 && (active_case as u64) == inst.imm_u64);
+                    let ctor_val: u32 = match case_proved {
+                        true -> ctor_field_origin(program, block_idx, workspace, inst.arg_a, inst.arg_b, inst.imm_u64),
+                        false -> |lpir|::VALUE_NONE
+                    };
+                    workspace.val_ctor_origin[inst_slot] = ctor_val;
                     match case_proved && workspace.pending_fields.count == 0u64 && bit_width > 0u32 && bit_width <= 64u32 {
                         true -> {
+                            let seed: |cverdict|::Interval = match ctor_val != |lpir|::VALUE_NONE && ((ctor_val - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES
+                                    && verdict.ranges[(ctor_val - 1u32) as u64].known {
+                                true -> verdict.ranges[(ctor_val - 1u32) as u64],
+                                false -> verdict.ranges[inst_slot]
+                            };
                             let bounded: |cverdict|::Interval = apply_field_bounds(
                                 program,
                                 typed,
-                                program.insts[recv_slot].type_id,
+                                block_idx,
+                                inst.arg_a,
                                 inst.arg_b,
                                 active_case,
                                 carrier,
-                                verdict.ranges[inst_slot]
+                                seed
                             );
                             match bounded.known {
                                 true -> |cverdict|::set_value_range(verdict, inst_id, bounded),
@@ -3644,7 +3763,7 @@ machine check_instruction(
                             record_projection(typed, inst, inst_slot, base - 1, workspace);
                             match bit_width > 0u32 && bit_width <= 64u32 {
                                 true -> {
-                                    let elem_bounds: |cverdict|::Interval = array_init_element_range(program, block_idx, verdict, inst.arg_a);
+                                    let elem_bounds: |cverdict|::Interval = array_init_element_range(program, block_idx, workspace, verdict, inst.arg_a);
                                     match elem_bounds.known {
                                         true -> |cverdict|::set_value_range(verdict, inst_id, elem_bounds),
                                         false -> {}
@@ -4694,7 +4813,7 @@ public machine check_lowered_program(
                                 init_local_states(program, typed, local_start as u64, 0u64, local_count as u64, states, machine_idx, verdict);
                                 BlockEntry::Reached
                             },
-                            false -> merge_predecessor_local_states(local_start as u64, local_count as u64, block_local_slot, workspace, states)
+                            false -> merge_predecessor_local_states(program, local_start as u64, local_count as u64, block_local_slot, workspace, states)
                         };
                         match {
                             entry in BlockEntry::Unreached -> {},

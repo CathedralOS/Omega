@@ -86,6 +86,17 @@ public machine stable_local(
     }
 }
 
+public machine canonical_local(
+    program: @|ir|::LoweredProgram,
+    local: u32
+) -> u32 {
+    let slot: u64 = local as u64;
+    match slot > 0 && slot <= program.locals.length && !program.locals[slot - 1].is_mutable {
+        true -> canonical_immutable_local(program, local, 4u64),
+        false -> local
+    }
+}
+
 machine canonical_immutable_local(
     program: @|ir|::LoweredProgram,
     local: u32,
