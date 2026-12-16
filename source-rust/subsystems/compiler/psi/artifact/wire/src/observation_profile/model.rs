@@ -166,7 +166,6 @@ pub enum ObservationProfileMismatch {
     OperationCrashSites,
     ExternalEventSites,
     TerminalExternalSites,
-    CanonicalEncoding,
 }
 
 /// Structured failure from deriving, encoding, decoding, or verifying an observation profile.

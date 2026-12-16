@@ -50,10 +50,6 @@ pub enum OperationSemanticError {
     StructuralEffectSchemaMismatch(OperationSemanticTag),
     StructuralEffectResultShapeMismatch(OperationSemanticTag),
     StructuralEffectActionShapeMismatch(OperationSemanticTag),
-    MissingCallCompositionRow(OperationSemanticTag),
-    DuplicateCallCompositionRow(OperationSemanticTag),
-    UnexpectedCallCompositionRow(OperationSemanticTag),
-    CallCompositionSchemaMismatch(OperationSemanticTag),
     NonzeroDivisorRequiresFixedInteger(IntegerType),
     NonzeroDivisorTypeMismatch {
         declared: IntegerType,
