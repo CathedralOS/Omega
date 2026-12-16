@@ -20,7 +20,7 @@ public machine retain_default(
     program: @mutable |ir|::LoweredProgram
 ) {
     let id: u64 = owner as u64;
-    transition |ir|::is_ok(program) && id > 0 && id <= program.zeroable_records.length && |ir|::record_for(program, owner) in |ir|::SourceRecord::Fields {
+    transition |ir|::is_ok(program) && id > 0 && id <= program.zeroable_records.length && !(|ir|::record_for(program, owner) in |ir|::SourceRecord::Absent) {
         false -> {},
         true -> {
             program.zeroable_records[id - 1] = plain_storage(tables, resolved, typed, definition);
@@ -28,8 +28,8 @@ public machine retain_default(
     }
 }
 
-// Direct application constructors need the same field evidence as record
-// defaults. An explicit case selects its payload and never defaults the sum.
+// Plain sums have the same declaration and scalar field restrictions as
+// plain records. Only the first case is active at zero initialization.
 public machine plain_storage(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
