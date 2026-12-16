@@ -470,7 +470,8 @@ impl SideTablePipelineRequest {
 
         let mut source_items = syntax.take_selected_items(&sources)?;
         syntax.materialize_deferred(&sources, &mut source_items, timings)?;
-        let syntax_trees = Arc::unwrap_or_clone(syntax.trees);
+        let mut syntax_trees = Arc::unwrap_or_clone(syntax.trees);
+        syntax_trees.source_id = entry_source_id;
 
         let mut request = Self::from_syntax_trees(syntax_trees);
         request.resolution.sources = Some(Arc::new(sources));
