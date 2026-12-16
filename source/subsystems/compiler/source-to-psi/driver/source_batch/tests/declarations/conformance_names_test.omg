@@ -141,3 +141,101 @@ public machine test_machine_satisfaction_uses_the_declaring_trait()
     resolve("trait Runner<T> { machine step(); } machine f() satisfies Runner::step {}", |side|::REFUSAL_CONFORMANCE_ARGUMENT_COUNT_MISMATCH);
     resolve("trait Runner { machine step(); } machine f() { machine g() satisfies Runner::missing {} }", |side|::REFUSAL_UNDECLARED_IDENTIFIER);
 }
+
+public machine test_inline_machine_reference_keeps_its_declaring_implementation()
+    satisfies ConformanceNamesTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine hold() -> Row { Selected::row } data Row = machine() -> u32 reaches none; trait Show { machine row() -> u32; } Other satisfies Show { machine row() -> u32 { 3 } } Selected satisfies Show { machine row() -> u32 { 7 } }";
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    let owner: u32 = |side|::find_child_by_name_and_kind(
+        @resolved,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@resolved.names, "Selected"),
+        |side|::KIND_CONFORMANCE
+    );
+    let member: u32 = |side|::find_child_by_name_and_kind(@resolved, owner, |side|::lookup_name_id(@resolved.names, "row"), |side|::KIND_MACHINE);
+    // The first expression in the file is the value returned by hold.
+    check(owner != 0 && member != 0 && resolved.expr_syms[0] == member);
+    resolve(
+        "trait Family { machine row<const Width: u32>() -> u32 requires Width == 16 || Width == 32; } Selected satisfies Family { machine row<const Width: u32>() -> u32 requires Width == 16 || Width == 32 { Width } } machine hold() -> Row { Selected::row } data Row = machine<const Width: u32>() -> u32 requires Width == 16 || Width == 32 reaches none;",
+        |side|::REFUSAL_NONE
+    );
+}
+
+public machine test_static_call_uses_the_concrete_implementation()
+    satisfies ConformanceNamesTests::run
+    crashes? Trap
+{
+    resolve(
+        "trait Show { machine row() -> u32; } Selected satisfies Show { machine row() -> u32 { 7 } } machine hold() -> u32 { Selected::row() }",
+        |side|::REFUSAL_NONE
+    );
+    resolve(
+        "trait Show { machine row() -> u32; } Selected satisfies Show { machine row() -> u32 { 7 } } machine hold() -> u32 { Selected::missing() }",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+}
+
+public machine test_implementation_reference_requires_one_visible_machine()
+    satisfies ConformanceNamesTests::run
+    crashes? Trap
+{
+    resolve(
+        "trait Show {} Selected satisfies Show {} machine hold() -> Row { Selected } data Row = machine() -> u32 reaches none;",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    resolve(
+        "trait Show {} Selected satisfies Show {} machine hold() -> Row { Selected::missing } data Row = machine() -> u32 reaches none;",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    resolve(
+        "trait Show {} Selected<T> satisfies Show {} machine hold() -> Row { Selected::T } data Row = machine() -> u32 reaches none;",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    resolve(
+        "trait Show { machine row(); } Selected satisfies Show { machine row() {} } machine hold() -> Row { Unknown::row } data Row = machine() -> u32 reaches none;",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    resolve(
+        "trait Show { machine row(); } Selected satisfies Show { machine row() {} } machine hold() -> Row { Selected::row::child } data Row = machine() -> u32 reaches none;",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    resolve(
+        "data Selected {} trait Show { machine row(); } Selected satisfies Show { machine row() {} } machine hold() -> Row { Selected::row } data Row = machine() -> u32 reaches none;",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+}
+
+public machine test_qualified_machine_value_selects_the_full_declaration_name()
+    satisfies ConformanceNamesTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine hold() -> Row { N::row } data Row = machine() -> u32 reaches none; machine M::row() -> u32 { 2 } machine N::row() -> u32 { 1 }";
+    mutable page: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @page.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    let member: u32 = |side|::find_child_by_name_and_kind(
+        @resolved,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@resolved.names, "N::row"),
+        |side|::KIND_MACHINE
+    );
+    check(member != 0 && resolved.expr_syms[0] == member);
+    resolve("machine hold(N: u32) -> Row { N::row } data Row = machine() -> u32 reaches none; machine N::row() -> u32 { 1 }", |side|::REFUSAL_NONE);
+    resolve("machine hold() -> Row { N::M::row } data Row = machine() -> u32 reaches none; machine N::M::row() -> u32 { 1 }", |side|::REFUSAL_NONE);
+    resolve(
+        "machine hold() -> Row { N::row } data Row = machine() -> u32 reaches none; machine M::row() -> u32 { 2 } machine row() -> u32 { 1 }",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    resolve(
+        "machine hold() -> Row { N::row } data Row = machine() -> u32 reaches none; machine N::row(v: u32) -> u32 { v } machine N::row(v: u8) -> u32 { 0 }",
+        |side|::REFUSAL_AMBIGUOUS_NAME
+    );
+}
