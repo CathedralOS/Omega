@@ -400,3 +400,174 @@ public machine forward_host_atom(
         }
     }
 }
+
+// Lexicographical ordering on `(opaque_identity, path)` matching Rust
+// `StructuralRuntimePlace`'s `Ord` (`[] < [2] < [2, 3] < [3]`).
+machine place_key_less(
+    a_id: u64,
+    a_len: u64,
+    a_seg0: u64,
+    a_seg1: u64,
+    b_id: u64,
+    b_len: u64,
+    b_seg0: u64,
+    b_seg1: u64
+) -> bool {
+    match a_id != b_id {
+        true -> a_id < b_id,
+        false ->
+            match a_len == 0u64 {
+                true -> b_len > 0u64,
+                false ->
+                    match b_len == 0u64 {
+                        true -> false,
+                        false ->
+                            match a_seg0 != b_seg0 {
+                                true -> a_seg0 < b_seg0,
+                                false ->
+                                    match a_len == 1u64 {
+                                        true -> b_len > 1u64,
+                                        false ->
+                                            match b_len == 1u64 {
+                                                true -> false,
+                                                false -> a_seg1 < b_seg1
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine lower_bound_place_loop(
+    rows: @[HostAtomRow],
+    count: u64,
+    lo: u64,
+    span: u64,
+    target_id: u64,
+    target_len: u64,
+    target_seg0: u64,
+    target_seg1: u64
+) -> u64
+    requires count <= rows.length
+    requires lo <= count
+    requires span <= count - lo
+    ensures result <= count
+    terminates by span
+{
+    match span == 0u64 {
+        true -> lo,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < count - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let r: HostAtomRow = rows[mid];
+                    match place_key_less(r.opaque_identity, r.path_len, r.seg0, r.seg1, target_id, target_len, target_seg0, target_seg1) {
+                        true -> lower_bound_place_loop(rows, count, mid + 1u64, span_minus_one - half, target_id, target_len, target_seg0, target_seg1),
+                        false -> lower_bound_place_loop(rows, count, lo, half, target_id, target_len, target_seg0, target_seg1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_exact_place(
+    rows: @[HostAtomRow],
+    count: u64,
+    target_id: u64,
+    target_len: u64,
+    target_seg0: u64,
+    target_seg1: u64
+) -> bool
+    requires count <= rows.length
+{
+    let idx: u64 = lower_bound_place_loop(rows, count, 0u64, count, target_id, target_len, target_seg0, target_seg1);
+    match idx < count {
+        false -> false,
+        true -> {
+            let r: HostAtomRow = rows[idx];
+            r.opaque_identity == target_id && paths_equal(r.path_len, r.seg0, r.seg1, target_len, target_seg0, target_seg1)
+        }
+    }
+}
+
+machine linear_place_prefix_loop(
+    rows: @[HostAtomRow],
+    count: u64,
+    idx: u64,
+    target_id: u64,
+    path_len: u64,
+    seg0: u64,
+    seg1: u64
+) -> bool
+    requires count <= rows.length && idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> false,
+        false -> {
+            let r: HostAtomRow = rows[idx];
+            match r.opaque_identity == target_id && path_is_prefix(r.path_len, r.seg0, r.seg1, path_len, seg0, seg1) {
+                true -> true,
+                false -> linear_place_prefix_loop(rows, count, idx + 1u64, target_id, path_len, seg0, seg1)
+            }
+        }
+    }
+}
+
+machine ancestor_prefix_lookup_loop(
+    rows: @[HostAtomRow],
+    count: u64,
+    target_id: u64,
+    prefix_len: u64,
+    seg0: u64,
+    seg1: u64
+) -> bool
+    requires count <= rows.length && prefix_len <= 2u64
+    terminates by prefix_len
+{
+    let s0: u64 = match prefix_len >= 1u64 {
+        true -> seg0,
+        false -> 0u64
+    };
+    let s1: u64 = match prefix_len >= 2u64 {
+        true -> seg1,
+        false -> 0u64
+    };
+    match contains_exact_place(rows, count, target_id, prefix_len, s0, s1) {
+        true -> true,
+        false ->
+            match prefix_len == 0u64 {
+                true -> false,
+                false -> ancestor_prefix_lookup_loop(rows, count, target_id, prefix_len - 1u64, seg0, seg1)
+            }
+    }
+}
+
+// Mirrors Rust `StructuralRuntimePlace::has_prefix_in` (#18591):
+// uses a linear scan when `count <= path_len` and ancestor-key binary search
+// otherwise so unrelated byte arrays are never scanned.
+// `rows[0..count]` must be sorted by `(opaque_identity, path)` lexicographical order.
+public machine has_place_prefix_in(
+    rows: @[HostAtomRow],
+    count: u64,
+    opaque_identity: u64,
+    path_len: u64,
+    seg0: u64,
+    seg1: u64
+) -> bool
+    requires count <= rows.length
+{
+    match count == 0u64 || path_len > 2u64 {
+        true -> false,
+        false ->
+            match count <= path_len {
+                true -> linear_place_prefix_loop(rows, count, 0u64, opaque_identity, path_len, seg0, seg1),
+                false -> ancestor_prefix_lookup_loop(rows, count, opaque_identity, path_len, seg0, seg1)
+            }
+    }
+}
