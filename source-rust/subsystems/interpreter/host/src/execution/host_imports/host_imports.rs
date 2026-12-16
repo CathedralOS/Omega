@@ -640,24 +640,6 @@ fn bind_numeric_import<'host>(
     instance.bind_import(slot, adapter)
 }
 
-/// Supply an explicit numeric handler in an embedded instance. The demanded
-/// declaration determines its signature and the caller chooses the operation.
-pub fn bind_numeric_import_slot(
-    instance: &mut TerminalInstance<'_, '_>,
-    slot: BoundaryMachineId,
-    realization: target_vocabulary::NearestIeeeFloatArithmeticRealization,
-) -> Result<(), TerminalRuntimeError> {
-    use interpreter_numeric_imports::NumericImportError;
-    interpreter_numeric_imports::bind_numeric_import_slot(instance, slot, realization).map_err(
-        |error| match error {
-            NumericImportError::InvalidProvision(reason) => {
-                TerminalRuntimeError::InvalidProvision(reason)
-            }
-            NumericImportError::Binding(reason) => TerminalRuntimeError::Binding(reason),
-        },
-    )
-}
-
 // Only the adapter that won installation can contribute a serial fact.
 // No caller or received file supplies these lists.
 pub(super) struct InstalledAdapters {

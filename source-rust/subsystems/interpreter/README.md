@@ -258,8 +258,7 @@ and payloadless cases share this path.
 `TerminalInstance::bind_import` binds every needed import to a checked adapter
 before `invoke` runs, rejecting missing, unknown, provider-implemented,
 duplicate, or mistyped bindings with no side effects. `close` frees runtime
-state once settled. `TerminalImportAdapter` defines the host contract;
-`TerminalScalarImport` and `TerminalUnitImport` wrap common leaf signatures.
+state once settled. `TerminalImportAdapter` defines the host contract.
 
 `TerminalProgram::defer_component` reserves a component route before entry
 without supplying code or adapters (calling it early fails). `bind_component`

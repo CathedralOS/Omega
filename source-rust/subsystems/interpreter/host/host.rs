@@ -42,9 +42,8 @@ mod runtime_boundary;
 /// Low-level host bindings and entry storage for embedders of the PSI interpreter.
 pub mod embedding {
     pub use crate::execution::{
-        EstablishedEntry, HostContext, HostedTerminalProgram, bind_numeric_import_slot,
-        establish_host_entry, establish_private_entry_ram, execute_installed,
-        execute_installed as execute_installed_strict_serial, execute_with_image_installation,
+        EstablishedEntry, HostContext, HostedTerminalProgram, establish_host_entry,
+        establish_private_entry_ram, execute_installed,
     };
     pub use crate::linux_arguments::LinuxStaticElfArguments;
     pub use crate::owned_provider::{
@@ -101,7 +100,3 @@ pub fn execute_sliced(
     let installation = host.admit_runtime_supplies(None)?;
     execution::execute_installed(host, installation, quantum)
 }
-
-// Preserve the explicit entry names for embedders. All calls share the same gate.
-pub use execute as execute_strict_serial;
-pub use execute_sliced as execute_sliced_strict_serial;

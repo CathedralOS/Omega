@@ -58,11 +58,12 @@ pub use host_process::{linux_getpgid, linux_getpid, windows_logical_processor_in
 pub use host_windows_gui::windows_gui;
 #[cfg(windows)]
 pub use host_windows_network::windows_network;
+#[cfg(test)]
+pub use native_provider_runtime::native_provider_quarantine;
 pub use native_provider_runtime::{
     NativeAdapterId, NativeAdapterStorage, NativeArgument, NativeHomeId, NativeParameterStorage,
     NativeProviderCommand, NativeProviderError, NativeProviderOperation, NativeProviderProcess,
-    NativeProviderQuarantine, NativeProviderSession, native_provider_quarantine,
-    settle_native_provider_quarantine,
+    NativeProviderQuarantine, NativeProviderSession, settle_native_provider_quarantine,
 };
 pub use pointer_links::{NativePointerSlot, NativePointerTarget};
 pub use private_filesystem::PrivateLinuxFilesystem;

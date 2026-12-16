@@ -23,9 +23,9 @@ use crate::boundary::effects::results::TerminalEffectResult;
 use crate::boundary::effects::storage_inputs::TerminalBoundaryStorageBuffer;
 use crate::boundary::errors::TerminalInterpretError;
 use crate::boundary::values::{TerminalScalarValue, TerminalStructuralValue};
-use language_core::cpu_features::{
-    CpuFeature, CpuFeatureArchitecture, CpuFeatureSet, TargetCpuFeaturePolicies,
-};
+#[cfg(test)]
+use language_core::cpu_features::TargetCpuFeaturePolicies;
+use language_core::cpu_features::{CpuFeature, CpuFeatureArchitecture, CpuFeatureSet};
 use semantic_vocabulary::{BoundaryMachineId, MachineId, OperationId, ServiceId};
 use terminal_psi::{BoundaryMachineResult, CompletionReceipt};
 
@@ -630,6 +630,7 @@ impl TerminalProcessorStateEnvironment {
         self.cpu_features?.supports(feature)
     }
 
+    #[cfg(test)]
     pub fn cpu_supports(
         &self,
         policies: TargetCpuFeaturePolicies,

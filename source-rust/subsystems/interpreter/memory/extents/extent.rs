@@ -31,9 +31,9 @@ pub(crate) mod diagnostic {
 
 use crate::extents::extent::diagnostic::ExtentDiagnostic;
 use crate::extents::loans::ExtentLoan;
-use crate::extents::roots::root_origins::{
-    ExtentProgramLocalOrigin, ExtentProviderIssuance, ExtentRootOrigin,
-};
+#[cfg(test)]
+use crate::extents::roots::root_origins::ExtentProgramLocalOrigin;
+use crate::extents::roots::root_origins::{ExtentProviderIssuance, ExtentRootOrigin};
 use access_vocabulary::extent_contracts::{
     AddressSpaceId, ExtentLineageId, ExtentProvenanceId, ExtentRights, MappingEraId,
 };
@@ -155,6 +155,7 @@ impl Lineage {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn into_parent(mut self) -> Self {
         self.path.pop();
         self
@@ -209,6 +210,7 @@ impl Extent {
         self.origin.provider_issuance()
     }
 
+    #[cfg(test)]
     pub const fn program_local_origin(&self) -> Option<ExtentProgramLocalOrigin> {
         self.origin.program_local()
     }
@@ -217,6 +219,7 @@ impl Extent {
         self.lineage.root
     }
 
+    #[cfg(test)]
     pub fn split_at(self, lower_length: u64) -> Result<(Self, Self), SplitError> {
         if lower_length == 0 || lower_length >= self.length {
             return Err(SplitError {
@@ -230,6 +233,7 @@ impl Extent {
         Ok(self.split_at_validated(lower_length))
     }
 
+    #[cfg(test)]
     fn split_at_validated(self, lower_length: u64) -> (Self, Self) {
         debug_assert!(lower_length > 0 && lower_length < self.length);
 
@@ -252,6 +256,7 @@ impl Extent {
         (lower, upper)
     }
 
+    #[cfg(test)]
     pub fn partition_owned(
         self,
         offset: u64,
@@ -304,6 +309,7 @@ impl Extent {
         })
     }
 
+    #[cfg(test)]
     pub fn attenuate(self, rights: ExtentRights) -> Result<Self, AttenuationError> {
         if !self.rights.contains(&rights) {
             return Err(AttenuationError {
@@ -314,6 +320,7 @@ impl Extent {
         Ok(Self { rights, ..self })
     }
 
+    #[cfg(test)]
     pub fn merge(self, other: Self) -> Result<Self, Box<MergeError>> {
         if let Err(diagnostic) = validate_merge(&self, &other) {
             return Err(Box::new(MergeError {
@@ -354,6 +361,7 @@ impl Extent {
     }
 }
 
+#[cfg(test)]
 #[derive(Debug)]
 pub struct OwnedExtentPartition {
     before: Option<Extent>,
@@ -361,6 +369,7 @@ pub struct OwnedExtentPartition {
     after: Option<Extent>,
 }
 
+#[cfg(test)]
 impl OwnedExtentPartition {
     pub const fn before(&self) -> Option<&Extent> {
         self.before.as_ref()
@@ -392,6 +401,7 @@ impl OwnedExtentPartition {
     }
 }
 
+#[cfg(test)]
 fn validate_merge(first: &Extent, second: &Extent) -> Result<(), ExtentDiagnostic> {
     if first.address_space != second.address_space
         || first.rights != second.rights
@@ -447,21 +457,25 @@ fn validate_merge(first: &Extent, second: &Extent) -> Result<(), ExtentDiagnosti
     Ok(())
 }
 
+#[cfg(test)]
 conserved_error!(
     #[derive(Debug, PartialEq, Eq)]
     pub struct SplitError { extent: Extent } => into_extent
 );
 
+#[cfg(test)]
 conserved_error!(
     #[derive(Debug, PartialEq, Eq)]
     pub struct OwnedPartitionError { extent: Extent } => into_extent
 );
 
+#[cfg(test)]
 conserved_error!(
     #[derive(Debug, PartialEq, Eq)]
     pub struct AttenuationError { extent: Extent } => into_extent
 );
 
+#[cfg(test)]
 conserved_error!(
     #[derive(Debug, PartialEq, Eq)]
     pub struct MergeError { first: Extent, second: Extent } => into_extents

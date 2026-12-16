@@ -22,7 +22,7 @@ mod entry;
 mod host_imports;
 mod serial;
 pub use entry::{EstablishedEntry, establish as establish_host_entry, establish_private_entry_ram};
-pub use host_imports::{HostContext, bind_numeric_import_slot};
+pub use host_imports::HostContext;
 
 pub use host_imports::clock::{TerminalClockEnvironment, TerminalClockSnapshot};
 pub use host_imports::program_launch::{
@@ -580,22 +580,6 @@ fn execute_installed_with_analysis_mode<'program>(
         stdout,
         stderr,
     })
-}
-
-/// Use the linked code observations from an embedder's checked installation.
-/// All service, entry, memory and provider grants come from this host's request.
-pub fn execute_with_image_installation(
-    host: HostedTerminalProgram<'_>,
-    image: &terminal_interpreter::TerminalRuntimeSupplies,
-    quantum: std::num::NonZeroU64,
-) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    let layouts = image
-        .native_code_layouts()
-        .ok_or(TerminalRuntimeError::InvalidProvision(
-            "published image supplied no checked linked code layouts",
-        ))?;
-    let installation = host.admit_runtime_supplies(Some(layouts))?;
-    execute_installed(host, installation, quantum)
 }
 
 fn require_containable(

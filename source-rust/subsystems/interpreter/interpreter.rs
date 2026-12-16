@@ -120,8 +120,7 @@ pub use boundary::values::{
     TerminalStructuralPrimitiveValue, TerminalStructuralValue,
 };
 pub use embedding::adapters::{
-    TerminalAdapterError, TerminalImportAdapter, TerminalImportSignature,
-    TerminalImportStructuralParameter, TerminalScalarImport, TerminalUnitImport,
+    TerminalImportAdapter, TerminalImportSignature, TerminalImportStructuralParameter,
 };
 /// Compatibility name for the sealed raw runner.
 pub use embedding::instance::{CertifiedPsi, CertifiedPsi as TerminalExecution};

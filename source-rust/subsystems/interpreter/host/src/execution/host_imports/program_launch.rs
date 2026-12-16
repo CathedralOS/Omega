@@ -261,7 +261,7 @@ impl RuntimeProgramGrant {
         })
     }
 
-    pub fn with_artifact_store(mut self, store_base: PathBuf) -> Result<Self, String> {
+    fn with_artifact_store(mut self, store_base: PathBuf) -> Result<Self, String> {
         let canonical = fs::canonicalize(&store_base).map_err(|e| {
             format!(
                 "cannot bind artifact store for `{}` at `{}`: {e}",

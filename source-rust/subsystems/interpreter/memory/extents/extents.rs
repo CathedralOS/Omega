@@ -1,30 +1,14 @@
 /*
 We model conserved authority over concrete address-space ranges (`Extent`),
-where an `Extent` is an linear capability carrier rather than an allocator or a
+where an `Extent` is a linear capability carrier rather than an allocator or a
 raw numeric address. Fresh root extents enter solely through admitted provider
-issuances or program-local origins (`roots`), and every subsequent operation
-(`split`, `partition`, `attenuate`, `loan`, `merge`, external lending, or
-address-space mapping) conserves authority and returns the unconsumed carrier
-on failure.
+issuances (`roots`), and borrowing (`loan`, `loan_mut`) conserves authority and
+returns errors without forging capability.
 */
 
 /*
-Systems code that manipulates DMA buffers, MMIO ranges, page mappings, and
-runtime-sized activation storage requires static proof that address-space
-authority is neither forged from raw integers nor leaked across device or
-translation handoffs. Grouping nonzero identity sets (`identities`), borrow
-loans (`loans`), activation claim ledgers (`activation_claims`), external device
-loans (`external_loans`), device ordering events (`ordering_events`), and
-translation mappings (`mapping`) in one target-neutral crate gives Psi and
-Omega a single conservation calculus.
-*/
-
-/*
-`normalized_extent_identity!` enforces nonzero `u64` identities across all
-provenance, lineage, era, and obligation records. `extent` owns the core
-linear carrier, `loans_and_claims` owns activation claims, external borrower
-loans, and device ordering admission, and `mapping` owns address-space
-translation grants and revocation receipts.
+`extent` owns the core linear carrier, `loans` owns shared and exclusive borrow
+loans, and `loans_and_claims` owns mutable activation-claim ledgers.
 */
 
 #![forbid(unsafe_code)]
@@ -60,30 +44,6 @@ macro_rules! get_fields {
     };
     (@one_copy_val $name:ident ($field:ident): $ret:ty) => {
         pub const fn $name(self) -> $ret { self.$field }
-    };
-}
-
-macro_rules! delegate_methods {
-    (const $vis:vis $($path:ident).+ { $($methods:tt)* }) => {
-        delegate_methods!(@munch const $vis ($($path).+) $($methods)*);
-    };
-    ($vis:vis $($path:ident).+ { $($methods:tt)* }) => {
-        delegate_methods!(@munch plain $vis ($($path).+) $($methods)*);
-    };
-    (@munch $kind:ident $vis:vis ($($path:ident).+)) => {};
-    (@munch $kind:ident $vis:vis ($($path:ident).+) $name:ident => $target:ident: $ret:ty $(, $($rest:tt)*)?) => {
-        delegate_methods!(@emit $kind $vis ($($path).+) $name $target $ret);
-        delegate_methods!(@munch $kind $vis ($($path).+) $($($rest)*)?);
-    };
-    (@munch $kind:ident $vis:vis ($($path:ident).+) $name:ident: $ret:ty $(, $($rest:tt)*)?) => {
-        delegate_methods!(@emit $kind $vis ($($path).+) $name $name $ret);
-        delegate_methods!(@munch $kind $vis ($($path).+) $($($rest)*)?);
-    };
-    (@emit const $vis:vis ($($path:ident).+) $name:ident $target:ident $ret:ty) => {
-        $vis const fn $name(&self) -> $ret { self.$($path).+.$target() }
-    };
-    (@emit plain $vis:vis ($($path:ident).+) $name:ident $target:ident $ret:ty) => {
-        $vis fn $name(&self) -> $ret { self.$($path).+.$target() }
     };
 }
 
@@ -130,24 +90,16 @@ macro_rules! conserved_error {
     };
 }
 
-macro_rules! first_mismatch {
-    ($($cond:expr => $msg:expr),* $(,)?) => {{
-        let mut mismatch = None;
-        $(if mismatch.is_none() && ($cond) { mismatch = Some($msg); })*
-        mismatch
-    }};
-}
-
 mod loans_and_claims;
-use loans_and_claims::{activation_claims, external_loans, ordering_events};
+use loans_and_claims::activation_claims;
 mod extent;
 
 mod loans {
     use crate::extents::extent::Extent;
     use crate::extents::extent::diagnostic::ExtentDiagnostic;
-    use crate::extents::roots::root_origins::{
-        ExtentProgramLocalOrigin, ExtentProviderIssuance, ExtentRootOrigin,
-    };
+    #[cfg(test)]
+    use crate::extents::roots::root_origins::ExtentProgramLocalOrigin;
+    use crate::extents::roots::root_origins::{ExtentProviderIssuance, ExtentRootOrigin};
     use access_vocabulary::extent_contracts::{
         AddressSpaceId, ExtentLineageId, ExtentProvenanceId, ExtentRights, LoanPolarity,
         MappingEraId,
@@ -233,6 +185,7 @@ mod loans {
             self.origin().provider_issuance()
         }
 
+        #[cfg(test)]
         pub const fn program_local_origin(&self) -> Option<ExtentProgramLocalOrigin> {
             self.origin().program_local()
         }
@@ -273,18 +226,15 @@ mod loans {
             .ok_or_else(|| ExtentDiagnostic("extent loan base overflows".into()))
     }
 }
-mod mapping;
 mod roots {
     pub(crate) mod root_grants {
         use crate::extents::extent::diagnostic::{ExtentDiagnostic, validate_range};
         use crate::extents::extent::{Extent, ExtentSharingMode, Lineage};
-        use crate::extents::roots::root_origins::{
-            ExtentProgramLocalOrigin, ExtentProviderIssuance, ExtentRootOrigin,
-        };
+        #[cfg(test)]
+        use crate::extents::roots::root_origins::ExtentProgramLocalOrigin;
+        use crate::extents::roots::root_origins::{ExtentProviderIssuance, ExtentRootOrigin};
         use access_vocabulary::extent_contracts::{
-            AddressSpaceId, ExtentContentCustodyReceiptId, ExtentContentInterpretation,
-            ExtentContentValidityReceiptId, ExtentLineageId, ExtentProvenanceId, ExtentRights,
-            MappingEraId, ResidentClaimId,
+            AddressSpaceId, ExtentLineageId, ExtentProvenanceId, ExtentRights, MappingEraId,
         };
 
         #[derive(Debug, PartialEq, Eq)]
@@ -296,37 +246,6 @@ mod roots {
             provenance: ExtentProvenanceId,
             era: MappingEraId,
             sharing: ExtentSharingMode,
-        }
-
-        #[derive(Debug, PartialEq, Eq)]
-        pub struct ProviderExistingContentGrant {
-            origin: ExtentRootOrigin,
-            lineage_root: ExtentLineageId,
-            base: u64,
-            length: u64,
-            address_space: AddressSpaceId,
-            provenance: ExtentProvenanceId,
-            era: MappingEraId,
-            interpretation: ExtentContentInterpretation,
-            resident_claim: ResidentClaimId,
-            validity_receipt: ExtentContentValidityReceiptId,
-            custody_receipt: ExtentContentCustodyReceiptId,
-        }
-
-        impl ProviderExistingContentGrant {
-            get_fields!(copy &self;
-                origin: ExtentRootOrigin,
-                lineage_root: ExtentLineageId,
-                base: u64,
-                length: u64,
-                address_space: AddressSpaceId,
-                provenance: ExtentProvenanceId,
-                era: MappingEraId,
-                interpretation: ExtentContentInterpretation,
-                resident_claim: ResidentClaimId,
-                validity_receipt: ExtentContentValidityReceiptId,
-                custody_receipt: ExtentContentCustodyReceiptId,
-            );
         }
 
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -382,11 +301,13 @@ mod roots {
                 )
             }
 
+            #[cfg(test)]
             pub const fn admitting_peer_shared_backing(mut self) -> Self {
                 self.sharing = ExtentSharingMode::PeerShared;
                 self
             }
 
+            #[cfg(test)]
             #[doc(hidden)]
             pub const fn from_established_program_local(
                 origin: ExtentProgramLocalOrigin,
@@ -418,50 +339,6 @@ mod roots {
                 }
             }
 
-            pub fn mint_provider_existing_content(
-                self,
-                base: u64,
-                length: u64,
-                interpretation: ExtentContentInterpretation,
-                resident_claim: ResidentClaimId,
-                validity_receipt: ExtentContentValidityReceiptId,
-                custody_receipt: ExtentContentCustodyReceiptId,
-            ) -> Result<(Extent, ProviderExistingContentGrant), ExistingContentMintError>
-            {
-                let geometry = match ValidatedExtentGeometry::check(base, length) {
-                    Ok(geometry) => geometry,
-                    Err(diagnostic) => {
-                        return Err(ExistingContentMintError {
-                            grant: self,
-                            diagnostic,
-                        });
-                    }
-                };
-                if !matches!(self.origin, ExtentRootOrigin::ProviderIssued(_)) {
-                    return Err(ExistingContentMintError {
-                        grant: self,
-                        diagnostic: ExtentDiagnostic(
-                            "program-local roots cannot issue provider existing-content evidence"
-                                .into(),
-                        ),
-                    });
-                }
-                let content = ProviderExistingContentGrant {
-                    origin: self.origin,
-                    lineage_root: self.lineage,
-                    base: geometry.base,
-                    length: geometry.length,
-                    address_space: self.address_space,
-                    provenance: self.provenance,
-                    era: self.era,
-                    interpretation,
-                    resident_claim,
-                    validity_receipt,
-                    custody_receipt,
-                };
-                Ok((self.mint_validated(geometry), content))
-            }
-
             pub fn mint_validated(self, geometry: ValidatedExtentGeometry) -> Extent {
                 let Self {
                     origin,
@@ -489,11 +366,6 @@ mod roots {
         conserved_error!(
             #[derive(Debug, PartialEq, Eq)]
             pub struct MintError { grant: ExtentRootGrant } => into_grant
-        );
-
-        conserved_error!(
-            #[derive(Debug, PartialEq, Eq)]
-            pub struct ExistingContentMintError { grant: ExtentRootGrant } => into_grant
         );
     }
 
@@ -721,34 +593,13 @@ pub use activation_claims::{
     ActivationClaim, ActivationClaimId, ActivationClaimLedger, ActivationClaimProvenance,
     ActivationClaimRequest, ClaimDrainError, ClaimEstablishmentError,
 };
+#[cfg(test)]
 pub use extent::{
-    AttenuationError, Extent, ExtentSharingMode, MergeError, OwnedExtentPartition,
-    OwnedPartitionError, SplitError,
+    AttenuationError, MergeError, OwnedExtentPartition, OwnedPartitionError, SplitError,
 };
-pub use external_loans::{
-    CompletionObligations, ExternalCompletionError, ExternalCompletionReceipt, ExternalLoan,
-    ExternalLoanCompletion, ExternalLoanDirection, ExternalLoanGrant, ExternalLoanStartError,
-    ExternalReachMechanism, ExternalReachReceipt, begin_external_loan,
-};
+pub use extent::{Extent, ExtentSharingMode};
 pub use loans::ExtentLoan;
-pub use mapping::{
-    BorrowedMappingError, MapActivationError, MappedExtent, MappedRangeReceiptContext,
-    MappingGrant, MappingReceiptContext, MappingSourceMode, MappingTransitionReceipt,
-    OwnedMappingError, PeerWriteRevocationError, PeerWriteRevocationObligations,
-    PeerWriteRevocationReceipt, PeerWriteRevocationStartError, PendingMap,
-    PendingPeerWriteRevocation, PendingUnmap, TranslationActivationReceipt,
-    TranslationInstallObligations, TranslationReleaseObligations, TranslationReleaseReceipt,
-    UnmapCompletionError, UnmappedExtents, map_borrowed, map_owned,
-};
-pub use ordering_events::{
-    DeviceOrderingRole, DeviceOrderingRoleSet, OrderingAuthority, OrderingCoordinateKind,
-    OrderingCoverageAdmission, OrderingCoverageRejection, OrderingCoverageRequirement,
-    OrderingEvent, OrderingRange, admit_acquisition_after_completion, admit_role_coverage,
-};
-pub use roots::root_grants::{
-    ExistingContentMintError, ExtentRootGrant, MintError, ProviderExistingContentGrant,
-    ValidatedExtentGeometry,
-};
+pub use roots::root_grants::{ExtentRootGrant, MintError, ValidatedExtentGeometry};
 pub use roots::root_origins::{
     ExtentProgramLocalOrigin, ExtentProviderInvocation, ExtentProviderIssuance, ExtentRootOrigin,
 };
@@ -955,69 +806,6 @@ mod tests {
             assert!(error.diagnostic().0.contains("overflows"));
             let extent = error.into_grant().mint(0, 64).expect("retry valid mint");
             assert_eq!(extent.length(), 64);
-        }
-    }
-    mod existing_content {
-        use super::{id, local_root_grant, root_grant};
-        use crate::extents::{
-            ExtentContentCustodyReceiptId, ExtentContentInterpretation,
-            ExtentContentInterpretationId, ExtentContentValidityReceiptId, ResidentClaimId,
-        };
-
-        #[test]
-        fn provider_root_mints_exact_existing_content_authority_once() {
-            let (extent, content) = root_grant(81)
-                .mint_provider_existing_content(
-                    0x8000,
-                    64,
-                    ExtentContentInterpretation::from_sha256_commitment(
-                        id(82, ExtentContentInterpretationId::from_normalized_identity),
-                        [0x82; 32],
-                    ),
-                    id(85, ResidentClaimId::from_normalized_identity),
-                    id(83, ExtentContentValidityReceiptId::from_normalized_identity),
-                    id(84, ExtentContentCustodyReceiptId::from_normalized_identity),
-                )
-                .expect("provider existing-content root");
-            assert_eq!(content.origin(), extent.origin());
-            assert_eq!(content.lineage_root(), extent.lineage_root());
-            assert_eq!((content.base(), content.length()), (0x8000, 64));
-            assert_eq!(content.address_space(), extent.address_space());
-            assert_eq!(content.provenance(), extent.provenance());
-            assert_eq!(content.era(), extent.era());
-            assert_eq!(
-                content
-                    .interpretation()
-                    .compatibility_fingerprint()
-                    .normalized_identity(),
-                82
-            );
-            assert_eq!(content.resident_claim().normalized_identity(), 85);
-            assert_eq!(content.validity_receipt().normalized_identity(), 83);
-            assert_eq!(content.custody_receipt().normalized_identity(), 84);
-        }
-
-        #[test]
-        fn program_local_root_cannot_mint_provider_existing_content_authority() {
-            let error = local_root_grant(85, 86)
-                .mint_provider_existing_content(
-                    0x9000,
-                    64,
-                    ExtentContentInterpretation::from_sha256_commitment(
-                        id(87, ExtentContentInterpretationId::from_normalized_identity),
-                        [0x87; 32],
-                    ),
-                    id(90, ResidentClaimId::from_normalized_identity),
-                    id(88, ExtentContentValidityReceiptId::from_normalized_identity),
-                    id(89, ExtentContentCustodyReceiptId::from_normalized_identity),
-                )
-                .expect_err("local capacity cannot assert provider-held content");
-            assert!(error.diagnostic().0.contains("program-local"));
-            let extent = error
-                .into_grant()
-                .mint(0x9000, 64)
-                .expect("rejected content route returns the root grant");
-            assert!(extent.program_local_origin().is_some());
         }
     }
     mod loans {
