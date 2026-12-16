@@ -640,6 +640,7 @@ public machine ordinary_boundary_state_plan(
         1u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_X86_LONG64, exception_level: 0u8 },
         2u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_WASM32_LINEAR, exception_level: 0u8 },
         3u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_WASM64_LINEAR, exception_level: 0u8 },
+        4u8 -> |voc|::MachineRegime { kind: |voc|::REGIME_ALPHA, exception_level: 0u8 },
         _ -> |voc|::MachineRegime { kind: 255u8, exception_level: 0u8 }
     };
     |voc|::StatePlan {
@@ -650,6 +651,46 @@ public machine ordinary_boundary_state_plan(
         permitted_transitive_use: perm,
         stack: |voc|::EntryStack { kind: |voc|::ESTACK_PROVIDER_SELECTED, dedicated_class: 0u16 },
         preemption: |voc|::Preemption { kind: |voc|::PREEMPT_NOT_APPLICABLE, maximum_depth: 0u16 }
+    }
+}
+
+// Mirrors `process_entry.rs::alpha_arrival`: parameterless unit tape entry with
+// no caller whose registers could be clobbered (`ordinary_clobbers` empty).
+public machine alpha_boundary_entry_plan(
+) -> BoundaryEntryResult {
+    let empty_clobs: [|na|::MachineRegister; 0] = [];
+    let state: |voc|::StatePlan = ordinary_boundary_state_plan(|voc|::POLICY_ALPHA, @empty_clobs[..]);
+    let serr: u8 = validate_boundary_state_plan(|voc|::POLICY_ALPHA, @empty_clobs[..], state);
+    let err: u8 = match serr == BSTATE_OK {
+        true -> 0u8,
+        _ -> 3u8
+    };
+    let call: |cpe|::CallPlanSummary = |cpe|::CallPlanSummary {
+        param_count: 0u64,
+        loc_count: 0u64,
+        result: |pi|::PlacementRef {
+            shape: |voc|::shape_integer(0u32, 1u16),
+            locations: |pi|::SliceRange { start: 0u64, end: 0u64 }
+        },
+        clobber_count: 0u64,
+        stack_alignment: 16u16,
+        shadow_bytes: 0u16,
+        entry_control: |voc|::EntryControl {
+            kind: |voc|::ENTRY_CTRL_CALL_RETURN,
+            number_register: |na|::reg_alpha(0u8),
+            immediate: 0u16
+        },
+        error: |cpe|::PLAN_OK,
+        policy: |voc|::POLICY_ALPHA,
+        has_result: false
+    };
+    BoundaryEntryResult {
+        error: err,
+        call_error: |cpe|::PLAN_OK,
+        callback_error: |cm|::CB_OK,
+        state_error: serr,
+        call: call,
+        state: state
     }
 }
 

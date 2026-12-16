@@ -47,6 +47,8 @@ public const PLAN_ERR_NO_INT_RESULT_REG: u8 = 34u8;
 public const PLAN_ERR_UNKNOWN_POLICY: u8 = 35u8;
 public const PLAN_ERR_BUFFER_OVERFLOW: u8 = 36u8;
 public const PLAN_ERR_INVALID_LOC_RANGE: u8 = 37u8;
+public const PLAN_ERR_ALPHA_BAD_VALUE: u8 = 38u8;
+public const PLAN_ERR_ALPHA_CAPACITY: u8 = 39u8;
 
 public const LARGE_ARGUMENTS_INLINE: u8 = 0u8;
 public const LARGE_ARGUMENTS_INDIRECT_COPY: u8 = 1u8;
@@ -77,6 +79,10 @@ data U32Checked [copy] {
 data RegBitset [copy] {
     lo: u64;
     hi: u64;
+    alpha0: u64;
+    alpha1: u64;
+    alpha2: u64;
+    alpha3: u64;
 }
 
 data SplitState [copy] {
@@ -230,6 +236,7 @@ machine reg_arch(
     reg: |na|::MachineRegister
 ) -> u8 {
     transition {
+        reg.wire_class == |na|::REG_CLASS_ALPHA -> |tp|::ARCH_ALPHA,
         reg.wire_class == |na|::REG_CLASS_X86_GPR || reg.wire_class == |na|::REG_CLASS_X86_XMM -> |tp|::ARCH_X86_64,
         reg.wire_class == |na|::REG_CLASS_AARCH64_X || reg.wire_class == |na|::REG_CLASS_AARCH64_V -> |tp|::ARCH_AARCH64,
         _ -> |voc|::ARCH_INVALID
@@ -283,19 +290,32 @@ machine reg_bitset_contains(
     bs: RegBitset,
     reg: |na|::MachineRegister
 ) -> bool {
-    transition reg.wire_class >= 1u8 && reg.wire_class <= 4u8 && reg.index < 32u8 {
+    transition reg.wire_class == |na|::REG_CLASS_ALPHA {
         true -> {
-            let idx: u64 = ((reg.wire_class - 1u8) as u64) * 32u64 + (reg.index as u64);
-            transition idx < 64u64 {
-                true -> {
-                    (bs.lo & u64_bit_mask(idx)) != 0u64
-                },
-                _ -> {
-                    (bs.hi & u64_bit_mask(idx - 64u64)) != 0u64
-                }
+            let idx: u64 = reg.index as u64;
+            transition {
+                idx < 64u64 -> (bs.alpha0 & u64_bit_mask(idx)) != 0u64,
+                idx < 128u64 -> (bs.alpha1 & u64_bit_mask(idx - 64u64)) != 0u64,
+                idx < 192u64 -> (bs.alpha2 & u64_bit_mask(idx - 128u64)) != 0u64,
+                _ -> (bs.alpha3 & u64_bit_mask(idx - 192u64)) != 0u64
             }
         },
-        _ -> false
+        _ -> {
+            transition reg.wire_class >= 1u8 && reg.wire_class <= 4u8 && reg.index < 32u8 {
+                true -> {
+                    let idx: u64 = ((reg.wire_class - 1u8) as u64) * 32u64 + (reg.index as u64);
+                    transition idx < 64u64 {
+                        true -> {
+                            (bs.lo & u64_bit_mask(idx)) != 0u64
+                        },
+                        _ -> {
+                            (bs.hi & u64_bit_mask(idx - 64u64)) != 0u64
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
     }
 }
 
@@ -303,15 +323,75 @@ machine reg_bitset_insert(
     bs: RegBitset,
     reg: |na|::MachineRegister
 ) -> RegBitset {
-    transition reg.wire_class >= 1u8 && reg.wire_class <= 4u8 && reg.index < 32u8 {
+    transition reg.wire_class == |na|::REG_CLASS_ALPHA {
         true -> {
-            let idx: u64 = ((reg.wire_class - 1u8) as u64) * 32u64 + (reg.index as u64);
-            transition idx < 64u64 {
-                true -> RegBitset { lo: bs.lo | u64_bit_mask(idx), hi: bs.hi },
-                _ -> RegBitset { lo: bs.lo, hi: bs.hi | u64_bit_mask(idx - 64u64) }
+            let idx: u64 = reg.index as u64;
+            transition {
+                idx < 64u64 ->
+                    RegBitset {
+                        lo: bs.lo,
+                        hi: bs.hi,
+                        alpha0: bs.alpha0 | u64_bit_mask(idx),
+                        alpha1: bs.alpha1,
+                        alpha2: bs.alpha2,
+                        alpha3: bs.alpha3
+                    },
+                idx < 128u64 ->
+                    RegBitset {
+                        lo: bs.lo,
+                        hi: bs.hi,
+                        alpha0: bs.alpha0,
+                        alpha1: bs.alpha1 | u64_bit_mask(idx - 64u64),
+                        alpha2: bs.alpha2,
+                        alpha3: bs.alpha3
+                    },
+                idx < 192u64 ->
+                    RegBitset {
+                        lo: bs.lo,
+                        hi: bs.hi,
+                        alpha0: bs.alpha0,
+                        alpha1: bs.alpha1,
+                        alpha2: bs.alpha2 | u64_bit_mask(idx - 128u64),
+                        alpha3: bs.alpha3
+                    },
+                _ -> RegBitset {
+                        lo: bs.lo,
+                        hi: bs.hi,
+                        alpha0: bs.alpha0,
+                        alpha1: bs.alpha1,
+                        alpha2: bs.alpha2,
+                        alpha3: bs.alpha3 | u64_bit_mask(idx - 192u64)
+                    }
             }
         },
-        _ -> bs
+        _ -> {
+            transition reg.wire_class >= 1u8 && reg.wire_class <= 4u8 && reg.index < 32u8 {
+                true -> {
+                    let idx: u64 = ((reg.wire_class - 1u8) as u64) * 32u64 + (reg.index as u64);
+                    transition idx < 64u64 {
+                        true ->
+                            RegBitset {
+                                lo: bs.lo | u64_bit_mask(idx),
+                                hi: bs.hi,
+                                alpha0: bs.alpha0,
+                                alpha1: bs.alpha1,
+                                alpha2: bs.alpha2,
+                                alpha3: bs.alpha3
+                            },
+                        _ ->
+                            RegBitset {
+                                lo: bs.lo,
+                                hi: bs.hi | u64_bit_mask(idx - 64u64),
+                                alpha0: bs.alpha0,
+                                alpha1: bs.alpha1,
+                                alpha2: bs.alpha2,
+                                alpha3: bs.alpha3
+                            }
+                    }
+                },
+                _ -> bs
+            }
+        }
     }
 }
 
@@ -712,7 +792,14 @@ public machine validate_call_plan_structure(
                                 _ -> {
                                     let init_st: ValLoopState = ValLoopState {
                                         error: PLAN_OK,
-                                        regs: RegBitset { lo: 0u64, hi: 0u64 },
+                                        regs: RegBitset {
+                                            lo: 0u64,
+                                            hi: 0u64,
+                                            alpha0: 0u64,
+                                            alpha1: 0u64,
+                                            alpha2: 0u64,
+                                            alpha3: 0u64
+                                        },
                                         stack_count: 0u64
                                     };
                                     let pst: ValLoopState = walk_params(
@@ -3219,6 +3306,140 @@ public machine plan_uses_direct_only_inputs(
     }
 }
 
+// Mirrors `call_plan_evaluation.rs::evaluate_alpha_call`: up to 112 word-sized
+// integer parameters in Alpha registers R16..R128, optional result in R0,
+// ordinary clobbers across R0 and R3..=R255.
+machine eval_alpha(
+    sig_params: @[|voc|::ValueShape],
+    has_sig_result: bool,
+    sig_result: |voc|::ValueShape,
+    params_out: @mutable [|pi|::PlacementRef],
+    locs_out: @mutable [|voc|::ValueLocation],
+    clobbers_out: @mutable [|na|::MachineRegister]
+) -> CallPlanSummary
+    requires sig_params.length <= params_out.length && clobbers_out.length >= 42u64
+{
+    transition sig_params.length > |voc|::ALPHA_ARGUMENT_REGISTER_COUNT {
+        true -> fail_summary(PLAN_ERR_ALPHA_CAPACITY, |voc|::POLICY_ALPHA),
+        _ -> {
+            let need_locs: u64 = match has_sig_result {
+                true -> sig_params.length + 1u64,
+                _ -> sig_params.length
+            };
+            transition need_locs > locs_out.length || clobbers_out.length < |voc|::ALPHA_ORDINARY_CLOBBER_COUNT {
+                true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, |voc|::POLICY_ALPHA),
+                _ -> {
+                    let perr: u8 = place_params(sig_params, params_out, locs_out, 0u64);
+                    transition perr != PLAN_OK {
+                        true -> fail_summary(perr, |voc|::POLICY_ALPHA),
+                        _ -> finish_alpha(sig_params.length, has_sig_result, sig_result, locs_out, clobbers_out)
+                    }
+                }
+            }
+        }
+    }
+
+    machine shape_is_alpha_word(
+        shape: |voc|::ValueShape
+    ) -> bool {
+        shape.class_kind == |voc|::VAL_CLASS_INTEGER && shape.byte_size <= 8u32
+    }
+
+    machine place_params(
+        sig_params: @[|voc|::ValueShape],
+        params_out: @mutable [|pi|::PlacementRef],
+        locs_out: @mutable [|voc|::ValueLocation],
+        param_index: u64
+    ) -> u8
+        requires sig_params.length <= |voc|::ALPHA_ARGUMENT_REGISTER_COUNT
+            && sig_params.length <= params_out.length
+            && sig_params.length <= locs_out.length
+            && param_index <= sig_params.length
+        terminates by sig_params.length - param_index
+    {
+        transition param_index >= sig_params.length {
+            true -> PLAN_OK,
+            _ -> {
+                let shape: |voc|::ValueShape = sig_params[param_index];
+                transition !shape_is_alpha_word(shape) {
+                    true -> PLAN_ERR_ALPHA_BAD_VALUE,
+                    _ -> {
+                        let reg_num: u8 = |voc|::ALPHA_FIRST_ARGUMENT_REGISTER + (param_index as u8);
+                        locs_out[param_index] = |voc|::loc_register(|na|::reg_alpha(reg_num), 0u32, shape.byte_size);
+                        params_out[param_index] = |pi|::PlacementRef {
+                            shape: shape,
+                            locations: |pi|::SliceRange { start: param_index, end: param_index + 1u64 }
+                        };
+                        place_params(sig_params, params_out, locs_out, param_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_alpha(
+        param_count: u64,
+        has_sig_result: bool,
+        sig_result: |voc|::ValueShape,
+        locs_out: @mutable [|voc|::ValueLocation],
+        clobbers_out: @mutable [|na|::MachineRegister]
+    ) -> CallPlanSummary
+        requires param_count <= |voc|::ALPHA_ARGUMENT_REGISTER_COUNT
+            && param_count <= locs_out.length
+            && clobbers_out.length >= |voc|::ALPHA_ORDINARY_CLOBBER_COUNT
+    {
+        let clob_n: u64 = |voc|::policy_ordinary_clobbers(|voc|::POLICY_ALPHA, clobbers_out);
+        let ctrl: |voc|::EntryControl = |voc|::EntryControl {
+            kind: |voc|::ENTRY_CTRL_CALL_RETURN,
+            number_register: |na|::reg_alpha(0u8),
+            immediate: 0u16
+        };
+        transition !has_sig_result {
+            true ->
+                CallPlanSummary {
+                    error: PLAN_OK,
+                    policy: |voc|::POLICY_ALPHA,
+                    param_count: param_count,
+                    loc_count: param_count,
+                    has_result: false,
+                    result: empty_placement(sig_result, param_count),
+                    clobber_count: clob_n,
+                    stack_alignment: 16u16,
+                    shadow_bytes: 0u16,
+                    entry_control: ctrl
+                },
+            _ -> {
+                transition !shape_is_alpha_word(sig_result) {
+                    true -> fail_summary(PLAN_ERR_ALPHA_BAD_VALUE, |voc|::POLICY_ALPHA),
+                    _ -> {
+                        transition param_count >= locs_out.length {
+                            true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, |voc|::POLICY_ALPHA),
+                            _ -> {
+                                locs_out[param_count] = |voc|::loc_register(|na|::reg_alpha(0u8), 0u32, sig_result.byte_size);
+                                CallPlanSummary {
+                                    error: PLAN_OK,
+                                    policy: |voc|::POLICY_ALPHA,
+                                    param_count: param_count,
+                                    loc_count: param_count + 1u64,
+                                    has_result: true,
+                                    result: |pi|::PlacementRef {
+                                        shape: sig_result,
+                                        locations: |pi|::SliceRange { start: param_count, end: param_count + 1u64 }
+                                    },
+                                    clobber_count: clob_n,
+                                    stack_alignment: 16u16,
+                                    shadow_bytes: 0u16,
+                                    entry_control: ctrl
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine evaluate_signature(
     policy: u8,
     system_v_large_arguments: u8,
@@ -3306,6 +3527,7 @@ machine evaluate_signature(
             6u8 -> eval_wasm(policy, sig_params, has_sig_result, sig_result, params_out, locs_out),
             7u8 -> eval_wasm(policy, sig_params, has_sig_result, sig_result, params_out, locs_out),
             8u8 -> eval_wasm(policy, sig_params, has_sig_result, sig_result, params_out, locs_out),
+            9u8 -> eval_alpha(sig_params, has_sig_result, sig_result, params_out, locs_out, clobbers_out),
             _ -> fail_summary(PLAN_ERR_UNKNOWN_POLICY, policy)
         }
     }

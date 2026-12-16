@@ -35,12 +35,14 @@ public const ARCH_AARCH64: u8 = 0u8;
 public const ARCH_X86_64: u8 = 1u8;
 public const ARCH_WASM32: u8 = 2u8;
 public const ARCH_WASM64: u8 = 3u8;
+public const ARCH_ALPHA: u8 = 4u8;
 
 public const OBJ_ELF: u8 = 0u8;
 public const OBJ_MACHO: u8 = 1u8;
 public const OBJ_COFF: u8 = 2u8;
 public const OBJ_WASM_MODULE: u8 = 3u8;
 public const OBJ_WASM_COMPONENT: u8 = 4u8;
+public const OBJ_ALPHA_TAPE: u8 = 5u8;
 
 public const ABI_MICROSOFT_X64: u8 = 0u8;
 public const ABI_SYSTEMV_AMD64: u8 = 1u8;
@@ -48,6 +50,7 @@ public const ABI_AAPCS64: u8 = 2u8;
 public const ABI_DARWIN_AAPCS64: u8 = 3u8;
 public const ABI_WASM_CORE: u8 = 4u8;
 public const ABI_WASM_CANONICAL: u8 = 5u8;
+public const ABI_ALPHA: u8 = 6u8;
 
 public data TargetPlatformResult [copy] {
     found: bool;
@@ -61,6 +64,11 @@ public machine target_platform(
     reaches none
 {
     transition {
+        bytes_eq(name, "alpha_bootstrap") -> TargetPlatformResult {
+                found: true,
+                architecture: ARCH_ALPHA,
+                object_format: OBJ_ALPHA_TAPE
+            },
         bytes_eq(name, "linux_x86_64") -> TargetPlatformResult {
                 found: true,
                 architecture: ARCH_X86_64,
@@ -124,6 +132,7 @@ public machine calling_convention_for_target(
     reaches none
 {
     transition {
+        architecture == ARCH_ALPHA && format == OBJ_ALPHA_TAPE -> ABI_ALPHA,
         architecture == ARCH_X86_64 && format == OBJ_COFF -> ABI_MICROSOFT_X64,
         architecture == ARCH_X86_64 && (format == OBJ_ELF || format == OBJ_MACHO) -> ABI_SYSTEMV_AMD64,
         architecture == ARCH_AARCH64 && (format == OBJ_ELF || format == OBJ_COFF) -> ABI_AAPCS64,
@@ -139,6 +148,7 @@ public const REG_CLASS_X86_GPR: u8 = 1u8;
 public const REG_CLASS_X86_XMM: u8 = 2u8;
 public const REG_CLASS_AARCH64_X: u8 = 3u8;
 public const REG_CLASS_AARCH64_V: u8 = 4u8;
+public const REG_CLASS_ALPHA: u8 = 5u8;
 
 public data MachineRegister [copy] {
     wire_class: u8;
@@ -177,12 +187,21 @@ public machine reg_aarch64_v(
     MachineRegister { wire_class: REG_CLASS_AARCH64_V, index: index }
 }
 
+public machine reg_alpha(
+    index: u8
+) -> MachineRegister
+    reaches none
+{
+    MachineRegister { wire_class: REG_CLASS_ALPHA, index: index }
+}
+
 public machine reg_codec_index(
     reg: MachineRegister
 ) -> u8
     reaches none
 {
     transition {
+        reg.wire_class == REG_CLASS_ALPHA -> reg.index,
         reg.wire_class == REG_CLASS_X86_GPR -> (reg.index & 15u8),
         reg.wire_class == REG_CLASS_X86_XMM -> (32u8 + (reg.index & 15u8)),
         reg.wire_class == REG_CLASS_AARCH64_X -> (64u8 + (reg.index & 31u8)),
@@ -196,8 +215,9 @@ public machine reg_architecture(
 ) -> u8
     reaches none
 {
-    transition reg.wire_class == REG_CLASS_X86_GPR || reg.wire_class == REG_CLASS_X86_XMM {
-        true -> ARCH_X86_64,
+    transition {
+        reg.wire_class == REG_CLASS_ALPHA -> ARCH_ALPHA,
+        reg.wire_class == REG_CLASS_X86_GPR || reg.wire_class == REG_CLASS_X86_XMM -> ARCH_X86_64,
         _ -> ARCH_AARCH64
     }
 }
@@ -208,7 +228,7 @@ public machine abi_integer_result_register_count(
     reaches none
 {
     transition {
-        abi == ABI_MICROSOFT_X64 -> 1u64,
+        abi == ABI_ALPHA || abi == ABI_MICROSOFT_X64 -> 1u64,
         abi == ABI_SYSTEMV_AMD64 || abi == ABI_AAPCS64 || abi == ABI_DARWIN_AAPCS64 -> 2u64,
         _ -> 0u64
     }
@@ -222,6 +242,7 @@ public machine abi_integer_result_register_at(
     reaches none
 {
     transition {
+        abi == ABI_ALPHA -> reg_alpha(0u8),
         abi == ABI_MICROSOFT_X64 -> reg_x86_gpr(0u8), // RAX
         abi == ABI_SYSTEMV_AMD64 && slot == 0u64 -> reg_x86_gpr(0u8), // RAX
         abi == ABI_SYSTEMV_AMD64 -> reg_x86_gpr(2u8), // RDX

@@ -9,6 +9,7 @@ public const REPLAY_NONE: u8 = 0u8;
 public const REPLAY_ORDINARY: u8 = 1u8;
 public const REPLAY_LINUX_X86_64: u8 = 2u8;
 public const REPLAY_LINUX_ARM64: u8 = 3u8;
+public const REPLAY_ALPHA: u8 = 4u8;
 
 public data PhysicalArrival [copy] {
     valid: bool;
@@ -62,7 +63,7 @@ machine int64_shape(
     |voc|::shape_integer(8u32, 8u16)
 }
 
-// O(1) lookup of all 12 closed `ProgramEntryPhysicalContractPackage` arrival rows.
+// O(1) lookup of all 13 closed `ProgramEntryPhysicalContractPackage` arrival rows.
 public machine physical_arrival(
     pkg: u8
 ) -> PhysicalArrival {
@@ -224,6 +225,19 @@ public machine physical_arrival(
                 has_result: false,
                 result_shape: z,
                 replay_kind: REPLAY_ORDINARY,
+                has_entry_stack_closure: false
+            },
+        // ENTRY_PKG_ALPHA_BOOTSTRAP = 13
+        13u8 ->
+            PhysicalArrival {
+                valid: true,
+                calling_convention: |voc|::ENTRY_CONV_ALPHA,
+                policy: |voc|::POLICY_ALPHA,
+                parameter_count: 0u8,
+                parameter_shapes: [z, z, z, z],
+                has_result: false,
+                result_shape: z,
+                replay_kind: REPLAY_ALPHA,
                 has_entry_stack_closure: false
             },
         _ ->

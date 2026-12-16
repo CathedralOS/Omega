@@ -462,12 +462,14 @@ machine test_native_arch_and_scratch_registers()
     satisfies LanguageCoreTests::run
     crashes? Trap
 {
+    let t_alpha: |na|::TargetPlatformResult = |na|::target_platform("alpha_bootstrap");
     let t_mac_arm: |na|::TargetPlatformResult = |na|::target_platform("macos_arm64");
     let t_win_x64: |na|::TargetPlatformResult = |na|::target_platform("windows_x86_64");
     let t_lin_x64: |na|::TargetPlatformResult = |na|::target_platform("linux_x86_64");
     let t_wasm_p2: |na|::TargetPlatformResult = |na|::target_platform("wasm32_wasi_p2");
     let t_bad: |na|::TargetPlatformResult = |na|::target_platform("plan9_mips");
 
+    let abi_alpha: u8 = |na|::calling_convention_for_target(t_alpha.architecture, t_alpha.object_format);
     let abi_mac: u8 = |na|::calling_convention_for_target(t_mac_arm.architecture, t_mac_arm.object_format);
     let abi_win: u8 = |na|::calling_convention_for_target(t_win_x64.architecture, t_win_x64.object_format);
     let abi_lin: u8 = |na|::calling_convention_for_target(t_lin_x64.architecture, t_lin_x64.object_format);
@@ -477,9 +479,16 @@ machine test_native_arch_and_scratch_registers()
     let r_xmm3: |na|::MachineRegister = |na|::reg_x86_xmm(3u8);
     let r_x1: |na|::MachineRegister = |na|::reg_aarch64_x(1u8);
     let r_v7: |na|::MachineRegister = |na|::reg_aarch64_v(7u8);
+    let r_a16: |na|::MachineRegister = |na|::reg_alpha(16u8);
+    let r_a255: |na|::MachineRegister = |na|::reg_alpha(255u8);
+    let alpha_res: |na|::MachineRegister = |na|::abi_integer_result_register_at(abi_alpha, 0u64);
 
-    let arch_ok: bool = t_mac_arm.found && abi_mac == |na|::ABI_DARWIN_AAPCS64 && t_win_x64.found && abi_win == |na|::ABI_MICROSOFT_X64 && t_lin_x64.found
-        && abi_lin == |na|::ABI_SYSTEMV_AMD64 && t_wasm_p2.found && abi_p2 == |na|::ABI_WASM_CANONICAL && !t_bad.found && |na|::reg_codec_index(r_rax) == 0u8
+    let alpha_ok: bool = t_alpha.found && t_alpha.architecture == |na|::ARCH_ALPHA && t_alpha.object_format == |na|::OBJ_ALPHA_TAPE && abi_alpha == |na|::ABI_ALPHA
+        && |na|::reg_codec_index(r_a16) == 16u8 && |na|::reg_codec_index(r_a255) == 255u8 && |na|::reg_architecture(r_a16) == |na|::ARCH_ALPHA
+        && |na|::abi_integer_result_register_count(abi_alpha) == 1u64 && alpha_res.wire_class == |na|::REG_CLASS_ALPHA && alpha_res.index == 0u8;
+
+    let arch_ok: bool = alpha_ok && t_mac_arm.found && abi_mac == |na|::ABI_DARWIN_AAPCS64 && t_win_x64.found && abi_win == |na|::ABI_MICROSOFT_X64
+        && t_lin_x64.found && abi_lin == |na|::ABI_SYSTEMV_AMD64 && t_wasm_p2.found && abi_p2 == |na|::ABI_WASM_CANONICAL && !t_bad.found && |na|::reg_codec_index(r_rax) == 0u8
         && |na|::reg_architecture(r_rax) == |na|::ARCH_X86_64 && |na|::reg_codec_index(r_xmm3) == 35u8 && |na|::reg_architecture(r_xmm3) == |na|::ARCH_X86_64
         && |na|::reg_codec_index(r_x1) == 65u8 && |na|::reg_architecture(r_x1) == |na|::ARCH_AARCH64 && |na|::reg_codec_index(r_v7) == 135u8 && |na|::reg_architecture(r_v7) == |na|::ARCH_AARCH64
         && |na|::abi_integer_result_register_count(abi_win) == 1u64 && |na|::abi_integer_result_register_count(abi_lin) == 2u64 && |na|::abi_integer_result_register_count(abi_p2) == 0u64

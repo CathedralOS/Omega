@@ -1784,3 +1784,141 @@ machine test_calling_conventions_fail_closed(
     assert_true(|cm|::validate_native_place(bad_place, 4u64) != |cm|::CB_OK);
     assert_true(|cm|::validate_native_place(|cm|::place_parameter(0u64), 4u64) == |cm|::CB_OK);
 }
+
+// Mirrors `native_policies_and_syscalls.rs`:
+// `alpha_uses_a_bounded_bank_of_word_arguments_and_one_result` and
+// `alpha_tape_arrival_has_no_inputs_result_or_caller`.
+machine test_alpha_calling_convention_and_tape_entry(
+    bufs: @mutable CallingConvBufs
+)
+    satisfies CallingConventionsTests::run
+    crashes? Trap
+{
+    // 1. Policy vocabulary, target mapping, entry convention, callback scratch, and regime identity.
+    assert_true(|voc|::policy_architecture(|voc|::POLICY_ALPHA) == |tp|::ARCH_ALPHA);
+    assert_true(|voc|::policy_for_program_entry_convention(|voc|::ENTRY_CONV_ALPHA) == |voc|::POLICY_ALPHA);
+    assert_true(|voc|::policy_matches_program_entry_convention(|voc|::POLICY_ALPHA, |voc|::ENTRY_CONV_ALPHA));
+    assert_true(!|voc|::policy_matches_program_entry_convention(|voc|::POLICY_SYSTEM_V_AMD64, |voc|::ENTRY_CONV_ALPHA));
+    assert_true(|voc|::policy_native_for_target(|tp|::target_alpha_bootstrap()) == |voc|::POLICY_ALPHA);
+    let scratch: |voc|::OptMachineRegister = |voc|::policy_callback_field_scratch(|voc|::POLICY_ALPHA);
+    assert_true(scratch.some && |voc|::reg_eq(scratch.reg, |na|::reg_alpha(3u8)));
+    assert_true(|voc|::regime_architecture(|voc|::MachineRegime { kind: |voc|::REGIME_ALPHA, exception_level: 0u8 }) == |tp|::ARCH_ALPHA);
+
+    // 2. Bounded bank of 112 word arguments in R16..R128, result in R0, 254 ordinary clobbers.
+    let word: |voc|::ValueShape = |voc|::shape_integer(8u32, 8u16);
+    mutable params113: [|voc|::ValueShape; 113];
+    fill_shapes(@mutable params113[..], word, 0u64);
+    mutable params_out: [|pi|::PlacementRef; 113];
+    mutable locs_out: [|voc|::ValueLocation; 113];
+    mutable clobbers_out: [|na|::MachineRegister; 254];
+    let plan: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_ALPHA,
+        @params113[0u64..112u64],
+        true,
+        word,
+        @mutable params_out[..],
+        @mutable locs_out[..],
+        @mutable clobbers_out[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(plan.error == |cpe|::PLAN_OK);
+    assert_true(plan.param_count == 112u64 && plan.loc_count == 113u64 && plan.has_result);
+    assert_true(plan.clobber_count == 254u64 && plan.stack_alignment == 16u16 && plan.shadow_bytes == 0u16);
+    assert_true(|voc|::loc_eq(locs_out[112u64], |voc|::loc_register(|na|::reg_alpha(0u8), 0u32, 8u32)));
+    assert_true(|voc|::reg_eq(clobbers_out[0u64], |na|::reg_alpha(0u8)));
+    assert_true(|voc|::reg_eq(clobbers_out[1u64], |na|::reg_alpha(3u8)));
+    assert_true(|voc|::reg_eq(clobbers_out[253u64], |na|::reg_alpha(255u8)));
+    check_alpha_params(@locs_out[..], 0u64);
+
+    // 3. Reject 113 parameters (bank overflow) and 16-byte wide integer / float shapes.
+    let over: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_ALPHA,
+        @params113[..],
+        false,
+        word,
+        @mutable params_out[..],
+        @mutable locs_out[..],
+        @mutable clobbers_out[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(over.error == |cpe|::PLAN_ERR_ALPHA_CAPACITY);
+
+    let wide_params: [|voc|::ValueShape; 1] = [|voc|::shape_integer(16u32, 8u16)];
+    let wide_res: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_ALPHA,
+        @wide_params[..],
+        false,
+        word,
+        @mutable params_out[..],
+        @mutable locs_out[..],
+        @mutable clobbers_out[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(wide_res.error == |cpe|::PLAN_ERR_ALPHA_BAD_VALUE);
+
+    let float_params: [|voc|::ValueShape; 1] = [|voc|::shape_float(8u16)];
+    let float_res: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
+        |voc|::POLICY_ALPHA,
+        @float_params[..],
+        false,
+        word,
+        @mutable params_out[..],
+        @mutable locs_out[..],
+        @mutable clobbers_out[..],
+        @mutable bufs.scratch_ranges[..],
+        @mutable bufs.scratch_stack[..]
+    );
+    assert_true(float_res.error == |cpe|::PLAN_ERR_ALPHA_BAD_VALUE);
+
+    // 4. Alpha tape arrival: no inputs, no result, empty ordinary clobbers, REGIME_ALPHA, 16-byte stack alignment.
+    let arrival: |pe|::PhysicalArrival = |pe|::physical_arrival(|tp|::ENTRY_CONTRACT_PKG_ALPHA_BOOTSTRAP);
+    assert_true(arrival.valid && arrival.calling_convention == |voc|::ENTRY_CONV_ALPHA && arrival.policy == |voc|::POLICY_ALPHA);
+    assert_true(arrival.parameter_count == 0u8 && !arrival.has_result && arrival.replay_kind == |pe|::REPLAY_ALPHA);
+
+    let entry: |pl|::BoundaryEntryResult = |pl|::alpha_boundary_entry_plan();
+    assert_true(entry.error == 0u8 && entry.call_error == |cpe|::PLAN_OK && entry.state_error == |pl|::BSTATE_OK);
+    assert_true(entry.state.initial_regime.kind == |voc|::REGIME_ALPHA);
+    assert_true(entry.call.param_count == 0u64 && !entry.call.has_result && entry.call.clobber_count == 0u64 && entry.call.stack_alignment == 16u16);
+
+    // 5. Canonical state-plan identity byte for MachineRegime::Alpha is 5 (matching vocabulary.rs:871).
+    mutable id_bytes: [u8; 32];
+    assert_true(|voc|::encode_state_plan_identity(@mutable id_bytes[..], 0u64, entry.state).ok && id_bytes[0u64] == 5u8);
+
+    machine fill_shapes(
+        out: @mutable [|voc|::ValueShape],
+        shape: |voc|::ValueShape,
+        idx: u64
+    )
+        requires idx <= out.length
+        terminates by out.length - idx
+    {
+        transition idx >= out.length {
+            true -> {},
+            _ -> {
+                out[idx] = shape;
+                fill_shapes(out, shape, idx + 1u64)
+            }
+        }
+    }
+
+    machine check_alpha_params(
+        locs: @[|voc|::ValueLocation],
+        idx: u64
+    )
+        requires locs.length >= 112u64 && idx <= 112u64
+        terminates by 112u64 - idx
+        crashes? Trap
+    {
+        transition idx >= 112u64 {
+            true -> {},
+            _ -> {
+                let expected: |voc|::ValueLocation = |voc|::loc_register(|na|::reg_alpha(16u8 + (idx as u8)), 0u32, 8u32);
+                assert_true(|voc|::loc_eq(locs[idx], expected));
+                check_alpha_params(locs, idx + 1u64)
+            }
+        }
+    }
+}

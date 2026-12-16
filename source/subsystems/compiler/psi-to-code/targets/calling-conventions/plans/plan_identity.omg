@@ -314,7 +314,8 @@ public machine ph_state_plan(
                 ph_u8(h, r.exception_level);
             },
             2u8 -> ph_u8(h, 2u8),
-            _ -> ph_u8(h, 3u8)
+            3u8 -> ph_u8(h, 3u8),
+            _ -> ph_u8(h, 4u8)
         }
     }
 
