@@ -2,6 +2,11 @@
 // A service description shares the activation's tickets with every other
 // selection. Pair by source occurrence in the emitted machine, even when
 // other requests intervene or the same service is described twice.
+use host/dependency_requests.omg as dependencies;
+use {build_host_requests}/dependency_options.omg as options;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/record_requests.omg as requests;
+use {psi_declaration_encoding}/tags.omg;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_evaluation_host_results}/service_catalog.omg as reflection;
 use {checked_program_to_psi}/production/build_requests.omg as source;
@@ -102,6 +107,70 @@ machine preparation(
                     }
                 },
                 _ -> preparation(calls, machine_id, occurrence, service, index + 1, found)
+            }
+        }
+    }
+}
+
+// Operation::ExtendReach consumes the evaluated prior set and service.
+// The request loop owns the single-use serial. A zero identity refuses
+// the pause, including when a nonempty home contains the wrong type.
+public machine extend(
+    host: @mutable |tickets|::Activation,
+    selected: |source|::Call,
+    vm: @|storage|::InterpreterState
+) -> |requests|::Reply {
+    let call: |requests|::Pending = vm.waiting.call;
+    let denied: |requests|::Reply = |requests|::Reply {
+        serial: call.serial,
+        result_type: call.result_type,
+        identity: 0
+    };
+    transition {
+        !host.active || !(selected.request in |source|::Request::ExtendReach) -> denied,
+        !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.receiver_root != host.original.root -> denied,
+        !|closed|::digest32_eq(@host.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> denied,
+        selected.machine_id != call.site.machine_id || selected.operation_id != call.site.operation_id || selected.boundary_id != call.site.boundary_id ->
+            denied,
+        call.scalar_count != 0 || call.structural_count != 3 || call.result_place == 0 || call.result_type == 0 -> denied,
+        _ -> {
+            let plan: |storage|::PlaceBinding = vm.tmp_places[0];
+            let prior: |storage|::PlaceBinding = vm.tmp_places[1];
+            let service: |storage|::PlaceBinding = vm.tmp_places[2];
+            let previous: u64 = |storage|::opaque_identity(vm, prior);
+            let marker: u64 = |storage|::opaque_identity(vm, service);
+            transition {
+                plan.kind != |storage|::PLACE_HOME || plan.access != |tags|::ACCESS_SHARED_BORROW || plan.path.len != 0 -> denied,
+                plan.root_id != call.receiver_root || plan.root_id > vm.next_root_id || plan.type_id != host.original.record_type -> denied,
+                service.access != |tags|::ACCESS_OWNED || marker == 0 || service.type_id == prior.type_id -> denied,
+                prior.access != |tags|::ACCESS_OWNED || prior.type_id != call.result_type -> denied,
+                previous == 0 && !|dependencies|::empty_record(vm, prior, |tags|::ACCESS_OWNED) -> denied,
+                _ -> {
+                    let deferred: [|options|::DeferredServiceRow; 0] = [];
+                    let issued: |options|::OptionIssueResult = |options|::extend_service_option(
+                        @host.catalog.services[..],
+                        host.catalog.count,
+                        @host.services[..],
+                        host.service_count,
+                        @deferred[..],
+                        0,
+                        @mutable host.options[..],
+                        @mutable host.option_count,
+                        previous,
+                        prior.type_id,
+                        marker,
+                        service.type_id,
+                        call.result_type
+                    );
+                    match issued.status == |options|::OPT_OK {
+                        false -> denied,
+                        true -> |requests|::Reply {
+                                serial: call.serial,
+                                result_type: issued.structural_type,
+                                identity: issued.opaque_identity
+                            }
+                    }
+                }
             }
         }
     }

@@ -1,3 +1,6 @@
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/record_requests.omg as requests;
+use {psi_declaration_encoding}/tags.omg;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as wire;
@@ -87,4 +90,73 @@ public machine test_interleaved_service_descriptions_use_the_checked_application
     check(|tickets|::dispatch(@mutable host, owner, wrong, value) in |tickets|::Result::Refused);
     check(|tickets|::dispatch(@mutable host, owner, matching, value) in |tickets|::Result::Service);
     check(host.service_count == 1 && host.services[0].identity_index == 9);
+    extend_issued_service(@mutable host, @mutable buffers.vm);
+    check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
+    check(host.option_count == 0);
+}
+
+machine extend_issued_service(
+    host: @mutable |tickets|::Activation,
+    vm: @mutable |storage|::InterpreterState
+)
+    crashes? Trap
+{
+    vm.frame_depth = 1;
+    vm.frames[0].place_base = 0;
+    vm.frames[0].place_count = 0;
+    vm.next_root_id = 3;
+    vm.cell_count = 0;
+    vm.waiting.serial = 1;
+    vm.waiting.summary.identity.program_fingerprint = host.owner.fingerprint;
+    vm.waiting.call = |requests|::Pending {
+        available: true,
+        serial: 1,
+        receiver_root: 2,
+        site: |requests|::Site { machine_id: 1, operation_id: 6, boundary_id: 8 },
+        structural_count: 3,
+        result_place: 12,
+        result_type: 17,
+        ..
+    };
+    vm.tmp_places[0] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        root_id: 2,
+        type_id: 8,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        ..
+    };
+    vm.tmp_places[1] = |storage|::PlaceBinding {
+        kind: |storage|::PLACE_HOME,
+        root_id: 3,
+        type_id: 17,
+        access: |tags|::ACCESS_OWNED,
+        ..
+    };
+    let selected: |source|::Call = call(6, |source|::Request::ExtendReach);
+    check(|storage|::bind_opaque_result(vm, 11, 11, host.services[0].opaque_identity));
+    vm.tmp_places[2] = |storage|::frame_get_place(vm, 11).binding;
+    check(|adapter|::extend(host, call(5, |source|::Request::ExtendReach), vm).identity == 0);
+    check(|adapter|::extend(host, call(6, |source|::Request::RegisterPath), vm).identity == 0);
+    vm.tmp_places[0].root_id = 3;
+    check(|adapter|::extend(host, selected, vm).identity == 0);
+    vm.tmp_places[0].root_id = 2;
+    vm.tmp_places[2].type_id = 14;
+    check(|adapter|::extend(host, selected, vm).identity == 0);
+    vm.tmp_places[2].type_id = 11;
+    check(host.option_count == 0);
+    let first: |requests|::Reply = |adapter|::extend(host, selected, vm);
+    check(first.serial == 1 && first.identity != 0 && first.result_type == 17);
+    check(host.option_count == 1 && host.options[0].service_slot == 0);
+    check(|storage|::bind_opaque_result(vm, 12, 17, first.identity));
+    vm.tmp_places[1] = |storage|::frame_get_place(vm, 12).binding;
+    vm.waiting.serial = 2;
+    vm.waiting.call.serial = 2;
+    vm.waiting.call.result_place = 13;
+    let second: |requests|::Reply = |adapter|::extend(host, selected, vm);
+    check(second.serial == 2 && second.identity != 0 && second.identity != first.identity);
+    check(host.option_count == 2 && host.options[1].prior == 0);
+    vm.tmp_places[1] = vm.tmp_places[2];
+    vm.tmp_places[1].type_id = 17;
+    check(|adapter|::extend(host, selected, vm).identity == 0);
+    check(host.option_count == 2);
 }
