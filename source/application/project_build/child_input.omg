@@ -1,0 +1,283 @@
+// dependencies/source/acquisition.rs. The coordinator evaluates one child
+// at a time. Its pages and the pinned library must outlive the invocation.
+// Capturing a source neither prepares a registration nor admits a provider.
+use arguments/build_inputs.omg as capture_inputs;
+use project_build/build_sources.omg as sources;
+use project_build/bundled_input.omg as bundled;
+use project_build/path_input.omg as local;
+use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {build_entry}/host/dependency_requests.omg as requests;
+use {build_entry}/host/staged_children.omg as children;
+use {build_host_requests}/activation_handles.omg as handles;
+use {build_host_requests}/registrations.omg;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {wire}/codec_bytes.omg as codec;
+use {wire}/record_views.omg as views;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {system}/virtual_memory.omg as vm;
+
+public data Requester [copy] {
+    case Unavailable;
+    case Workspace;
+    case ExternalLocal;
+    case Bundled;
+}
+
+public data Result [copy] {
+    case InvalidRequest;
+    case UnsupportedSource;
+    case NeedsExternalLocal;
+    case NeedsCatalogRelative;
+    case Capacity;
+    case PathRefused(reason: |local|::Result);
+    case BundleRefused(reason: |bundled|::Result);
+    case Path(slot: u64, member_start: u64, member_end: u64);
+    case Bundled(slot: u64);
+}
+
+// Allocate alongside child pages, off the command stack. The parent never
+// lends its arguments or source inventory to a child.
+public data Cursor {
+    inventory: |capture_inputs|::Inventory;
+    path: [u8; 12288];
+    base: [u8; 4096];
+    base_length: u64;
+    spelling: [u8; |planner|::MAX_MANIFEST_TEXT_BYTES];
+    alias: |views|::FieldSpan;
+    locator: |views|::FieldSpan;
+    marker: |handles|::MintedMarker;
+    owner: u64;
+    count: u64;
+    selected: |requests|::Source;
+    slot: u64;
+    member_start: u64;
+    member_end: u64;
+}
+
+machine live(
+    host: @|requests|::Host,
+    slot: u64
+) -> bool {
+    let count: u64 = host.registrations.count;
+    transition {
+        host.registrations.awaiting.found || count != host.registrations.product_count || slot >= count -> false,
+        count > host.issued.length || count > host.dependencies.length || slot >= host.issued.length -> false,
+        _ -> {
+            let marker: |handles|::MintedMarker = host.issued[slot].marker;
+            transition marker.status == |handles|::HANDLE_OK {
+                false -> false,
+                true ->
+                    match |registrations|::lookup(@host.registrations, @host.issued[..], marker.opaque_identity, marker.structural_type) {
+                        |registrations|::Lookup::Registered { slot as found, dependency, prepared } ->
+                            found == slot && !prepared && dependency.purpose in |registrations|::Purpose::Product && dependency.request_ordinal == slot,
+                        _ -> false
+                    }
+            }
+        }
+    }
+}
+
+machine invalidate(
+    inputs: @mutable |sources|::Workspace,
+    library: @mutable |bundled|::Workspace
+) {
+    inputs.source_length = 0;
+    inputs.retained = 0;
+    inputs.prepared.file_count = 0;
+    inputs.successors.reservations.requests.local_count = 0;
+    inputs.successors.captured.used = 0;
+    // Drop the selected batch without reopening or discarding the library.
+    library.batch.count = 0;
+    library.batch.used = 0;
+}
+
+// The caller supplies the held workspace root and the relative directory of
+// the authoring manifest. A local path in another lineage needs its own
+// acquisition route, even if its bytes spell an existing workspace member.
+public machine capture(
+    host: @|requests|::Host,
+    slot: u64,
+    requester: Requester,
+    root: @[u8],
+    base_dir: @[u8],
+    profile: u8,
+    expected: @[u8],
+    cursor: @mutable Cursor,
+    library: @mutable |bundled|::Workspace,
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace,
+    rows: @mutable |children|::Workspace
+) -> Result
+    reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    invalidate(inputs, library);
+    let selected: Result = match {
+        !(cursor.selected in |requests|::Source::Unknown) || slot != rows.pending || !live(host, slot) || slot >= host.dependencies.length || slot >= host.issued.length ->
+            Result::InvalidRequest,
+        _ -> {
+            let row: |requests|::Dependency = host.dependencies[slot];
+            let marker: |handles|::MintedMarker = host.issued[slot].marker;
+            let first: u64 = row.alias.offset;
+            let end: u64 = row.locator.offset +| row.locator.length;
+            match {
+                !(row.source in |requests|::Source::Path) && !(row.source in |requests|::Source::Bundled) -> Result::UnsupportedSource,
+                first > row.locator.offset || row.locator.offset >= end || end > host.used || host.used > host.text.length || first >= end || end > host.text.length ->
+                    Result::InvalidRequest,
+                row.locator.offset - first != row.alias.length || end - row.locator.offset != row.locator.length -> Result::InvalidRequest,
+                !|codec|::patch_bytes(@mutable cursor.spelling[..], 0, @host.text[first..end]) -> Result::Capacity,
+                _ -> {
+                    cursor.slot = slot;
+                    cursor.alias = row.alias;
+                    cursor.locator = row.locator;
+                    cursor.marker = marker;
+                    cursor.owner = host.registrations.owner.activation_id;
+                    cursor.count = host.registrations.count;
+                    match row.source {
+                        |requests|::Source::Path -> {
+                            match {
+                                requester in Requester::ExternalLocal -> Result::NeedsExternalLocal,
+                                requester in Requester::Bundled -> Result::NeedsCatalogRelative,
+                                !(requester in Requester::Workspace) -> Result::InvalidRequest,
+                                !|codec|::patch_bytes(@mutable cursor.base[..], 0, base_dir) -> Result::Capacity,
+                                _ -> {
+                                    cursor.base_length = base_dir.length;
+                                    let local_input: |local|::Result = blocks? |local|::retain(
+                                        host,
+                                        marker.opaque_identity,
+                                        marker.structural_type,
+                                        root,
+                                        base_dir,
+                                        @cursor.inventory,
+                                        @mutable cursor.path[..],
+                                        parsed,
+                                        inputs
+                                    );
+                                    match local_input {
+                                        |local|::Result::Captured { slot as found, alias, member_start, member_end } ->
+                                            match found == slot && alias.offset == row.alias.offset && alias.length == row.alias.length && member_start < member_end
+                                                    && member_end <= cursor.path.length {
+                                                true -> {
+                                                    cursor.member_start = member_start;
+                                                    cursor.member_end = member_end;
+                                                    cursor.selected = |requests|::Source::Path;
+                                                    Result::Path {
+                                                        slot: slot,
+                                                        member_start: member_start,
+                                                        member_end: member_end
+                                                    }
+                                                },
+                                                false -> Result::InvalidRequest
+                                            },
+                                        _ -> Result::PathRefused { reason: local_input }
+                                    }
+                                }
+                            }
+                        },
+                        |requests|::Source::Bundled -> {
+                            let package: |bundled|::Result = blocks? |bundled|::collect_one(host, slot, profile, expected, library);
+                            match {
+                                !(package in |bundled|::Result::Captured) -> Result::BundleRefused { reason: package },
+                                library.batch.count != 1 || library.batch.sources[0].slot != slot -> Result::InvalidRequest,
+                                _ -> {
+                                    cursor.selected = |requests|::Source::Bundled;
+                                    Result::Bundled { slot: slot }
+                                }
+                            }
+                        },
+                        _ -> Result::UnsupportedSource
+                    }
+                }
+            }
+        }
+    };
+    match selected in Result::Path || selected in Result::Bundled {
+        true -> {},
+        false -> {
+            cursor.selected = |requests|::Source::Unknown;
+            invalidate(inputs, library);
+            |children|::reset(rows);
+        }
+    };
+    selected
+}
+
+machine unchanged(
+    host: @|requests|::Host,
+    cursor: @Cursor,
+    slot: u64
+) -> bool {
+    transition {
+        cursor.owner != host.registrations.owner.activation_id || cursor.count != host.registrations.count -> false,
+        !live(host, slot) || slot >= host.issued.length || slot >= host.dependencies.length -> false,
+        _ -> {
+            let marker: |handles|::MintedMarker = host.issued[slot].marker;
+            let row: |requests|::Dependency = host.dependencies[slot];
+            let first: u64 = row.alias.offset;
+            let end: u64 = row.locator.offset +| row.locator.length;
+            marker.opaque_identity == cursor.marker.opaque_identity && marker.structural_type == cursor.marker.structural_type && first == cursor.alias.offset
+                && row.alias.length == cursor.alias.length && row.locator.offset == cursor.locator.offset && row.locator.length == cursor.locator.length
+                && first < end && end <= host.used && host.used <= host.text.length && end <= host.text.length && |views|::view_bytes_equal(
+                @cursor.spelling[..],
+                |views|::FieldSpan { offset: 0, length: end - first },
+                @host.text[first..end]
+            )
+        }
+    }
+}
+
+// Consume exactly one selection even on failure. The checked invocation and
+// its nested registration count come from the separate child interpreter.
+public machine retain(
+    host: @|requests|::Host,
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    cursor: @mutable Cursor,
+    rows: @mutable |children|::Workspace
+) -> |children|::Result {
+    let slot: u64 = cursor.slot;
+    let result: |children|::Result = match cursor.selected {
+        |requests|::Source::Path -> {
+            let member_start: u64 = cursor.member_start;
+            let member_end: u64 = cursor.member_end;
+            let base: u64 = cursor.base_length;
+            match {
+                !unchanged(host, cursor, slot) || slot >= host.dependencies.length -> |children|::Result::InvalidRegistration,
+                !(host.dependencies[slot].source in |requests|::Source::Path) || base > cursor.base.length || member_start >= member_end || member_end > cursor.path.length ->
+                    |children|::Result::InvalidRegistration,
+                _ ->
+                    |children|::retain_path(
+                        host,
+                        slot,
+                        cursor.marker,
+                        cursor.alias,
+                        @cursor.base[..base],
+                        @cursor.path[member_start..member_end],
+                        child,
+                        dependencies,
+                        text,
+                        rows
+                    )
+            }
+        },
+        |requests|::Source::Bundled -> {
+            match unchanged(host, cursor, slot) && slot < host.dependencies.length && host.dependencies[slot].source in |requests|::Source::Bundled {
+                false -> |children|::Result::InvalidRegistration,
+                true -> |children|::retain(slot, cursor.marker, child, dependencies, text, rows)
+            }
+        },
+        _ -> |children|::Result::InvalidRegistration
+    };
+    cursor.selected = |requests|::Source::Unknown;
+    match result {
+        |children|::Result::Retained -> {},
+        _ -> |children|::reset(rows)
+    };
+    result
+}
