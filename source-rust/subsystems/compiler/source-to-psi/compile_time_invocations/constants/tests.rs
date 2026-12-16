@@ -2307,3 +2307,107 @@ fn side_table_evaluates_forward_and_compound_constants_without_typed_trees() {
     ));
     assert_eq!(by_name("RADIX"), PreparedConstValue::Uint(2));
 }
+
+#[test]
+fn side_table_settles_pure_const_machines_and_rejects_demand_cycles() {
+    use crate::compile_time_invocations::side_table::{
+        SideTableExecutionRequest, settle_side_table_demands,
+    };
+    use build_model::values::BuildTimeValue;
+    use prepared_source::side_table::PreparedConstValue;
+    use syntax_trees::item::Item;
+
+    let source = "machine base_val() -> i64 { 10 }
+                  machine derived_val() -> i64 { 20 }";
+    let (typed, mut prepared) = prepare_side_table_for_test(source);
+    let machine_spec = |name: &str| {
+        let item_handle = typed
+            .ast
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find(|&handle| {
+                matches!(
+                    typed.ast.items.item(handle),
+                    Item::Machine(machine) if machine.name.as_str(&typed.ast) == name
+                )
+            })
+            .unwrap();
+        let sym = typed
+            .resolved
+            .item_symbol(&typed.dense_index, item_handle)
+            .unwrap();
+        prepared
+            .find_monomorphic_specialization(sym.raw())
+            .expect("monomorphic specialization")
+    };
+    let base_spec = machine_spec("base_val");
+    let derived_spec = machine_spec("derived_val");
+
+    let settled = settle_side_table_demands(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+        &mut prepared,
+        &[
+            SideTableExecutionRequest::Constant {
+                symbol_id: 901,
+                entry_specialization: derived_spec,
+                scalar_arguments: Vec::new(),
+                prerequisites: vec![900],
+            },
+            SideTableExecutionRequest::Constant {
+                symbol_id: 900,
+                entry_specialization: base_spec,
+                scalar_arguments: Vec::new(),
+                prerequisites: Vec::new(),
+            },
+        ],
+    )
+    .expect("acyclic two-round side-table constant demand must settle");
+    assert_eq!(settled.evaluated_constants.len(), 2);
+    assert_eq!(settled.evaluated_constants[0].0, 900);
+    assert_eq!(settled.evaluated_constants[0].2, BuildTimeValue::Int(10));
+    assert_eq!(settled.evaluated_constants[1].0, 901);
+    assert_eq!(settled.evaluated_constants[1].2, BuildTimeValue::Int(20));
+    assert_eq!(
+        prepared.symbol_const_value(900),
+        Some(PreparedConstValue::Int(10))
+    );
+    assert_eq!(
+        prepared.symbol_const_value(901),
+        Some(PreparedConstValue::Int(20))
+    );
+
+    // Negative twin: mutual cycle must fail closed.
+    let cycle_err = settle_side_table_demands(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+        &mut prepared,
+        &[
+            SideTableExecutionRequest::Constant {
+                symbol_id: 910,
+                entry_specialization: base_spec,
+                scalar_arguments: Vec::new(),
+                prerequisites: vec![911],
+            },
+            SideTableExecutionRequest::Constant {
+                symbol_id: 911,
+                entry_specialization: derived_spec,
+                scalar_arguments: Vec::new(),
+                prerequisites: vec![910],
+            },
+        ],
+    )
+    .expect_err("mutual side-table demand cycle must fail closed");
+    assert!(
+        cycle_err
+            .iter()
+            .any(|diag| diag.message.contains("demand cycle")),
+        "expected demand cycle diagnostic, got {cycle_err:?}"
+    );
+}
