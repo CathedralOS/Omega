@@ -1094,7 +1094,8 @@ pub(super) fn forward_split_store32_to_load64(
     }
 
     // Determine which local slots never escape (never passed to calls, never
-    // returned, never stored into memory, never used in structural edges).
+    // returned, never stored into memory, never used in successor edges, and
+    // never derived into an untracked register).
     let mut escaped_local: Vec<LocalStorageSlotId> = Vec::new();
     let mut mark_escaped = |slot: LocalStorageSlotId| {
         if !escaped_local.contains(&slot) {
@@ -1103,6 +1104,21 @@ pub(super) fn forward_split_store32_to_load64(
     };
     for block in &function.blocks {
         for inst in &block.instructions {
+            if let SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(slot),
+                ..
+            } = inst.kind
+                && (inst.operands.is_empty()
+                    || !frame_ptr.contains_key(inst.operands[0].virtual_register.0))
+            {
+                mark_escaped(slot);
+            } else if let Some(selected_instructions::InstructionSlotRef::DedicatedLocal {
+                slot,
+                ..
+            }) = inst.kind.slot_ref()
+            {
+                mark_escaped(slot);
+            }
             for (pos, op) in inst.operands.iter().enumerate() {
                 if matches!(op.access, RegisterOperandAccess::Def) {
                     continue;
@@ -1110,14 +1126,20 @@ pub(super) fn forward_split_store32_to_load64(
                 let Some(&(slot, _)) = frame_ptr.get(op.virtual_register.0) else {
                     continue;
                 };
-                let safe_use = pos == 0
-                    && (matches!(
+                let safe_propagated_ptr = pos == 0
+                    && matches!(
                         inst.kind,
                         SelectedInstructionKind::CopyI64
                             | SelectedInstructionKind::AddressOffset { .. }
-                            | SelectedInstructionKind::CopyBytes
-                            | SelectedInstructionKind::ZeroBytes
-                    ) || pointer_access(&inst.kind).is_some());
+                    )
+                    && inst.operands.len() == 2
+                    && frame_ptr.contains_key(inst.operands[1].virtual_register.0);
+                let safe_use = safe_propagated_ptr
+                    || (pos == 0
+                        && (matches!(
+                            inst.kind,
+                            SelectedInstructionKind::CopyBytes | SelectedInstructionKind::ZeroBytes
+                        ) || pointer_access(&inst.kind).is_some()));
                 let safe_copy_src =
                     pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes);
                 if !safe_use && !safe_copy_src {
@@ -1126,30 +1148,24 @@ pub(super) fn forward_split_store32_to_load64(
             }
         }
         let term = terminator_instruction(&block.terminator);
+        if let Some(slot) = term.kind.local_slot() {
+            mark_escaped(slot);
+        }
         for op in &term.operands {
             if let Some(&(slot, _)) = frame_ptr.get(op.virtual_register.0) {
                 mark_escaped(slot);
             }
         }
         for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, r| {
+                if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
+                    && let Some(&(slot, _)) = frame_ptr.get(r.0)
+                {
+                    mark_escaped(slot);
+                }
+            });
             for sb in &succ.structural_bindings {
                 match sb.transport {
-                    selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Register(r),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Register(r),
-                        ..
-                    }
-                    | selected_instructions::SelectedStructuralTransport::WholeValue {
-                        argument: r,
-                        ..
-                    } => {
-                        if let Some(&(slot, _)) = frame_ptr.get(r.0) {
-                            mark_escaped(slot);
-                        }
-                    }
                     selected_instructions::SelectedStructuralTransport::Address {
                         base: selected_instructions::SelectedAddressBase::Local(slot),
                         ..
@@ -1160,23 +1176,19 @@ pub(super) fn forward_split_store32_to_load64(
                     } => {
                         mark_escaped(slot);
                     }
-                    selected_instructions::SelectedStructuralTransport::Unused => {}
+                    selected_instructions::SelectedStructuralTransport::Address { .. }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::WholeValue { .. }
+                    | selected_instructions::SelectedStructuralTransport::Unused => {}
                 }
             }
             if let Some(case) = &succ.structural_case
-                && let Some(place) = case.source.place()
+                && let selected_instructions::SelectedCaseDispatchSource::Local { slot } =
+                    case.source
             {
-                for slot in &function.local_storage_slots {
-                    if matches!(
-                        slot.id,
-                        LocalStorageSlotId::Structural { place: p, .. }
-                            | LocalStorageSlotId::StructuralParameter { place: p }
-                            | LocalStorageSlotId::StructuralBlockParameter { place: p, .. }
-                        if p == place
-                    ) {
-                        mark_escaped(slot.id);
-                    }
-                }
+                mark_escaped(slot);
             }
         }
     }
