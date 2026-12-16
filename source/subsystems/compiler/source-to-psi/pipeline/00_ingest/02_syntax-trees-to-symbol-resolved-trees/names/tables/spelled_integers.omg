@@ -48,12 +48,12 @@ public machine si_init(
 }
 
 machine parse_decimal_bits(
-    buf: @[u8; 64],
+    buf: @[u8],
     i: u64,
     lim: u64,
     acc: u64
 ) -> u64
-    requires i <= lim && lim <= SI_MAX_NAME_BYTES
+    requires i <= lim && lim <= buf.length
     terminates by lim - i
 {
     transition i < lim {
@@ -179,12 +179,16 @@ machine si_insert_sorted_unique(
 // - parses non-standard positive decimal widths (e.g. `u13`, `i257`) while ignoring fixed-slot widths.
 public machine si_record_name(
     si: @mutable SpelledIntegers,
-    buf: @[u8; 64],
+    buf: @[u8],
     len: u64
 ) {
-    let lim: u64 = match len <= SI_MAX_NAME_BYTES {
+    let capped: u64 = match len <= SI_MAX_NAME_BYTES {
         true -> len,
         _ -> SI_MAX_NAME_BYTES
+    };
+    let lim: u64 = match capped <= buf.length {
+        true -> capped,
+        _ -> buf.length
     };
     transition lim == 0u64 {
         true -> {},

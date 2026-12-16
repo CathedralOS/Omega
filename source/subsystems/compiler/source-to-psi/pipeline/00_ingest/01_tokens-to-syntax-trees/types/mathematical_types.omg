@@ -117,7 +117,7 @@ public machine annotation(
     crashes? Trap
 {
     mutable frames: [Frame; 1024];
-    walk(source, stream, cursor, generation, tables, @mutable frames, 0, Step::Atom, |tokens|::COMPACT_MAX_TOKENS)
+    walk(source, stream, cursor, generation, tables, @mutable frames[..], 0, Step::Atom, |tokens|::COMPACT_MAX_TOKENS)
 
     machine walk(
         source: @[u8],
@@ -125,7 +125,7 @@ public machine annotation(
         cursor: |input|::ParserCursor,
         generation: u32,
         tables: @mutable |trees|::SyntaxTreeTables,
-        frames: @mutable [Frame; 1024],
+        frames: @mutable [Frame],
         depth: u64,
         step: Step,
         fuel: u64
@@ -153,7 +153,7 @@ machine advance(
     cursor: |input|::ParserCursor,
     generation: u32,
     tables: @mutable |trees|::SyntaxTreeTables,
-    frames: @mutable [Frame; 1024],
+    frames: @mutable [Frame],
     depth: u64,
     step: Step
 ) -> Progress

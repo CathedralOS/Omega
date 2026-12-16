@@ -373,13 +373,13 @@ public machine reject_private_types_in_public_signatures(
     }
 
     machine zero_bitmap_16(
-        bm: @mutable [u64; 16],
+        bm: @mutable [u64],
         idx: u64
     )
-        requires idx <= 16u64
-        terminates by 16u64 - idx
+        requires idx <= bm.length
+        terminates by bm.length - idx
     {
-        transition idx == 16u64 {
+        transition idx == bm.length {
             true -> {},
             false -> {
                 bm[idx] = 0u64;
@@ -397,13 +397,14 @@ public machine reject_private_types_in_public_signatures(
         owner_package_id: u32,
         stack: @mutable [u32],
         stack_depth: u64,
-        visited: @mutable [u64; 16],
+        visited: @mutable [u64],
         rem_unvisited: u64,
         output: @mutable [PrivateExposureDiagnostic],
         exposure_count: u64
     ) -> ExposureStepResult
         requires stack.length <= 1048576u64
         requires stack_depth <= stack.length
+        requires 16u64 <= visited.length
         requires rem_unvisited <= 1024u64
         terminates by 1048577u64 * rem_unvisited + stack_depth
     {
@@ -545,7 +546,7 @@ public machine reject_private_types_in_public_signatures(
                             true -> PrivateExposureResult { count: clamp_u64_to_u32(exposure_count), overflow: true },
                             false -> {
                                 mutable visited: [u64; 16];
-                                zero_bitmap_16(@mutable visited, 0u64);
+                                zero_bitmap_16(@mutable visited[..], 0u64);
                                 stack[0u64] = root.root_type_node;
                                 let walked: ExposureStepResult = walk_type_stack(
                                     private_bitmap,
@@ -556,7 +557,7 @@ public machine reject_private_types_in_public_signatures(
                                     root.owner_package_id,
                                     stack,
                                     1u64,
-                                    @mutable visited,
+                                    @mutable visited[..],
                                     1024u64,
                                     output,
                                     exposure_count

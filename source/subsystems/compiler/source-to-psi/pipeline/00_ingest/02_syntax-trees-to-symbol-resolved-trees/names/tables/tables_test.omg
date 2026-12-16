@@ -173,26 +173,26 @@ public machine test_spelled_integers_parsing_and_dedup(
     bufs.name_buf[0u64] = 102u8;
     bufs.name_buf[1u64] = 111u8;
     bufs.name_buf[2u64] = 111u8;
-    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 3u64);
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf[..], 3u64);
     require_true(!bufs.spelled.family_heads && bufs.spelled.carrier_len == 0u64);
 
     // Fixed-slot width "u64" -> ignored (already in fixed roster).
     bufs.name_buf[0u64] = 117u8;
     bufs.name_buf[1u64] = 54u8;
     bufs.name_buf[2u64] = 52u8;
-    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 3u64);
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf[..], 3u64);
     require_true(bufs.spelled.carrier_len == 0u64);
 
     // Leading-zero invalid spelling "u08" -> rejected.
     bufs.name_buf[0u64] = 117u8;
     bufs.name_buf[1u64] = 48u8;
     bufs.name_buf[2u64] = 56u8;
-    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 3u64);
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf[..], 3u64);
     require_true(bufs.spelled.carrier_len == 0u64);
 
     // Bare family head "i" -> sets family_heads.
     bufs.name_buf[0u64] = 105u8;
-    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 1u64);
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf[..], 1u64);
     require_true(bufs.spelled.family_heads);
 
     // Non-standard carriers "i257", "u13", and duplicate "u13" -> sorted unique [u13, i257].
@@ -200,13 +200,13 @@ public machine test_spelled_integers_parsing_and_dedup(
     bufs.name_buf[1u64] = 50u8;
     bufs.name_buf[2u64] = 53u8;
     bufs.name_buf[3u64] = 55u8;
-    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 4u64);
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf[..], 4u64);
 
     bufs.name_buf[0u64] = 117u8;
     bufs.name_buf[1u64] = 49u8;
     bufs.name_buf[2u64] = 51u8;
-    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 3u64);
-    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf, 3u64);
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf[..], 3u64);
+    |si|::si_record_name(@mutable bufs.spelled, @bufs.name_buf[..], 3u64);
 
     require_true(bufs.spelled.carrier_len == 2u64);
     require_true(bufs.spelled.carriers[0u64].sign == |si|::SIGN_UNSIGNED && bufs.spelled.carriers[0u64].bits == 13u64);

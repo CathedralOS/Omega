@@ -116,21 +116,21 @@ public machine classify_canonical_encoding(
             let root_node: DecodedConstValueNode = nodes[root_value_node as u64];
             let structured: bool = root_node.value_kind == DECODED_VALUE_ARRAY || root_node.value_kind == DECODED_VALUE_RECORD || root_node.value_kind == DECODED_VALUE_VARIANT;
             mutable visited: [u64; 16];
-            zero_bitmap_16(@mutable visited, 0u64);
+            zero_bitmap_16(@mutable visited[..], 0u64);
             work_stack[0u64] = root_value_node;
-            let nominal: bool = scan_for_nominal_carrier(nodes, child_indices, work_stack, 1u64, @mutable visited, 1024u64);
+            let nominal: bool = scan_for_nominal_carrier(nodes, child_indices, work_stack, 1u64, @mutable visited[..], 1024u64);
             EncodingClassification { has_nominal_carrier: nominal, is_structured: structured }
         }
     }
 
     machine zero_bitmap_16(
-        bm: @mutable [u64; 16],
+        bm: @mutable [u64],
         idx: u64
     )
-        requires idx <= 16u64
-        terminates by 16u64 - idx
+        requires idx <= bm.length
+        terminates by bm.length - idx
     {
-        transition idx == 16u64 {
+        transition idx == bm.length {
             true -> {},
             false -> {
                 bm[idx] = 0u64;
@@ -162,11 +162,12 @@ public machine classify_canonical_encoding(
         child_indices: @[u32],
         work_stack: @mutable [u32],
         stack_depth: u64,
-        visited: @mutable [u64; 16],
+        visited: @mutable [u64],
         rem_unvisited: u64
     ) -> bool
         requires work_stack.length <= 1048576u64
         requires stack_depth <= work_stack.length
+        requires 16u64 <= visited.length
         requires rem_unvisited <= 1024u64
         terminates by 1048577u64 * rem_unvisited + stack_depth
     {

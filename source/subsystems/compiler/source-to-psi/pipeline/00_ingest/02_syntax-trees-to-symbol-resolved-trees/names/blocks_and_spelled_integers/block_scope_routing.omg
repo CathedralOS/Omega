@@ -67,7 +67,7 @@ machine append_direct_blocks_for_operand(
         true -> output_count,
         false -> {
             mutable visited: [u64; 16];
-            zero_bitmap_16(@mutable visited, 0u64);
+            zero_bitmap_16(@mutable visited[..], 0u64);
             work_stack[0u64] = root_expression;
             drain_operand_stack(
                 expressions,
@@ -75,7 +75,7 @@ machine append_direct_blocks_for_operand(
                 statement_ordinal,
                 work_stack,
                 1u64,
-                @mutable visited,
+                @mutable visited[..],
                 1024u64,
                 output_blocks,
                 statement_output_start,
@@ -85,13 +85,13 @@ machine append_direct_blocks_for_operand(
     }
 
     machine zero_bitmap_16(
-        bm: @mutable [u64; 16],
+        bm: @mutable [u64],
         idx: u64
     )
-        requires idx <= 16u64
-        terminates by 16u64 - idx
+        requires idx <= bm.length
+        terminates by bm.length - idx
     {
-        transition idx == 16u64 {
+        transition idx == bm.length {
             true -> {},
             false -> {
                 bm[idx] = 0u64;
@@ -124,7 +124,7 @@ machine append_direct_blocks_for_operand(
         statement_ordinal: u32,
         work_stack: @mutable [u32],
         stack_depth: u64,
-        visited: @mutable [u64; 16],
+        visited: @mutable [u64],
         rem_unvisited: u64,
         output_blocks: @mutable [DiscoveredStatementBlock],
         statement_output_start: u64,
@@ -132,6 +132,7 @@ machine append_direct_blocks_for_operand(
     ) -> u64
         requires work_stack.length <= 1048576u64
         requires stack_depth <= work_stack.length
+        requires 16u64 <= visited.length
         requires rem_unvisited <= 1024u64
         requires statement_output_start <= output_count
         ensures result >= output_count

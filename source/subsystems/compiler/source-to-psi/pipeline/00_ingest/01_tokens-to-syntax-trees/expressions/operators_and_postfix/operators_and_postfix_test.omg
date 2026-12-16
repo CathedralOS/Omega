@@ -35,7 +35,7 @@ machine scan_punctuation(
     mutable kinds: [u8; 4];
     mutable starts: [u32; 5];
     match source.length <= 4u64 {
-        true -> scan(source, @mutable kinds, @mutable starts, 0u64, 0u64),
+        true -> scan(source, @mutable kinds[..], @mutable starts[..], 0u64, 0u64),
         false -> {
             crash Trap;
         }
@@ -43,12 +43,12 @@ machine scan_punctuation(
 
     machine scan(
         text: @[u8],
-        codes: @mutable [u8; 4],
-        offsets: @mutable [u32; 5],
+        codes: @mutable [u8],
+        offsets: @mutable [u32],
         index: u64,
         count: u64
     ) -> |operators|::OperatorSliceResult
-        requires index <= text.length, text.length <= 4u64, count <= 4u64
+        requires 4u64 <= codes.length, 5u64 <= offsets.length, index <= text.length, text.length <= 4u64, count <= 4u64
         crashes? Trap
         terminates by 4u64 - count
     {
