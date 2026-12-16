@@ -1172,11 +1172,10 @@ impl ReachableProgramInfo {
         self.qualified.iter().any(|(qual, member)| {
             member == method_name
                 && (qual == trait_name || qual.rsplit("::").next() == Some(trait_name))
-        }) || self.names.iter().any(|entry| {
-            entry == &qualified
-                || entry == method_name
-                || entry.ends_with(&format!("::{qualified}"))
-        })
+        }) || self
+            .names
+            .iter()
+            .any(|entry| entry == &qualified || entry.ends_with(&format!("::{qualified}")))
     }
 }
 
@@ -1417,6 +1416,20 @@ fn collect_machine_refs_in_expr(
             }
         }
         ExpressionNode::Call(call) => {
+            if super::build_ops::is_designated_build_call(context.syntax, call) {
+                // Designated `Build::*` operations name product declarations as
+                // Build metadata (`scoped_execution.md`); never pull product
+                // machines into Build-time reachability.
+                if let Some(&builder_arg) = context
+                    .syntax
+                    .expressions
+                    .expression_handles(call.arguments)
+                    .first()
+                {
+                    collect_machine_refs_in_expr(context, builder_arg, symbols, names, qualified);
+                }
+                return;
+            }
             let target_name = call.target.as_str(context.syntax);
             if !target_name.is_empty() {
                 names.push(target_name.to_owned());
