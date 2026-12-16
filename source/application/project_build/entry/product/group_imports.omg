@@ -77,7 +77,7 @@ public machine select(
     members: @[|ids|::Identifier],
     output: @mutable |authored|::EntryImports
 ) -> |deferred|::Selection {
-    |deferred|::reset(output);
+    |authored|::reset(output);
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
     transition {

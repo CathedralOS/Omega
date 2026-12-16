@@ -30,6 +30,17 @@ public data Occurrence [copy] {
     target: Target;
 }
 
+// A package import must wait for a supplied Build library. Its root is
+// the dependency alias, not the file alias written after "as". Both
+// spans refer to EntryImports.paths and grant no local file access.
+public data PendingPackage [copy] {
+    source_id: u64;
+    generation: u32;
+    ordinal: u64;
+    root: |custody|::TextSpan;
+    path: |custody|::TextSpan;
+}
+
 // Imports keep their original use ordinals. Repeated local paths select
 // one captured file regardless of the number of aliases.
 public data EntryImports [copy] {
@@ -41,6 +52,19 @@ public data EntryImports [copy] {
     entry_length: u64;
     local_paths: [|custody|::TextSpan; IMPORT_CAPACITY];
     local_count: u64;
+    packages: [PendingPackage; IMPORT_CAPACITY];
+    package_count: u64;
+}
+
+public machine reset(
+    imports: @mutable EntryImports
+) {
+    imports.capture_only = false;
+    imports.count = 0;
+    imports.used = 0;
+    imports.entry_length = 0;
+    imports.local_count = 0;
+    imports.package_count = 0;
 }
 
 public machine request(
@@ -71,10 +95,8 @@ machine request_in_scope(
     transition {
         root.kind != |ids|::IDENT_KIND_MISSING && (!valid(source.length, source_id, generation, root) || start >= end || end > source.length) -> false,
         imports.capture_only && scope != |files|::SCOPE_BUILD -> false,
-        root.kind != |ids|::IDENT_KIND_MISSING && start < end && end <= source.length && (imports.capture_only || !|bytes|::bytes_equal(@source[start..end], "omega")) ->
-            scope == |files|::SCOPE_BUILD,
+        imports.capture_only && root.kind != |ids|::IDENT_KIND_MISSING -> true,
         members.length == 0 || !valid_members(source.length, source_id, generation, members, 0) -> false,
-        at >= imports.edges.length -> false,
         _ -> {
             mutable text: |ids|::IdentifierTextArena;
             let path: |ids|::Identifier = |ids|::ident_join_path_with(source, @mutable text, members, "/");
@@ -83,9 +105,13 @@ machine request_in_scope(
                 false -> false,
                 true -> {
                     let name: @[u8] = @text.owned_bytes[..length];
-                    transition root.kind == |ids|::IDENT_KIND_MISSING {
-                        true -> local_path(name, source_id, ordinal, imports),
-                        false -> {
+                    transition {
+                        root.kind == |ids|::IDENT_KIND_MISSING -> local_path(name, source_id, ordinal, imports),
+                        start >= end || end > source.length -> false,
+                        !|bytes|::bytes_equal(@source[start..end], "omega") ->
+                            scope == |files|::SCOPE_BUILD && pending_package(@source[start..end], name, source_id, generation, ordinal, imports),
+                        at >= imports.edges.length -> false,
+                        _ -> {
                             let slot: u64 = lookup(name, |installed|::UNIT_COUNT);
                             let route: |files|::FileSelectionOutcome = |files|::select_toolchain_import(scope, name, slot < FILE_COUNT);
                             transition route.kind == |files|::SELECTION_SELECTED && slot < FILE_COUNT {
@@ -174,6 +200,64 @@ machine copy_path(
     }
 }
 
+// Append a normalized file name. Until the caller commits the new
+// cursor, any partial bytes remain outside the visible prefix.
+machine write_path(
+    paths: @mutable [u8],
+    used: u64,
+    name: @[u8]
+) -> u64 {
+    let end: u64 = used +| name.length;
+    let limit: u64 = end +| 4;
+    transition {
+        used >= end || end > paths.length || end >= limit || used >= limit || limit > paths.length || end - used != name.length || limit - end != 4 -> 0,
+        _ -> {
+            copy_path(@mutable paths[used..end], name, 0);
+            copy_path(@mutable paths[end..limit], ".omg", 0);
+            match |files|::is_normal_relative_omg(@paths[used..limit]) {
+                true -> limit,
+                false -> 0
+            }
+        }
+    }
+}
+
+machine pending_package(
+    root: @[u8],
+    name: @[u8],
+    source_id: u64,
+    generation: u32,
+    ordinal: u64,
+    imports: @mutable EntryImports
+) -> bool {
+    let at: u64 = imports.package_count;
+    let used: u64 = imports.used;
+    let start: u64 = used +| root.length;
+    transition {
+        generation == 0 || imports.entry_length != 0 || at >= imports.packages.length -> false,
+        start <= used || start > imports.paths.length || start - used != root.length -> false,
+        _ -> {
+            let limit: u64 = write_path(@mutable imports.paths[..], start, name);
+            transition limit > start {
+                false -> false,
+                true -> {
+                    copy_path(@mutable imports.paths[used..start], root, 0);
+                    imports.packages[at] = PendingPackage {
+                        source_id: source_id,
+                        generation: generation,
+                        ordinal: ordinal,
+                        root: |custody|::TextSpan { start: used, len: root.length },
+                        path: |custody|::TextSpan { start: start, len: limit - start }
+                    };
+                    imports.used = limit;
+                    imports.package_count = at + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
 data Reservation [copy] {
     case Invalid;
     case Entry;
@@ -240,23 +324,14 @@ machine reserve(
         slot < count -> Reservation::Local { slot: slot },
         count >= imports.local_paths.length -> Reservation::Invalid,
         _ -> {
-            let end: u64 = used +| name.length;
-            let limit: u64 = end +| 4;
-            transition {
-                used >= end || end > imports.paths.length || end >= limit || used >= limit || limit > imports.paths.length || end - used != name.length || limit - end != 4 ->
-                    Reservation::Invalid,
-                _ -> {
-                    copy_path(@mutable imports.paths[used..end], name, 0);
-                    copy_path(@mutable imports.paths[end..limit], ".omg", 0);
-                    transition |files|::is_normal_relative_omg(@imports.paths[used..limit]) {
-                        false -> Reservation::Invalid,
-                        true -> {
-                            imports.local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
-                            imports.used = limit;
-                            imports.local_count = count + 1;
-                            Reservation::Local { slot: count }
-                        }
-                    }
+            let limit: u64 = write_path(@mutable imports.paths[..], used, name);
+            transition limit > used {
+                false -> Reservation::Invalid,
+                true -> {
+                    imports.local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
+                    imports.used = limit;
+                    imports.local_count = count + 1;
+                    Reservation::Local { slot: count }
                 }
             }
         }
@@ -367,8 +442,8 @@ machine closure(
 ) -> bool {
     selection.product = product;
     mutable expanded: [bool; FILE_COUNT];
-    (product || entry.entry_length == 0) && entry.count <= entry.edges.length && add_entry(entry, selection, 0) && expand(selection, @mutable expanded[..], 0)
-        && (product || add_core(selection, FILE_COUNT, 0))
+    (product || entry.entry_length == 0) && (!product || entry.package_count == 0) && entry.package_count <= entry.packages.length && entry.count <= entry.edges.length
+        && add_entry(entry, selection, 0) && expand(selection, @mutable expanded[..], 0) && (product || add_core(selection, FILE_COUNT, 0))
 
     machine add_entry(
         entry: @EntryImports,

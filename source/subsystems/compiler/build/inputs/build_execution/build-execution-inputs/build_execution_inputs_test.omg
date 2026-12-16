@@ -1,4 +1,5 @@
 use build_imports.omg as authored;
+use {build_inputs}/package_construction.omg as bytes;
 use local_sources.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use prelude_sources.omg as prelude;
@@ -491,6 +492,52 @@ public machine test_prelude_selects_only_admitted_build_sources()
     }
 }
 
+public machine test_package_imports_wait_for_a_supplied_build_library()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "use {system}/time_host.omg as clocks;";
+    let root: |ids|::Identifier = name(5, 11);
+    let path: [|ids|::Identifier; 1] = [name(13, 22)];
+    mutable input: |authored|::EntryImports;
+    require_true(|authored|::request(source, 0, 1, root, @path[..], 6, @mutable input));
+    require_true(input.package_count == 1 && input.local_count == 0 && input.count == 0 && input.used == 19);
+    let request: |authored|::PendingPackage = input.packages[0];
+    require_true(request.source_id == 0 && request.generation == 1 && request.ordinal == 6);
+    require_true(request.root.start == 0 && request.root.len == 6 && request.path.start == 6 && request.path.len == 13);
+    require_true(|bytes|::bytes_equal(@input.paths[..6], "system"));
+    require_true(|bytes|::bytes_equal(@input.paths[6..19], "time_host.omg"));
+    require_true(!|local_sources|::begin("main.omg", @mutable input));
+    require_true(!|local_sources|::request(source, 0, 1, root, @path[..], 7, @mutable input));
+    let helper: |ids|::Identifier = item(5, 11);
+    let member: [|ids|::Identifier; 1] = [item(13, 22)];
+    require_true(!|authored|::request(source, 25, 26, helper, @path[..], 6, @mutable input));
+    require_true(input.package_count == 1 && input.used == 19);
+    require_true(|authored|::request(source, 25, 26, helper, @member[..], 6, @mutable input));
+    require_true(input.packages[1].source_id == 25 && input.packages[1].generation == 26 && input.packages[1].ordinal == 6);
+    require_true(input.package_count == 2 && input.local_count == 0 && input.count == 0);
+    // Exhausting either table must leave the visible prefix intact.
+    let prior: u64 = input.used;
+    input.package_count = input.packages.length;
+    require_true(!|authored|::request(source, 0, 1, root, @path[..], 7, @mutable input));
+    require_true(input.used == prior);
+    input.package_count = 2;
+    input.used = input.paths.length - 18;
+    require_true(!|authored|::request(source, 0, 1, root, @path[..], 7, @mutable input));
+    require_true(input.package_count == 2 && input.used == input.paths.length - 18);
+    |authored|::reset(@mutable input);
+    input.capture_only = true;
+    require_true(|authored|::request(source, 0, 1, root, @path[..], 6, @mutable input));
+    require_true(input.package_count == 0 && input.used == 0 && input.count == 0 && input.local_count == 0);
+
+    machine item(
+        start: u64,
+        end: u64
+    ) -> |ids|::Identifier {
+        |ids|::ident_source_backed(26, |rel|::SyntaxSourceSpan { source_id: 25, span: |rel|::SyntaxSpan { start: start, end: end } })
+    }
+}
+
 public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable_pages()
     satisfies BuildExecutionInputsTests::run
     crashes? Trap
@@ -505,7 +552,7 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     require_true(!|authored|::request(source, 0, 2, root, @path[..], 0, @mutable requests));
     require_true(!|authored|::request("use {omega}/build/dependencx.omg;", 0, 1, root, @path[..], 0, @mutable requests));
     require_true(|authored|::request("use {other}/build/dependency.omg;", 0, 1, root, @path[..], 0, @mutable requests));
-    require_true(requests.count == 0);
+    require_true(requests.count == 0 && requests.package_count == 1 && requests.local_count == 0);
     require_true(|authored|::request(source, 0, 1, root, @path[..], 1, @mutable requests));
     require_true(|authored|::request(source, 0, 1, root, @path[..], 2, @mutable requests));
     path[1] = name(18, 25);
