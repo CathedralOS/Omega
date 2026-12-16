@@ -1055,6 +1055,7 @@ machine finalize_frame_geometry(
                         saved_link_size,
                         outgoing_extent,
                         shadow_bytes,
+                        pres_align,
                         is_low_pres,
                         low_pres,
                         pres_off_res.value,
@@ -1071,6 +1072,26 @@ machine finalize_frame_geometry(
     }
 }
 
+// Mirrors `frame-admission::frame_layout::top_aligned_preservation_offset`.
+public machine top_aligned_preservation_offset(
+    base_preservation_offset: u64,
+    used_area_bytes: u64,
+    frame_size_bytes: u64,
+    preservation_alignment: u64,
+    has_callee_saves: bool
+) -> u64 {
+    match !has_callee_saves || preservation_alignment == 0u64 || used_area_bytes < base_preservation_offset || frame_size_bytes < used_area_bytes {
+        true -> base_preservation_offset,
+        false -> {
+            let top_padding: u64 = frame_size_bytes - used_area_bytes;
+            match top_padding != 0u64 && (top_padding % preservation_alignment) == 0u64 && base_preservation_offset <= 18446744073709551615u64 - top_padding {
+                true -> base_preservation_offset + top_padding,
+                false -> base_preservation_offset
+            }
+        }
+    }
+}
+
 machine finalize_custody_and_probe(
     contract: TargetFrameContract,
     contains_call: bool,
@@ -1078,6 +1099,7 @@ machine finalize_custody_and_probe(
     saved_link_size: u64,
     outgoing_extent: u64,
     shadow_bytes: u32,
+    pres_align: u64,
     is_low_pres: bool,
     low_pres: LowPreservationArea,
     pres_offset: u64,
@@ -1114,12 +1136,16 @@ machine finalize_custody_and_probe(
                         false -> 0u64
                     };
                     let committed: u64 = frame_size - red_zone_resident;
+                    let final_pres_offset: u64 = match !is_low_pres {
+                        true -> top_aligned_preservation_offset(pres_offset, used_area_bytes, frame_size, pres_align, callee_save_count > 0u64),
+                        false -> pres_offset
+                    };
                     finish_layout_checks(
                         contract.commit_granule_bytes,
                         stack_align,
                         outgoing_extent,
                         shadow_bytes,
-                        pres_offset,
+                        final_pres_offset,
                         frame_size,
                         red_zone_resident,
                         committed,
