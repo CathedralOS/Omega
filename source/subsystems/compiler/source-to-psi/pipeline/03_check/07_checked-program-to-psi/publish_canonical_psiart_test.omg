@@ -972,8 +972,11 @@ public machine test_scalar_array_and_slice_share_the_primitive_row(
     verdict.admitted = true;
     require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     require_ok(bufs.workspace.input.structural_type_count == 4 && bufs.workspace.input.struct_op_count == 5);
-    require_ok(bufs.workspace.input.structural_types[0].shape_tag == |type_wire|::TAG_PRIMITIVE_SCALAR);
-    require_ok(bufs.workspace.input.structural_types[0].primitive_scalar.width_bits == 64);
+    let carrier: |canonical_publish|::PublishedScalarSpec = |canonical_publish|::PublishedScalarSpec {
+        kind: |canonical_publish|::SCALAR_KIND_UNSIGNED,
+        width: 64
+    };
+    require_ok(|canonical_publish|::structural_type_is_primitive_scalar(@bufs.workspace.input.structural_types[0], carrier));
     require_ok(bufs.workspace.input.structural_types[1].target_type == 1 && bufs.workspace.input.structural_types[1].array_length == 2);
     require_ok(bufs.workspace.input.structural_types[2].target_type == 1 && !bufs.workspace.input.structural_types[2].has_target_access);
     require_ok(bufs.workspace.input.structural_types[3].target_type == 1 && bufs.workspace.input.structural_types[3].has_target_access);
