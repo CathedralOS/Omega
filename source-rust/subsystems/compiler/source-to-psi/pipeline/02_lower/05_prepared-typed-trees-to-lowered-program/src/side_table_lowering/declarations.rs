@@ -3,7 +3,7 @@
 
 use arena::IdTable;
 use prepared_source::side_table::SpecId;
-use semantic_vocabulary::MachineId;
+use semantic_vocabulary::{AtomicCellType, MachineId};
 use syntax_trees::item::{ConformanceMember, Item, ItemHandle, Machine, State};
 use terminal_check_tables::{Checked, Construct};
 use typed_trees::side_table::TypeId;
@@ -12,7 +12,7 @@ use super::context::{LoweredMachinePlan, LoweredRecordMetadata, MachineSource, S
 use super::contracts::{lower_data_requires, lower_machine_contracts};
 use crate::body::{
     Borrowed, BorrowedReferent, Ceiling, CrashCeiling, OperationalCeilings, RecordType, Regions,
-    Signature, Termination, source_multiplicity,
+    Signature, StorageShape, Termination, source_multiplicity,
 };
 use crate::{Unserved, refuse};
 
@@ -30,17 +30,25 @@ pub(crate) fn lower_declarations_and_signatures(
     let mut data_items: Vec<(u32, ItemHandle)> = Vec::new();
     let mut machine_sources: Vec<(u32, MachineSource)> = Vec::new();
     let mut boundary_items: Vec<(u32, ItemHandle)> = Vec::new();
+    let mut nested_in_generic: Vec<ItemHandle> = Vec::new();
 
     let root_items: Vec<ItemHandle> = context.syntax.roots.items.clone();
     for &item_handle in &root_items {
         index_item_tree(
             context,
             item_handle,
+            false,
             &mut data_items,
             &mut machine_sources,
             &mut boundary_items,
+            &mut nested_in_generic,
         );
     }
+
+    // Pass 1b: Pre-register compiler-builtin shorthand atomic cell types (`AtomicBool`,
+    // `AtomicI8`..`AtomicI64`, `AtomicU8`..`AtomicU128`) referenced in user declarations so
+    // records containing atomic cell fields lower with canonical `StorageShape::AtomicCell`.
+    preregister_builtin_atomic_records(context, &data_items, &machine_sources);
 
     // Pass 2: Reserve StructuralTypeId slots for all monomorphic Data declarations so
     // self-referential or forward-referenced record/sum fields resolve cleanly. Generic
@@ -304,11 +312,31 @@ pub(crate) fn lower_declarations_and_signatures(
     // (or fall back to monomorphic machines if no specializations were pre-registered).
     let mut signatures: IdTable<MachineId, Signature> = IdTable::default();
 
+    let _ = skipped_proof_data;
+    let primary_source_id = root_items
+        .first()
+        .and_then(|&h| match context.syntax.items.item(h) {
+            Item::Machine(m) => Some(m.name.source_span().source_id),
+            Item::Data(d) => Some(d.name.source_span().source_id),
+            _ => None,
+        });
+    let has_multiple_sources = root_items.iter().any(|&h| {
+        let sid = match context.syntax.items.item(h) {
+            Item::Machine(m) => Some(m.name.source_span().source_id),
+            Item::Data(d) => Some(d.name.source_span().source_id),
+            _ => None,
+        };
+        sid.is_some() && sid != primary_source_id
+    });
+    let is_imported_proof_machine = |context: &SideTableContext<'_>, decl: &Machine| -> bool {
+        !skipped_data_symbols.is_empty()
+            && has_multiple_sources
+            && Some(decl.name.source_span().source_id) != primary_source_id
+            && machine_references_skipped_data(context, decl, &skipped_data_symbols)
+    };
+
     if context.prepared.specialization_count() > 0 {
         let effective_entry = entry_specialization.or_else(|| {
-            if !skipped_proof_data {
-                return None;
-            }
             for spec_slot in 0..context.prepared.specialization_count() {
                 let entry = context.prepared.specs[spec_slot];
                 if let Some(source) = context.machine_source_for_symbol(entry.declaration_symbol_id)
@@ -335,12 +363,18 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            if entry.type_args.is_empty()
-                && context
-                    .machine_decl(source)
-                    .is_some_and(|decl| !decl.type_parameters.is_empty())
-            {
-                continue;
+            let spec_type_args = context.prepared.specialization_type_args(spec_id);
+            if let Some(decl) = context.machine_decl(source) {
+                if is_imported_proof_machine(context, decl) {
+                    continue;
+                }
+                if entry.type_args.is_empty()
+                    && (!decl.type_parameters.is_empty()
+                        || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
+                        || machine_has_uninstantiated_generic_param(context, decl, spec_type_args))
+                {
+                    continue;
+                }
             }
             plan_machine_states(
                 context,
@@ -369,9 +403,10 @@ pub(crate) fn lower_declarations_and_signatures(
             {
                 continue;
             }
-            if context
-                .machine_decl(source)
-                .is_some_and(|decl| !decl.type_parameters.is_empty())
+            if let Some(decl) = context.machine_decl(source)
+                && (!decl.type_parameters.is_empty()
+                    || is_imported_proof_machine(context, decl)
+                    || machine_has_uninstantiated_generic_param(context, decl, &[]))
             {
                 continue;
             }
@@ -379,9 +414,11 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     } else {
         for &(symbol_id, source) in &machine_sources {
-            if context
-                .machine_decl(source)
-                .is_some_and(|decl| !decl.type_parameters.is_empty())
+            if let Some(decl) = context.machine_decl(source)
+                && (!decl.type_parameters.is_empty()
+                    || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
+                    || is_imported_proof_machine(context, decl)
+                    || machine_has_uninstantiated_generic_param(context, decl, &[]))
             {
                 continue;
             }
@@ -537,9 +574,11 @@ fn collect_data_dep_symbols_in_type_id(
 fn index_item_tree(
     context: &mut SideTableContext<'_>,
     item_handle: ItemHandle,
+    in_generic_scope: bool,
     data_items: &mut Vec<(u32, ItemHandle)>,
     machine_sources: &mut Vec<(u32, MachineSource)>,
     boundary_items: &mut Vec<(u32, ItemHandle)>,
+    nested_in_generic: &mut Vec<ItemHandle>,
 ) {
     let symbol_id = context
         .resolved
@@ -575,19 +614,25 @@ fn index_item_tree(
             }
         }
         Item::Machine(machine_decl) => {
+            if in_generic_scope {
+                nested_in_generic.push(item_handle);
+            }
             if machine_decl.bodyless || machine_decl.boundary {
                 boundary_items.push((symbol_id, item_handle));
             } else if symbol_id != 0 {
                 machine_sources.push((symbol_id, MachineSource::Item(item_handle)));
             }
+            let child_generic = in_generic_scope || !machine_decl.type_parameters.is_empty();
             let nested_handles: Vec<ItemHandle> = machine_decl.nested_machines.handles().collect();
             for nested_handle in nested_handles {
                 index_item_tree(
                     context,
                     nested_handle,
+                    child_generic,
                     data_items,
                     machine_sources,
                     boundary_items,
+                    nested_in_generic,
                 );
             }
         }
@@ -619,15 +664,19 @@ fn index_item_tree(
                     if symbol_id != 0 && member_count == 1 {
                         context.bind_conformance_member(symbol_id, item_handle, member_index);
                     }
+                    let child_generic =
+                        in_generic_scope || !machine_decl.type_parameters.is_empty();
                     let nested_handles: Vec<ItemHandle> =
                         machine_decl.nested_machines.handles().collect();
                     for nested_handle in nested_handles {
                         index_item_tree(
                             context,
                             nested_handle,
+                            child_generic,
                             data_items,
                             machine_sources,
                             boundary_items,
+                            nested_in_generic,
                         );
                     }
                     machine_sources.push((0, member_source));
@@ -731,7 +780,7 @@ fn lower_machine_signature(
 
     if let Some(state) = state {
         let param_handles = context.syntax.items.state_parameters(state.parameters);
-        for (position, &param_handle) in param_handles.iter().enumerate() {
+        for &param_handle in param_handles {
             let param = context.syntax.items.state_parameter(param_handle);
             let raw_type_id = context
                 .type_reference_type(param.type_reference)
@@ -744,15 +793,20 @@ fn lower_machine_signature(
                 })?;
             let concrete_type_id =
                 substitute_generic_param_type(context, raw_type_id, &spec_type_args);
-            let value_type = context
-                .lower_type(machine_id, concrete_type_id, &spec_type_args)?
-                .ok_or_else(|| {
-                    refuse(
-                        machine_id,
-                        Construct::Machine,
-                        Unserved::Parameter("unit parameter type not supported"),
-                    )
-                })?;
+            let Some(mut value_type) =
+                context.lower_type(machine_id, concrete_type_id, &spec_type_args)?
+            else {
+                // Zero-sized unit parameter (`()`) carries no runtime storage slot
+                // (e.g. reflection compiler primitives `callable(declaration: ())`).
+                continue;
+            };
+            if let crate::body::ValueType::Scalar(_, ref mut qualification) = value_type
+                && qualification.policy.is_none()
+                && let Some(policy) = context.policy_for_type_reference(param.type_reference)
+            {
+                qualification.policy = Some(policy);
+            }
+            let position = parameters.len();
             let syntax_ref_access = match context
                 .syntax
                 .type_references
@@ -825,7 +879,14 @@ fn lower_machine_signature(
                         )
                     })?;
             let concrete = substitute_generic_param_type(context, raw_return_type, &spec_type_args);
-            context.lower_type(machine_id, concrete, &spec_type_args)?
+            let mut return_type = context.lower_type(machine_id, concrete, &spec_type_args)?;
+            if let Some(crate::body::ValueType::Scalar(_, ref mut qualification)) = return_type
+                && qualification.policy.is_none()
+                && let Some(policy) = context.policy_for_type_reference(state.return_type)
+            {
+                qualification.policy = Some(policy);
+            }
+            return_type
         } else {
             None
         }
@@ -1053,6 +1114,20 @@ fn collect_reachable_machine_sources(
     {
         reachable.push(entry_source);
         worklist.push(entry_source);
+        // Seed all machines declared in the entry file so every authored user machine
+        // (including uncalled helpers and negative-test targets) stays checked.
+        if let Some(entry_decl) = context.machine_decl(entry_source) {
+            let entry_source_id = entry_decl.name.source_span().source_id;
+            for &(_, candidate) in all_sources {
+                if let Some(cand_decl) = context.machine_decl(candidate)
+                    && cand_decl.name.source_span().source_id == entry_source_id
+                    && !reachable.contains(&candidate)
+                {
+                    reachable.push(candidate);
+                    worklist.push(candidate);
+                }
+            }
+        }
     } else {
         return all_sources.iter().map(|&(_, src)| src).collect();
     }
@@ -1127,8 +1202,10 @@ fn collect_reachable_machine_sources(
                     }
                 }
                 MachineSource::Item(_) => {
-                    (sym != 0 && referenced_names.iter().any(|name| name == cand_name))
-                        || referenced_names.iter().any(|name| name == cand_name)
+                    cand_decl.name.source_span().source_id
+                        == machine_decl.name.source_span().source_id
+                        && ((sym != 0 && referenced_names.iter().any(|name| name == cand_name))
+                            || referenced_names.iter().any(|name| name == cand_name))
                 }
             };
             if matched {
@@ -1301,5 +1378,449 @@ fn collect_machine_refs_in_expr(
             collect_machine_refs_in_expr(context, range.end, symbols, names, qualified);
         }
         _ => {}
+    }
+}
+
+fn builtin_atomic_cell_for_name(name: &str) -> Option<AtomicCellType> {
+    use semantic_vocabulary::{IntegerSign, IntegerType};
+    match name {
+        "AtomicBool" => Some(AtomicCellType::Boolean),
+        "AtomicI8" => IntegerType::new(IntegerSign::Signed, 8)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicI16" => IntegerType::new(IntegerSign::Signed, 16)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicI32" => IntegerType::new(IntegerSign::Signed, 32)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicI64" => IntegerType::new(IntegerSign::Signed, 64)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicU8" => IntegerType::new(IntegerSign::Unsigned, 8)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicU16" => IntegerType::new(IntegerSign::Unsigned, 16)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicU32" => IntegerType::new(IntegerSign::Unsigned, 32)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicU64" => IntegerType::new(IntegerSign::Unsigned, 64)
+            .ok()
+            .map(AtomicCellType::Integer),
+        "AtomicU128" => IntegerType::new(IntegerSign::Unsigned, 128)
+            .ok()
+            .map(AtomicCellType::Integer),
+        _ => None,
+    }
+}
+
+fn preregister_builtin_atomic_in_type_ref(
+    context: &mut SideTableContext<'_>,
+    type_ref: syntax_trees::types::TypeReferenceHandle,
+    data_items: &[(u32, ItemHandle)],
+) {
+    if !type_ref.is_valid() {
+        return;
+    }
+    match context.syntax.type_references.type_reference(type_ref) {
+        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+            let name = ident.as_str(context.syntax);
+            let Some(cell) = builtin_atomic_cell_for_name(name) else {
+                return;
+            };
+            let Some(type_id) = context.type_reference_type(type_ref) else {
+                return;
+            };
+            let Some(row) = context.typed.type_pool.row(type_id) else {
+                return;
+            };
+            if row.kind != typed_trees::side_table::TypeKind::Data {
+                return;
+            }
+            let symbol_id = row.data_first;
+            if context.record_for_symbol(symbol_id).is_some()
+                || data_items.iter().any(|&(sym, _)| sym == symbol_id)
+            {
+                return;
+            }
+            let record_id = context.records.push(RecordType {
+                multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+                cleanup: None,
+                identity: name.to_owned(),
+                shape: StorageShape::AtomicCell(cell, crate::body::Qualification::NONE),
+                requires: Vec::new(),
+                authored_layout: None,
+                has_erased_lifetimes: false,
+                erased: Vec::new(),
+            });
+            context.bind_symbol_record(symbol_id, record_id);
+            context.record_metadata.push(LoweredRecordMetadata {
+                field_names: Vec::new(),
+                case_names: Vec::new(),
+                case_field_names: Vec::new(),
+            });
+        }
+        syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
+            let inner = *referee;
+            preregister_builtin_atomic_in_type_ref(context, inner, data_items);
+        }
+        syntax_trees::types::TypeReferenceNode::Slice { element_type, .. }
+        | syntax_trees::types::TypeReferenceNode::FixedArray { element_type, .. } => {
+            let inner = *element_type;
+            preregister_builtin_atomic_in_type_ref(context, inner, data_items);
+        }
+        _ => {}
+    }
+}
+
+fn preregister_builtin_atomic_records(
+    context: &mut SideTableContext<'_>,
+    data_items: &[(u32, ItemHandle)],
+    machine_sources: &[(u32, MachineSource)],
+) {
+    let mut type_refs: Vec<syntax_trees::types::TypeReferenceHandle> = Vec::new();
+    for &(_, item_handle) in data_items {
+        let Item::Data(definition) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        for member in context.syntax.items.data_members(definition.members) {
+            match member {
+                syntax_trees::item::DataMember::Field(field) => {
+                    type_refs.push(field.type_reference);
+                }
+                syntax_trees::item::DataMember::Variant(variant) => {
+                    for field in context.syntax.items.data_payload_fields(variant.payload) {
+                        type_refs.push(field.type_reference);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for &(_, source) in machine_sources {
+        let Some(decl) = context.machine_decl(source) else {
+            continue;
+        };
+        for &state_handle in context.syntax.items.state_handles(decl.states) {
+            let state = context.syntax.items.state(state_handle);
+            for &param_handle in context.syntax.items.state_parameters(state.parameters) {
+                type_refs.push(
+                    context
+                        .syntax
+                        .items
+                        .state_parameter(param_handle)
+                        .type_reference,
+                );
+            }
+            if state.return_type.is_valid() {
+                type_refs.push(state.return_type);
+            }
+        }
+    }
+    for type_ref in type_refs {
+        preregister_builtin_atomic_in_type_ref(context, type_ref, data_items);
+    }
+}
+
+fn type_id_references_any_symbol(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    symbols: &[u32],
+) -> bool {
+    let Some(row) = context.typed.type_pool.row(type_id) else {
+        return false;
+    };
+    match row.kind {
+        typed_trees::side_table::TypeKind::Data => symbols.contains(&row.data_first),
+        typed_trees::side_table::TypeKind::Reference
+        | typed_trees::side_table::TypeKind::Slice
+        | typed_trees::side_table::TypeKind::Array => TypeId::new(row.data_first)
+            .is_some_and(|inner| type_id_references_any_symbol(context, inner, symbols)),
+        typed_trees::side_table::TypeKind::Tuple
+        | typed_trees::side_table::TypeKind::GenericInstance => context
+            .typed
+            .type_pool
+            .arguments_slice(row.data_first, row.data_second)
+            .iter()
+            .filter_map(|&raw| TypeId::new(raw))
+            .any(|inner| type_id_references_any_symbol(context, inner, symbols)),
+        _ => false,
+    }
+}
+
+fn machine_references_skipped_data(
+    context: &SideTableContext<'_>,
+    machine_decl: &Machine,
+    skipped_data_symbols: &[u32],
+) -> bool {
+    for &state_handle in context.syntax.items.state_handles(machine_decl.states) {
+        let state = context.syntax.items.state(state_handle);
+        for &param_handle in context.syntax.items.state_parameters(state.parameters) {
+            let param = context.syntax.items.state_parameter(param_handle);
+            if let Some(ty) = context.type_reference_type(param.type_reference)
+                && type_id_references_any_symbol(context, ty, skipped_data_symbols)
+            {
+                return true;
+            }
+        }
+        if state.return_type.is_valid()
+            && let Some(ty) = context.type_reference_type(state.return_type)
+            && type_id_references_any_symbol(context, ty, skipped_data_symbols)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn type_id_has_uninstantiated_generic_param(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    spec_type_args: &[u32],
+) -> bool {
+    let Some(row) = context.typed.type_pool.row(type_id) else {
+        return false;
+    };
+    match row.kind {
+        typed_trees::side_table::TypeKind::GenericParam => spec_type_args
+            .get(row.data_second as usize)
+            .copied()
+            .and_then(TypeId::new)
+            .is_none(),
+        typed_trees::side_table::TypeKind::Reference
+        | typed_trees::side_table::TypeKind::Slice
+        | typed_trees::side_table::TypeKind::Array => {
+            TypeId::new(row.data_first).is_some_and(|inner| {
+                type_id_has_uninstantiated_generic_param(context, inner, spec_type_args)
+            })
+        }
+        typed_trees::side_table::TypeKind::Tuple
+        | typed_trees::side_table::TypeKind::GenericInstance => context
+            .typed
+            .type_pool
+            .arguments_slice(row.data_first, row.data_second)
+            .iter()
+            .filter_map(|&raw| TypeId::new(raw))
+            .any(|inner| type_id_has_uninstantiated_generic_param(context, inner, spec_type_args)),
+        _ => false,
+    }
+}
+
+fn machine_has_uninstantiated_generic_param(
+    context: &SideTableContext<'_>,
+    machine_decl: &Machine,
+    spec_type_args: &[u32],
+) -> bool {
+    for &state_handle in context.syntax.items.state_handles(machine_decl.states) {
+        let state = context.syntax.items.state(state_handle);
+        for &param_handle in context.syntax.items.state_parameters(state.parameters) {
+            let param = context.syntax.items.state_parameter(param_handle);
+            if let Some(ty) = context.type_reference_type(param.type_reference)
+                && type_id_has_uninstantiated_generic_param(context, ty, spec_type_args)
+            {
+                return true;
+            }
+        }
+        if state.return_type.is_valid()
+            && let Some(ty) = context.type_reference_type(state.return_type)
+            && type_id_has_uninstantiated_generic_param(context, ty, spec_type_args)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod decl_tests {
+    use super::*;
+    use crate::side_table_lowering::{SideTableLoweringInput, lower_from_side_tables};
+    use arena::HandleSpan;
+    use prepared_source::side_table::PreparedSideTable;
+    use source_text::{SourceId, SourceSpan};
+    use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+    use syntax_trees::SyntaxTrees;
+    use syntax_trees::identifier::Identifier;
+    use syntax_trees::item::{
+        DataDefinition, DataField, DataMember, DataProperties, DataVariant, StateParameterNode,
+    };
+    use syntax_trees::statement::StatementNode;
+    use typed_trees::side_table::{TypeKind, TypedSideTable, TypedSideTableCounts};
+
+    fn test_ident_in(name: &str, source_id: SourceId) -> Identifier {
+        Identifier::new(
+            name.to_owned(),
+            SourceSpan {
+                source_id,
+                span: source_text::Span {
+                    start: 0,
+                    end: name.len(),
+                },
+            },
+        )
+    }
+
+    fn test_ident(name: &str) -> Identifier {
+        test_ident_in(name, SourceId(1))
+    }
+
+    #[test]
+    fn builtin_atomic_names_unit_param_elision_and_skipped_recursive_lemmas_lower_cleanly() {
+        assert_eq!(
+            builtin_atomic_cell_for_name("AtomicBool"),
+            Some(AtomicCellType::Boolean)
+        );
+        assert!(builtin_atomic_cell_for_name("AtomicU32").is_some());
+        assert!(builtin_atomic_cell_for_name("AtomicI64").is_some());
+        assert!(builtin_atomic_cell_for_name("NotAtomic").is_none());
+
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+
+        let nat_ref = syntax.type_references.insert_named(test_ident("Nat"));
+        let prev_field = syntax.items.append_data_payload_field(DataField {
+            name: test_ident("prev"),
+            type_reference: nat_ref,
+            ..Default::default()
+        });
+        let zero_case = syntax
+            .items
+            .append_data_member(DataMember::Variant(DataVariant {
+                name: test_ident("Zero"),
+                payload: Default::default(),
+                ..Default::default()
+            }));
+        let _succ_case = syntax
+            .items
+            .append_data_member(DataMember::Variant(DataVariant {
+                name: test_ident("Succ"),
+                payload: HandleSpan::from_parts(prev_field, 1),
+                ..Default::default()
+            }));
+        let make_data = |name: &str, members: HandleSpan<DataMember>| {
+            Item::Data(DataDefinition {
+                name: test_ident(name),
+                is_public: true,
+                supply_mode: Default::default(),
+                lifetime_parameters: Vec::new(),
+                type_parameters: Default::default(),
+                generic_instance: None,
+                conformance_bounds: Vec::new(),
+                properties: DataProperties::default(),
+                quotient: None,
+                cleanup_selection: None,
+                requires_facts: Default::default(),
+                members,
+            })
+        };
+        let nat_item =
+            syntax.push_root_item(make_data("Nat", HandleSpan::from_parts(zero_case, 2)));
+
+        let atomic_ref = syntax
+            .type_references
+            .insert_named(test_ident("AtomicBool"));
+        let cell_field = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                name: test_ident("value"),
+                type_reference: atomic_ref,
+                ..Default::default()
+            }));
+        let cell_item =
+            syntax.push_root_item(make_data("Cell", HandleSpan::from_parts(cell_field, 1)));
+
+        let nat_ret_ref = syntax.type_references.insert_named(test_ident("Nat"));
+        let lemma_state = syntax.items.insert_state(&State {
+            name: test_ident_in("zero", SourceId(2)),
+            return_type: nat_ret_ref,
+            ..Default::default()
+        });
+        let lemma_state_ref = syntax.items.append_state_handle(lemma_state);
+        let lemma_item = syntax.push_root_item(Item::Machine(Machine {
+            name: test_ident_in("zero", SourceId(2)),
+            states: HandleSpan::from_parts(lemma_state_ref, 1),
+            ..Default::default()
+        }));
+
+        let unit_ref = syntax.type_references.insert_named(test_ident("()"));
+        let u32_ref = syntax.type_references.insert_named(test_ident("u32"));
+        let unit_param_node = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: test_ident("declaration"),
+                type_reference: unit_ref,
+                ..Default::default()
+            });
+        let unit_param = syntax.items.append_state_parameter_handle(unit_param_node);
+        let lit_seven =
+            syntax
+                .expressions
+                .insert(syntax_trees::expression::ExpressionNode::Integer(
+                    numeric_literals::IntegerLiteral::from_value(7),
+                ));
+        let ret_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(lit_seven));
+        let ret_stmt_ref = syntax.items.append_statement_handle(ret_stmt);
+        let helper_state = syntax.items.insert_state(&State {
+            name: test_ident("helper"),
+            parameters: HandleSpan::from_parts(unit_param, 1),
+            return_type: u32_ref,
+            statements: HandleSpan::from_parts(ret_stmt_ref, 1),
+            ..Default::default()
+        });
+        let helper_state_ref = syntax.items.append_state_handle(helper_state);
+        let helper_item = syntax.push_root_item(Item::Machine(Machine {
+            name: test_ident("helper"),
+            states: HandleSpan::from_parts(helper_state_ref, 1),
+            ..Default::default()
+        }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_nat = SymbolId::from_zero_based(1);
+        let sym_cell = SymbolId::from_zero_based(2);
+        let sym_atomic = SymbolId::from_zero_based(3);
+        let sym_lemma = SymbolId::from_zero_based(4);
+        let sym_helper = SymbolId::from_zero_based(5);
+        resolved.bind_item_symbol(&dense, nat_item, sym_nat);
+        resolved.bind_item_symbol(&dense, cell_item, sym_cell);
+        resolved.bind_item_symbol(&dense, lemma_item, sym_lemma);
+        resolved.bind_item_symbol(&dense, helper_item, sym_helper);
+
+        let mut typed = TypedSideTable::from_counts(TypedSideTableCounts {
+            item_count: dense.items.len(),
+            expression_count: dense.expressions.len(),
+            statement_count: dense.statements.len(),
+            type_reference_count: dense.type_references.len(),
+            symbol_count: 8,
+        });
+        let nat_ty = typed.type_pool.intern(TypeKind::Data, sym_nat.raw(), 0, 0);
+        let atomic_ty = typed
+            .type_pool
+            .intern(TypeKind::Data, sym_atomic.raw(), 0, 0);
+        typed.bind_type_reference_type(dense.type_reference_slot(nat_ref).unwrap(), nat_ty);
+        typed.bind_type_reference_type(dense.type_reference_slot(nat_ret_ref).unwrap(), nat_ty);
+        typed.bind_type_reference_type(dense.type_reference_slot(atomic_ref).unwrap(), atomic_ty);
+        typed.bind_type_reference_type(dense.type_reference_slot(unit_ref).unwrap(), TypeId::UNIT);
+        typed.bind_type_reference_type(dense.type_reference_slot(u32_ref).unwrap(), TypeId::U32);
+        typed.bind_expression_type(dense.expression_slot(lit_seven).unwrap(), TypeId::U32);
+
+        let prepared = PreparedSideTable::new();
+        let elaboration = lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+        .expect("should skip Nat lemma, preregister AtomicBool, and elide () parameter");
+        assert_eq!(
+            elaboration.module.machines.len(),
+            1,
+            "only runtime `helper` machine should be emitted (Nat lemma skipped)"
+        );
     }
 }
