@@ -2939,12 +2939,12 @@ public machine supports_scalar_output(
     body.ok && body.has_empty_write_frame && !body.has_trapping_integer && !body.has_safety_obligations
 }
 
-// The register pipeline admits these checked integer operations. Division,
-// remainder and exact conversion need additional target legalization.
+// Binary checked integers have a native realization. Exact conversion
+// still needs its own source and destination carrier projection.
 public machine native_checked_integer(
     kind: u8
 ) -> bool {
-    kind >= |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT && kind <= |structural|::OP_EXACT_INTEGER_MULTIPLY
+    kind >= |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT && kind <= |structural|::OP_SATURATING_INTEGER_REMAINDER
 }
 
 public machine supports_native_output(
