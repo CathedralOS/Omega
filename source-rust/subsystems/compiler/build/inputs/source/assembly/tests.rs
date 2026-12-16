@@ -213,19 +213,8 @@ fn original_build_bindings_retain_their_real_toolchain_requirement_calls() {
         "Build calls retain their declarations: {unresolved:?}"
     );
     let mut occurrences = Vec::new();
-    for (_, expression) in typed.expression_table.expression_entries() {
-        let source_compiler::representations::source_state::expression::ExpressionNode::Call(call) =
-            expression
-        else {
-            continue;
-        };
-        if !call.build_selection.is_valid() {
-            continue;
-        }
-        let request = typed
-            .expression_table
-            .build_selection_request(call.build_selection)
-            .expect("a captured Build call keeps its real selection request");
+    for (target_symbol, request) in typed.build_selection_call_entries() {
+        let request = request.expect("a captured Build call keeps its real selection request");
         let source_compiler::representations::declaration_selection::BuildSelectionRequest::Entry(
             binding,
         ) = request
@@ -233,7 +222,7 @@ fn original_build_bindings_retain_their_real_toolchain_requirement_calls() {
             continue;
         };
         let (owner, signature) = typed
-            .trait_machine_signature(call.target_symbol)
+            .trait_machine_signature(target_symbol)
             .expect("the protocol call retains its exact requirement declaration");
         let owner_source = typed
             .symbols
@@ -242,7 +231,7 @@ fn original_build_bindings_retain_their_real_toolchain_requirement_calls() {
             .expect("the requirement retains its real toolchain source");
         assert_eq!(owner_source.path, Path::new("<build-prelude>"));
         assert_eq!(owner_source.origin, SourceOrigin::Toolchain);
-        assert_eq!(signature.symbol, call.target_symbol);
+        assert_eq!(signature.symbol, target_symbol);
         let authored = sources
             .file_at(binding.source_span)
             .expect("the Build request retains its authored source");

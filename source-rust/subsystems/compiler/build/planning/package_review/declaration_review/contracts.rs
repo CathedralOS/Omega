@@ -9,16 +9,18 @@ use review_evidence::record::{
     PackageReviewMatchFieldAction, PackageReviewMatchPattern, PackageReviewNominalIdentity,
     PackageReviewTypeIdentity,
 };
+use source_compiler::representations::source_state::contract_expressions::{
+    ContractCallTypeArguments, ContractExpression, ContractLayoutQuery, ContractMatchFieldAction,
+    ContractMatchPattern,
+};
 use source_compiler::representations::source_state::expression::{
-    BinaryOperator, CollectionMeasure, CompletedValueCapture, ExpressionHandle, ExpressionNode,
-    MatchFieldAction, MatchPattern, MemberSelection, TableIndexedExpression, TableUnaryExpression,
+    BinaryOperator, CollectionMeasure, CompletedValueCapture, ExpressionHandle, MemberSelection,
     UnaryOperator,
 };
 use source_compiler::representations::source_state::mathematical::MathematicalBody;
-use source_compiler::representations::source_state::static_applications::StaticMachineBindingValue;
 use source_compiler::representations::source_state::type_identity::builtin_type_identity;
 use source_compiler::representations::source_state::types::{
-    TypeReferenceHandle, TypeReferenceNode, builtin_type_atom,
+    TypeReferenceHandle, builtin_type_atom,
 };
 use symbols::SymbolHandle;
 
@@ -137,7 +139,7 @@ impl PolicySource<'_> {
         reviewed_operands: [&PackageReviewContractExpression; 2],
     ) -> Result<(), Vec<Diagnostic>> {
         let typed = self.typed();
-        let ExpressionNode::Binary(binary) = typed.expression_table.expression(expression) else {
+        let Some(ContractExpression::Binary(binary)) = typed.contract_expression(expression) else {
             return Err(unavailable("a non-binary contract operator"));
         };
         // Conjunction and disjunction are fixed clause connectives, not
@@ -153,10 +155,7 @@ impl PolicySource<'_> {
         let operands = if reviewed_operands.into_iter().any(mathematical_integer) {
             // Both operands of a checked mathematical operation live in Int.
             // An anonymous literal takes that meaning from its other operand.
-            let reference = typed
-                .symbols
-                .builtin_atom_symbol(symbols::BuiltinTypeAtom::Int)
-                .and_then(|symbol| typed.type_reference_table.find_named_type_reference(symbol));
+            let reference = typed.builtin_named_type_reference(symbols::BuiltinTypeAtom::Int);
             [reference; 2]
         } else {
             [
@@ -243,16 +242,17 @@ impl PolicySource<'_> {
         depth: usize,
     ) -> Result<Option<TypeReferenceHandle>, Vec<Diagnostic>> {
         let typed = self.typed();
-        let table = &typed.expression_table;
-        if depth > 128 || !table.expression_is_valid(expression) {
+        if depth > 128 {
             return Err(unavailable("an invalid or over-deep contract operand"));
         }
-        let retained = table.constructed_value_type_reference(expression);
-        if retained.is_valid() && typed.type_reference_table.contains_type_reference(retained) {
+        let Some(node) = typed.contract_expression(expression) else {
+            return Err(unavailable("an invalid or over-deep contract operand"));
+        };
+        if let Some(retained) = typed.contract_constructed_value_type(expression) {
             return Ok(Some(retained));
         }
-        let (atom, policy) = match table.expression(expression) {
-            ExpressionNode::Name(name) => {
+        let (atom, policy) = match node {
+            ContractExpression::Name(name) => {
                 if let Some((symbol, value_type)) = scope.subject
                     && symbol.is_valid()
                     && name.symbol == symbol
@@ -291,48 +291,50 @@ impl PolicySource<'_> {
                     "a contract name outside its declaration's scope",
                 ));
             }
-            ExpressionNode::Member(member) if member.selection.field_symbol().is_valid() => {
+            ContractExpression::Member { selection, .. } if selection.field_symbol().is_valid() => {
                 return self
                     .typed()
-                    .unique_declared_field_by_symbol(member.selection.field_symbol())
+                    .unique_declared_field_by_symbol(selection.field_symbol())
                     .map(|field| Some(field.type_reference))
                     .ok_or_else(|| unavailable("a contract field's declared type"));
             }
-            ExpressionNode::Member(member)
-                if member.selection
-                    == MemberSelection::CollectionMeasure(CollectionMeasure::Length) =>
-            {
-                (
-                    symbols::BuiltinTypeAtom::U64,
-                    numerics::arithmetic::ArithmeticDomain::Exact,
-                )
-            }
-            ExpressionNode::Call(call) => {
+            ContractExpression::Member {
+                selection: MemberSelection::CollectionMeasure(CollectionMeasure::Length),
+                ..
+            } => (
+                symbols::BuiltinTypeAtom::U64,
+                numerics::arithmetic::ArithmeticDomain::Exact,
+            ),
+            ContractExpression::Call(call) => {
                 // Projection has already retained this operand's nominal call.
                 // Use the selected declaration's result for the enclosing operator.
-                let binding = call.authored_call_binding.as_ref().filter(|binding| {
-                    binding.selected == call.target_symbol && binding.original == binding.selected
-                });
-                let result = binding.and_then(|binding| {
-                    let (machine, state) = if let Some(machine) = typed.machine(binding.selected) {
+                let result = call.exact_authored_call_target.and_then(|selected| {
+                    let (machine, state) = if let Some(machine) = typed.machine(selected) {
                         (machine, typed.machine_states(machine).iter().next()?)
                     } else {
-                        typed.unique_machine_by_entry_state_symbol(binding.selected)?
+                        typed.unique_machine_by_entry_state_symbol(selected)?
                     };
                     (machine.is_public && machine.type_parameters.is_empty())
                         .then_some(state.return_type)
                 });
                 return result
-                    .filter(|result| typed.type_reference_table.contains_type_reference(*result))
+                    .filter(|result| typed.contains_type_reference(*result))
                     .map(Some)
                     .ok_or_else(|| unavailable("a contract call's declared result type"));
             }
-            ExpressionNode::Indexed(indexed) => {
+            ContractExpression::Indexed { collection, index } => {
                 return self
-                    .builtin_index_element_type(expression, indexed, scope, match_subjects, depth)
+                    .builtin_index_element_type(
+                        expression,
+                        collection,
+                        index,
+                        scope,
+                        match_subjects,
+                        depth,
+                    )
                     .map(Some);
             }
-            ExpressionNode::Binary(binary) if binary.operator.is_arithmetic() => {
+            ContractExpression::Binary(binary) if binary.operator.is_arithmetic() => {
                 use source_compiler::representations::source_state::{
                     closed_numeric::has_anonymous_numeric_results, operator::core_integer_result,
                 };
@@ -351,50 +353,42 @@ impl PolicySource<'_> {
                 .map(Some)
                 .ok_or_else(|| unavailable("a computed contract operand's integer type"));
             }
-            ExpressionNode::Cast(cast) if cast.result_type.is_valid() => {
+            ContractExpression::Cast(cast) if cast.result_type.is_valid() => {
                 return Ok(Some(cast.result_type));
             }
-            ExpressionNode::Integer(literal) => {
+            ContractExpression::Integer(literal) => {
                 let Some(landing) = literal.landing() else {
                     return Ok(None);
                 };
                 (builtin_type_atom(landing.landed_type), landing.domain)
             }
-            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
-                let reference = self
-                    .operand_type(unary.operand, scope, match_subjects, depth + 1)?
-                    .filter(|value| typed.type_reference_table.contains_type_reference(*value))
-                    .ok_or_else(|| unavailable("the source type of a contract reference read"))?;
-                let TypeReferenceNode::Reference { referee, .. } =
-                    typed.type_reference_table.type_reference(reference)
-                else {
-                    return Err(unavailable(
-                        "the referent type of a contract reference read",
-                    ));
-                };
+            ContractExpression::Unary {
+                operator: UnaryOperator::Dereference,
+                operand,
+            } => {
+                let reference = self.operand_type(operand, scope, match_subjects, depth + 1)?;
                 return typed
-                    .type_reference_table
-                    .contains_type_reference(*referee)
-                    .then_some(Some(*referee))
-                    .ok_or_else(|| {
-                        unavailable("the declared referent of a contract reference read")
-                    });
+                    .contract_reference_target_type(reference)
+                    .map(Some)
+                    .map_err(unavailable);
             }
-            ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::BitwiseNot => {
+            ContractExpression::Unary {
+                operator: UnaryOperator::BitwiseNot,
+                operand,
+            } => {
                 // Complement preserves the operand's integer carrier and arithmetic policy.
-                return self.operand_type(unary.operand, scope, match_subjects, depth + 1);
+                return self.operand_type(operand, scope, match_subjects, depth + 1);
             }
-            ExpressionNode::SavedSubject(saved) => {
+            ContractExpression::SavedSubject(saved) => {
                 let Some(position) = match_subjects
                     .iter()
                     .position(|capture| *capture == saved.capture)
                 else {
                     return Err(unavailable("a saved match subject outside its match scope"));
                 };
-                if !table.contains_value_capture(saved.capture) {
+                let Some(completed) = typed.contract_value_capture(saved.capture) else {
                     return Err(unavailable("an invalid saved match subject capture"));
-                }
-                let completed = table.value_capture(saved.capture);
+                };
                 return self.operand_type(
                     completed.subject,
                     scope,
@@ -402,33 +396,26 @@ impl PolicySource<'_> {
                     depth + 1,
                 );
             }
-            ExpressionNode::Match(dispatch) => {
-                let captures = table.match_captures(*dispatch);
+            ContractExpression::Match(dispatch) => {
                 let mut nested = match_subjects.to_vec();
-                nested.extend_from_slice(captures);
-                let Some(first) = table.match_arms(dispatch.arms).first() else {
+                nested.extend_from_slice(dispatch.captures);
+                let Some(first) = dispatch.arms.first() else {
                     return Err(unavailable("an empty contract match"));
                 };
                 return self.operand_type(first.value, scope, &nested, depth + 1);
             }
-            ExpressionNode::Boolean(_)
-            | ExpressionNode::Unary(TableUnaryExpression {
+            ContractExpression::Boolean(_)
+            | ContractExpression::Unary {
                 operator: UnaryOperator::LogicalNot,
                 ..
-            }) => (
+            } => (
                 symbols::BuiltinTypeAtom::Bool,
                 numerics::arithmetic::ArithmeticDomain::Exact,
             ),
             _ => return Err(unavailable("a contract operand's recorded type")),
         };
         let reference = typed
-            .symbols
-            .builtin_atom_symbol(atom)
-            .and_then(|symbol| {
-                typed
-                    .type_reference_table
-                    .find_arithmetic_result_type_reference(symbol, policy)
-            })
+            .builtin_arithmetic_type_reference(atom, policy)
             .ok_or_else(|| unavailable("a contract operand's declared type"))?;
         Ok(Some(reference))
     }
@@ -436,7 +423,8 @@ impl PolicySource<'_> {
     fn builtin_index_element_type(
         &self,
         expression: ExpressionHandle,
-        indexed: &TableIndexedExpression,
+        collection_expression: ExpressionHandle,
+        index_expression: ExpressionHandle,
         scope: ContractScope<'_>,
         match_subjects: &[arena::Handle<CompletedValueCapture>],
         depth: usize,
@@ -447,9 +435,9 @@ impl PolicySource<'_> {
         };
         let typed = self.typed();
         let collection = self
-            .operand_type(indexed.collection, scope, match_subjects, depth + 1)?
+            .operand_type(collection_expression, scope, match_subjects, depth + 1)?
             .ok_or_else(|| unavailable("an indexed contract collection's declared type"))?;
-        let index = self.operand_type(indexed.index, scope, match_subjects, depth + 1)?;
+        let index = self.operand_type(index_expression, scope, match_subjects, depth + 1)?;
         if !builtin_index_read_is_spelled(
             typed,
             scope.owner,
@@ -505,19 +493,17 @@ impl PolicySource<'_> {
         if !head.is_valid() {
             return Ok(None);
         }
-        let table = &self.typed().expression_table;
-        if !table.expression_is_valid(head) {
+        let Some(node) = self.typed().contract_expression(head) else {
             return Err(unavailable("an invalid contract match pattern head"));
-        }
-        let symbol = match table.expression(head) {
-            ExpressionNode::Name(name)
-                if name.symbol.is_valid() && !name.static_application.is_valid() =>
+        };
+        let symbol = match node {
+            ContractExpression::Name(name)
+                if name.symbol.is_valid() && !name.has_static_application =>
             {
                 name.symbol
             }
-            ExpressionNode::StructLiteral(literal) if literal.fields.is_empty() => literal
+            ContractExpression::StructLiteral(literal) if literal.fields.is_empty() => literal
                 .case_symbol
-                .filter(|symbol| symbol.is_valid())
                 .or_else(|| {
                     literal
                         .type_symbol
@@ -540,17 +526,15 @@ impl PolicySource<'_> {
     ) -> Result<PackageReviewContractExpression, Vec<Diagnostic>> {
         use PackageReviewContractBinaryOperator as Output;
         use PackageReviewContractExpression as Expression;
-        if depth > 128
-            || !self
-                .typed()
-                .expression_table
-                .expression_is_valid(expression)
-        {
+        if depth > 128 {
             return Err(unavailable("an invalid or over-deep contract expression"));
         }
-        Ok(match self.typed().expression_table.expression(expression) {
-            ExpressionNode::Boolean(value) => Expression::Boolean(*value),
-            ExpressionNode::Integer(literal) => {
+        let Some(node) = self.typed().contract_expression(expression) else {
+            return Err(unavailable("an invalid or over-deep contract expression"));
+        };
+        Ok(match node {
+            ContractExpression::Boolean(value) => Expression::Boolean(value),
+            ContractExpression::Integer(literal) => {
                 let value = literal
                     .value_bignum()
                     .ok_or_else(|| unavailable("the value of an integer literal"))?;
@@ -573,7 +557,7 @@ impl PolicySource<'_> {
                     value
                 }
             }
-            ExpressionNode::Float(literal) => {
+            ContractExpression::Float(literal) => {
                 use numeric_literals::FloatFormat;
                 use review_evidence::record::PackageReviewFloatLiteral;
                 Expression::Float(match literal.landing() {
@@ -584,11 +568,9 @@ impl PolicySource<'_> {
                     None => return Err(unavailable("the checked width of a floating literal")),
                 })
             }
-            ExpressionNode::String(bytes) => Expression::ByteSequence(bytes.to_vec()),
-            ExpressionNode::ArrayLiteral(values) => Expression::Array(
-                self.typed()
-                    .expression_table
-                    .expression_handles(*values)
+            ContractExpression::ByteSequence(bytes) => Expression::ByteSequence(bytes.to_vec()),
+            ContractExpression::Array(values) => Expression::Array(
+                values
                     .iter()
                     .map(|value| {
                         self.scoped_expression_in(
@@ -601,32 +583,22 @@ impl PolicySource<'_> {
                     })
                     .collect::<Result<_, _>>()?,
             ),
-            ExpressionNode::StructLiteral(literal) => {
-                let case_symbol = literal.case_symbol.filter(|symbol| symbol.is_valid());
-                let plain_application = !literal.application_type.is_valid()
-                    || (self
-                        .typed()
-                        .type_reference_table
-                        .contains_type_reference(literal.application_type)
-                        && matches!(
-                            self.typed()
-                                .type_reference_table
-                                .type_reference(literal.application_type),
-                            TypeReferenceNode::Named { symbol, .. }
-                                if *symbol == literal.type_symbol
-                        ));
-                if literal.package.is_some()
+            ContractExpression::StructLiteral(literal) => {
+                if literal.has_package
                     || literal.zero_omitted_fields
-                    || !plain_application
+                    || !literal.plain_application
                     || !literal.type_symbol.is_valid()
-                    || (literal.case_name.is_some() && case_symbol.is_none())
+                    || (literal.has_case_name && literal.case_symbol.is_none())
                 {
                     return Err(unavailable("a contract constructor expression"));
                 }
                 let data = self.nominal(literal.type_symbol)?;
-                let case = case_symbol.map(|symbol| self.nominal(symbol)).transpose()?;
+                let case = literal
+                    .case_symbol
+                    .map(|symbol| self.nominal(symbol))
+                    .transpose()?;
                 let mut fields = Vec::with_capacity(literal.fields.len());
-                for field in self.typed().expression_table.struct_fields(literal.fields) {
+                for field in literal.fields {
                     if !field.field_symbol.is_valid() {
                         return Err(unavailable("an unresolved contract constructor field"));
                     }
@@ -643,11 +615,14 @@ impl PolicySource<'_> {
                 }
                 Expression::Constructor { data, case, fields }
             }
-            ExpressionNode::Range(range) => {
-                let endpoint = |value: ExpressionHandle| {
+            ContractExpression::Range {
+                start,
+                end,
+                end_inclusive,
+            } => {
+                let endpoint = |value: Option<ExpressionHandle>| {
                     value
-                        .is_valid()
-                        .then(|| {
+                        .map(|value| {
                             self.scoped_expression_in(
                                 value,
                                 scope,
@@ -660,22 +635,22 @@ impl PolicySource<'_> {
                         .transpose()
                 };
                 Expression::Range {
-                    start: endpoint(range.start)?,
-                    end: endpoint(range.end)?,
-                    end_inclusive: range.end_inclusive,
+                    start: endpoint(start)?,
+                    end: endpoint(end)?,
+                    end_inclusive,
                 }
             }
-            ExpressionNode::Borrow(borrow) => Expression::Reference {
-                access: reference_access(borrow.access),
+            ContractExpression::Borrow { access, target } => Expression::Reference {
+                access: reference_access(access),
                 target: Box::new(self.scoped_expression_in(
-                    borrow.target,
+                    target,
                     scope,
                     exposure,
                     match_subjects,
                     depth + 1,
                 )?),
             },
-            ExpressionNode::Cast(cast) => {
+            ContractExpression::Cast(cast) => {
                 use language_core::cast_form::{CastEntryKind, CastForm};
                 let (form, target) = match cast.form {
                     CastForm::Value => (PackageReviewCastForm::Value, cast.target_type),
@@ -697,7 +672,7 @@ impl PolicySource<'_> {
                 };
                 let semantic_domain = if cast.semantic_domain_symbol.is_valid() {
                     Some(self.contract_domain(scope.owner, cast.semantic_domain_symbol)?)
-                } else if !cast.semantic_domain.is_empty() {
+                } else if cast.has_semantic_domain_spelling {
                     return Err(unavailable("an unresolved cast qualification"));
                 } else {
                     None
@@ -713,17 +688,15 @@ impl PolicySource<'_> {
                     target: self.declared_type_with_exposure(scope.owner, target, exposure)?,
                     arithmetic_domain: review_arithmetic_domain(cast.domain),
                     semantic_domain,
-                    semantic_domain_arguments: self
-                        .typed()
-                        .type_reference_table
-                        .type_reference_handles(cast.semantic_domain_arguments)
+                    semantic_domain_arguments: cast
+                        .semantic_domain_arguments
                         .iter()
                         .map(|r| self.declared_type_with_exposure(scope.owner, *r, exposure))
                         .collect::<Result<_, _>>()?,
                     form,
                 }
             }
-            ExpressionNode::Name(name) => {
+            ContractExpression::Name(name) => {
                 if scope
                     .subject
                     .is_some_and(|(symbol, _)| symbol.is_valid() && name.symbol == symbol)
@@ -776,19 +749,26 @@ impl PolicySource<'_> {
                     ));
                 }
             }
-            ExpressionNode::Indexed(indexed) => {
-                self.builtin_index_element_type(expression, indexed, scope, match_subjects, depth)?;
+            ContractExpression::Indexed { collection, index } => {
+                self.builtin_index_element_type(
+                    expression,
+                    collection,
+                    index,
+                    scope,
+                    match_subjects,
+                    depth,
+                )?;
                 Expression::Indexed {
                     meaning: PackageReviewContractOperatorMeaning::Builtin,
                     collection: Box::new(self.scoped_expression_in(
-                        indexed.collection,
+                        collection,
                         scope,
                         exposure,
                         match_subjects,
                         depth + 1,
                     )?),
                     index: Box::new(self.scoped_expression_in(
-                        indexed.index,
+                        index,
                         scope,
                         exposure,
                         match_subjects,
@@ -796,9 +776,9 @@ impl PolicySource<'_> {
                     )?),
                 }
             }
-            ExpressionNode::Unary(unary) => {
+            ContractExpression::Unary { operator, operand } => {
                 use review_evidence::record::PackageReviewContractUnaryOperator as Operator;
-                let operator = match unary.operator {
+                let operator = match operator {
                     UnaryOperator::LogicalNot => Operator::LogicalNot,
                     UnaryOperator::BitwiseNot => Operator::BitwiseNot,
                     UnaryOperator::Dereference => Operator::Dereference,
@@ -806,7 +786,7 @@ impl PolicySource<'_> {
                 Expression::Unary {
                     operator,
                     operand: Box::new(self.scoped_expression_in(
-                        unary.operand,
+                        operand,
                         scope,
                         exposure,
                         match_subjects,
@@ -814,9 +794,11 @@ impl PolicySource<'_> {
                     )?),
                 }
             }
-            ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::CaseMembership => {
-                let ExpressionNode::Name(case) =
-                    self.typed().expression_table.expression(binary.right)
+            ContractExpression::Binary(binary)
+                if binary.operator == BinaryOperator::CaseMembership =>
+            {
+                let Some(ContractExpression::Name(case)) =
+                    self.typed().contract_expression(binary.right)
                 else {
                     return Err(unavailable("the selected variant of a case test"));
                 };
@@ -837,7 +819,7 @@ impl PolicySource<'_> {
                     case: self.nominal(case.symbol)?,
                 }
             }
-            ExpressionNode::Call(call) if call.callback_result_relation.is_valid() => {
+            ContractExpression::Call(call) if call.callback_result_relation.is_valid() => {
                 // The checked relation names the caller's static callback. Its
                 // selected implementation can differ at each use of the caller.
                 let binder = scope
@@ -847,10 +829,8 @@ impl PolicySource<'_> {
                     .ok_or_else(|| {
                         unavailable("the static callback binder of a result relation")
                     })?;
-                let arguments = self
-                    .typed()
-                    .expression_table
-                    .expression_handles(call.arguments)
+                let arguments = call
+                    .arguments
                     .iter()
                     .map(|&argument| {
                         self.scoped_expression_in(
@@ -868,27 +848,18 @@ impl PolicySource<'_> {
                     arguments,
                 }
             }
-            ExpressionNode::Call(call) if call.layout_query.is_some() => {
+            ContractExpression::Call(call) if call.layout_query.is_some() => {
                 use language_core::data_layout_queries::DataLayoutQueryKind;
                 use review_evidence::record::PackageReviewLayoutQueryKind;
-                use source_compiler::representations::source_state::expression::DataLayoutQueryRequest;
-                let Some(DataLayoutQueryRequest::Type { kind, operand }) =
-                    call.layout_query.as_deref()
+                let Some(ContractLayoutQuery::Type {
+                    kind,
+                    type_reference,
+                }) = call.layout_query
                 else {
                     return Err(unavailable(
                         "the fixed type operand of a public layout observation",
                     ));
                 };
-                if !operand.type_reference.is_valid()
-                    || operand.const_literal.is_some()
-                    || operand.evidence_projection.is_some()
-                    || call.receiver.is_valid()
-                    || !call.arguments.is_empty()
-                {
-                    return Err(unavailable(
-                        "the fixed type operand of a public layout observation",
-                    ));
-                }
                 Expression::LayoutQuery {
                     kind: match kind {
                         DataLayoutQueryKind::Size => PackageReviewLayoutQueryKind::Size,
@@ -896,12 +867,12 @@ impl PolicySource<'_> {
                     },
                     operand: self.declared_type_with_exposure(
                         scope.owner,
-                        operand.type_reference,
+                        type_reference,
                         exposure,
                     )?,
                 }
             }
-            ExpressionNode::Call(call) => {
+            ContractExpression::Call(call) => {
                 let source = self.typed();
                 let is_identity = source
                     .symbols
@@ -912,65 +883,18 @@ impl PolicySource<'_> {
                 // the bundled library, applied at the operand's carrier.
                 // Its type arguments are the whole application, so the
                 // record keeps them beside the declaration's identity.
-                let applied_types = if call.authored_machine_application.is_valid() && !is_identity
-                {
-                    let application = source
-                        .expression_table
-                        .static_machine_application(call.authored_machine_application);
-                    let bindings = source
-                        .expression_table
-                        .static_machine_application_bindings(call.authored_machine_application);
-                    let types = bindings
-                        .iter()
-                        .map(|binding| match binding.value {
-                            StaticMachineBindingValue::Type(reference) => Some(reference),
-                            _ => None,
-                        })
-                        .collect::<Option<Vec<_>>>();
-                    types.filter(|types| {
-                        !types.is_empty()
-                            && types.len() == application.arguments.len()
-                            && application.selected_machine_arguments.is_empty()
-                            && application.input_selections.is_empty()
-                            && application.lifetime_bindings.is_empty()
-                            && application.conformance_selection.is_none()
-                            && !application.callable_contract_source.is_valid()
-                            && application.source_record_receiver.is_none()
-                            && application.forwarded_machine_binders.is_empty()
-                    })
+                let (applied_types, has_nonempty_application) = if is_identity {
+                    (None, false)
                 } else {
-                    None
+                    match call.applied_type_arguments {
+                        ContractCallTypeArguments::Types(types) => (Some(types), false),
+                        ContractCallTypeArguments::Unsupported => (None, true),
+                        ContractCallTypeArguments::None => (None, false),
+                    }
                 };
-                let has_nonempty_application = applied_types.is_none()
-                    && if call.authored_machine_application.is_valid() && !is_identity {
-                        let application = source
-                            .expression_table
-                            .static_machine_application(call.authored_machine_application);
-                        !application.arguments.is_empty()
-                            || !application.selected_machine_arguments.is_empty()
-                            || !application.input_selections.is_empty()
-                            || !application.bindings.is_empty()
-                            || !application.lifetime_bindings.is_empty()
-                            || application.conformance_selection.is_some()
-                            || application.callable_contract_source.is_valid()
-                            || application.source_record_receiver.is_some()
-                            || !application.forwarded_machine_binders.is_empty()
-                    } else {
-                        false
-                    };
-                if call.runtime_call.is_some()
+                if call.has_unsupported_features
                     || has_nonempty_application
-                    || call.static_machine_parameter.is_valid()
-                    || call.static_requirement_dispatch.is_some()
-                    || (!call.machine_arguments.is_empty() && !is_identity)
-                    || !call.evidence_arguments.is_empty()
-                    || call.quotient_operation.is_some()
-                    || call.private_layout_operation.is_some()
-                    || call.installed_interrupt_operation.is_some()
-                    || call.native_code_layout.is_some()
-                    || call.exact_coercion_target.is_valid()
-                    || call.requirement_application.is_valid()
-                    || call.build_selection.is_valid()
+                    || (call.has_machine_arguments && !is_identity)
                 {
                     return Err(unavailable(
                         "the complete static, evidence or builtin arguments of this contract call",
@@ -991,27 +915,16 @@ impl PolicySource<'_> {
                 {
                     PackageReviewContractCallTarget::BuiltinFunction(function)
                 } else if is_identity {
-                    let [argument] = call.machine_arguments.as_ref() else {
+                    let Some(type_reference) = call.identity_type_argument else {
                         return Err(unavailable(
                             "the complete static, evidence or builtin arguments of this contract call",
                         ));
                     };
-                    if call.arguments.len() != 2
-                        || !argument.type_reference.is_valid()
-                        || argument.const_literal.is_some()
-                        || argument.evidence_projection.is_some()
-                        || argument.authored_machine_application.is_valid()
-                        || argument.application.is_some()
-                    {
-                        return Err(unavailable(
-                            "the complete static, evidence or builtin arguments of this contract call",
-                        ));
-                    }
                     static_arguments.push(
                         review_evidence::record::PackageReviewContractStaticArgument::Type(
                             self.declared_type_with_exposure(
                                 scope.owner,
-                                argument.type_reference,
+                                type_reference,
                                 exposure,
                             )?,
                         ),
@@ -1024,13 +937,8 @@ impl PolicySource<'_> {
                     // be that exact selection. An operator has no written
                     // name: operator selection chose the applied copy, which
                     // is the call's target.
-                    let selected = match call.authored_call_binding.as_ref() {
-                        Some(binding)
-                            if binding.selected == call.target_symbol
-                                && binding.original == binding.selected =>
-                        {
-                            binding.selected
-                        }
+                    let selected = match call.exact_authored_call_target {
+                        Some(selected) => selected,
                         None if applied_types.is_some()
                             && source
                                 .symbols
@@ -1129,10 +1037,9 @@ impl PolicySource<'_> {
                 };
                 let receiver = call
                     .receiver
-                    .is_valid()
-                    .then(|| {
+                    .map(|receiver| {
                         self.scoped_expression_in(
-                            call.receiver,
+                            receiver,
                             scope,
                             exposure,
                             match_subjects,
@@ -1143,14 +1050,13 @@ impl PolicySource<'_> {
                     .transpose()?;
                 let formals = operator_machine
                     .map(|binding| source.state_parameters.span_or_empty(binding.parameters));
-                let arguments = source
-                    .expression_table
-                    .expression_handles(call.arguments)
+                let arguments = call
+                    .arguments
                     .iter()
                     .enumerate()
                     .map(|(position, a)| {
-                        if let (Some(formals), ExpressionNode::Float(literal)) =
-                            (&formals, source.expression_table.expression(*a))
+                        if let (Some(formals), Some(ContractExpression::Float(literal))) =
+                            (&formals, source.contract_expression(*a))
                             && literal.landing().is_none()
                         {
                             let formal = formals.get(position).ok_or_else(|| {
@@ -1173,15 +1079,18 @@ impl PolicySource<'_> {
                     arguments,
                 }
             }
-            ExpressionNode::Member(member) => {
+            ContractExpression::Member {
+                receiver,
+                selection,
+            } => {
                 let receiver = Box::new(self.scoped_expression_in(
-                    member.receiver,
+                    receiver,
                     scope,
                     exposure,
                     match_subjects,
                     depth + 1,
                 )?);
-                match member.selection {
+                match selection {
                     MemberSelection::Field(field) => {
                         let declared = self
                             .typed()
@@ -1213,7 +1122,7 @@ impl PolicySource<'_> {
                     }
                 }
             }
-            ExpressionNode::Binary(binary) => {
+            ContractExpression::Binary(binary) => {
                 let left = Box::new(self.scoped_expression_in(
                     binary.left,
                     scope,
@@ -1262,22 +1171,21 @@ impl PolicySource<'_> {
                     right,
                 }
             }
-            ExpressionNode::Match(dispatch) => {
-                let table = &self.typed().expression_table;
-                let captures = table.match_captures(*dispatch);
+            ContractExpression::Match(dispatch) => {
+                let captures = dispatch.captures;
                 if captures.is_empty() {
                     return Err(unavailable("an empty contract match"));
                 }
                 let mut nested = match_subjects.to_vec();
                 let mut subjects = Vec::with_capacity(captures.len());
                 for &capture in captures {
-                    if !table.contains_value_capture(capture) || nested.contains(&capture) {
+                    let Some(completed) = self.typed().contract_value_capture(capture) else {
+                        return Err(unavailable("a malformed contract match capture"));
+                    };
+                    if nested.contains(&capture) {
                         return Err(unavailable("a malformed contract match capture"));
                     }
-                    let completed = table.value_capture(capture);
-                    if completed.definition != expression
-                        || !table.expression_is_valid(completed.subject)
-                    {
+                    if completed.definition != expression || !completed.subject_is_valid {
                         return Err(unavailable("a malformed contract match subject"));
                     }
                     subjects.push(self.scoped_expression_in(
@@ -1289,11 +1197,11 @@ impl PolicySource<'_> {
                     )?);
                     nested.push(capture);
                 }
-                let arms = table
-                    .match_arms(dispatch.arms)
-                    .iter()
+                let arms = dispatch
+                    .arms
+                    .into_iter()
                     .map(|arm| {
-                        let components = table.match_patterns(arm.patterns);
+                        let components = arm.patterns;
                         if !components.is_empty() && components.len() != captures.len() {
                             return Err(unavailable(
                                 "a contract match arm with mismatched patterns",
@@ -1303,15 +1211,15 @@ impl PolicySource<'_> {
                             vec![PackageReviewMatchPattern::Wildcard; captures.len()]
                         } else {
                             components
-                                .iter()
+                                .into_iter()
                                 .map(|component| match component {
-                                    MatchPattern::Wildcard => {
+                                    ContractMatchPattern::Wildcard => {
                                         Ok(PackageReviewMatchPattern::Wildcard)
                                     }
-                                    MatchPattern::Value(value) => {
+                                    ContractMatchPattern::Value(value) => {
                                         Ok(PackageReviewMatchPattern::Value(
                                             self.scoped_expression_in(
-                                                *value,
+                                                value,
                                                 scope,
                                                 exposure,
                                                 &nested,
@@ -1319,11 +1227,8 @@ impl PolicySource<'_> {
                                             )?,
                                         ))
                                     }
-                                    MatchPattern::Destructure(pattern) => {
-                                        if !table
-                                            .match_proof_selectors(pattern.proof_selectors)
-                                            .is_empty()
-                                        {
+                                    ContractMatchPattern::Destructure(pattern) => {
+                                        if pattern.has_proof_selectors {
                                             return Err(unavailable(
                                                 "a contract match pattern with proof selectors",
                                             ));
@@ -1340,23 +1245,23 @@ impl PolicySource<'_> {
                                                 )
                                             })
                                             .transpose()?;
-                                        let fields = table
-                                            .match_fields(pattern.fields)
-                                            .iter()
+                                        let fields = pattern
+                                            .fields
+                                            .into_iter()
                                             .map(|field| {
                                                 if !field.field_symbol.is_valid() {
                                                     return Err(unavailable(
                                                         "an unresolved contract match field",
                                                     ));
                                                 }
-                                                let action = match &field.action {
-                                                    MatchFieldAction::Bind(_) => {
+                                                let action = match field.action {
+                                                    ContractMatchFieldAction::Bind => {
                                                         PackageReviewMatchFieldAction::Bind
                                                     }
-                                                    MatchFieldAction::Equal(value) => {
+                                                    ContractMatchFieldAction::Equal(value) => {
                                                         PackageReviewMatchFieldAction::Equal(
                                                             self.scoped_expression_in(
-                                                                *value,
+                                                                value,
                                                                 scope,
                                                                 exposure,
                                                                 &nested,
@@ -1364,7 +1269,7 @@ impl PolicySource<'_> {
                                                             )?,
                                                         )
                                                     }
-                                                    MatchFieldAction::Waive => {
+                                                    ContractMatchFieldAction::Waive => {
                                                         PackageReviewMatchFieldAction::Waive
                                                     }
                                                 };
@@ -1378,10 +1283,9 @@ impl PolicySource<'_> {
                                             .collect::<Result<Vec<_>, _>>()?;
                                         let guard = pattern
                                             .guard
-                                            .is_valid()
-                                            .then(|| {
+                                            .map(|guard| {
                                                 self.scoped_expression_in(
-                                                    pattern.guard,
+                                                    guard,
                                                     scope,
                                                     exposure,
                                                     &nested,
@@ -1403,10 +1307,9 @@ impl PolicySource<'_> {
                         };
                         let guard = arm
                             .guard
-                            .is_valid()
-                            .then(|| {
+                            .map(|guard| {
                                 self.scoped_expression_in(
-                                    arm.guard,
+                                    guard,
                                     scope,
                                     exposure,
                                     &nested,
@@ -1430,9 +1333,8 @@ impl PolicySource<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Expression::Match { subjects, arms }
             }
-            ExpressionNode::SavedSubject(saved) => {
-                let table = &self.typed().expression_table;
-                if !table.contains_value_capture(saved.capture) {
+            ContractExpression::SavedSubject(saved) => {
+                if self.typed().contract_value_capture(saved.capture).is_none() {
                     return Err(unavailable("an invalid saved match subject capture"));
                 }
                 let Some(subject_depth) = match_subjects
@@ -1457,7 +1359,9 @@ impl PolicySource<'_> {
                     pattern_head,
                 }
             }
-            _ => return Err(unavailable("this contract expression form")),
+            ContractExpression::Unsupported => {
+                return Err(unavailable("this contract expression form"));
+            }
         })
     }
 }
