@@ -5,6 +5,7 @@ use production/boundary_calls.omg;
 use production/call_arguments.omg;
 use production/collection_views.omg;
 use {psi_artifact_codec}/subslice_evidence.omg as suffix;
+use {psi_artifact_codec}/measured_index_evidence.omg as measured_index;
 use production/machine_results.omg;
 use production/returned_borrow.omg;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
@@ -1149,14 +1150,16 @@ machine emit_element_view(
     let a: u64 = inst.arg_a as u64;
     let b: u64 = inst.arg_b as u64;
     let length: bool = inst.op == |lowered_ir|::OP_COLLECTION_LENGTH;
+    let read: bool = inst.op == |lowered_ir|::OP_INDEX_READ;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
         a == 0 || a > slot || inst.imm_u64 != 0 -> invalid,
         length && (b != 0 || inst.type_id != |typed_table|::TYPE_U64) -> invalid,
-        !length && (b == 0 || b > slot || program.insts[a - 1].type_id != inst.type_id) -> invalid,
+        inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && program.insts[a - 1].type_id != inst.type_id -> invalid,
         _ -> {
             let ty: u32 = program.insts[a - 1].type_id;
             let source: |projection|::Place = workspace.value_places[a - 1];
+            let slice: u32 = |typed_table|::type_data_a(@typed.pool, ty);
             let element: u64 = |collection_views|::nominal_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
             let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
                 id: state.next_value_id,
@@ -1168,7 +1171,7 @@ machine emit_element_view(
                 increment_u64_clamped(state.next_value_id)
             );
             transition {
-                element == 0 -> invalid,
+                element == 0 || (read && inst.type_id != |typed_table|::type_data_a(@typed.pool, slice)) -> invalid,
                 !|collection_views|::measure(@mutable workspace.input, source.id, state.next_op_id, measured) -> block_state_error(CANONICAL_PUB_CAPACITY),
                 length -> {
                     workspace.val_remap[slot] = measured.id;
@@ -1185,37 +1188,65 @@ machine emit_element_view(
                         hi_mag: 18446744073709551615,
                         ..
                     };
-                    let descriptor: u64 = |collection_views|::shared_descriptor(
-                        inst.type_id,
-                        element,
-                        @mutable workspace.storage_types,
-                        @mutable workspace.input
-                    );
-                    let result: u64 = |suffix|::element_suffix(
-                        @mutable workspace.input,
-                        state.machine_id,
-                        next.next_op_id,
-                        source.id,
-                        source.storage,
-                        descriptor,
-                        state.next_obligation_id,
-                        selector,
-                        measured.id,
-                        fact,
-                        extent
-                    );
+                    let result: u64 = match read {
+                        true ->
+                            |measured_index|::copy_element(
+                                @mutable workspace.input,
+                                state.machine_id,
+                                next.next_op_id,
+                                source.id,
+                                element,
+                                state.next_obligation_id,
+                                selector,
+                                measured.id,
+                                fact,
+                                extent
+                            ),
+                        false -> {
+                            let descriptor: u64 = |collection_views|::shared_descriptor(
+                                inst.type_id,
+                                element,
+                                @mutable workspace.storage_types,
+                                @mutable workspace.input
+                            );
+                            |suffix|::element_suffix(
+                                @mutable workspace.input,
+                                state.machine_id,
+                                next.next_op_id,
+                                source.id,
+                                source.storage,
+                                descriptor,
+                                state.next_obligation_id,
+                                selector,
+                                measured.id,
+                                fact,
+                                extent
+                            )
+                        }
+                    };
                     transition result == 0 {
                         true -> invalid,
                         false -> {
                             workspace.value_places[slot] = |projection|::Place {
                                 id: result,
-                                storage: source.storage,
-                                access: |declaration|::ACCESS_SHARED_BORROW,
+                                storage: match read {
+                                    true -> element,
+                                    false -> source.storage
+                                },
+                                access: match read {
+                                    true -> |declaration|::ACCESS_OWNED,
+                                    false -> |declaration|::ACCESS_SHARED_BORROW
+                                },
                                 ..
                             };
                             next.next_op_id = increment_u64_clamped(next.next_op_id);
                             next.next_obligation_id = increment_u64_clamped(state.next_obligation_id);
-                            next.pending_views = state.pending_views +| 1;
+                            match !read {
+                                true -> {
+                                    next.pending_views = state.pending_views +| 1;
+                                },
+                                false -> {}
+                            };
                             next
                         }
                     }
@@ -1246,7 +1277,7 @@ machine emit_place(
     let b: u64 = inst.arg_b as u64;
     let invalid: MachineBlockState = block_state_error(CANONICAL_PUB_INVALID_OPERAND);
     transition {
-        inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && b != 0) ->
+        inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && b != 0) || (inst.op == |lowered_ir|::OP_INDEX_READ && |projection|::nominal(@typed.pool, inst.type_id)) ->
             emit_element_view(typed, verdict, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW -> {
             transition |collection_views|::establish(
