@@ -136,6 +136,7 @@ public data DataField [copy] {
     name: |ids|::Identifier;
     type_reference: |spans|::PageHandle;
     is_erased: bool;
+    inline_data: u32;
 }
 
 public data DataMember [copy] {

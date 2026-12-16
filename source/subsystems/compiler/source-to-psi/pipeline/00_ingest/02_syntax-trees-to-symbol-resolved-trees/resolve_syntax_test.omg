@@ -1429,3 +1429,192 @@ public machine test_single_file_data_embed_applied_conformance_and_inherited_dom
     _ = |resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(2), |resolver|::ROOT_SYMBOL, @mutable neg_resolved);
     require_ok(neg_resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
 }
+
+public machine test_inline_data_field_and_qualified_variant_resolution()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    //               0         1         2         3         4
+    //               012345678901234567890123456789012345678901234567
+    let source: @[u8] = "Reading common kind Kind Sample Empty value u64 Missing";
+    // Reading: 0..7, common: 8..14, kind: 15..19, Kind: 20..24,
+    // Sample: 25..31, Empty: 32..37, value: 38..43, u64: 44..47, Missing: 48..55
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable signatures: |machines|::MachinePage;
+    signatures.used = 0u32;
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0u32;
+    mutable clauses: |machines|::ClausePage;
+
+    // Type references: 0 = u64, 1 = Kind
+    tables.type_references.names[0] = make_ident(44u64, 47u64);
+    tables.type_references.names[1] = make_ident(20u64, 24u64);
+    tables.type_references.used = 2u64;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(0u64, 1u64)
+        }
+    };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named {
+        name: |types|::StaticName {
+            qualifier: |ids|::ident_missing(),
+            qualifier_offset: 0u64,
+            path: make_span(1u64, 1u64)
+        }
+    };
+    tables.type_references.count = 2u64;
+
+    // Payload field 0: value: u64
+    tables.payload_fields[0] = |decl|::DataField {
+        name: make_ident(38u64, 43u64),
+        type_reference: make_handle(0u64),
+        is_erased: false,
+        inline_data: 0u32,
+        ..
+    };
+    tables.payload_field_count = 1u64;
+
+    // Inline data members for Kind: case Sample(value: u64), case Empty
+    tables.inline_data_members[0] = |decl|::DataMember::Variant {
+        identity: |decl|::DataField { .. }.identity,
+        name: make_ident(25u64, 31u64),
+        payload: make_span(0u64, 1u64),
+        retired: |rel|::PageHandleSpan { .. }
+    };
+    tables.inline_data_members[1] = |decl|::DataMember::Variant {
+        identity: |decl|::DataField { .. }.identity,
+        name: make_ident(32u64, 37u64),
+        payload: |rel|::PageHandleSpan { .. },
+        retired: |rel|::PageHandleSpan { .. }
+    };
+    tables.inline_data_member_count = 2u64;
+
+    tables.inline_data_defs[0] = |decl|::DataDefinition {
+        name: make_ident(20u64, 24u64),
+        is_public: false,
+        members: make_span(0u64, 2u64),
+        ..
+    };
+    tables.inline_data_count = 1u64;
+
+    // Outer Reading members: common: u64, kind: data Kind { ... }
+    tables.data_members[0] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(8u64, 14u64),
+            type_reference: make_handle(0u64),
+            is_erased: false,
+            inline_data: 0u32,
+            ..
+        }
+    };
+    tables.data_members[1] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(15u64, 19u64),
+            type_reference: make_handle(1u64),
+            is_erased: false,
+            inline_data: 1u32,
+            ..
+        }
+    };
+    tables.data_member_count = 2u64;
+
+    let reading_def: |decl|::DataDefinition = |decl|::DataDefinition {
+        name: make_ident(0u64, 7u64),
+        is_public: true,
+        members: make_span(0u64, 2u64),
+        ..
+    };
+
+    mutable resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+    let reading_sym: u32 = |resolver|::index_data_definition(source, @tables, reading_def, 0u32, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && reading_sym != |resolver|::SYMBOL_NONE);
+
+    |resolver|::resolve_data_types(source, @tables, @signatures, @parameters, @clauses, reading_def, reading_sym, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved));
+
+    let kind_name: u32 = |resolver|::lookup_name_id(@resolved.names, "Kind");
+    let kind_sym: u32 = |rside|::find_child_by_name_and_kind(@resolved, reading_sym, kind_name, |rside|::KIND_DATA);
+    require_ok(kind_sym != |resolver|::SYMBOL_NONE);
+    require_ok(resolved.type_syms[1] == kind_sym);
+
+    let sample_name: u32 = |resolver|::lookup_name_id(@resolved.names, "Sample");
+    let sample_sym: u32 = |rside|::find_child_by_name_and_kind(@resolved, kind_sym, sample_name, |rside|::KIND_VARIANT);
+    let empty_name: u32 = |resolver|::lookup_name_id(@resolved.names, "Empty");
+    let empty_sym: u32 = |rside|::find_child_by_name_and_kind(@resolved, kind_sym, empty_name, |rside|::KIND_VARIANT);
+    require_ok(sample_sym != |resolver|::SYMBOL_NONE && empty_sym != |resolver|::SYMBOL_NONE);
+
+    // Expressions:
+    // 0: Reading::Kind::Sample
+    // 1: Reading::Kind::Empty
+    // 2: Reading::Kind::Missing (negative twin)
+    tables.expressions.path_members[0] = make_ident(0u64, 7u64);
+    tables.expressions.path_members[1] = make_ident(20u64, 24u64);
+    tables.expressions.path_members[2] = make_ident(25u64, 31u64);
+    tables.expressions.path_members[3] = make_ident(0u64, 7u64);
+    tables.expressions.path_members[4] = make_ident(20u64, 24u64);
+    tables.expressions.path_members[5] = make_ident(32u64, 37u64);
+    tables.expressions.path_members[6] = make_ident(0u64, 7u64);
+    tables.expressions.path_members[7] = make_ident(20u64, 24u64);
+    tables.expressions.path_members[8] = make_ident(48u64, 55u64);
+    tables.expressions.path_count = 9u32;
+
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: make_ident(0u64, 7u64),
+        members: make_span(0u64, 3u64),
+        ..
+    };
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        name: make_ident(0u64, 7u64),
+        members: make_span(3u64, 3u64),
+        ..
+    };
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name {
+        name: make_ident(0u64, 7u64),
+        members: make_span(6u64, 3u64),
+        ..
+    };
+    tables.expressions.count = 3u64;
+
+    let resolved_sample: u32 = |resolver|::resolve_expression(
+        source,
+        @tables,
+        @signatures,
+        @parameters,
+        make_handle(0u64),
+        |resolver|::ROOT_SYMBOL,
+        @mutable resolved
+    );
+    let resolved_empty: u32 = |resolver|::resolve_expression(
+        source,
+        @tables,
+        @signatures,
+        @parameters,
+        make_handle(1u64),
+        |resolver|::ROOT_SYMBOL,
+        @mutable resolved
+    );
+    require_ok(|resolver|::is_ok(@resolved) && resolved_sample == sample_sym && resolved_empty == empty_sym);
+
+    // Negative twin A: unknown inline variant `Reading::Kind::Missing` refuses fail-closed.
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2u64), |resolver|::ROOT_SYMBOL, @mutable resolved);
+    require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+
+    // Negative twin B: out-of-bounds inline_data handle refuses fail-closed.
+    tables.data_members[1] = |decl|::DataMember::Field {
+        value: |decl|::DataField {
+            name: make_ident(15u64, 19u64),
+            type_reference: make_handle(1u64),
+            is_erased: false,
+            inline_data: 99u32,
+            ..
+        }
+    };
+    mutable bad_resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable bad_resolved);
+    _ = |resolver|::index_data_definition(source, @tables, reading_def, 0u32, @mutable bad_resolved);
+    require_ok(bad_resolved.refusal.kind == |resolver|::REFUSAL_INVALID_HANDLE);
+}

@@ -31,6 +31,10 @@ public data SyntaxTreeTables {
     mathematics: |math|::Page;
     data_members: [|declarations|::DataMember; DATA_MEMBER_CAPACITY];
     data_member_count: u64;
+    inline_data_defs: [|declarations|::DataDefinition; 16];
+    inline_data_count: u64;
+    inline_data_members: [|declarations|::DataMember; 64];
+    inline_data_member_count: u64;
     payload_fields: [|declarations|::DataField; 128];
     payload_field_count: u64;
     capability_members: [|declarations|::CapabilityMember; 128];
@@ -126,6 +130,8 @@ public machine clear(
     tables.retired_members.count = 0;
     tables.retired_payload_fields.count = 0;
     tables.data_member_count = 0;
+    tables.inline_data_count = 0;
+    tables.inline_data_member_count = 0;
     tables.payload_field_count = 0;
     tables.capability_member_count = 0;
     tables.nested_machines.used = 0;

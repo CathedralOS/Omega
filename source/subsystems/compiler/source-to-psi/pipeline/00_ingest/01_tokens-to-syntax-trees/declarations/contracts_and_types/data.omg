@@ -799,7 +799,8 @@ machine parse_field(
                                     name: name,
                                     type_reference: handle,
                                     is_erased: erased,
-                                    identity: identity
+                                    identity: identity,
+                                    inline_data: 0u32
                                 },
                                 rest: tail
                             }
@@ -848,42 +849,79 @@ machine parse_inline_data_field(
                         table,
                         |tokens|::COMPACT_MAX_TOKENS
                     );
-                    table.data_member_count = saved_members;
-                    table.retired_members.count = saved_retired;
+                    let new_members: u64 = table.data_member_count;
                     transition parsed {
-                        DataResult::Incomplete -> FieldResult::Incomplete,
-                        DataResult::Refused { error } -> FieldResult::Refused { error: error },
-                        DataResult::Parsed { rest as after_body,.. } -> {
-                            let single_name_cursor: |input|::ParserCursor = |input|::ParserCursor {
-                                pos: name_cursor.pos,
-                                end: match name_cursor.pos < name_cursor.end {
-                                    true -> name_cursor.pos + 1,
-                                    false -> name_cursor.end
-                                },
-                                source_id: name_cursor.source_id,
-                                source_owner: name_cursor.source_owner,
-                                ..
+                        DataResult::Incomplete -> {
+                            table.data_member_count = saved_members;
+                            table.retired_members.count = saved_retired;
+                            FieldResult::Incomplete
+                        },
+                        DataResult::Refused { error } -> {
+                            table.data_member_count = saved_members;
+                            table.retired_members.count = saved_retired;
+                            FieldResult::Refused { error: error }
+                        },
+                        DataResult::Parsed { item, rest as after_body } -> {
+                            let member_count: u64 = match new_members >= saved_members {
+                                true -> new_members - saved_members,
+                                false -> 0u64
                             };
-                            transition |refs|::parse_type_reference_handle(
-                                    source,
-                                    stream,
-                                    single_name_cursor,
-                                    generation,
-                                    |refs|::TypePosition::Ordinary,
-                                    table
-                                ) {
-                                |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
-                                |refs|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
-                                |refs|::TypeResult::Parsed { handle,.. } ->
-                                    FieldResult::Parsed {
-                                        field: |decl|::DataField {
-                                            name: field_name,
-                                            type_reference: handle,
-                                            is_erased: erased,
-                                            identity: identity
+                            let inline_idx: u64 = table.inline_data_count;
+                            let inline_m_start: u64 = table.inline_data_member_count;
+                            transition inline_idx < table.inline_data_defs.length && saved_members <= table.data_members.length && member_count <= table.data_members.length - saved_members
+                                    && inline_m_start <= table.inline_data_members.length && member_count <= table.inline_data_members.length - inline_m_start {
+                                false -> {
+                                    table.data_member_count = saved_members;
+                                    table.retired_members.count = saved_retired;
+                                    FieldResult::Incomplete
+                                },
+                                true -> {
+                                    copy_inline_members(table, saved_members, inline_m_start, 0u64, member_count);
+                                    table.inline_data_member_count = inline_m_start + member_count;
+                                    table.data_member_count = saved_members;
+                                    table.retired_members.count = saved_retired;
+                                    let base_def: |decl|::DataDefinition = match item {
+                                        DataItem::Definition { definition } -> definition,
+                                        DataItem::Alias { .. } -> owner
+                                    };
+                                    mutable stored_def: |decl|::DataDefinition = base_def;
+                                    stored_def.members = |facts|::row_span(inline_m_start as u32, (inline_m_start + member_count) as u32, generation);
+                                    table.inline_data_defs[inline_idx] = stored_def;
+                                    table.inline_data_count = inline_idx + 1u64;
+                                    let single_name_cursor: |input|::ParserCursor = |input|::ParserCursor {
+                                        pos: name_cursor.pos,
+                                        end: match name_cursor.pos < name_cursor.end {
+                                            true -> name_cursor.pos + 1,
+                                            false -> name_cursor.end
                                         },
-                                        rest: after_body
+                                        source_id: name_cursor.source_id,
+                                        source_owner: name_cursor.source_owner,
+                                        ..
+                                    };
+                                    transition |refs|::parse_type_reference_handle(
+                                            source,
+                                            stream,
+                                            single_name_cursor,
+                                            generation,
+                                            |refs|::TypePosition::Ordinary,
+                                            table
+                                        ) {
+                                        |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
+                                        |refs|::TypeResult::Refused { error, site } ->
+                                            FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
+                                        |refs|::TypeResult::Parsed { handle,.. } ->
+                                            FieldResult::Parsed {
+                                                field: |decl|::DataField {
+                                                    name: field_name,
+                                                    type_reference: handle,
+                                                    is_erased: erased,
+                                                    identity: identity,
+                                                    inline_data: (inline_idx + 1u64) as u32
+                                                },
+                                                rest: after_body
+                                            }
                                     }
+                                }
                             }
                         }
                     }
@@ -897,6 +935,29 @@ data InlineDomainResult [copy] {
     case Ready(brace: |input|::ParserCursor);
     case Refused(error: |expected|::ParseError);
     case Incomplete;
+}
+
+machine copy_inline_members(
+    table: @mutable |trees|::SyntaxTreeTables,
+    source_start: u64,
+    dest_start: u64,
+    offset: u64,
+    count: u64
+)
+    requires offset <= count
+        && source_start <= table.data_members.length
+        && count <= table.data_members.length - source_start
+        && dest_start <= table.inline_data_members.length
+        && count <= table.inline_data_members.length - dest_start
+    terminates by count - offset
+{
+    transition offset < count {
+        true -> {
+            table.inline_data_members[dest_start + offset] = table.data_members[source_start + offset];
+            copy_inline_members(table, source_start, dest_start, offset + 1u64, count)
+        },
+        false -> {}
+    }
 }
 
 machine parse_inline_default_domain(
@@ -1106,7 +1167,8 @@ machine parse_simple_field(
                                     name: name,
                                     type_reference: handle,
                                     is_erased: erased,
-                                    identity: identity
+                                    identity: identity,
+                                    inline_data: 0u32
                                 },
                                 rest: tail
                             }

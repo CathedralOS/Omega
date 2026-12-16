@@ -809,7 +809,7 @@ public machine index_data_definition(
             true -> {
                 let member: |decl|::DataMember = tables.data_members[start_slot + offset];
                 match member {
-                    |decl|::DataMember::Field { value } ->
+                    |decl|::DataMember::Field { value } -> {
                         index_field(
                             source,
                             tables,
@@ -817,7 +817,12 @@ public machine index_data_definition(
                             value,
                             (start_slot + offset) as u32,
                             resolved
-                        ),
+                        );
+                        match value.inline_data != 0u32 && is_ok(resolved) {
+                            true -> index_inline_data(source, tables, value.inline_data, data_sym, resolved),
+                            false -> {}
+                        };
+                    },
                     |decl|::DataMember::Variant { name, payload,.. } -> {
                         let variant_name: u32 = intern_identifier(source, @tables.type_references.generated_names, name, resolved);
                         match variant_name != 0u32 && is_ok(resolved) {
@@ -876,6 +881,135 @@ public machine index_data_definition(
                     }
                 };
                 walk_members(source, tables, start_slot, offset + 1u64, count, data_sym, binder, resolved)
+            },
+            false -> {}
+        }
+    }
+
+    machine index_inline_data(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        inline_data: u32,
+        parent_data_sym: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires inline_data > 0u32
+    {
+        let slot: u64 = (inline_data - 1u32) as u64;
+        transition slot < tables.inline_data_count && slot < tables.inline_data_defs.length {
+            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, parent_data_sym, inline_data),
+            true -> {
+                let definition: |decl|::DataDefinition = tables.inline_data_defs[slot];
+                let name_id: u32 = intern_type_binder(source, @tables.type_references.generated_names, definition.name, resolved);
+                transition name_id != 0u32 && is_ok(resolved) {
+                    false -> {},
+                    true -> {
+                        let inline_sym: u32 = insert_unique_symbol(
+                            resolved,
+                            |lookup|::KIND_DATA,
+                            parent_data_sym,
+                            name_id,
+                            NS_TYPE,
+                            true,
+                            inline_data,
+                            definition.name.source_span.span.start,
+                            definition.name.source_span.span.end
+                        );
+                        transition inline_sym != SYMBOL_NONE && is_ok(resolved) {
+                            false -> {},
+                            true -> {
+                                match (inline_sym as u64) <= resolved.data_lifetime_count.length {
+                                    true -> {
+                                        resolved.data_lifetime_count[(inline_sym - 1) as u64] = definition.generics.lifetime_parameters.count;
+                                        resolved.multiplicity[(inline_sym - 1) as u64] = definition.properties.multiplicity;
+                                    },
+                                    false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, inline_sym, 0)
+                                };
+                                let members_span: |rel|::PageHandleSpan = definition.members;
+                                match members_span.count > 0u32 && members_span.start.arena_index > 0u32 && is_ok(resolved) {
+                                    true -> {
+                                        let m_start: u64 = (members_span.start.arena_index - 1u32) as u64;
+                                        let m_count: u64 = members_span.count as u64;
+                                        match m_start <= tables.inline_data_members.length && m_count <= tables.inline_data_members.length - m_start {
+                                            true -> walk_inline_members(source, tables, m_start, 0u64, m_count, inline_sym, resolved),
+                                            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, inline_sym, 0u32)
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_inline_members(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        inline_sym: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count && start_slot <= tables.inline_data_members.length && count <= tables.inline_data_members.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                let member: |decl|::DataMember = tables.inline_data_members[start_slot + offset];
+                match member {
+                    |decl|::DataMember::Field { value } ->
+                        index_field(
+                            source,
+                            tables,
+                            FieldScope {
+                                parent: inline_sym,
+                                data_symbol: inline_sym,
+                                binder: |ids|::ident_missing()
+                            },
+                            value,
+                            (start_slot + offset) as u32,
+                            resolved
+                        ),
+                    |decl|::DataMember::Variant { name, payload,.. } -> {
+                        let variant_name: u32 = intern_identifier(source, @tables.type_references.generated_names, name, resolved);
+                        match variant_name != 0u32 && is_ok(resolved) {
+                            true -> {
+                                let variant: u32 = insert_unique_symbol(
+                                    resolved,
+                                    KIND_VARIANT,
+                                    inline_sym,
+                                    variant_name,
+                                    NS_VALUE,
+                                    true,
+                                    (start_slot + offset) as u32,
+                                    name.source_span.span.start,
+                                    name.source_span.span.end
+                                );
+                                match variant != SYMBOL_NONE && payload.count > 0 && is_ok(resolved) {
+                                    true ->
+                                        index_payload(
+                                            source,
+                                            tables,
+                                            FieldScope {
+                                                parent: variant,
+                                                data_symbol: inline_sym,
+                                                binder: |ids|::ident_missing()
+                                            },
+                                            payload,
+                                            resolved
+                                        ),
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                walk_inline_members(source, tables, start_slot, offset + 1u64, count, inline_sym, resolved)
             },
             false -> {}
         }
@@ -4853,6 +4987,10 @@ public machine resolve_data_types(
                 match member {
                     |decl|::DataMember::Field { value } -> {
                         _ = resolve_type_reference(source, tables, signatures, parameters, value.type_reference, data_sym, resolved);
+                        match value.inline_data != 0u32 && is_ok(resolved) {
+                            true -> resolve_inline_data(source, tables, signatures, parameters, value.inline_data, data_sym, resolved),
+                            false -> {}
+                        };
                     },
                     |decl|::DataMember::Variant { name, payload,.. } -> {
                         let variant_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, (start_slot + offset) as u32, KIND_VARIANT);
@@ -4864,6 +5002,75 @@ public machine resolve_data_types(
                     }
                 };
                 walk_members(source, tables, signatures, parameters, start_slot, offset + 1u64, count, data_sym, resolved)
+            },
+            false -> {}
+        }
+    }
+
+    machine resolve_inline_data(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        parameters: @|machines|::ParameterPage,
+        inline_data: u32,
+        parent_data_sym: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires inline_data > 0u32
+    {
+        let slot: u64 = (inline_data - 1u32) as u64;
+        transition slot < tables.inline_data_count && slot < tables.inline_data_defs.length {
+            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, parent_data_sym, inline_data),
+            true -> {
+                let definition: |decl|::DataDefinition = tables.inline_data_defs[slot];
+                let inline_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, parent_data_sym, inline_data, |rside|::KIND_DATA);
+                let members_span: |rel|::PageHandleSpan = definition.members;
+                match inline_sym != SYMBOL_NONE && members_span.count > 0u32 && members_span.start.arena_index > 0u32 && is_ok(resolved) {
+                    true -> {
+                        let m_start: u64 = (members_span.start.arena_index - 1u32) as u64;
+                        let m_count: u64 = members_span.count as u64;
+                        match m_start <= tables.inline_data_members.length && m_count <= tables.inline_data_members.length - m_start {
+                            true -> walk_inline_member_types(source, tables, signatures, parameters, m_start, 0u64, m_count, inline_sym, resolved),
+                            false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, inline_sym, 0u32)
+                        };
+                    },
+                    false -> {}
+                };
+            }
+        }
+    }
+
+    machine walk_inline_member_types(
+        source: @[u8],
+        tables: @|trees|::SyntaxTreeTables,
+        signatures: @|machines|::MachinePage,
+        parameters: @|machines|::ParameterPage,
+        start_slot: u64,
+        offset: u64,
+        count: u64,
+        inline_sym: u32,
+        resolved: @mutable ResolvedSyntaxSideTable
+    )
+        requires offset <= count && start_slot <= tables.inline_data_members.length && count <= tables.inline_data_members.length - start_slot
+        terminates by count - offset
+    {
+        transition offset < count && is_ok(resolved) {
+            true -> {
+                let member: |decl|::DataMember = tables.inline_data_members[start_slot + offset];
+                match member {
+                    |decl|::DataMember::Field { value } -> {
+                        _ = resolve_type_reference(source, tables, signatures, parameters, value.type_reference, inline_sym, resolved);
+                    },
+                    |decl|::DataMember::Variant { payload,.. } -> {
+                        let variant_sym: u32 = |rside|::find_child_by_decl_and_kind(resolved, inline_sym, (start_slot + offset) as u32, KIND_VARIANT);
+                        let payload_scope: u32 = match variant_sym != SYMBOL_NONE {
+                            true -> variant_sym,
+                            false -> inline_sym
+                        };
+                        resolve_payload_fields(source, tables, signatures, parameters, payload, payload_scope, resolved);
+                    }
+                };
+                walk_inline_member_types(source, tables, signatures, parameters, start_slot, offset + 1u64, count, inline_sym, resolved)
             },
             false -> {}
         }
