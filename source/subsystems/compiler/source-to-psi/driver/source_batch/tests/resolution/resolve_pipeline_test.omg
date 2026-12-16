@@ -1671,18 +1671,29 @@ public machine test_array_elements_consume_affine_values_once()
     {
         let count: u64 = workspace.lowered.arg_count as u64;
         require_ok(count >= 2 && count <= workspace.lowered.args.length);
-        let first: u64 = workspace.lowered.args[count - 2] as u64;
-        let second: u64 = workspace.lowered.args[count - 1] as u64;
-        require_ok(first > 0 && first <= workspace.verdict.moved_into_argument.length);
-        require_ok(second > 0 && second <= workspace.verdict.moved_into_argument.length);
-        let a: u64 = workspace.verdict.moved_into_argument[first - 1] as u64;
-        let b: u64 = workspace.verdict.moved_into_argument[second - 1] as u64;
+        let a: u64 = position(@workspace.verdict.moved_into_argument[..], workspace.lowered.args[count - 2]);
+        let b: u64 = position(@workspace.verdict.moved_into_argument[..], workspace.lowered.args[count - 1]);
         require_ok(
             match moved {
                 true -> a == count - 1 && b == count,
                 false -> a == 0 && b == 0
             }
         );
+    }
+
+    machine position(
+        transfers: @[u32],
+        value: u32
+    ) -> u64
+        crashes? Trap
+    {
+        let id: u64 = value as u64;
+        transition id > 0 && id <= transfers.length {
+            true -> transfers[id - 1] as u64,
+            false -> {
+                crash Trap;
+            }
+        }
     }
 }
 
