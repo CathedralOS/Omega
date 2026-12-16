@@ -567,3 +567,68 @@ public machine test_product_source_contract_handoff()
     |planner|::plan_build_manifest(@manifest, "build.omg", "linux_x86_64", request, @mutable plan);
     require_true(plan.status == |planner|::PLAN_ERR_INVALID_ROOT_SLOT && plan.entry_contracts.count == 0 && plan.binding_count == 0);
 }
+
+// The compiler's own Build exceeds 32 requests. Exercise the whole
+// closure and normalized text, including the last row and its alias.
+public machine test_compiler_sized_direct_dependency_set()
+    satisfies ManifestPlannerTests::run
+    crashes? Trap
+{
+    mutable manifest: |planner|::ParsedBuildManifest;
+    mutable plan: |planner|::ValidatedBuildPlan;
+    init_single_product_manifest(@mutable manifest, |planner|::PRODUCT_KIND_PACKAGE, "compiler_package");
+    fill(@mutable manifest, 0);
+    let path: @[u8] = "source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/build.omg";
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    |planner|::plan_build_manifest(@manifest, path, "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_OK && plan.dependency_count == 256 && plan.path_dependency_count == 256);
+    require_true(plan.normalized_pool_len > 4096 && plan.resolved_dependencies[255].alias.length == 2);
+
+    // The last locator must participate in the same duplicate check.
+    let last: |planner|::ManifestTextSpan = manifest.dependencies[255].locator;
+    manifest.dependencies[255].locator = manifest.dependencies[0].locator;
+    |planner|::plan_build_manifest(@manifest, path, "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_DUPLICATE_DEPENDENCY);
+    manifest.dependencies[255].locator = last;
+
+    let used: u64 = manifest.text_len;
+    require_true(!|planner|::manifest_add_dependency(@mutable manifest, |planner|::DEP_SOURCE_PATH, |build_decls|::PURPOSE_PRODUCT, "extra", false, ""));
+    require_true(manifest.has_capacity_overflow && manifest.text_len == used && manifest.dependency_count == |planner|::MAX_MANIFEST_DEPS);
+    |planner|::plan_build_manifest(@manifest, path, "linux_x86_64", request, @mutable plan);
+    require_true(plan.status == |planner|::PLAN_ERR_CAPACITY_EXCEEDED);
+
+    machine fill(
+        manifest: @mutable |planner|::ParsedBuildManifest,
+        index: u64
+    )
+        requires index <= 256
+        terminates by 256 - index
+        crashes? Trap
+    {
+        transition index < 256 {
+            true -> {
+                let letters: @[u8] = "abcdefghijklmnop";
+                let high: u64 = index / 16u64;
+                let low: u64 = index % 16u64;
+                transition high < letters.length && low < letters.length {
+                    true -> {
+                        let name: [u8; 2] = [letters[high], letters[low]];
+                        require_true(|planner|::manifest_add_dependency(
+                            manifest,
+                            |planner|::DEP_SOURCE_PATH,
+                            |build_decls|::PURPOSE_PRODUCT,
+                            @name[..],
+                            false,
+                            ""
+                        ));
+                        fill(manifest, index + 1)
+                    },
+                    false -> {
+                        crash Trap;
+                    }
+                }
+            },
+            false -> {}
+        }
+    }
+}
