@@ -2222,3 +2222,482 @@ fn validates_nominal_machine_parameter_satisfies_contract() {
         "nominal callback `noise` without `satisfies StepContract::step` must fail closed with BinderContract"
     );
 }
+
+#[test]
+fn infers_trailing_borrowed_context_type_argument_and_refuses_arity_overflow() {
+    let build_and_prepare = |extra_static_arg: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+
+        // data Subject {}; data Counts {};
+        let subject_item = syntax.push_root_item(Item::Data(syntax_trees::item::DataDefinition {
+            name: Identifier::generated("Subject"),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: Default::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: Default::default(),
+        }));
+        let counts_item = syntax.push_root_item(Item::Data(syntax_trees::item::DataDefinition {
+            name: Identifier::generated("Counts"),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: Default::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: Default::default(),
+        }));
+
+        // machine inspect_record_fields<T, const Visitor, Context>(context: @mutable Context) {}
+        let tp_t = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("T"),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let _tp_visitor = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Visitor"),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let _tp_context = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Context"),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let inspect_tparams = HandleSpan::from_parts(tp_t, 3);
+        let ctx_inner = syntax
+            .type_references
+            .insert_named(Identifier::generated("Context"));
+        let ctx_ref = syntax
+            .type_references
+            .insert_reference(ctx_inner, language_core::ReferenceAccess::Mutable);
+        let param_handle =
+            syntax
+                .items
+                .insert_state_parameter_node(syntax_trees::item::StateParameterNode {
+                    name: Identifier::generated("context"),
+                    type_reference: ctx_ref,
+                    is_const: false,
+                    is_mutable: false,
+                    relevance: Default::default(),
+                });
+        let param_list = syntax.items.append_state_parameter_handle(param_handle);
+        let inspect_state = syntax.items.insert_state(&State {
+            name: Identifier::generated("inspect_record_fields"),
+            parameters: HandleSpan::from_parts(param_list, 1),
+            ..Default::default()
+        });
+        let inspect_state_list = syntax.items.append_state_handle(inspect_state);
+        let inspect_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("inspect_record_fields"),
+            type_parameters: inspect_tparams,
+            states: HandleSpan::from_parts(inspect_state_list, 1),
+            ..Default::default()
+        }));
+
+        // machine main() { inspect_record_fields::<Subject, describe>(ctx_ref_arg); }
+        let arg_expr = syntax.expressions.insert(ExpressionNode::Name {
+            members: Default::default(),
+            application: None,
+        });
+        let arg_list = syntax.expressions.append_expression_handle(arg_expr);
+        let mut static_args = vec![
+            StaticMachineArgument {
+                type_reference: Default::default(),
+                path: Box::new([Identifier::generated("Subject")]),
+                application: None,
+                const_literal: None,
+                evidence_projection: None,
+            },
+            StaticMachineArgument {
+                type_reference: Default::default(),
+                path: Box::new([Identifier::generated("describe")]),
+                application: None,
+                const_literal: None,
+                evidence_projection: None,
+            },
+        ];
+        if extra_static_arg {
+            static_args.push(StaticMachineArgument {
+                type_reference: Default::default(),
+                path: Box::new([Identifier::generated("Counts")]),
+                application: None,
+                const_literal: None,
+                evidence_projection: None,
+            });
+            static_args.push(StaticMachineArgument {
+                type_reference: Default::default(),
+                path: Box::new([Identifier::generated("Counts")]),
+                application: None,
+                const_literal: None,
+                evidence_projection: None,
+            });
+        }
+        let call_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: ExpressionHandle::default(),
+                    receiver: ExpressionHandle::default(),
+                    target: Identifier::generated("inspect_record_fields"),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: static_args.into_boxed_slice(),
+                    arguments: HandleSpan::from_parts(arg_list, 1),
+                    evidence_arguments: Default::default(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let call_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(call_expr));
+        let stmt_handle = syntax.items.append_statement_handle(call_stmt);
+        let main_state = syntax.items.insert_state(&State {
+            name: Identifier::generated("main"),
+            statements: HandleSpan::from_parts(stmt_handle, 1),
+            ..Default::default()
+        });
+        let main_state_list = syntax.items.append_state_handle(main_state);
+        let main_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("main"),
+            states: HandleSpan::from_parts(main_state_list, 1),
+            ..Default::default()
+        }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_subject = SymbolId::from_zero_based(1);
+        let sym_counts = SymbolId::from_zero_based(2);
+        let sym_inspect = SymbolId::from_zero_based(3);
+        let sym_main = SymbolId::from_zero_based(4);
+        resolved.bind_item_symbol(&dense, subject_item, sym_subject);
+        resolved.bind_item_symbol(&dense, counts_item, sym_counts);
+        resolved.bind_item_symbol(&dense, inspect_item, sym_inspect);
+        resolved.bind_item_symbol(&dense, main_item, sym_main);
+        resolved.bind_expression_symbol(&dense, call_expr, sym_inspect);
+
+        let mut typed = build_typed_side_table(&syntax, 8);
+        let subject_ty = typed
+            .type_pool
+            .intern(TypeKind::Data, sym_subject.raw(), 0, 0);
+        let counts_ty = typed
+            .type_pool
+            .intern(TypeKind::Data, sym_counts.raw(), 0, 0);
+        let ref_counts_ty = typed
+            .type_pool
+            .intern(TypeKind::Reference, counts_ty.raw(), 1, 0);
+        typed.bind_item_type(dense.item_slot(subject_item).unwrap(), subject_ty);
+        typed.bind_item_type(dense.item_slot(counts_item).unwrap(), counts_ty);
+        typed.bind_expression_type(dense.expression_slot(arg_expr).unwrap(), ref_counts_ty);
+
+        let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+        (prepared, sym_inspect, subject_ty, counts_ty, ref_counts_ty)
+    };
+
+    let (positive, sym_inspect, subject_ty, counts_ty, ref_counts_ty) = build_and_prepare(false);
+    assert!(
+        positive.is_ok(),
+        "trailing `Context` inference from `@mutable Counts` must prepare cleanly, got: {:?}",
+        positive.refusals()
+    );
+    let inspect_spec = positive
+        .specs
+        .iter()
+        .enumerate()
+        .find(|(_, entry)| entry.declaration_symbol_id == sym_inspect.raw())
+        .map(|(slot, _)| prepared_source::side_table::SpecId::from_zero_based(slot))
+        .expect("specialized inspect_record_fields");
+    let spec_args = positive.specialization_type_args(inspect_spec);
+    assert_eq!(spec_args.len(), 3);
+    assert_eq!(spec_args[0], subject_ty.raw());
+    assert_eq!(
+        spec_args[2],
+        counts_ty.raw(),
+        "inferred `Context` must peel `@mutable` to `Counts` (not `@mutable Counts` = {})",
+        ref_counts_ty.raw()
+    );
+
+    let (negative, _, _, _, _) = build_and_prepare(true);
+    assert!(
+        negative
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::StaticArityMismatch),
+        "excess explicit static arguments must fail closed with StaticArityMismatch"
+    );
+}
+
+#[test]
+fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_excluded_field() {
+    let build_and_prepare = |allow_bool_field: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+
+        // data Subject { first: u64; second: bool; }
+        let u64_ref = syntax
+            .type_references
+            .insert_named(Identifier::generated("u64"));
+        let bool_ref = syntax
+            .type_references
+            .insert_named(Identifier::generated("bool"));
+        let f0 = syntax
+            .items
+            .append_data_member(syntax_trees::item::DataMember::Field(
+                syntax_trees::item::DataField {
+                    name: Identifier::generated("first"),
+                    type_reference: u64_ref,
+                    ..Default::default()
+                },
+            ));
+        let _f1 = syntax
+            .items
+            .append_data_member(syntax_trees::item::DataMember::Field(
+                syntax_trees::item::DataField {
+                    name: Identifier::generated("second"),
+                    type_reference: bool_ref,
+                    ..Default::default()
+                },
+            ));
+        let subject_item = syntax.push_root_item(Item::Data(syntax_trees::item::DataDefinition {
+            name: Identifier::generated("Subject"),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: Default::default(),
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: HandleSpan::from_parts(f0, 2),
+        }));
+
+        // machine describe<Kind>() requires Kind == u64 [|| Kind == bool]
+        let kind_tp = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Kind"),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let kind_m0 = syntax
+            .expressions
+            .append_identifier_path_member(Identifier::generated("Kind"));
+        let u64_m0 = syntax
+            .expressions
+            .append_identifier_path_member(Identifier::generated("u64"));
+        let kind_expr0 = syntax.expressions.insert(ExpressionNode::Name {
+            members: HandleSpan::from_parts(kind_m0, 1),
+            application: None,
+        });
+        let u64_expr = syntax.expressions.insert(ExpressionNode::Name {
+            members: HandleSpan::from_parts(u64_m0, 1),
+            application: None,
+        });
+        let eq_u64 = syntax
+            .expressions
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                left: kind_expr0,
+                operator: BinaryOperator::Equal,
+                right: u64_expr,
+                policy: ArithmeticDomain::Exact,
+                negation: false,
+            }));
+        let req_expr = if allow_bool_field {
+            let kind_m1 = syntax
+                .expressions
+                .append_identifier_path_member(Identifier::generated("Kind"));
+            let bool_m1 = syntax
+                .expressions
+                .append_identifier_path_member(Identifier::generated("bool"));
+            let kind_expr1 = syntax.expressions.insert(ExpressionNode::Name {
+                members: HandleSpan::from_parts(kind_m1, 1),
+                application: None,
+            });
+            let bool_expr = syntax.expressions.insert(ExpressionNode::Name {
+                members: HandleSpan::from_parts(bool_m1, 1),
+                application: None,
+            });
+            let eq_bool =
+                syntax
+                    .expressions
+                    .insert(ExpressionNode::Binary(TableBinaryExpression {
+                        left: kind_expr1,
+                        operator: BinaryOperator::Equal,
+                        right: bool_expr,
+                        policy: ArithmeticDomain::Exact,
+                        negation: false,
+                    }));
+            syntax
+                .expressions
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    left: eq_u64,
+                    operator: BinaryOperator::Or,
+                    right: eq_bool,
+                    policy: ArithmeticDomain::Exact,
+                    negation: false,
+                }))
+        } else {
+            eq_u64
+        };
+        let fact_h = syntax
+            .items
+            .append_proof_fact(ProofFact::Expression(req_expr));
+        let contract_h =
+            syntax
+                .items
+                .append_capability_contract(syntax_trees::item::CapabilityContract {
+                    kind: syntax_trees::item::CapabilityContractKind::Requires,
+                    facts: HandleSpan::from_parts(fact_h, 1),
+                    ..Default::default()
+                });
+        let describe_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("describe"),
+            type_parameters: HandleSpan::from_parts(kind_tp, 1),
+            contracts: HandleSpan::from_parts(contract_h, 1),
+            ..Default::default()
+        }));
+
+        // machine inspect_record_fields<T, Visitor, Context>(ctx: @mutable Context) {}
+        let tp_t = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("T"),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let _tp_v = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Visitor"),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let _tp_c = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Context"),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let ctx_inner = syntax
+            .type_references
+            .insert_named(Identifier::generated("Context"));
+        let ctx_ref = syntax
+            .type_references
+            .insert_reference(ctx_inner, language_core::ReferenceAccess::Mutable);
+        let p0 = syntax
+            .items
+            .insert_state_parameter_node(syntax_trees::item::StateParameterNode {
+                name: Identifier::generated("context"),
+                type_reference: ctx_ref,
+                is_const: false,
+                is_mutable: false,
+                relevance: Default::default(),
+            });
+        let p0_list = syntax.items.append_state_parameter_handle(p0);
+        let inspect_state = syntax.items.insert_state(&State {
+            name: Identifier::generated("inspect_record_fields"),
+            parameters: HandleSpan::from_parts(p0_list, 1),
+            ..Default::default()
+        });
+        let inspect_state_h = syntax.items.append_state_handle(inspect_state);
+        let inspect_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("inspect_record_fields"),
+            type_parameters: HandleSpan::from_parts(tp_t, 3),
+            states: HandleSpan::from_parts(inspect_state_h, 1),
+            ..Default::default()
+        }));
+
+        let arg_expr = syntax.expressions.insert(ExpressionNode::Name {
+            members: Default::default(),
+            application: None,
+        });
+        let arg_list = syntax.expressions.append_expression_handle(arg_expr);
+        let call_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: ExpressionHandle::default(),
+                    receiver: ExpressionHandle::default(),
+                    target: Identifier::generated("inspect_record_fields"),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: Box::new([
+                        StaticMachineArgument {
+                            type_reference: Default::default(),
+                            path: Box::new([Identifier::generated("Subject")]),
+                            application: None,
+                            const_literal: None,
+                            evidence_projection: None,
+                        },
+                        StaticMachineArgument {
+                            type_reference: Default::default(),
+                            path: Box::new([Identifier::generated("describe")]),
+                            application: None,
+                            const_literal: None,
+                            evidence_projection: None,
+                        },
+                    ]),
+                    arguments: HandleSpan::from_parts(arg_list, 1),
+                    evidence_arguments: Default::default(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let call_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(call_expr));
+        let stmt_h = syntax.items.append_statement_handle(call_stmt);
+        let main_state = syntax.items.insert_state(&State {
+            name: Identifier::generated("main"),
+            statements: HandleSpan::from_parts(stmt_h, 1),
+            ..Default::default()
+        });
+        let main_state_h = syntax.items.append_state_handle(main_state);
+        let main_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("main"),
+            states: HandleSpan::from_parts(main_state_h, 1),
+            ..Default::default()
+        }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_subject = SymbolId::from_zero_based(1);
+        let sym_describe = SymbolId::from_zero_based(2);
+        let sym_inspect = SymbolId::from_zero_based(3);
+        let sym_main = SymbolId::from_zero_based(4);
+        resolved.bind_item_symbol(&dense, subject_item, sym_subject);
+        resolved.bind_item_symbol(&dense, describe_item, sym_describe);
+        resolved.bind_item_symbol(&dense, inspect_item, sym_inspect);
+        resolved.bind_item_symbol(&dense, main_item, sym_main);
+        resolved.bind_expression_symbol(&dense, call_expr, sym_inspect);
+
+        let mut typed = build_typed_side_table(&syntax, 8);
+        let subject_ty = typed
+            .type_pool
+            .intern(TypeKind::Data, sym_subject.raw(), 0, 0);
+        let ref_u64 = typed
+            .type_pool
+            .intern(TypeKind::Reference, TypeId::U64.raw(), 1, 0);
+        typed.bind_item_type(dense.item_slot(subject_item).unwrap(), subject_ty);
+        typed.bind_expression_type(dense.expression_slot(arg_expr).unwrap(), ref_u64);
+
+        prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
+    };
+
+    let positive = build_and_prepare(true);
+    assert!(
+        positive.is_ok(),
+        "visitor covering all subject field types must prepare cleanly, got: {:?}",
+        positive.refusals()
+    );
+
+    let negative = build_and_prepare(false);
+    assert!(
+        negative
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::BinderContract),
+        "visitor excluding Subject.second: bool must fail closed with BinderContract"
+    );
+}
