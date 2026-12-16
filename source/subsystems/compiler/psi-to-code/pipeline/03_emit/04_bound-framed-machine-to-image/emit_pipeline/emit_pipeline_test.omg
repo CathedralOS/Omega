@@ -587,7 +587,7 @@ public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
     require_ok(x64_img.encoded_instruction_count == 6u64);
     // Block 1's taken target (block 2) is immediately adjacent, so Stage 04 inverts JNE -> JE block 3
     // and elides the trailing JMP (1 branch patch instead of 2).
-    require_ok(bufs.workspace.patch_count == 1u64);
+    require_ok(bufs.workspace.state.patch_count == 1u64);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. AArch64 macOS signed Mach-O with 3-block conditional branch + backpatched B.EQ to block 3.
@@ -600,7 +600,7 @@ public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
     );
     require_ok(arm_img.admitted && arm_img.status == |emitter|::EMIT_OK);
     require_ok(arm_img.encoded_instruction_count == 6u64);
-    require_ok(bufs.workspace.patch_count == 1u64);
+    require_ok(bufs.workspace.state.patch_count == 1u64);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 
     // 3. Negative twin: branch to nonexistent target block 99 fails closed.
@@ -862,8 +862,8 @@ public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch6
         @mutable bufs.image_output[..]
     );
     require_ok(x64_img.admitted && x64_img.status == |emitter|::EMIT_OK);
-    require_ok(bufs.workspace.call_patch_count == 1u64);
-    require_ok(bufs.workspace.function_offsets[1] > bufs.workspace.function_offsets[0]);
+    require_ok(bufs.workspace.state.call_patch_count == 1u64);
+    require_ok(bufs.workspace.state.function_offsets[1] > bufs.workspace.state.function_offsets[0]);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. macOS ARM64 signed Mach-O: entry saves LR, calls helper via BL imm26, restores LR and returns.
@@ -875,8 +875,8 @@ public machine test_emit_multifunction_direct_calls_and_frames_x86_64_and_aarch6
         @mutable bufs.image_output[..]
     );
     require_ok(arm_img.admitted && arm_img.status == |emitter|::EMIT_OK);
-    require_ok(bufs.workspace.call_patch_count == 1u64);
-    require_ok(bufs.workspace.function_offsets[1] > bufs.workspace.function_offsets[0]);
+    require_ok(bufs.workspace.state.call_patch_count == 1u64);
+    require_ok(bufs.workspace.state.function_offsets[1] > bufs.workspace.state.function_offsets[0]);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
 
     // 3. Negative twin: direct call to nonexistent machine_id = 99 fails closed.
@@ -1123,7 +1123,7 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
         @mutable bufs.image_output[..]
     );
     require_ok(x64_img.admitted && x64_img.status == |emitter|::EMIT_OK);
-    require_ok(bufs.workspace.function_offsets[1] > 0u64);
+    require_ok(bufs.workspace.state.function_offsets[1] > 0u64);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);
 
     // 2. macOS ARM64 signed Mach-O: entry_address advances past helper function offset,
@@ -1143,7 +1143,7 @@ public machine test_emit_nonzero_entry_macho_spilled_return_and_mul_add_shifted(
     // Followed at offset 8 by `LSL x0, x0, #1` = `UBFM x0, x0, #63, #62` = 0xD37F_F800 (`00 f8 7f d3`).
     require_ok(bufs.workspace.text_bytes[8] == 0u8 && bufs.workspace.text_bytes[9] == 248u8 && bufs.workspace.text_bytes[10] == 127u8 && bufs.workspace.text_bytes[11] == 211u8);
     // Entry function (offset 16, frame_bytes = 32): word 1 at offset 20 is `STR X30, [SP, #24]` = 0xF900_0FFE (`fe 0f 00 f9`).
-    let entry_off: u64 = bufs.workspace.function_offsets[1];
+    let entry_off: u64 = bufs.workspace.state.function_offsets[1];
     require_ok(entry_off == 16u64);
     require_ok(bufs.workspace.text_bytes[20] == 254u8 && bufs.workspace.text_bytes[21] == 15u8 && bufs.workspace.text_bytes[22] == 0u8 && bufs.workspace.text_bytes[23] == 249u8);
     require_ok(bufs.image_output[0] == 207u8 && bufs.image_output[1] == 250u8 && bufs.image_output[2] == 237u8 && bufs.image_output[3] == 254u8);
@@ -1683,7 +1683,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(x64_fall.admitted && bufs.workspace.patch_count == 0u64);
+    require_ok(x64_fall.admitted && bufs.workspace.state.patch_count == 0u64);
     bufs.bound.terminators[0].taken_target_block = 3u64;
     let x64_jmp: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
         @bufs.bound,
@@ -1691,7 +1691,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(x64_jmp.admitted && bufs.workspace.patch_count == 1u64);
+    require_ok(x64_jmp.admitted && bufs.workspace.state.patch_count == 1u64);
     require_ok(x64_fall.text_byte_length <= 4096u64 && x64_jmp.text_byte_length == x64_fall.text_byte_length + 5u64);
 
     seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_AARCH64, @mutable bufs.bound);
@@ -1706,7 +1706,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(arm_fall.admitted && bufs.workspace.patch_count == 0u64);
+    require_ok(arm_fall.admitted && bufs.workspace.state.patch_count == 0u64);
     bufs.bound.terminators[0].taken_target_block = 3u64;
     let arm_jmp: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
         @bufs.bound,
@@ -1714,7 +1714,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(arm_jmp.admitted && bufs.workspace.patch_count == 1u64);
+    require_ok(arm_jmp.admitted && bufs.workspace.state.patch_count == 1u64);
     require_ok(arm_fall.text_byte_length <= 4096u64 && arm_jmp.text_byte_length == arm_fall.text_byte_length + 4u64);
 
     // 3. Verify branch inversion on taken == next_block_id (I64_LT = 5 -> I64_GE = 7 -> x86 JGE 0x8D / ARM64 GE 10).
@@ -1742,7 +1742,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(x64_inv.admitted && bufs.workspace.patch_count == 1u64);
+    require_ok(x64_inv.admitted && bufs.workspace.state.patch_count == 1u64);
     // CMP r0, r1 is 3 bytes (48 39 C8); JGE rel32 starts at byte 3 -> [0F, 8D, ...]
     require_ok(bufs.workspace.text_bytes[3] == 15u8 && bufs.workspace.text_bytes[4] == 141u8);
 
@@ -1805,7 +1805,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                     @mutable b.workspace,
                     @mutable b.image_output[..]
                 );
-                require_ok(x64_res.admitted && b.workspace.patch_count == 1u64);
+                require_ok(x64_res.admitted && b.workspace.state.patch_count == 1u64);
                 require_ok(b.workspace.text_bytes[3] == 15u8 && b.workspace.text_bytes[4] == x64_jccs[idx]);
 
                 seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_AARCH64, @mutable b.bound);
@@ -1832,7 +1832,7 @@ public machine test_emit_fused_branch_conditions_and_fallthrough_elision(
                     @mutable b.workspace,
                     @mutable b.image_output[..]
                 );
-                require_ok(arm_res.admitted && b.workspace.patch_count == 1u64);
+                require_ok(arm_res.admitted && b.workspace.state.patch_count == 1u64);
                 // CMP x0, x1 is 4 bytes; B.cond starts at byte 4, low nibble is cond[3:0].
                 require_ok((b.workspace.text_bytes[4] & 15u8) == arm_conds[idx]);
                 verify_all_conds(b, x64_jccs, arm_conds, idx + 1u64)
@@ -1860,7 +1860,7 @@ public machine test_parameter_move_precedes_first_branch_target(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    let start: u64 = bufs.workspace.block_offsets[0];
+    let start: u64 = bufs.workspace.state.block_offsets[0];
     require_ok(image.admitted && start >= 3u64 && start <= 4096u64);
     require_ok(bufs.workspace.text_bytes[start - 3u64] == 72u8 && bufs.workspace.text_bytes[start - 2u64] == 137u8 && bufs.workspace.text_bytes[start - 1u64] == 251u8);
     bufs.bound.functions[0].callee_saved_mask = 0u32;
@@ -1880,7 +1880,7 @@ public machine test_parameter_move_precedes_first_branch_target(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    let first: u64 = bufs.workspace.block_offsets[0];
+    let first: u64 = bufs.workspace.state.block_offsets[0];
     require_ok(arm.admitted && first >= 4u64 && first <= 4096u64);
     require_ok(bufs.workspace.text_bytes[first - 4u64] == 243u8 && bufs.workspace.text_bytes[first - 3u64] == 3u8 && bufs.workspace.text_bytes[first - 2u64] == 0u8
         && bufs.workspace.text_bytes[first - 1u64] == 170u8);
@@ -3314,7 +3314,7 @@ public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(loop_img.admitted && loop_img.text_byte_length == 10u64 && bufs.workspace.patch_count == 0u64);
+    require_ok(loop_img.admitted && loop_img.text_byte_length == 10u64 && bufs.workspace.state.patch_count == 0u64);
     // Offset 7..8: JL -9 (0x7C 0xF7 = 124, 247); Offset 9: RET (195)
     require_ok(bufs.workspace.text_bytes[7] == 124u8 && bufs.workspace.text_bytes[8] == 247u8 && bufs.workspace.text_bytes[9] == 195u8);
 
@@ -3334,7 +3334,7 @@ public machine test_emit_x86_64_short_backward_jmp_and_jcc_rel8(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(jmp_img.admitted && jmp_img.text_byte_length == 2u64 && bufs.workspace.patch_count == 0u64);
+    require_ok(jmp_img.admitted && jmp_img.text_byte_length == 2u64 && bufs.workspace.state.patch_count == 0u64);
     require_ok(bufs.workspace.text_bytes[0] == 235u8 && bufs.workspace.text_bytes[1] == 254u8);
 }
 
@@ -4668,7 +4668,7 @@ public machine test_zero_materialization_respects_live_x86_flags(
         @mutable bufs.workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(image.admitted && bufs.workspace.patch_count == 1);
+    require_ok(image.admitted && bufs.workspace.state.patch_count == 1);
     require_ok(bufs.workspace.text_bytes[0] == 0x31 && bufs.workspace.text_bytes[1] == 0xc0);
     require_ok(bufs.workspace.text_bytes[2] == 0x48 && bufs.workspace.text_bytes[3] == 0x83 && bufs.workspace.text_bytes[4] == 0xf8 && bufs.workspace.text_bytes[5] == 1);
     require_ok(bufs.workspace.text_bytes[6] == 0xb8 && bufs.workspace.text_bytes[7] == 0 && bufs.workspace.text_bytes[8] == 0 && bufs.workspace.text_bytes[9] == 0
@@ -4870,4 +4870,92 @@ machine check_shift_series(
             }
         }
     }
+}
+public trait PageBoundaryTests {
+    machine run(
+        bufs: @mutable EmitTestBuffers
+    )
+        crashes? Trap;
+}
+
+// 409 ten-byte movabs instructions and three single-byte NOPs put the
+// first byte of the jump's rel32 at 4094. Its target skips a return block.
+machine fill_page(
+    bound: @mutable |bound_ir|::BoundFramedMachineProgram,
+    i: u64
+)
+    requires i <= 412
+    terminates by 412 - i
+{
+    transition i < 412 {
+        true -> {
+            bound.instructions[i] = |bound_ir|::BoundInstructionEntry {
+                opcode: match i < 409 {
+                    true -> |selected_ir|::SEL_OP_MOV_IMM64,
+                    false -> |selected_ir|::SEL_OP_NOP
+                },
+                destination_preg: 0,
+                source_left_preg: |bound_ir|::PHYS_REG_NONE,
+                source_right_preg: |bound_ir|::PHYS_REG_NONE,
+                immediate_value: 0x1234567887654321u64,
+                ..
+            };
+            fill_page(bound, i + 1)
+        },
+        false -> {}
+    }
+}
+
+public machine test_jump_patch_crosses_text_page(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies PageBoundaryTests::run
+    crashes? Trap
+{
+    seed_three_block_branch_cfg(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.instruction_count = 414;
+    bufs.bound.blocks[0].instructions_len = 412;
+    bufs.bound.blocks[1].instructions_start = 412;
+    bufs.bound.blocks[2].instructions_start = 413;
+    bufs.bound.instructions[412] = bufs.bound.instructions[1];
+    bufs.bound.instructions[413] = bufs.bound.instructions[2];
+    bufs.bound.terminators[0] = |bound_ir|::BoundTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+        taken_target_block: 3,
+        ..
+    };
+    fill_page(@mutable bufs.bound, 0);
+    let image: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(image.admitted && image.text_byte_length > 4098);
+    require_ok(bufs.workspace.state.patch_count == 1 && bufs.workspace.state.patch_text_offsets[0] == 4094);
+    require_ok(bufs.image_output[8189] == 233 && bufs.image_output[8190] > 0);
+    require_ok(bufs.image_output[8191] == 0 && bufs.image_output[8192] == 0 && bufs.image_output[8193] == 0);
+    require_ok(bufs.workspace.state.block_offsets[2] == 4098u64 + (bufs.image_output[8190] as u64));
+
+    // Insufficient text and an unresolved forward edge both fail before
+    // opening the image writer. Neither can overwrite the previous product.
+    let prior: u8 = bufs.image_output[8190];
+    bufs.workspace.text_bytes[4096] = 255;
+    let short: |emitter|::EmittedNativeImage = |emitter|::emit_with_text(
+        @mutable bufs.workspace.text_bytes[..4096],
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace.state,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!short.admitted && short.image_byte_length == 0 && bufs.workspace.text_bytes[4096] == 255);
+    require_ok(bufs.image_output[8190] == prior && bufs.image_output[0] == 127);
+    bufs.bound.terminators[0].taken_target_block = 4;
+    let missing: |emitter|::EmittedNativeImage = |emitter|::emit_bound_program_to_image(
+        @bufs.bound,
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        @mutable bufs.workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!missing.admitted && missing.image_byte_length == 0 && bufs.image_output[8190] == prior);
 }

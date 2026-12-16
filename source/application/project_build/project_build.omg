@@ -50,7 +50,6 @@ public data Project {
     workspace: |frontend|::Stage06Workspace;
     emission: |executable|::Workspace;
     portable: |executable|::SharedPsi;
-    image: [u8; 65536];
     roots: |planner|::EntryDeclarations;
 }
 
@@ -874,10 +873,11 @@ public machine plan_target(
     directory: @|output|::Directory,
     request: |compile|::ProjectBuildRequest
 ) -> bool
-    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
     plan_request.check_only = request.mode in |compile|::ProjectBuildModeKind::Check;
@@ -919,16 +919,18 @@ public machine plan_target(
                 _ -> true
             }
         },
-        _ -> {
+        request.mode in |compile|::ProjectBuildModeKind::EmitPsi -> {
+            mutable unused: [u8; 1];
             let product: |executable|::Outcome = |executable|::emit_default_application(
                 @project.workspace,
                 slot,
-                request.mode in |compile|::ProjectBuildModeKind::EmitPsi,
+                true,
                 @mutable project.emission,
-                @mutable project.image[..]
+                @mutable unused[..0]
             );
-            blocks? publish_product(product, project, directory, false, false)
-        }
+            blocks? publish_product(product, project, directory, false, false, "")
+        },
+        _ -> blocks? emit_native(project, directory, slot, false, false, 65536)
     }
 }
 
@@ -937,23 +939,101 @@ public machine compile_saved(
     directory: @|output|::Directory,
     batch: bool
 ) -> bool
-    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
+    crashes? Abort
 {
     let length: u64 = project.portable.length;
     transition !project.portable.disagree && length > 0 && length <= project.portable.bytes.length {
         false -> failure("error: missing trusted Psi artifact"),
-        true -> {
-            let product: |executable|::Outcome = |executable|::emit_saved_application(
+        true -> blocks? emit_native(project, directory, |targets|::profile_program_entry_slot(directory.target), true, batch, 65536)
+    }
+}
+
+machine emit_attempt(
+    project: @mutable Project,
+    directory: @|output|::Directory,
+    slot: |targets|::EntrySlotInfo,
+    from_saved: bool,
+    image: @mutable [u8]
+) -> |executable|::Outcome
+    terminates?
+    crashes? Trap
+{
+    let length: u64 = project.portable.length;
+    transition {
+        !from_saved -> |executable|::emit_default_application(@project.workspace, slot, false, @mutable project.emission, image),
+        length > 0 && length <= project.portable.bytes.length ->
+            |executable|::emit_saved_application(
                 @project.portable.bytes[..length],
                 project.portable.manifest,
                 directory.target,
                 @mutable project.emission,
-                @mutable project.image[..]
+                image
+            ),
+        _ -> |executable|::Outcome::PublicationFailed
+    }
+}
+
+machine next_image_size(
+    product: |executable|::Outcome,
+    size: u64
+) -> u64 {
+    transition (product in |executable|::Outcome::ImageBufferTooSmall) && size > 0 && size <= 9223372036854775807u64 {
+        true -> size * 2,
+        false -> 0
+    }
+}
+
+// Retry only a short image buffer. The checked source or saved Psi remains
+// immutable across attempts. Nothing reaches the directory until emission,
+// identity checks and the exact written prefix all agree.
+machine emit_native(
+    project: @mutable Project,
+    directory: @|output|::Directory,
+    slot: |targets|::EntrySlotInfo,
+    from_saved: bool,
+    batch: bool,
+    size: u64
+) -> bool
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition |input|::allocate(size) {
+        |input|::Allocation::Failed -> failure("omega: could not allocate native output storage"),
+        |input|::Allocation::Ready { buffer as owned } -> {
+            mutable buffer: |input|::Buffer = move owned;
+            let product: |executable|::Outcome = emit_attempt(
+                project,
+                directory,
+                slot,
+                from_saved,
+                |run|::Run::as_mut_slice::<u8 in |input|::Placement, u8>(@mutable buffer.storage)
             );
-            blocks? publish_product(product, project, directory, true, batch)
+            let next_size: u64 = next_image_size(product, size);
+            transition next_size != 0 {
+                true -> {
+                    |input|::release(move buffer);
+                    blocks? emit_native(project, directory, slot, from_saved, batch, next_size)
+                },
+                false -> {
+                    let ok: bool = blocks? publish_product(
+                        product,
+                        project,
+                        directory,
+                        from_saved,
+                        batch,
+                        |run|::Run::as_slice::<u8 in |input|::Placement, u8>(@buffer.storage)
+                    );
+                    |input|::release(move buffer);
+                    ok
+                }
+            }
         }
     }
 }
@@ -963,7 +1043,8 @@ machine publish_product(
     project: @mutable Project,
     directory: @|output|::Directory,
     from_saved: bool,
-    batch: bool
+    batch: bool,
+    image: @[u8]
 ) -> bool
     reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
@@ -1008,8 +1089,8 @@ machine publish_product(
             }
         },
         |executable|::Outcome::Ready { length } ->
-            match length > 0 && length <= project.image.length {
-                true -> blocks? |output|::publish(directory, @project.image[..length], from_saved),
+            match length > 0 && length <= image.length {
+                true -> blocks? |output|::publish(directory, @image[..length], from_saved),
                 false -> failure("omega: invalid target output length")
             }
     }
