@@ -137,20 +137,20 @@ machine lookup_machine_value_raw_scalar_type(
     blocks_table: @|scalar_body|::ScalarBlocks,
     first_block: u64,
     block_count: u64,
-    params: @[|scalar_body|::ScalarValue; 64],
+    params: @[|scalar_body|::ScalarValue],
     param_base: u64,
     param_count: u64,
-    ops: @[|scalar_body|::ScalarOperation; OP_CAPACITY],
+    ops: @[|scalar_body|::ScalarOperation],
     op_base: u64,
     op_count: u64,
     value_id: u64
 ) -> RawScalarTypeLookup
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && param_base <= 64u64
-        && param_count <= 64u64 - param_base
-        && op_base <= OP_CAPACITY
-        && op_count <= OP_CAPACITY - op_base
+        && param_base <= params.length
+        && param_count <= params.length - param_base
+        && op_base <= ops.length
+        && op_count <= ops.length - op_base
 {
     let from_param: RawScalarTypeLookup = scan_params(params, param_base, 0u64, param_count, value_id);
     match from_param.found {
@@ -165,13 +165,13 @@ machine lookup_machine_value_raw_scalar_type(
     }
 
     machine scan_params(
-        param_table: @[|scalar_body|::ScalarValue; 64],
+        param_table: @[|scalar_body|::ScalarValue],
         base: u64,
         offset: u64,
         count: u64,
         wanted_id: u64
     ) -> RawScalarTypeLookup
-        requires offset <= count && base <= 64u64 && count <= 64u64 - base
+        requires offset <= count && base <= param_table.length && count <= param_table.length - base
         terminates by count - offset
     {
         transition offset < count {
@@ -191,13 +191,13 @@ machine lookup_machine_value_raw_scalar_type(
     }
 
     machine scan_ops(
-        op_table: @[|scalar_body|::ScalarOperation; OP_CAPACITY],
+        op_table: @[|scalar_body|::ScalarOperation],
         base: u64,
         offset: u64,
         count: u64,
         wanted_id: u64
     ) -> RawScalarTypeLookup
-        requires offset <= count && base <= OP_CAPACITY && count <= OP_CAPACITY - base
+        requires offset <= count && base <= op_table.length && count <= op_table.length - base
         terminates by count - offset
     {
         transition offset < count {
@@ -859,10 +859,10 @@ machine lower_compare_scalar_op(
     blocks_table: @|scalar_body|::ScalarBlocks,
     first_block: u64,
     block_count: u64,
-    params: @[|scalar_body|::ScalarValue; 64],
+    params: @[|scalar_body|::ScalarValue],
     machine_param_base: u64,
     machine_param_count: u64,
-    ops: @[|scalar_body|::ScalarOperation; OP_CAPACITY],
+    ops: @[|scalar_body|::ScalarOperation],
     machine_op_base: u64,
     machine_op_count: u64,
     op: |scalar_body|::ScalarOperation,
@@ -872,10 +872,10 @@ machine lower_compare_scalar_op(
 ) -> ScalarOpEmitOutcome
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && machine_param_base <= 64u64
-        && machine_param_count <= 64u64 - machine_param_base
-        && machine_op_base <= OP_CAPACITY
-        && machine_op_count <= OP_CAPACITY - machine_op_base
+        && machine_param_base <= params.length
+        && machine_param_count <= params.length - machine_param_base
+        && machine_op_base <= ops.length
+        && machine_op_count <= ops.length - machine_op_base
         && dest_cursor <= OP_CAPACITY
 {
     let op_kind: u8 = op.kind;
@@ -1113,13 +1113,13 @@ machine lower_one_scalar_op(
     blocks_table: @|scalar_body|::ScalarBlocks,
     first_block: u64,
     block_count: u64,
-    params: @[|scalar_body|::ScalarValue; 64],
+    params: @[|scalar_body|::ScalarValue],
     machine_param_base: u64,
     machine_param_count: u64,
-    ops: @[|scalar_body|::ScalarOperation; OP_CAPACITY],
+    ops: @[|scalar_body|::ScalarOperation],
     machine_op_base: u64,
     machine_op_count: u64,
-    arguments: @[u64; 64],
+    arguments: @[u64],
     op: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
     next_temp_vreg: u64,
@@ -1129,10 +1129,10 @@ machine lower_one_scalar_op(
 ) -> ScalarOpEmitOutcome
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && machine_param_base <= 64u64
-        && machine_param_count <= 64u64 - machine_param_base
-        && machine_op_base <= OP_CAPACITY
-        && machine_op_count <= OP_CAPACITY - machine_op_base
+        && machine_param_base <= params.length
+        && machine_param_count <= params.length - machine_param_base
+        && machine_op_base <= ops.length
+        && machine_op_count <= ops.length - machine_op_base
         && dest_cursor <= OP_CAPACITY
 {
     let op_kind: u8 = op.kind;
@@ -1328,38 +1328,38 @@ machine lower_one_scalar_op(
         op_kind == |scalar_body|::SCALAR_CALL || op_kind == |scalar_body|::UNIT_CALL -> {
             let arg_start: u64 = op.argument_start;
             let arg_count: u64 = op.argument_count;
-            match dest_cursor < OP_CAPACITY && arg_count <= 8u64 && arg_start <= 64u64 && arg_count <= 64u64 - arg_start {
+            match dest_cursor < OP_CAPACITY && arg_count <= 8u64 && arg_start <= arguments.length && arg_count <= arguments.length - arg_start {
                 false -> failed_scalar_op(dest_cursor, next_temp_vreg),
                 true -> {
-                    let arg0: u64 = match arg_count > 0u64 && arg_start < 64u64 {
+                    let arg0: u64 = match arg_count > 0u64 && arg_start < arguments.length {
                         true -> arguments[arg_start],
                         false -> 0u64
                     };
-                    let arg1: u64 = match arg_count > 1u64 && arg_start < 63u64 {
+                    let arg1: u64 = match arg_count > 1u64 && arguments.length > 1u64 && arg_start < arguments.length - 1u64 {
                         true -> arguments[arg_start + 1u64],
                         false -> 0u64
                     };
-                    let arg2: u64 = match arg_count > 2u64 && arg_start < 62u64 {
+                    let arg2: u64 = match arg_count > 2u64 && arguments.length > 2u64 && arg_start < arguments.length - 2u64 {
                         true -> arguments[arg_start + 2u64],
                         false -> 0u64
                     };
-                    let arg3: u64 = match arg_count > 3u64 && arg_start < 61u64 {
+                    let arg3: u64 = match arg_count > 3u64 && arguments.length > 3u64 && arg_start < arguments.length - 3u64 {
                         true -> arguments[arg_start + 3u64],
                         false -> 0u64
                     };
-                    let arg4: u64 = match arg_count > 4u64 && arg_start < 60u64 {
+                    let arg4: u64 = match arg_count > 4u64 && arguments.length > 4u64 && arg_start < arguments.length - 4u64 {
                         true -> arguments[arg_start + 4u64],
                         false -> 0u64
                     };
-                    let arg5: u64 = match arg_count > 5u64 && arg_start < 59u64 {
+                    let arg5: u64 = match arg_count > 5u64 && arguments.length > 5u64 && arg_start < arguments.length - 5u64 {
                         true -> arguments[arg_start + 5u64],
                         false -> 0u64
                     };
-                    let arg6: u64 = match arg_count > 6u64 && arg_start < 58u64 {
+                    let arg6: u64 = match arg_count > 6u64 && arguments.length > 6u64 && arg_start < arguments.length - 6u64 {
                         true -> arguments[arg_start + 6u64],
                         false -> 0u64
                     };
-                    let arg7: u64 = match arg_count > 7u64 && arg_start < 57u64 {
+                    let arg7: u64 = match arg_count > 7u64 && arguments.length > 7u64 && arg_start < arguments.length - 7u64 {
                         true -> arguments[arg_start + 7u64],
                         false -> 0u64
                     };
@@ -1406,13 +1406,13 @@ machine translate_scalar_ops(
     blocks_table: @|scalar_body|::ScalarBlocks,
     first_block: u64,
     block_count: u64,
-    params: @[|scalar_body|::ScalarValue; 64],
+    params: @[|scalar_body|::ScalarValue],
     machine_param_base: u64,
     machine_param_count: u64,
-    ops: @[|scalar_body|::ScalarOperation; OP_CAPACITY],
+    ops: @[|scalar_body|::ScalarOperation],
     machine_op_base: u64,
     machine_op_count: u64,
-    arguments: @[u64; 64],
+    arguments: @[u64],
     op_start: u64,
     dest_cursor: u64,
     offset: u64,
@@ -1424,14 +1424,14 @@ machine translate_scalar_ops(
 ) -> ScalarOpEmitOutcome
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && machine_param_base <= 64u64
-        && machine_param_count <= 64u64 - machine_param_base
-        && machine_op_base <= OP_CAPACITY
-        && machine_op_count <= OP_CAPACITY - machine_op_base
+        && machine_param_base <= params.length
+        && machine_param_count <= params.length - machine_param_base
+        && machine_op_base <= ops.length
+        && machine_op_count <= ops.length - machine_op_base
         && offset <= count
-        && count <= OP_CAPACITY
-        && op_start <= OP_CAPACITY
-        && count <= OP_CAPACITY - op_start
+        && count <= ops.length
+        && op_start <= ops.length
+        && count <= ops.length - op_start
         && dest_cursor <= OP_CAPACITY
     terminates by count - offset
 {
@@ -1531,32 +1531,32 @@ machine compute_machine_max_ids(
     blocks_table: @|scalar_body|::ScalarBlocks,
     first_block: u64,
     block_count: u64,
-    params: @[|scalar_body|::ScalarValue; 64],
+    params: @[|scalar_body|::ScalarValue],
     param_base: u64,
     param_count: u64,
-    ops: @[|scalar_body|::ScalarOperation; OP_CAPACITY],
+    ops: @[|scalar_body|::ScalarOperation],
     op_base: u64,
     op_count: u64
 ) -> MachineMaxIds
     requires first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
-        && param_base <= 64u64
-        && param_count <= 64u64 - param_base
-        && op_base <= OP_CAPACITY
-        && op_count <= OP_CAPACITY - op_base
+        && param_base <= params.length
+        && param_count <= params.length - param_base
+        && op_base <= ops.length
+        && op_count <= ops.length - op_base
 {
     let v1: u64 = scan_param_max(params, param_base, 0u64, param_count, 0u64);
     let v2: u64 = scan_op_max(ops, op_base, 0u64, op_count, v1);
     scan_blocks_max(blocks_table, first_block, 0u64, block_count, MachineMaxIds { max_vreg_id: v2, max_block_id: 0u64 })
 
     machine scan_param_max(
-        table: @[|scalar_body|::ScalarValue; 64],
+        table: @[|scalar_body|::ScalarValue],
         base: u64,
         offset: u64,
         count: u64,
         acc: u64
     ) -> u64
-        requires offset <= count && base <= 64u64 && count <= 64u64 - base
+        requires offset <= count && base <= table.length && count <= table.length - base
         terminates by count - offset
     {
         transition offset < count {
@@ -1566,13 +1566,13 @@ machine compute_machine_max_ids(
     }
 
     machine scan_op_max(
-        table: @[|scalar_body|::ScalarOperation; OP_CAPACITY],
+        table: @[|scalar_body|::ScalarOperation],
         base: u64,
         offset: u64,
         count: u64,
         acc: u64
     ) -> u64
-        requires offset <= count && base <= OP_CAPACITY && count <= OP_CAPACITY - base
+        requires offset <= count && base <= table.length && count <= table.length - base
         terminates by count - offset
     {
         transition offset < count {
@@ -1646,7 +1646,7 @@ machine find_machine_block_slot(
 // would overwrite an earlier destination `param[i]` before a later copy reads `arg[j]`.
 machine phi_copies_have_overwrite_hazard(
     blocks_table: @|scalar_body|::ScalarBlocks,
-    arguments: @[u64; 64],
+    arguments: @[u64],
     target_param_start: u64,
     arg_start: u64,
     count: u64
@@ -1654,19 +1654,19 @@ machine phi_copies_have_overwrite_hazard(
     requires count <= 4u64
         && target_param_start <= |scalar_body|::MAX_BLOCK_PARAMS
         && count <= |scalar_body|::MAX_BLOCK_PARAMS - target_param_start
-        && arg_start <= 64u64
-        && count <= 64u64 - arg_start
+        && arg_start <= arguments.length
+        && count <= arguments.length - arg_start
 {
     check_outer(blocks_table, arguments, target_param_start, arg_start, 0u64, count)
 
     machine check_inner(
-        args: @[u64; 64],
+        args: @[u64],
         arg_base: u64,
         written_id: u64,
         j: u64,
         limit: u64
     ) -> bool
-        requires j <= limit && limit <= 4u64 && arg_base <= 64u64 && limit <= 64u64 - arg_base
+        requires j <= limit && limit <= 4u64 && arg_base <= args.length && limit <= args.length - arg_base
         terminates by limit - j
     {
         transition j < limit {
@@ -1681,7 +1681,7 @@ machine phi_copies_have_overwrite_hazard(
 
     machine check_outer(
         blocks: @|scalar_body|::ScalarBlocks,
-        args: @[u64; 64],
+        args: @[u64],
         pbase: u64,
         abase: u64,
         i: u64,
@@ -1691,8 +1691,8 @@ machine phi_copies_have_overwrite_hazard(
             && limit <= 4u64
             && pbase <= |scalar_body|::MAX_BLOCK_PARAMS
             && limit <= |scalar_body|::MAX_BLOCK_PARAMS - pbase
-            && abase <= 64u64
-            && limit <= 64u64 - abase
+            && abase <= args.length
+            && limit <= args.length - abase
         terminates by limit - i
     {
         transition i < limit {
@@ -1719,7 +1719,7 @@ machine phi_copies_have_overwrite_hazard(
 // `[next_temp_vreg .. next_temp_vreg + count)` first, then commit into `param[0..count]`.
 machine emit_parallel_phi_copies(
     blocks_table: @|scalar_body|::ScalarBlocks,
-    arguments: @[u64; 64],
+    arguments: @[u64],
     target_param_start: u64,
     arg_start: u64,
     dest_start: u64,
@@ -1730,8 +1730,8 @@ machine emit_parallel_phi_copies(
     requires count <= 4u64
         && target_param_start <= |scalar_body|::MAX_BLOCK_PARAMS
         && count <= |scalar_body|::MAX_BLOCK_PARAMS - target_param_start
-        && arg_start <= 64u64
-        && count <= 64u64 - arg_start
+        && arg_start <= arguments.length
+        && count <= arguments.length - arg_start
         && dest_start <= OP_CAPACITY
 {
     let hazard: bool = phi_copies_have_overwrite_hazard(blocks_table, arguments, target_param_start, arg_start, count);
@@ -1769,7 +1769,7 @@ machine emit_parallel_phi_copies(
 
     machine emit_direct(
         blocks: @|scalar_body|::ScalarBlocks,
-        args: @[u64; 64],
+        args: @[u64],
         pstart: u64,
         astart: u64,
         dstart: u64,
@@ -1781,8 +1781,8 @@ machine emit_parallel_phi_copies(
             && limit <= 4u64
             && pstart <= |scalar_body|::MAX_BLOCK_PARAMS
             && limit <= |scalar_body|::MAX_BLOCK_PARAMS - pstart
-            && astart <= 64u64
-            && limit <= 64u64 - astart
+            && astart <= args.length
+            && limit <= args.length - astart
             && dstart <= OP_CAPACITY
             && limit <= OP_CAPACITY - dstart
         terminates by limit - offset
@@ -1808,7 +1808,7 @@ machine emit_parallel_phi_copies(
 
     machine emit_stage_to_temps(
         blocks: @|scalar_body|::ScalarBlocks,
-        args: @[u64; 64],
+        args: @[u64],
         pstart: u64,
         astart: u64,
         dstart: u64,
@@ -1821,8 +1821,8 @@ machine emit_parallel_phi_copies(
             && limit <= 4u64
             && pstart <= |scalar_body|::MAX_BLOCK_PARAMS
             && limit <= |scalar_body|::MAX_BLOCK_PARAMS - pstart
-            && astart <= 64u64
-            && limit <= 64u64 - astart
+            && astart <= args.length
+            && limit <= args.length - astart
             && dstart <= OP_CAPACITY
             && limit <= OP_CAPACITY - dstart
             && temp_base <= VREG_CAPACITY
@@ -1894,7 +1894,7 @@ machine lower_conditional_edge(
     blocks_table: @|scalar_body|::ScalarBlocks,
     first_block: u64,
     block_count: u64,
-    arguments: @[u64; 64],
+    arguments: @[u64],
     successor: |scalar_body|::ScalarSuccessor,
     block_cursor: u64,
     op_cursor: u64,
@@ -1930,7 +1930,7 @@ machine lower_conditional_edge(
             let arg_start: u64 = successor.argument_start;
             let target_slot: u64 = find_machine_block_slot(blocks_table, first_block, block_count, 0u64, successor.target);
             match block_cursor < |abstract_ir|::MAX_ABSTRACT_BLOCKS && next_block_id < 18446744073709551615u64 && target_slot < |scalar_body|::MAX_BLOCKS
-                    && arg_count <= 4u64 && arg_start <= 64u64 && arg_count <= 64u64 - arg_start {
+                    && arg_count <= 4u64 && arg_start <= arguments.length && arg_count <= arguments.length - arg_start {
                 false -> fail_res,
                 true -> {
                     let target_blk: |scalar_body|::ScalarBlock = blocks_table.rows[target_slot];
@@ -2022,7 +2022,7 @@ machine lower_jump_exit(
     blocks_table: @|scalar_body|::ScalarBlocks,
     first_block: u64,
     block_count: u64,
-    arguments: @[u64; 64],
+    arguments: @[u64],
     successor: |scalar_body|::ScalarSuccessor,
     next_blk_cursor: u64,
     post_op_cursor: u64,
@@ -2054,7 +2054,7 @@ machine lower_jump_exit(
             let arg_count: u64 = successor.argument_count;
             let arg_start: u64 = successor.argument_start;
             let target_slot: u64 = find_machine_block_slot(blocks_table, first_block, block_count, 0u64, successor.target);
-            match target_slot < |scalar_body|::MAX_BLOCKS && arg_count <= 4u64 && arg_start <= 64u64 && arg_count <= 64u64 - arg_start {
+            match target_slot < |scalar_body|::MAX_BLOCKS && arg_count <= 4u64 && arg_start <= arguments.length && arg_count <= arguments.length - arg_start {
                 false -> failed_exit_outcome(next_blk_cursor, post_op_cursor, next_block_id, next_temp_vreg),
                 true -> {
                     let target_blk: |scalar_body|::ScalarBlock = blocks_table.rows[target_slot];
@@ -2101,7 +2101,7 @@ machine lower_conditional_exit(
     blocks_table: @|scalar_body|::ScalarBlocks,
     first_block: u64,
     block_count: u64,
-    arguments: @[u64; 64],
+    arguments: @[u64],
     condition: u64,
     when_true: |scalar_body|::ScalarSuccessor,
     when_false: |scalar_body|::ScalarSuccessor,
@@ -2168,7 +2168,7 @@ machine lower_block_exit(
     blocks_table: @|scalar_body|::ScalarBlocks,
     first_block: u64,
     block_count: u64,
-    arguments: @[u64; 64],
+    arguments: @[u64],
     exit: |scalar_body|::ScalarExit,
     next_blk_cursor: u64,
     post_op_cursor: u64,
@@ -2257,11 +2257,11 @@ machine lower_block_exit(
 
 machine translate_blocks(
     blocks_table: @|scalar_body|::ScalarBlocks,
-    params: @[|scalar_body|::ScalarValue; 64],
+    params: @[|scalar_body|::ScalarValue],
     machine_param_base: u64,
     machine_param_count: u64,
-    ops: @[|scalar_body|::ScalarOperation; OP_CAPACITY],
-    arguments: @[u64; 64],
+    ops: @[|scalar_body|::ScalarOperation],
+    arguments: @[u64],
     machine_op_base: u64,
     machine_op_count: u64,
     first_block: u64,
@@ -2275,10 +2275,10 @@ machine translate_blocks(
     layout: @|scalar_body|::FieldLayout,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> BlockTranslationStatus
-    requires machine_param_base <= 64u64
-        && machine_param_count <= 64u64 - machine_param_base
-        && machine_op_base <= OP_CAPACITY
-        && machine_op_count <= OP_CAPACITY - machine_op_base
+    requires machine_param_base <= params.length
+        && machine_param_count <= params.length - machine_param_base
+        && machine_op_base <= ops.length
+        && machine_op_count <= ops.length - machine_op_base
         && block_offset <= block_count
         && dest_block_cursor <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && first_block <= |scalar_body|::MAX_BLOCKS
@@ -2298,8 +2298,8 @@ machine translate_blocks(
             let blk: |scalar_body|::ScalarBlock = blocks_table.rows[first_block + block_offset];
             let local_op_start: u64 = blk.first_op;
             let op_count: u64 = blk.op_count;
-            transition dest_block_cursor >= |abstract_ir|::MAX_ABSTRACT_BLOCKS || blk.param_count > 4u64 || local_op_start > OP_CAPACITY - machine_op_base
-                    || op_count > OP_CAPACITY - (machine_op_base + local_op_start) || op_count > OP_CAPACITY - op_cursor {
+            transition dest_block_cursor >= |abstract_ir|::MAX_ABSTRACT_BLOCKS || blk.param_count > 4u64 || local_op_start > ops.length - machine_op_base
+                    || op_count > ops.length - (machine_op_base + local_op_start) || op_count > OP_CAPACITY - op_cursor {
                 true ->
                     BlockTranslationStatus {
                         ok: false,
@@ -2416,15 +2416,15 @@ machine translate_blocks(
 // narrower stack arguments closed until their exact payload widths are carried.
 machine stack_words(
     profile: u8,
-    params: @[|scalar_body|::ScalarValue; 64],
+    params: @[|scalar_body|::ScalarValue],
     first: u64,
     count: u64
 ) -> bool {
     transition {
-        profile != |target_profile_mod|::PROFILE_LINUX_X64 || first > 57 || count < 7 || count > 8 -> false,
+        profile != |target_profile_mod|::PROFILE_LINUX_X64 || params.length < 7u64 || first > params.length - 7u64 || count < 7 || count > 8 -> false,
         !word(params[first + 6].scalar_type) -> false,
         count == 7 -> true,
-        first > 56 -> false,
+        params.length < 8u64 || first > params.length - 8u64 -> false,
         _ -> word(params[first + 7].scalar_type)
     }
 
@@ -2437,9 +2437,9 @@ machine stack_words(
 
 machine translate_machines(
     summary: @|scalar_inspection|::ScalarProgram,
-    params: @[|scalar_body|::ScalarValue; 64],
-    ops: @[|scalar_body|::ScalarOperation; OP_CAPACITY],
-    arguments: @[u64; 64],
+    params: @[|scalar_body|::ScalarValue],
+    ops: @[|scalar_body|::ScalarOperation],
+    arguments: @[u64],
     entry_machine_id: u64,
     profile: u8,
     machine_index: u64,
@@ -2477,8 +2477,8 @@ machine translate_machines(
                 machine_summary.body.result.scalar_type,
                 |scalar_body|::unit_result_type()
             )));
-            transition !machine_summary.body.ok || bad_params || unsupported_alpha || machine_param_base > 64u64 || param_count > 64u64 - machine_param_base
-                    || machine_op_base > OP_CAPACITY || machine_op_count > OP_CAPACITY - machine_op_base || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
+            transition !machine_summary.body.ok || bad_params || unsupported_alpha || machine_param_base > params.length || param_count > params.length - machine_param_base
+                    || machine_op_base > ops.length || machine_op_count > ops.length - machine_op_base || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor
                     || first_block > |scalar_body|::MAX_BLOCKS || block_count > |scalar_body|::MAX_BLOCKS - first_block {
                 true ->
                     BlockTranslationStatus {
@@ -2610,9 +2610,9 @@ public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(
                                             workspace.input_program.target_arch = target_arch;
                                             let translated: BlockTranslationStatus = translate_machines(
                                                 @summary,
-                                                @workspace.parameters,
-                                                @workspace.operations,
-                                                @workspace.arguments,
+                                                @workspace.parameters[..],
+                                                @workspace.operations[..],
+                                                @workspace.arguments[..],
                                                 id,
                                                 selected_profile,
                                                 0u64,

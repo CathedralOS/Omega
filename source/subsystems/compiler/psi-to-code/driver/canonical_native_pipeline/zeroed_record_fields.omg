@@ -73,21 +73,21 @@ machine establish(
         _ -> {
             mutable leaves: [|zeroed|::ZeroedLeafSpec; 64];
             mutable stores: [|zeroed|::ZeroedStoreOp; 64];
-            let described: bool = describe(@locals.layout, place, @mutable leaves, count, 0u64, 0u64);
+            let described: bool = describe(@locals.layout, place, @mutable leaves[..], count, 0u64, 0u64);
             let plan: |zeroed|::ZeroedStorePlan = |zeroed|::plan_zeroed_stores(@leaves[..count], @mutable stores[..]);
-            described && plan.valid && plan.store_count == count && install(locals, @stores, place, base, count, 0u64)
+            described && plan.valid && plan.store_count == count && install(locals, @stores[..], place, base, count, 0u64)
         }
     }
 
     machine describe(
         layout: @|body|::FieldLayout,
         place: u64,
-        leaves: @mutable [|zeroed|::ZeroedLeafSpec; 64],
+        leaves: @mutable [|zeroed|::ZeroedLeafSpec],
         count: u64,
         index: u64,
         end: u64
     ) -> bool
-        requires index <= count && count <= 64u64
+        requires index <= count && count <= leaves.length
         terminates by count - index
     {
         transition index < count {
@@ -113,13 +113,13 @@ machine establish(
 
     machine install(
         locals: @mutable LocalFields,
-        stores: @[|zeroed|::ZeroedStoreOp; 64],
+        stores: @[|zeroed|::ZeroedStoreOp],
         place: u64,
         base: u64,
         count: u64,
         index: u64
     ) -> bool
-        requires index <= count && count <= 64u64 && base <= 64u64 - count
+        requires index <= count && count <= stores.length && count <= 64u64 && base <= 64u64 - count
         terminates by count - index
     {
         transition index < count {
@@ -301,7 +301,7 @@ machine initialize_record(
 }
 
 public machine lower(
-    arguments: @[u64; 64],
+    arguments: @[u64],
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
     result_type: u8,
