@@ -6707,4 +6707,53 @@ public machine test_non_codec_fragment_ensures_omitted_while_checked_invariants_
     // Negative twin 3: inverted/invalid `result_ranges` must stay refused.
     program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 70i128, maximum: 60i128 };
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Positive 2: `crashes? Trap` machine with checked integer `ensures` publishes cleanly while preserving `contract_requires`.
+    program.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 40i128, maximum: 63i128 };
+    program.crash_routes[0] = |lowered_ir|::LoweredCrashRoute {
+        machine_id: 1u32,
+        cause: |lowered_ir|::CRASH_TRAP,
+        unconditional: true,
+        ..
+    };
+    program.crash_route_count = 1u64;
+    let ok_trap: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(ok_trap.ok && ok_trap.written > 0u64);
+    require_ok(bufs.workspace.input.machines[0].contract_require_count == 1u32 && bufs.workspace.input.machines[0].contract_ensure_count == 0u32);
+
+    // Positive 3: `bool`-returning machine with checked `ScalarGuarantee::Other` (`ensures result == false`) publishes cleanly.
+    mutable resolved_b: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed_b: |typed_table|::TypedSyntaxSideTable;
+    mutable program_b: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved_b, @mutable typed_b, @mutable program_b);
+    program_b.machines[0].return_type = |typed_table|::TYPE_BOOL;
+    let bb0: u32 = program_b.machines[0].entry_block;
+    let false_v: u32 = |lowered_ir|::append_inst(@mutable program_b, bb0, |lowered_ir|::OP_CONST_BOOL, |typed_table|::TYPE_BOOL, 0u32, 0u32, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable program_b, bb0, |lowered_ir|::TERM_RETURN, false_v, 0u32, 0u32, 0u32);
+    program_b.guarantees[0] = |lowered_ir|::ScalarGuarantee::Other;
+    program_b.result_ranges[0] = |lowered_ir|::EntryRange::Unrestricted;
+    let ok_bool: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved_b,
+        @typed_b,
+        @program_b,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(ok_bool.ok && ok_bool.written > 0u64 && bufs.workspace.input.machines[0].contract_ensure_count == 0u32);
+
+    // Negative twin 4: non-integer return with forged bounded integer `result_ranges` must stay refused.
+    program_b.result_ranges[0] = |lowered_ir|::EntryRange::Bounded { minimum: 0i128, maximum: 1i128 };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved_b, @typed_b, @program_b, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    // Negative twin 5: `residual_ensures` on `bool` return must stay refused.
+    program_b.result_ranges[0] = |lowered_ir|::EntryRange::Unrestricted;
+    program_b.residual_ensures[0] = true;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved_b, @typed_b, @program_b, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
