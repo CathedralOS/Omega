@@ -2796,9 +2796,10 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
     require_ok(arm_sat.admitted && arm_sat.failed_stage == |driver|::STAGE_NONE);
     require_ok(bufs.bridge_workspace.pipeline_workspace.selected_program.strength_reductions == 0u64);
 
-    // Negative twin: non-power-of-two width u7 saturating ADD must fail closed.
+    // The u7 sum saturates at 127, even when computed in a full word.
     let u7_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(7u16);
     bufs.publish_input.ops[0].result.scalar_type = u7_ty;
+    bufs.publish_input.ops[0].constant = 126;
     bufs.publish_input.ops[1].result.scalar_type = u7_ty;
     bufs.publish_input.ops[2].result.scalar_type = u7_ty;
     bufs.publish_input.op_count = 3u64;
@@ -2819,7 +2820,7 @@ public machine test_psiart_v4_signed_and_unsigned_saturating_arithmetic_five_sta
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(!narrow_res.admitted);
+    require_ok(narrow_res.admitted && narrow_res.abstract_operation_count == 3 && narrow_res.image_byte_length > 0);
 }
 
 public machine test_psiart_v4_signed_and_unsigned_integer_widen_five_stage_native(

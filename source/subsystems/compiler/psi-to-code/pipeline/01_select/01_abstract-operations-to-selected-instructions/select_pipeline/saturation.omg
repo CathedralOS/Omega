@@ -1,0 +1,126 @@
+// Mirrors scalar_graph/arithmetic/saturation.rs. Saturating a word cannot
+// move a result across either endpoint of a narrower source interval.
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {boolean_value_and_conversion}/compare.omg;
+use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
+use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as policies;
+
+machine clamp_saturating_word(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    instruction: |selected|::SelectedInstructionEntry,
+    ty: u8,
+    first: u64
+) -> bool {
+    let signed: bool = |ir|::signed_integer(ty);
+    let bits: u64 = |ir|::integer_bits(ty) as u64;
+    mutable next: u64 = first;
+    let left: u64 = |word|::normalize(program, instruction.source_left_vreg, ty, @mutable next);
+    let right: u64 = |word|::normalize(program, instruction.source_right_vreg, ty, @mutable next);
+    let raw: u64 = next;
+    // Each comparison consumes a bound and four temporaries. Only the
+    // intermediate signed lower clamp needs a fresh destination.
+    let needed: u64 = match signed {
+        true -> 13,
+        false -> 7
+    };
+    transition {
+        left >= |selected|::MAX_SELECTED_VREGS || right >= |selected|::MAX_SELECTED_VREGS -> false,
+        bits == 0 || bits >= 64 || raw > |selected|::MAX_SELECTED_VREGS || needed > |selected|::MAX_SELECTED_VREGS - raw -> false,
+        _ -> {
+            mutable physical: |selected|::SelectedInstructionEntry = instruction;
+            physical.source_left_vreg = left;
+            physical.source_right_vreg = right;
+            physical.destination_vreg = raw;
+            let zero: u64 = raw + 1;
+            let maximum: u64 = |policies|::saturation_maximum(signed, bits);
+            transition |word|::append(program, physical) && constant(program, zero, 0) {
+                false -> false,
+                true ->
+                    match signed {
+                        false -> choose_bound(program, raw, zero, raw + 2, maximum, false, false, instruction.destination_vreg),
+                        true ->
+                            choose_bound(program, raw, zero, raw + 2, ~maximum, true, true, raw + 7) && choose_bound(
+                                program,
+                                raw + 7,
+                                zero,
+                                raw + 8,
+                                maximum,
+                                true,
+                                false,
+                                instruction.destination_vreg
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine constant(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    result: u64,
+    value: u64
+) -> bool {
+    |word|::append(program, |selected|::SelectedInstructionEntry { opcode: |selected|::SEL_OP_MOV_IMM64, destination_vreg: result, immediate_value: value,.. })
+}
+
+machine binary(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    opcode: u8,
+    result: u64,
+    left: u64,
+    right: u64
+) -> bool {
+    |word|::append(
+        program,
+        |selected|::SelectedInstructionEntry {
+            opcode: opcode,
+            destination_vreg: result,
+            source_left_vreg: left,
+            source_right_vreg: right,
+            ..
+        }
+    )
+}
+
+machine choose_bound(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    raw: u64,
+    zero: u64,
+    bound: u64,
+    value: u64,
+    signed: bool,
+    minimum: bool,
+    result: u64
+) -> bool {
+    transition bound > |selected|::MAX_SELECTED_VREGS - 5 {
+        true -> false,
+        false -> {
+            let left: u64 = match minimum {
+                true -> raw,
+                false -> bound
+            };
+            let right: u64 = match minimum {
+                true -> bound,
+                false -> raw
+            };
+            let predicate: u64 = bound + 1;
+            let mask: u64 = bound + 2;
+            let difference: u64 = bound + 3;
+            let selected_bits: u64 = bound + 4;
+            constant(program, bound, value) && |compare|::registers(program, predicate, left, right, |ir|::COMPARE_LESS_THAN, signed) && binary(
+                program,
+                |selected|::SEL_OP_SUB_RR,
+                mask,
+                zero,
+                predicate
+            ) && binary(program, |selected|::SEL_OP_XOR_RR, difference, raw, bound) && binary(
+                program,
+                |selected|::SEL_OP_AND_RR,
+                selected_bits,
+                mask,
+                difference
+            ) && binary(program, |selected|::SEL_OP_XOR_RR, result, raw, selected_bits)
+        }
+    }
+}
