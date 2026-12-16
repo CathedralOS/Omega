@@ -963,7 +963,7 @@ CLI_PACKAGES = (
 )
 CLI_DEPENDENCIES = {
     'omega': ('backend_target', 'build_input_trees', 'build_inputs_declarations_and_library',
-        'application_source_to_native', 'build_entry', 'compiler_build_manifest_planner', 'product_publication',
+        'application_source_to_native', 'build_entry', 'build_host_requests', 'compiler_build_manifest_planner', 'product_publication',
         'psi_tokens', 'syntax_trees_text', 'stage01_data_and_domain_declarations',
         'psi_declaration_encoding', 'psi_wire_structural_field_wire', 'psi_wire_structural_type_wire',
         'build_planning', 'compiler_build_inputs_anonymous_owner', 'compiler_foundation',

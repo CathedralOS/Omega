@@ -1,3 +1,5 @@
+use project_build/bundled_input.omg as bundled;
+use {build_entry}/host/dependency_requests.omg as requests;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
@@ -52,6 +54,7 @@ public data SourceCheck [copy] {
 public data Project {
     loaded: bool;
     product: |subject|::Subject;
+    children: |bundled|::Workspace;
     execution: |activation|::InterpreterWorkspace;
     build_inputs: |build_sources|::Workspace;
     source_check: SourceCheck;
@@ -252,6 +255,7 @@ public machine load(
     crashes? Trap
     crashes? Abort
 {
+    |bundled|::reset(@mutable project.children);
     project.source_check = SourceCheck::Pending;
     project.product.path_len = 0;
     let loaded: |input|::Result = blocks? |input|::read(manifest_path);
@@ -971,6 +975,93 @@ machine report_empty_comparison(
     |err|::ErrorConsole::write_line("`)");
 }
 
+// Only an admitted return can request children. A failed or incomplete
+// activation must not inspect a package or reuse another receiver's rows.
+machine needs_children(
+    outcome: BuildInputResult
+) -> bool {
+    match outcome {
+        BuildInputResult::Activation { result } ->
+            match result {
+                |initial|::Invocation::Completed { destination,.. } ->
+                    destination in |returned|::Destination::Named || destination in |returned|::Destination::Successor,
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+machine child_error(
+    result: |bundled|::Result
+) -> @[u8] {
+    match result {
+        |bundled|::Result::OtherSource -> "this Build needs a source resolver for non-bundled dependencies",
+        |bundled|::Result::InvalidRequest -> "invalid registration on the completed Build",
+        |bundled|::Result::UnsupportedHost -> "bundled library discovery is unavailable on this host",
+        |bundled|::Result::LibraryUnavailable -> "cannot acquire the compiler's bundled library",
+        |bundled|::Result::InvalidRoot -> "OMEGA_LIBRARY_ROOT must be an absolute path",
+        |bundled|::Result::MissingCore -> "the compiler's bundled library is missing core",
+        |bundled|::Result::InvalidDigest -> "the bundled library failed the compiler's content check",
+        |bundled|::Result::InvalidCatalog -> "invalid installed package catalog",
+        |bundled|::Result::MissingPackage { .. } -> "bundled package absent from the installed catalog",
+        |bundled|::Result::MissingDirectory { .. } -> "the installed package directory is missing",
+        |bundled|::Result::MissingEntry { .. } -> "the bundled package has neither build.omg nor main.omg",
+        |bundled|::Result::Capacity -> "bundled package sources exceed hosted storage",
+        |bundled|::Result::Captured -> "the hosted compiler cannot yet evaluate the acquired package Build",
+        |bundled|::Result::Empty -> "Build returned no dependency requests"
+    }
+}
+
+// The Linux development compiler has no embedded release digest. The host
+// profile belongs to this compiler, independent of the requested target.
+// Keep both the returned plan and the selected files alive for the child.
+public machine continue_build(
+    command: SourceCommand,
+    path: @[u8],
+    outcome: BuildInputResult,
+    inputs: @|build_sources|::Workspace,
+    runtime: @|activation|::InterpreterWorkspace,
+    children: @mutable |bundled|::Workspace
+)
+    reaches |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates?
+{
+    transition needs_children(outcome) {
+        false -> report_build_input_error(command, path, outcome, inputs, @runtime.product_text[..]),
+        true -> {
+            let host: @|requests|::Host = @runtime.dependencies.host;
+            let result: |bundled|::Result = blocks? |bundled|::collect(host, |hosted|::HostTarget::profile(), "", children);
+            transition result {
+                |bundled|::Result::Empty -> report_build_input_error(command, path, outcome, inputs, @runtime.product_text[..]),
+                |bundled|::Result::MissingPackage { slot } -> {
+                    transition slot < host.registrations.count && slot < host.dependencies.length {
+                        false -> source_error(command, "", path, "", ": ", child_error(result)),
+                        true -> {
+                            let start: u64 = host.dependencies[slot].locator.offset;
+                            let length: u64 = host.dependencies[slot].locator.length;
+                            let end: u64 = start +| length;
+                            transition start < end && end <= host.text.length && end <= host.used && end - start == length {
+                                true ->
+                                    source_error(
+                                        command,
+                                        "",
+                                        path,
+                                        "",
+                                        ": the installed library does not supply bundled package named ",
+                                        @host.text[start..end]
+                                    ),
+                                false -> source_error(command, "", path, "", ": ", child_error(result))
+                            }
+                        }
+                    }
+                },
+                _ -> source_error(command, "", path, "", ": ", child_error(result))
+            }
+        }
+    }
+}
+
 // Check Product source before requiring any target entry. Package checks
 // need no program entry. A named Application gets no implicit main binding.
 machine check_product(
@@ -1035,7 +1126,7 @@ public machine plan_target(
     directory: @|output|::Directory,
     request: |compile|::ProjectBuildRequest
 ) -> bool
-    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory + |auth|::DirectoryEnumeration
     blocks?
     terminates?
     crashes? Trap
@@ -1085,12 +1176,13 @@ public machine plan_target(
             transition selected {
                 true -> check_product(@mutable project.product, request.verbose),
                 false -> {
-                    report_build_input_error(
+                    blocks? continue_build(
                         SourceCommand::Build { verbose: false },
                         display_path,
                         outcome,
                         @project.build_inputs,
-                        @project.execution.product_text[..]
+                        @project.execution,
+                        @mutable project.children
                     );
                     false
                 }
