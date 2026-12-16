@@ -648,7 +648,9 @@ machine find_last_slash(
     }
 }
 
-machine manifest_directory_slice(
+// Acquisition and planning must resolve each relative locator from the
+// same canonical workspace member, even after a nested Build handoff.
+public machine manifest_directory_slice(
     manifest_path: @[u8]
 ) -> @[u8] {
     let slash_index: u64 = find_last_slash(manifest_path, 0u64, manifest_path.length);
