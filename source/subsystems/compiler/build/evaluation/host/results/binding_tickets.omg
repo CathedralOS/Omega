@@ -101,16 +101,23 @@ public data Pair [copy] {
     selection: Selection;
 }
 
+// One Build shares the ticket space across native, provider and other
+// selections. Each pair contributes two distinct machine operations.
+public const MAX_BINDING_PAIRS: u64 = 1024;
+const SITE_SLOTS: u64 = 4096;
+
 public data Activation {
     owner: Owner;
     original: Receiver;
     active: bool;
     returned: bool;
-    pairs: [Pair; 512];
+    pairs: [Pair; MAX_BINDING_PAIRS];
+    // A slot holds a one-based pair index. At most half the slots are used.
+    sites: [u16; SITE_SLOTS];
     count: u64;
     // Tickets are zero-based and are never recycled during an activation.
     // Each slot holds a one-based pair index. Zero denotes retirement.
-    pending: [u64; 512];
+    pending: [u64; MAX_BINDING_PAIRS];
     issued: u64;
     consumed: u64;
     // Only binding a root appends a publication path to the execution log.
@@ -133,7 +140,7 @@ public data Activation {
     providers: [Provider; 512];
     provider_count: u64;
     native_sites: u64;
-    native_rows: [Native; 512];
+    native_rows: [Native; MAX_BINDING_PAIRS];
     native_count: u64;
     group_layout: GroupLayout;
     group_sites: u64;
@@ -171,6 +178,7 @@ public machine begin(
 ) {
     host.owner = owner;
     host.original = original;
+    host.sites = zero_value::<[u16; SITE_SLOTS]>();
     host.issued = 0;
     host.consumed = 0;
     host.catalog.count = 0;
@@ -207,18 +215,38 @@ machine matches(
     same_operation(left, right) && left.boundary_id == right.boundary_id
 }
 
-machine known(
-    bindings: @[Pair],
+// Registration compares the operation alone. Dispatch must additionally
+// match the boundary. Reserve the first empty slot while looking up the
+// second operation so that a refused pair leaves the index untouched.
+machine locate(
+    host: @Activation,
     site: Site,
-    end: u64
-) -> bool
-    terminates by end
-{
-    transition {
-        end == 0 -> false,
-        end > bindings.length -> true,
-        same_operation(bindings[end - 1].prepare, site) || same_operation(bindings[end - 1].commit, site) -> true,
-        _ -> known(bindings, site, end - 1)
+    reserved: u64
+) -> u64 {
+    let hash: u64 = (site.operation_id *% 2654435761u64) +% site.machine_id;
+    probe(host, site, reserved, hash % SITE_SLOTS, SITE_SLOTS)
+
+    machine probe(
+        host: @Activation,
+        site: Site,
+        reserved: u64,
+        slot: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || slot >= host.sites.length -> SITE_SLOTS,
+            _ -> {
+                let row: u64 = host.sites[slot] as u64;
+                transition {
+                    row == 0 && slot != reserved -> slot,
+                    row > host.count || row > host.pairs.length -> SITE_SLOTS,
+                    row != 0 && (same_operation(host.pairs[row - 1].prepare, site) || same_operation(host.pairs[row - 1].commit, site)) -> slot,
+                    _ -> probe(host, site, reserved, (slot + 1) % SITE_SLOTS, remaining - 1)
+                }
+            }
+        }
     }
 }
 
@@ -234,11 +262,21 @@ machine register(
         first.machine_id == 0 || first.machine_id != last.machine_id || first.operation_id == 0 || last.operation_id == 0 || first.operation_id == last.operation_id ->
             false,
         first.boundary_id == 0 || last.boundary_id == 0 || first.boundary_id == last.boundary_id -> false,
-        known(@host.pairs[..], first, index) || known(@host.pairs[..], last, index) -> false,
         _ -> {
-            host.pairs[index] = pair;
-            host.count = index + 1;
-            true
+            let left: u64 = locate(host, first, SITE_SLOTS);
+            let right: u64 = locate(host, last, left);
+            transition {
+                left >= host.sites.length || right >= host.sites.length -> false,
+                host.sites[left] != 0 || host.sites[right] != 0 -> false,
+                _ -> {
+                    let row: u64 = index + 1;
+                    host.pairs[index] = pair;
+                    host.sites[left] = row as u16;
+                    host.sites[right] = row as u16;
+                    host.count = row;
+                    true
+                }
+            }
         }
     }
 }
@@ -346,7 +384,7 @@ public machine install_provider(
     form: ProviderForm
 ) -> bool {
     transition {
-        index != host.provider_sites || index >= host.pairs.length -> false,
+        index != host.provider_sites || index >= host.providers.length -> false,
         !register(host, Pair { prepare: prepare, commit: select, selection: Selection::Provider { index: index, form: form } }) -> false,
         _ -> {
             host.provider_sites = index + 1;
@@ -381,7 +419,7 @@ public machine install_group(
     layout: GroupLayout
 ) -> bool {
     transition {
-        index != host.group_sites || index >= host.pairs.length -> false,
+        index != host.group_sites || index >= host.groups.length -> false,
         layout.tests_field == 0 || layout.tests_type == 0 || layout.settings_reference == 0 -> false,
         index != 0 && (host.group_layout.tests_field != layout.tests_field || host.group_layout.tests_type != layout.tests_type || host.group_layout.settings_reference != layout.settings_reference) ->
             false,
@@ -436,11 +474,17 @@ public machine dispatch(
     site: Site,
     arguments: Arguments
 ) -> Result {
-    transition !host.active || !matches_owner(host, owner) {
+    transition !host.active || host.count > host.pairs.length || !matches_owner(host, owner) {
         true -> Result::Refused,
         false -> {
-            let count: u64 = host.count;
-            select(host, site, arguments, count)
+            let slot: u64 = locate(host, site, SITE_SLOTS);
+            transition slot < host.sites.length {
+                false -> Result::Refused,
+                true -> {
+                    let row: u64 = host.sites[slot] as u64;
+                    select(host, site, arguments, row)
+                }
+            }
         }
     }
 
@@ -449,9 +493,7 @@ public machine dispatch(
         site: Site,
         arguments: Arguments,
         end: u64
-    ) -> Result
-        terminates by end
-    {
+    ) -> Result {
         transition {
             end == 0 || end > host.pairs.length -> Result::Refused,
             matches(host.pairs[end - 1].prepare, site) -> {
@@ -479,7 +521,7 @@ public machine dispatch(
                 };
                 consume(host, selection, presented, arguments)
             },
-            _ -> select(host, site, arguments, end - 1)
+            _ -> Result::Refused
         }
     }
 }
