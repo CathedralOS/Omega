@@ -23,6 +23,7 @@ public data Acquisition [copy] {
         alias: |views|::FieldSpan,
         name: |views|::FieldSpan,
         library: [u8; 32],
+        package_key: [u8; 32],
         directory: u64,
         count: u64,
         byte_count: u64,
@@ -70,12 +71,13 @@ public machine acquire(
                                 true -> {
                                     let result: |member|::Result = |member|::acquire(library, payload, entries, requested, limits, scratch, output);
                                     match result {
-                                        |member|::Result::Acquired { directory, count, byte_count, content, entry } ->
+                                        |member|::Result::Acquired { package_key, directory, count, byte_count, content, entry } ->
                                             Acquisition::Acquired {
                                                 slot: slot,
                                                 alias: alias,
                                                 name: name,
                                                 library: $library,
+                                                package_key: package_key,
                                                 directory: directory,
                                                 count: count,
                                                 byte_count: byte_count,
