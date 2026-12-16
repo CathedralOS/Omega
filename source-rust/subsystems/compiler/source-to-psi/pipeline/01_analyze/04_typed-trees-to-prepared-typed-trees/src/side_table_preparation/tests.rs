@@ -3156,3 +3156,79 @@ fn nested_machines_inside_generic_parent_inherit_enclosing_specialization_args()
         "mismatched static arity on generic parent must fail closed with StaticArityMismatch"
     );
 }
+
+#[test]
+fn pure_machine_const_init_defers_while_effectful_machine_refuses_fail_closed() {
+    let run_case = |has_reaches: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let reach_ref = syntax
+            .type_references
+            .insert_named(Identifier::generated("Io"));
+        let reach_span = if has_reaches {
+            let start = syntax
+                .type_references
+                .append_type_reference_handle(reach_ref);
+            arena::HandleSpan::from_parts(start, 1)
+        } else {
+            arena::HandleSpan::empty()
+        };
+        let state = syntax.items.insert_state(&State {
+            name: Identifier::generated("make_entry"),
+            ..Default::default()
+        });
+        let state_h = syntax.items.append_state_handle(state);
+        let machine_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("make_entry"),
+            service_reaches: reach_span,
+            states: arena::HandleSpan::from_parts(state_h, 1),
+            ..Default::default()
+        }));
+        let call_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: ExpressionHandle::default(),
+                    receiver: ExpressionHandle::default(),
+                    target: Identifier::generated("make_entry"),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: Box::new([]),
+                    arguments: Default::default(),
+                    evidence_arguments: Default::default(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let const_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+            name: Identifier::generated("ENTRY"),
+            initializer: call_expr,
+            ..Default::default()
+        })));
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_machine = SymbolId::from_zero_based(1);
+        let sym_const = SymbolId::from_zero_based(2);
+        resolved.bind_item_symbol(&dense, machine_item, sym_machine);
+        resolved.bind_item_symbol(&dense, const_item, sym_const);
+        resolved.bind_expression_symbol(&dense, call_expr, sym_machine);
+        let typed = build_typed_side_table(&syntax, 4);
+        prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
+    };
+
+    let pure_prepared = run_case(false);
+    assert!(
+        !pure_prepared
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::NonConstExpression),
+        "pure reaches-none machine call in const initializer must defer cleanly: {:?}",
+        pure_prepared.refusals()
+    );
+
+    let effectful_prepared = run_case(true);
+    assert!(
+        effectful_prepared
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::NonConstExpression),
+        "effectful machine call in const initializer must fail closed with NonConstExpression"
+    );
+}
