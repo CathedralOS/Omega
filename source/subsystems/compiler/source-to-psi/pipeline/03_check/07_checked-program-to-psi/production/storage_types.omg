@@ -290,10 +290,8 @@ machine application_name(
             symbol == 0 || slot >= |resolved_table|::MAX_SYMBOLS -> false,
             _ -> {
                 let module_name: @[u8] = |resolved_table|::isa_module_prefix(resolved, resolved.symbol_parent[slot]);
-                let installed: bool = resolved.build_prelude_data[slot] || module_name.length > 0 || |resolved_table|::contract_module(
-                    resolved,
-                    resolved.symbol_parent[slot]
-                );
+                let installed: bool = resolved.build_prelude_data[slot] || |applications|::installed_binding(resolved, symbol) || module_name.length > 0
+                    || |resolved_table|::contract_module(resolved, resolved.symbol_parent[slot]);
                 transition installed && !append(input, "nominal\\(toolchain-owner\\,path\\(") {
                     true -> false,
                     false -> {
@@ -616,7 +614,8 @@ machine aggregate(
             };
             let linear: bool = multiplicity == |declaration|::MULTIPLICITY_LINEAR;
             let argument: u32 = |applications|::nominal_argument(resolved, typed, receiver);
-            let coordinate: bool = resolved.type_parameters[index].count != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL;
+            let coordinate: bool = resolved.type_parameters[index].count != 0 || resolved.build_prelude_data[index] || resolved.symbol_parent[index] != |resolved_table|::ROOT_SYMBOL
+                || |applications|::installed_binding(resolved, owner);
             let name: Name = match coordinate {
                 true -> application_name(resolved, typed, owner, argument, receiver, input),
                 false -> push_name(resolved, owner, "root::", input)

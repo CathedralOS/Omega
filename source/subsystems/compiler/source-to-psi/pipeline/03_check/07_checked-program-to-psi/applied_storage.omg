@@ -2,6 +2,7 @@
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use constant_storage.omg as constants;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 
 public machine is_record(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -46,6 +47,25 @@ public machine nominal_argument(
     }
 }
 
+// Imported external bindings live in their own file scope. Resolution
+// records this vocabulary only for the authenticated bundled source.
+// A matching type name in an unrelated module is insufficient.
+public machine installed_binding(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32
+) -> bool {
+    let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, owner);
+    let slot: u64 = (owner as u64) -| 1;
+    transition {
+        !selected.found || selected.vocab.tag != |vocabulary|::CV_EXTERNAL_BINDING || slot >= |symbols|::MAX_SYMBOLS -> false,
+        resolved.symbol_kind[slot] != |symbols|::KIND_DATA -> false,
+        _ -> {
+            let name: @[u8] = |vocabulary|::core_vocabulary_declaration_name(selected.vocab);
+            name.length > 0 && |symbols|::name_equals(@resolved.names, resolved.symbol_name[slot], name)
+        }
+    }
+}
+
 public machine known_owner(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32
@@ -56,7 +76,7 @@ public machine known_owner(
         true -> {
             let parent: u32 = resolved.symbol_parent[slot];
             let prefix: @[u8] = |symbols|::isa_module_prefix(resolved, parent);
-            parent == |symbols|::ROOT_SYMBOL || prefix.length > 0 || |symbols|::contract_module(resolved, parent)
+            parent == |symbols|::ROOT_SYMBOL || prefix.length > 0 || |symbols|::contract_module(resolved, parent) || installed_binding(resolved, owner)
         }
     }
 }
