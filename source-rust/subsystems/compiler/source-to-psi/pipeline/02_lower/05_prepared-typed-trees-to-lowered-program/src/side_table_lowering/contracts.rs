@@ -1707,6 +1707,17 @@ fn lower_scalar_term(
             {
                 return Ok(pair);
             }
+            if let Some(prop) = try_lower_callback_contract_call(context, scope, &call)? {
+                match prop {
+                    Proposition::Truth => {
+                        return Ok((ScalarTerm::Boolean(true), ScalarType::Boolean));
+                    }
+                    Proposition::Falsehood => {
+                        return Ok((ScalarTerm::Boolean(false), ScalarType::Boolean));
+                    }
+                    _ => {}
+                }
+            }
             Err(refuse(
                 scope.machine_id,
                 Construct::Machine,
@@ -2444,6 +2455,16 @@ fn lower_integer_math_term(
                 } else {
                     IntegerMathTerm::Remainder(Box::new(dividend), Box::new(divisor))
                 });
+            }
+            if let Some((params, body_expr)) =
+                resolve_inline_callable_body(context, expr_handle, &call)
+                && params.len() == args.len()
+            {
+                let bindings: Vec<(String, ExpressionHandle)> =
+                    params.into_iter().zip(args.iter().copied()).collect();
+                if let Some(inlined_scope) = scope.push_arg_substitutions(bindings) {
+                    return lower_integer_math_term(context, &inlined_scope, body_expr);
+                }
             }
             Err(refuse(
                 scope.machine_id,
@@ -3787,6 +3808,25 @@ fn resolve_inline_callable_body(
                 .statements
                 .transition_target(transition.target)
             {
+                TransitionTargetNode::Value(expr) => *expr,
+                _ => return None,
+            }
+        }
+        StatementNode::Dispatch(dispatch_handle) => {
+            let dispatch = context.syntax.statements.dispatch(*dispatch_handle);
+            if dispatch.arms.len() != 1 {
+                return None;
+            }
+            let arm = &dispatch.arms[0];
+            if !matches!(arm.guard, TransitionGuardNode::Always)
+                || !arm
+                    .patterns
+                    .iter()
+                    .all(|p| matches!(p.pattern, syntax_trees::expression::MatchPattern::Wildcard))
+            {
+                return None;
+            }
+            match context.syntax.statements.transition_target(arm.target) {
                 TransitionTargetNode::Value(expr) => *expr,
                 _ => return None,
             }
