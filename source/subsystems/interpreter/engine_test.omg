@@ -4521,13 +4521,12 @@ public machine test_mutable_receiver_cannot_lend_its_shared_arguments_mutably(
     }
 }
 
-// Replace a default product with a named alternative, then project the
-// selected product into a fresh home. The second product stays untouched.
-public machine test_product_assignment_and_copy_preserve_the_name(
-    bufs: @mutable EngineTestBufs
-)
-    satisfies EngineTests::dispatch
-    terminates?
+machine product_assignment(
+    bufs: @mutable EngineTestBufs,
+    tag: u8,
+    result: u8,
+    projected: bool
+) -> u64
     crashes? Trap
 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
@@ -4564,12 +4563,26 @@ public machine test_product_assignment_and_copy_preserve_the_name(
     write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 2, |tags|::ACCESS_OWNED);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
 
-    write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 104);
-    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 118);
+    match result {
+        |tags|::CALL_RESULT_SCALAR -> write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 104, 1, scalar_bool_type()),
+        |tags|::CALL_RESULT_STRUCTURAL -> write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 104, 5, 31),
+        _ -> write_op_header_unit(@mutable writer, @mutable bufs.semantic[..], 104)
+    };
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], tag);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 91);
-    write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 3, |tags|::ACCESS_OWNED);
+    match projected {
+        false -> write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 3, |tags|::ACCESS_OWNED),
+        true -> {
+            // This selector leaves no component in the evaluated storage
+            // path. A stored value must be whole on the wire.
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_OWNED);
+            _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+            _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: |places|::SEG_REFERENT,.. });
+        }
+    };
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 105, 4, 31);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 84);
@@ -4579,7 +4592,47 @@ public machine test_product_assignment_and_copy_preserve_the_name(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
     register_entry_machine(bufs, 0, blocks, writer.offset);
-    require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0, 0, 3)));
+    writer.offset
+}
+
+public machine test_structural_store_requires_a_unit_result_and_whole_value(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    reject(bufs, 118, |tags|::CALL_RESULT_SCALAR, false);
+    reject(bufs, 157, |tags|::CALL_RESULT_STRUCTURAL, false);
+    reject(bufs, 118, |tags|::CALL_RESULT_UNIT, true);
+
+    machine reject(
+        workspace: @mutable EngineTestBufs,
+        tag: u8,
+        result: u8,
+        projected: bool
+    )
+        terminates?
+        crashes? Trap
+    {
+        let length: u64 = product_assignment(workspace, tag, result, projected);
+        require_ok(is_malformed(run_module_with_types(workspace, length, 0, 0, 3)));
+        let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9);
+        require_ok(|st|::case_get(@workspace.vm, 1, field).case_id == 5001);
+    }
+}
+
+// Replace a default product with a named alternative, then project the
+// selected product into a fresh home. The second product stays untouched.
+public machine test_product_assignment_and_copy_preserve_the_name(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    let length: u64 = product_assignment(bufs, 118, |tags|::CALL_RESULT_UNIT, false);
+    require_ok(is_complete_unit(run_module_with_types(bufs, length, 0, 0, 3)));
 
     let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 9);
     let other: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 10);
