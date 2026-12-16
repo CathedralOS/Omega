@@ -1,6 +1,7 @@
 // A suspended query names a source page in the checked Build. Only its
 // own publication can supply the name pool for the deferred operand.
 use host/query_requests.omg as queries;
+use {compiler_foundation}/language-core/build_ops.omg as ops;
 use {source_admission}/custody.omg;
 use product/product_imports.omg as deferred;
 use {checked_program_to_psi}/production/build_requests.omg as source;
@@ -39,5 +40,52 @@ public machine project(
         |queries|::Selection::Refused -> |deferred|::Selection::Refused,
         |queries|::Selection::Selected { query,.. } ->
             |deferred|::select_query(text, file.source_id.index, generation, items, members, query.operand, @publication.service_names, output)
+    }
+}
+
+// project has already checked the written operand against its published
+// name. Retain only the record or trait name from the selected path. The final
+// reply must still select the same owner through the original query.
+public machine owner_name(
+    call: |queries|::Selection,
+    source: @[u8],
+    first: u64,
+    limit: u64,
+    base: u64
+) -> |custody|::TextSpan {
+    let none: |custody|::TextSpan = |custody|::TextSpan { .. };
+    transition call {
+        |queries|::Selection::Refused -> none,
+        |queries|::Selection::Selected { query,.. } -> {
+            let start: u64 = query.operand.subject.written.start;
+            let end: u64 = query.operand.subject.written.end;
+            transition {
+                query.operation != |ops|::BUILD_OP_FIELD_DESCRIPTION && query.operation != |ops|::BUILD_OP_CASE_DESCRIPTION && query.operation != |ops|::BUILD_OP_PARAMETER_DESCRIPTION ->
+                    none,
+                start >= end || end > source.length || first >= limit || limit > source.length -> none,
+                _ -> {
+                    let path: @[u8] = |deferred|::member(@source[start..end], @source[first..limit]);
+                    let n: u64 = separator(path, 0);
+                    transition {
+                        n == 0 || n >= path.length || path.length > end -> none,
+                        _ -> |custody|::TextSpan { start: base +| (end - path.length), len: n }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine separator(
+    path: @[u8],
+    i: u64
+) -> u64
+    requires i <= path.length
+    terminates by path.length - i
+{
+    transition {
+        i >= path.length || path.length - i < 3 -> 0,
+        i +| 1 < path.length && path[i] == 58 && path[i +| 1] == 58 -> i,
+        _ -> separator(path, i + 1)
     }
 }

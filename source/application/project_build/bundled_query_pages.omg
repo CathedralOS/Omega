@@ -10,6 +10,7 @@ use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {wire}/record_views.omg as views;
+use {omega_source}/source.omg as src;
 
 public data Pages [copy] {
     case Refused;
@@ -117,7 +118,8 @@ machine select(
 }
 
 // The installed library can exceed the span limit used by the declaration
-// reader. Rebase just these files into a fresh pool for resolution and typing.
+// reader. As in the shared source batch, file zero starts at byte zero.
+// Retain the author after the entry so its original spans remain available.
 machine copy_pages(
     library: @[u8],
     files: @[|member|::Entry],
@@ -133,7 +135,7 @@ machine copy_pages(
         |member|::FileLookup::Found { file } -> {
             transition {
                 file.body >= file.limit || file.limit > library.length -> Pages::Refused,
-                !(|local|::store(target, @library [file.body..file.limit], pool, scratch, 0) in |local|::Stored::Present) -> Pages::Capacity,
+                !entry(target, @library [file.body..file.limit], pool, scratch) -> Pages::Capacity,
                 !(|local|::store(path, original, pool, scratch, 1) in |local|::Stored::Present) -> {
                     scratch.used = 0;
                     Pages::Capacity
@@ -154,5 +156,29 @@ machine copy_pages(
             }
         },
         _ -> Pages::Refused
+    }
+}
+
+machine entry(
+    name: @[u8],
+    source: @[u8],
+    pool: @mutable [u8],
+    scratch: @mutable |local|::Captured
+) -> bool {
+    transition {
+        source.length > pool.length || name.length > pool.length - source.length -> false,
+        |src|::append_bytes(pool, 0, source) != source.length -> false,
+        |src|::append_bytes(pool, source.length, name) != source.length + name.length -> false,
+        _ -> {
+            scratch.files[0] = |custody|::SourceFile {
+                source: |custody|::TextSpan { start: 0, len: source.length },
+                path: |custody|::TextSpan { start: source.length, len: name.length },
+                origin: |custody|::SOURCE_ORIGIN_USER,
+                resolution_stratum: |custody|::STRATUM_BASE,
+                ..
+            };
+            scratch.used = source.length + name.length;
+            true
+        }
     }
 }
