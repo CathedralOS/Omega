@@ -1643,6 +1643,13 @@ machine emit_element_view(
                         hi_mag: 18446744073709551615,
                         ..
                     };
+                    // Translate the checked relation only for the exact reloads
+                    // at this read. The upper operand is the adjacent measurement.
+                    let guard: |checked_verdict|::GuardedIndex = verdict.guarded_index[slot];
+                    let limit: u64 = match read && record != 0 && guard.collection == inst.arg_a && guard.index == inst.arg_b {
+                        true -> measured.id,
+                        false -> 0
+                    };
                     let result: u64 = match read {
                         true ->
                             |measured_index|::copy_element(
@@ -1656,7 +1663,8 @@ machine emit_element_view(
                                 selector,
                                 measured.id,
                                 fact,
-                                extent
+                                extent,
+                                limit
                             ),
                         false -> {
                             let descriptor: u64 = |collection_views|::shared_descriptor(

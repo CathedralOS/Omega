@@ -1408,6 +1408,45 @@ public machine test_parse_through_check_verdict_admits_and_refuses()
     };
 }
 
+public machine test_guarded_record_slice_index_keeps_both_operands()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Row [copy] { key: u64; } machine pick(rows: @[Row], i: u64) -> u64 { transition i < rows.length { true -> rows[i].key, false -> 0 } } machine main() { let rows: [Row; 2] = [Row { key: 7 }, Row { key: 9 }]; let key: u64 = pick(@rows[..], 1); }";
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    require_ok(workspace.verdict.admitted);
+    require_ok(result.ok && result.machine_count == 2 && result.written > 0 && result.written <= bytes.length);
+    require_ok(publication.input.evidence_seal_count == 1);
+    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
+
+    let weak: @[u8] = "data Row [copy] { key: u64; } machine pick(rows: @[Row], i: u64) -> u64 { transition i <= rows.length { true -> rows[i].key, false -> 0 } }";
+    let other: @[u8] = "data Row [copy] { key: u64; } machine pick(rows: @[Row], more: @[Row], i: u64) -> u64 { transition i < rows.length { true -> more[i].key, false -> 0 } }";
+    let wrong: @[u8] = "data Row [copy] { key: u64; } machine pick(rows: @[Row], i: u64, j: u64) -> u64 { transition i < rows.length { true -> rows[j].key, false -> 0 } }";
+    let opposite: @[u8] = "data Row [copy] { key: u64; } machine pick(rows: @[Row], i: u64) -> u64 { transition i < rows.length { true -> 0, false -> rows[i].key } }";
+    refused(weak, @mutable workspace);
+    refused(other, @mutable workspace);
+    refused(wrong, @mutable workspace);
+    refused(opposite, @mutable workspace);
+
+    machine refused(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+        require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+    }
+}
+
 public machine test_canonical_publication_refuses_unproved_lowered_records()
     satisfies ResolvePipelineTests::run
     crashes? Trap
