@@ -215,12 +215,15 @@ Read the test plan before starting another process. On alpha.5,
 `build --tests` schedules both Psi and native when available. Running
 `run --tests` on the same cases concurrently duplicated interpreter work
 on a four-core host. Prefer one `build --compare-tests` batch for the
-changed groups. If only one case exhausts its Psi work budget, keep the
-other results and rerun only that case with `run --tests --psi-work-budget`
-in a focused copy. Preserve the original test body and inputs, including
-both target emissions from the same retained artifact. Record the budget
-and each engine's outcome separately. An incomplete comparison stays
-incomplete until both observations can be compared.
+changed groups. Registered tests use the fixed TEST_PSI_WORK_ALLOWANCE
+(100 million units on alpha.5). Even `run --tests --psi-work-budget 400000000`
+stopped at 100 million. Preserve completed results and measure an expensive
+case separately through a temporary application entry that invokes its
+original buffer wrapper and test body. Run `omega run --psi-work-budget
+400000000` without `--tests`. A small countdown program exhausted one unit
+and passed with the larger limit. Preserve both emissions from the same
+retained artifact. Report separate engine observations as such. They do
+not turn an incomplete registered comparison into a pass.
 
 ## Check focused builds after package moves
 
