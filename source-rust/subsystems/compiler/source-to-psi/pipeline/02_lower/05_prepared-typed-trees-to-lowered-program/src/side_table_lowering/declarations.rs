@@ -123,6 +123,47 @@ pub(crate) fn lower_declarations_and_signatures(
         }
     }
 
+    let effective_entry = if context.prepared.specialization_count() > 0 {
+        entry_specialization.or_else(|| {
+            for spec_slot in 0..context.prepared.specialization_count() {
+                let entry = context.prepared.specs[spec_slot];
+                if let Some(source) = context.machine_source_for_symbol(entry.declaration_symbol_id)
+                    && let Some(decl) = context.machine_decl(source)
+                    && matches!(decl.name.as_str(context.syntax), "main" | "entry")
+                {
+                    return Some(SpecId::from_zero_based(spec_slot));
+                }
+            }
+            None
+        })
+    } else {
+        None
+    };
+    let primary_source_id = effective_entry
+        .and_then(|spec| context.prepared.specs.get(spec.zero_based_index()))
+        .and_then(|entry| context.machine_source_for_symbol(entry.declaration_symbol_id))
+        .and_then(|source| context.machine_decl(source))
+        .map(|decl| decl.name.source_span().source_id)
+        .or_else(|| {
+            root_items
+                .iter()
+                .find_map(|&h| match context.syntax.items.item(h) {
+                    Item::Machine(m) => Some(m.name.source_span().source_id),
+                    Item::Data(d) => Some(d.name.source_span().source_id),
+                    _ => None,
+                })
+        });
+    let has_multiple_sources = root_items.iter().any(|&h| {
+        let sid = match context.syntax.items.item(h) {
+            Item::Machine(m) => Some(m.name.source_span().source_id),
+            Item::Data(d) => Some(d.name.source_span().source_id),
+            _ => None,
+        };
+        sid.is_some() && sid != primary_source_id
+    });
+    let reachable_info = effective_entry
+        .map(|entry_spec| collect_reachable_machine_sources(context, entry_spec, &machine_sources));
+
     // Pass 3b: Register monomorphic bodyless / boundary machine declarations into `context.boundaries`.
     // Generic bodyless declarations (e.g. bundled `core/collections/indexing.omg` primitives)
     // and compiler ranking primitives (e.g. `core/math/nat.omg`'s `Nat::BoundedDistance`) are
@@ -134,9 +175,17 @@ pub(crate) fn lower_declarations_and_signatures(
         if !machine_decl.type_parameters.is_empty() {
             continue;
         }
+        let boundary_name = machine_decl.name.as_str(context.syntax).to_owned();
+        if has_multiple_sources
+            && Some(machine_decl.name.source_span().source_id) != primary_source_id
+            && let Some(ref info) = reachable_info
+            && !info.references_boundary_machine(symbol_id, &boundary_name)
+        {
+            continue;
+        }
         if !machine_decl.boundary
             && matches!(
-                machine_decl.name.as_str(context.syntax),
+                boundary_name.as_str(),
                 "Nat::Descending"
                     | "Nat::BoundedDistance"
                     | "Nat::IncreasingTo"
@@ -163,7 +212,6 @@ pub(crate) fn lower_declarations_and_signatures(
         if matches!(signature.crashes, CrashCeiling::Inferred) {
             signature.crashes = CrashCeiling::DeclaredNone;
         }
-        let boundary_name = machine_decl.name.as_str(context.syntax).to_owned();
         context.register_boundary(symbol_id, None, boundary_name, signature);
     }
 
@@ -178,6 +226,8 @@ pub(crate) fn lower_declarations_and_signatures(
             continue;
         }
         let trait_name = trait_def.name.as_str(context.syntax).to_owned();
+        let is_imported_trait = has_multiple_sources
+            && Some(trait_def.name.source_span().source_id) != primary_source_id;
         let sig_handles: Vec<syntax_trees::item::StateSignatureHandle> = context
             .syntax
             .items
@@ -189,6 +239,12 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             let method_name = state_sig.name.as_str(context.syntax).to_owned();
+            if is_imported_trait
+                && let Some(ref info) = reachable_info
+                && !info.references_boundary_trait_method(&trait_name, &method_name)
+            {
+                continue;
+            }
             let param_handles: Vec<syntax_trees::item::StateParameterHandle> = context
                 .syntax
                 .items
@@ -313,21 +369,6 @@ pub(crate) fn lower_declarations_and_signatures(
     let mut signatures: IdTable<MachineId, Signature> = IdTable::default();
 
     let _ = skipped_proof_data;
-    let primary_source_id = root_items
-        .first()
-        .and_then(|&h| match context.syntax.items.item(h) {
-            Item::Machine(m) => Some(m.name.source_span().source_id),
-            Item::Data(d) => Some(d.name.source_span().source_id),
-            _ => None,
-        });
-    let has_multiple_sources = root_items.iter().any(|&h| {
-        let sid = match context.syntax.items.item(h) {
-            Item::Machine(m) => Some(m.name.source_span().source_id),
-            Item::Data(d) => Some(d.name.source_span().source_id),
-            _ => None,
-        };
-        sid.is_some() && sid != primary_source_id
-    });
     let is_imported_proof_machine = |context: &SideTableContext<'_>, decl: &Machine| -> bool {
         !skipped_data_symbols.is_empty()
             && has_multiple_sources
@@ -336,21 +377,7 @@ pub(crate) fn lower_declarations_and_signatures(
     };
 
     if context.prepared.specialization_count() > 0 {
-        let effective_entry = entry_specialization.or_else(|| {
-            for spec_slot in 0..context.prepared.specialization_count() {
-                let entry = context.prepared.specs[spec_slot];
-                if let Some(source) = context.machine_source_for_symbol(entry.declaration_symbol_id)
-                    && let Some(decl) = context.machine_decl(source)
-                    && matches!(decl.name.as_str(context.syntax), "main" | "entry")
-                {
-                    return Some(SpecId::from_zero_based(spec_slot));
-                }
-            }
-            None
-        });
-        let reachable_sources = effective_entry.map(|entry_spec| {
-            collect_reachable_machine_sources(context, entry_spec, &machine_sources)
-        });
+        let reachable_sources = reachable_info.as_ref().map(|info| &info.sources);
         for spec_slot in 0..context.prepared.specialization_count() {
             let spec_id = SpecId::from_zero_based(spec_slot);
             let entry = context.prepared.specs[spec_slot];
@@ -358,7 +385,7 @@ pub(crate) fn lower_declarations_and_signatures(
             else {
                 continue;
             };
-            if let Some(ref reachable) = reachable_sources
+            if let Some(reachable) = reachable_sources
                 && !reachable.contains(&source)
             {
                 continue;
@@ -391,7 +418,7 @@ pub(crate) fn lower_declarations_and_signatures(
             if !matches!(source, MachineSource::ConformanceMember { .. }) {
                 continue;
             }
-            if let Some(ref reachable) = reachable_sources
+            if let Some(reachable) = reachable_sources
                 && !reachable.contains(&source)
             {
                 continue;
@@ -1123,13 +1150,46 @@ fn data_references_any_symbol(
 /// Collects all `MachineSource`s transitively reachable from `entry_specialization` so
 /// preloaded bundled `core/` proof-only machines (e.g. `core/math/nat.omg` lemmas) are not
 /// lowered into the user module.
+struct ReachableProgramInfo {
+    sources: Vec<MachineSource>,
+    symbols: Vec<u32>,
+    names: Vec<String>,
+    qualified: Vec<(String, String)>,
+}
+
+impl ReachableProgramInfo {
+    fn references_boundary_machine(&self, symbol_id: u32, name: &str) -> bool {
+        (symbol_id != 0 && self.symbols.contains(&symbol_id))
+            || self
+                .names
+                .iter()
+                .any(|entry| entry == name || entry.rsplit("::").next() == Some(name))
+            || self.qualified.iter().any(|(_, member)| member == name)
+    }
+
+    fn references_boundary_trait_method(&self, trait_name: &str, method_name: &str) -> bool {
+        let qualified = format!("{trait_name}::{method_name}");
+        self.qualified.iter().any(|(qual, member)| {
+            member == method_name
+                && (qual == trait_name || qual.rsplit("::").next() == Some(trait_name))
+        }) || self.names.iter().any(|entry| {
+            entry == &qualified
+                || entry == method_name
+                || entry.ends_with(&format!("::{qualified}"))
+        })
+    }
+}
+
 fn collect_reachable_machine_sources(
     context: &SideTableContext<'_>,
     entry_spec: SpecId,
     all_sources: &[(u32, MachineSource)],
-) -> Vec<MachineSource> {
+) -> ReachableProgramInfo {
     let mut reachable: Vec<MachineSource> = Vec::new();
     let mut worklist: Vec<MachineSource> = Vec::new();
+    let mut all_symbols: Vec<u32> = Vec::new();
+    let mut all_names: Vec<String> = Vec::new();
+    let mut all_qualified: Vec<(String, String)> = Vec::new();
 
     if let Some(entry_row) = context.prepared.specs.get(entry_spec.zero_based_index())
         && let Some(entry_source) =
@@ -1152,7 +1212,12 @@ fn collect_reachable_machine_sources(
             }
         }
     } else {
-        return all_sources.iter().map(|&(_, src)| src).collect();
+        return ReachableProgramInfo {
+            sources: all_sources.iter().map(|&(_, src)| src).collect(),
+            symbols: Vec::new(),
+            names: Vec::new(),
+            qualified: Vec::new(),
+        };
     }
 
     let enqueue = |src: MachineSource,
@@ -1195,9 +1260,22 @@ fn collect_reachable_machine_sources(
             }
         }
 
-        for sym in referenced_symbols {
+        for &sym in &referenced_symbols {
+            if !all_symbols.contains(&sym) {
+                all_symbols.push(sym);
+            }
             if let Some(target) = context.machine_source_for_symbol(sym) {
                 enqueue(target, &mut reachable, &mut worklist);
+            }
+        }
+        for name in &referenced_names {
+            if !all_names.iter().any(|existing| existing == name) {
+                all_names.push(name.clone());
+            }
+        }
+        for pair in &referenced_qualified {
+            if !all_qualified.iter().any(|existing| existing == pair) {
+                all_qualified.push(pair.clone());
             }
         }
         for &(sym, candidate) in all_sources {
@@ -1237,7 +1315,12 @@ fn collect_reachable_machine_sources(
         }
     }
 
-    reachable
+    ReachableProgramInfo {
+        sources: reachable,
+        symbols: all_symbols,
+        names: all_names,
+        qualified: all_qualified,
+    }
 }
 
 fn collect_machine_refs_in_stmt(
