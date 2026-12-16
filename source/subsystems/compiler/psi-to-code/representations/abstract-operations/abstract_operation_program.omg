@@ -103,6 +103,7 @@ public const ADMIT_OP_BIT_AND: u8 = 7u8;
 public const ADMIT_OP_BIT_OR: u8 = 8u8;
 public const ADMIT_OP_BIT_XOR: u8 = 9u8;
 public const ADMIT_OP_SHIFT: u8 = 10u8;
+public const ADMIT_OP_NOT: u8 = 11;
 public const ADMIT_OP_COMPARE: u8 = 13u8;
 public const ADMIT_OP_CALL_MACHINE: u8 = 16u8;
 public const ADMIT_OP_CALL_EXTERNAL: u8 = 17u8;

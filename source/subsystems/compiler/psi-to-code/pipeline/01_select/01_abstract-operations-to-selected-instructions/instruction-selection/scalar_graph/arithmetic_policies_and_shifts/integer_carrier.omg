@@ -1,0 +1,111 @@
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use arithmetic_policies_and_shifts.omg as policies;
+
+public machine normalization(
+    ty: u8
+) -> u64 {
+    |policies|::integer_carrier_normalization(
+        |policies|::ScalarTypeDesc {
+            tag: match ty == |ir|::SCALAR_TYPE_BOOL {
+                true -> |policies|::SCALAR_BOOL,
+                false -> |policies|::SCALAR_INT
+            },
+            signed: |ir|::signed_integer(ty),
+            bits: |ir|::integer_bits(ty) as u64
+        }
+    )
+}
+
+public machine extension(
+    ty: u8
+) -> u8 {
+    match normalization(ty) {
+        |policies|::NORM_SEXT_I8 -> |selected|::SEL_OP_SEXT_I8,
+        |policies|::NORM_SEXT_I16 -> |selected|::SEL_OP_SEXT_I16,
+        |policies|::NORM_SEXT_I32 -> |selected|::SEL_OP_SEXT_I32,
+        |policies|::NORM_ZEXT_U8 -> |selected|::SEL_OP_ZEXT_U8,
+        |policies|::NORM_ZEXT_U16 -> |selected|::SEL_OP_ZEXT_U16,
+        |policies|::NORM_ZEXT_U32 -> |selected|::SEL_OP_ZEXT_U32,
+        _ -> |selected|::SEL_OP_COPY_I64
+    }
+}
+
+machine extend(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    source: u64,
+    result: u64,
+    ty: u8
+) -> bool {
+    append(
+        program,
+        |selected|::SelectedInstructionEntry {
+            opcode: extension(ty),
+            register_class: |selected|::SEL_REG_CLASS_GPR64,
+            destination_vreg: result,
+            source_left_vreg: source,
+            ..
+        }
+    )
+}
+
+// The scratch interval starts beyond every value in the function.
+// Normalization never changes an abstract value ID or a proof site.
+public machine normalize(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    value: u64,
+    ty: u8,
+    next: @mutable u64
+) -> u64 {
+    let bits: u16 = |ir|::integer_bits(ty);
+    let temp: u64 = $next;
+    transition {
+        bits == 0 || bits == 64 -> value,
+        temp >= |selected|::MAX_SELECTED_VREGS || !extend(program, value, temp, ty) -> |selected|::MAX_SELECTED_VREGS,
+        _ -> {
+            $next = temp + 1;
+            temp
+        }
+    }
+}
+
+public machine normalized_result(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    instruction: |selected|::SelectedInstructionEntry,
+    ty: u8,
+    narrow: bool,
+    temp: u64
+) -> bool {
+    let bits: u16 = |ir|::integer_bits(ty);
+    transition {
+        !narrow || bits == 0 || bits == 64 -> append(program, instruction),
+        temp >= |selected|::MAX_SELECTED_VREGS -> false,
+        _ -> {
+            mutable raw: |selected|::SelectedInstructionEntry = instruction;
+            raw.destination_vreg = temp;
+            append(program, raw) && extend(program, temp, instruction.destination_vreg, ty)
+        }
+    }
+}
+
+public machine append(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    instruction: |selected|::SelectedInstructionEntry
+) -> bool {
+    let at: u64 = program.instruction_count;
+    let dst: u64 = instruction.destination_vreg;
+    transition at < program.instructions.length && dst < |selected|::MAX_SELECTED_VREGS {
+        false -> false,
+        true -> {
+            program.instructions[at] = instruction;
+            program.instruction_count = at + 1;
+            match program.vreg_count <= dst {
+                true -> {
+                    program.vreg_count = dst + 1;
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}

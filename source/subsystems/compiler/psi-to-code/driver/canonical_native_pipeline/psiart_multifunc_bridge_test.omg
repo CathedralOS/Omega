@@ -3682,22 +3682,16 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
         @mutable bufs.image_output[..]
     );
     require_ok(x64_res.admitted && x64_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 12u64);
-    require_ok(bufs.bridge_workspace.input_program.operations[6].operation_kind == 21u8 && bufs.bridge_workspace.input_program.operations[6].immediate_magnitude == 8u64); // ZEXT 8 after u8 add
-    require_ok(bufs.bridge_workspace.input_program.operations[8].operation_kind == 21u8 && bufs.bridge_workspace.input_program.operations[8].immediate_magnitude == 8u64); // ZEXT 8 after u8 bitwise NOT
-    require_ok(bufs.bridge_workspace.input_program.operations[9].operation_kind == 7u8 && bufs.bridge_workspace.input_program.operations[9].has_immediate
-        && bufs.bridge_workspace.input_program.operations[9].immediate_magnitude == 7u64); // AND 7 for u8 SHL count
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].psi_operation == 3);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].result_scalar_type == |abstract_ir|::SCALAR_TYPE_U8);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].shift_site.count_type == |abstract_ir|::SCALAR_TYPE_U64);
-    require_ok(!bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10].shift_site.right);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[14].psi_operation == 4);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[14].shift_site.count_type == |abstract_ir|::SCALAR_TYPE_U8);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[14].shift_site.right);
-    require_ok(bufs.bridge_workspace.input_program.operations[11].operation_kind == 21u8 && bufs.bridge_workspace.input_program.operations[11].immediate_magnitude == 8u64); // ZEXT 8 after u8 SHL
-    require_ok(bufs.bridge_workspace.input_program.operations[13].operation_kind == 22u8 && bufs.bridge_workspace.input_program.operations[13].immediate_magnitude == 8u64); // SEXT 8 before i8 SHR
-    let first: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[15];
-    let second: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[16];
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 6u64);
+    require_ok(bufs.bridge_workspace.input_program.operations[6].operation_kind == |abstract_ir|::ADMIT_OP_NOT);
+    let left_shift: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[7];
+    let right_shift: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[8];
+    require_ok(left_shift.psi_operation == 3 && left_shift.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U8);
+    require_ok(!left_shift.shift_site.right && left_shift.shift_site.count_type == |abstract_ir|::SCALAR_TYPE_U64);
+    require_ok(right_shift.psi_operation == 4 && right_shift.result_scalar_type == |abstract_ir|::SCALAR_TYPE_I8);
+    require_ok(right_shift.shift_site.right && right_shift.shift_site.count_type == |abstract_ir|::SCALAR_TYPE_U8);
+    let first: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[9];
+    let second: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10];
     require_ok(first.operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && first.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
     require_ok(first.comparison.left_type == |abstract_ir|::SCALAR_TYPE_I8 && first.comparison.right_type == |abstract_ir|::SCALAR_TYPE_U64);
     require_ok(second.operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && second.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
@@ -3710,7 +3704,7 @@ public machine test_psiart_v4_narrow_wrapping_not_shift_and_mixed_sign_cmp_five_
         @mutable bufs.image_output[..]
     );
     require_ok(arm_res.admitted && arm_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 12u64);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 6u64);
 }
 
 public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
@@ -3989,8 +3983,8 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
         @mutable bufs.image_output[..]
     );
     require_ok(x64_res.admitted && x64_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 6);
-    let last: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[10];
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 5);
+    let last: |abstract_ir|::AbstractOperationEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.operations[9];
     require_ok(last.psi_operation == 5 && last.operation_kind == |abstract_ir|::ADMIT_OP_COMPARE && last.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL);
     require_ok(last.comparison.left_type == |abstract_ir|::SCALAR_TYPE_I8 && last.comparison.right_type == |abstract_ir|::SCALAR_TYPE_I8);
     // The helper starts numbering again at one. Its result IDs start at five.
@@ -4011,7 +4005,7 @@ public machine test_psiart_v4_narrow_saturating_u8_i8_five_stage_native(
         @mutable bufs.image_output[..]
     );
     require_ok(arm_res.admitted && arm_res.failed_stage == |driver|::STAGE_NONE);
-    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 6);
+    require_ok(bufs.bridge_workspace.input_program.blocks[1].operations_len == 5);
 }
 
 public machine test_repeated_integer_definitions_share_only_a_block_and_type(
@@ -4044,7 +4038,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         exit: |scalar_body|::ScalarExit::Return { edge: 2, value: 1027 },
         ..
     };
-    let span: |dense|::Span = |dense|::compact(
+    let compacted: bool = |dense|::compact(
         @mutable bufs.publish_input.blocks,
         0,
         2,
@@ -4052,7 +4046,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         @mutable bufs.publish_input.ops[..1027],
         @mutable args[..]
     );
-    require_ok(span.ok && span.next_temp == 5 && args[0] == 1 && args[1] == 1 && args[2] == 3 && args[3] == 4);
+    require_ok(compacted && args[0] == 1 && args[1] == 1 && args[2] == 3 && args[3] == 4);
     require_ok(bufs.publish_input.blocks.rows[0].op_count == 3 && bufs.publish_input.blocks.rows[1].op_count == 1);
     require_ok(bufs.publish_input.ops[2].id == 1026 && bufs.publish_input.ops[2].result.id == 3 && bufs.publish_input.ops[1025].result.id == 0);
     require_ok(bufs.publish_input.ops[1026].id == 1027 && bufs.publish_input.ops[1026].result.id == 4);
@@ -4067,7 +4061,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
     bufs.publish_input.blocks.rows[0].op_count = 2;
     bufs.publish_input.ops[1] = bufs.publish_input.ops[0];
     bufs.publish_input.ops[1].id = 2;
-    let duplicate: |dense|::Span = |dense|::compact(
+    let duplicate: bool = |dense|::compact(
         @mutable bufs.publish_input.blocks,
         0,
         1,
@@ -4075,7 +4069,7 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         @mutable bufs.publish_input.ops[..2],
         @mutable args[..0]
     );
-    require_ok(!duplicate.ok);
+    require_ok(!duplicate);
 
     machine seed(
         ops: @mutable [|scalar_body|::ScalarOperation],
@@ -4106,19 +4100,19 @@ public machine test_dense_value_capacity_and_invalid_references(
     mutable args: [u64; 1];
     seed(@mutable params[..], 0);
     args[0] = 3146 + 126 * 256;
-    let fit: |dense|::Span = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..127], @mutable ops[..0], @mutable args[..]);
-    require_ok(fit.ok && fit.next_temp == 128 && args[0] == 127);
+    let fit: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..127], @mutable ops[..0], @mutable args[..]);
+    require_ok(fit && params[126].id == 127 && args[0] == 127);
     seed(@mutable params[..], 0);
-    let full: |dense|::Span = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..], @mutable ops[..0], @mutable args[..0]);
-    require_ok(!full.ok);
+    let full: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..], @mutable ops[..0], @mutable args[..0]);
+    require_ok(!full);
     params[0].id = 3146;
     params[1].id = 3146;
-    let duplicate: |dense|::Span = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..2], @mutable ops[..0], @mutable args[..0]);
-    require_ok(!duplicate.ok);
+    let duplicate: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..2], @mutable ops[..0], @mutable args[..0]);
+    require_ok(!duplicate);
     params[0].id = 3146;
     args[0] = 3402;
-    let missing: |dense|::Span = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..1], @mutable ops[..0], @mutable args[..]);
-    require_ok(!missing.ok);
+    let missing: bool = |dense|::compact(@mutable bufs.publish_input.blocks, 0, 0, @mutable params[..1], @mutable ops[..0], @mutable args[..]);
+    require_ok(!missing);
 
     machine seed(
         rows: @mutable [|scalar_body|::ScalarValue],

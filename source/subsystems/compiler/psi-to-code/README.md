@@ -28,6 +28,10 @@ coordinates admission, instruction selection, rewrites, register allocation
 and frame planning. The stages under [pipeline/](pipeline/) exchange the
 program forms in [representations/](representations/).
 
+[Integer carrier selection](pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/arithmetic_policies_and_shifts/integer_carrier.omg)
+normalizes narrow inputs and wrapping results. The artifact bridge passes
+the original values and count types without allocating scratch registers.
+
 [Comparison selection](pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/boolean_value_and_conversion/compare.omg)
 uses both operand types for extension and signedness. The abstract
 operation always produces a boolean, including for mixed integer types.

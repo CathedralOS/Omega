@@ -1,3 +1,4 @@
+use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use boolean_value_and_conversion.omg as boolean;
@@ -34,8 +35,8 @@ public machine select_comparison(
         },
         _ -> {
             mutable next: u64 = first_temp;
-            let left: u64 = normalize(program, op.left_value_id, pair.left_type, @mutable next);
-            let right: u64 = normalize(program, op.right_value_id, pair.right_type, @mutable next);
+            let left: u64 = |word|::normalize(program, op.left_value_id, pair.left_type, @mutable next);
+            let right: u64 = |word|::normalize(program, op.right_value_id, pair.right_type, @mutable next);
             transition {
                 left >= |selected|::MAX_SELECTED_VREGS || right >= |selected|::MAX_SELECTED_VREGS -> |selected|::SELECT_REFUSAL_CAPACITY,
                 left_signed == right_signed -> status(registers(program, result, left, right, pred, left_signed)),
@@ -51,45 +52,6 @@ public machine select_comparison(
         match ok {
             true -> |selected|::SELECT_OK,
             false -> |selected|::SELECT_REFUSAL_CAPACITY
-        }
-    }
-}
-
-machine normalize(
-    program: @mutable |selected|::SelectedInstructionProgram,
-    value: u64,
-    ty: u8,
-    next: @mutable u64
-) -> u64 {
-    let bits: u16 = |ir|::integer_bits(ty);
-    let signed: bool = |ir|::signed_integer(ty);
-    let temp: u64 = $next;
-    transition {
-        bits == 0 || bits == 64 -> value,
-        temp >= |selected|::MAX_SELECTED_VREGS -> |selected|::MAX_SELECTED_VREGS,
-        _ -> {
-            let opcode: u8 = match {
-                signed && bits == 8 -> |selected|::SEL_OP_SEXT_I8,
-                signed && bits == 16 -> |selected|::SEL_OP_SEXT_I16,
-                signed -> |selected|::SEL_OP_SEXT_I32,
-                bits == 8 -> |selected|::SEL_OP_ZEXT_U8,
-                bits == 16 -> |selected|::SEL_OP_ZEXT_U16,
-                _ -> |selected|::SEL_OP_ZEXT_U32
-            };
-            $next = temp + 1;
-            match append(
-                    program,
-                    |selected|::SelectedInstructionEntry {
-                        opcode: opcode,
-                        register_class: |selected|::SEL_REG_CLASS_GPR64,
-                        destination_vreg: temp,
-                        source_left_vreg: value,
-                        ..
-                    }
-                ) {
-                true -> temp,
-                false -> |selected|::MAX_SELECTED_VREGS
-            }
         }
     }
 }
@@ -126,7 +88,7 @@ machine mixed_integer(
         true -> signed,
         false -> zero
     };
-    append(
+    |word|::append(
         program,
         |selected|::SelectedInstructionEntry {
             opcode: |selected|::SEL_OP_MOV_IMM64,
@@ -163,7 +125,7 @@ machine compare(
     let materialize: u8 = (condition & 255) as u8;
     match program.target_arch == |selected|::SEL_ARCH_ALPHA {
         true ->
-            append(
+            |word|::append(
                 program,
                 |selected|::SelectedInstructionEntry {
                     opcode: match opcode == |selected|::SEL_OP_CMP_RR {
@@ -180,7 +142,7 @@ machine compare(
                 }
             ),
         false ->
-            append(
+            |word|::append(
                 program,
                 |selected|::SelectedInstructionEntry {
                     opcode: opcode,
@@ -191,7 +153,7 @@ machine compare(
                     writes_flags: true,
                     ..
                 }
-            ) && append(
+            ) && |word|::append(
                 program,
                 |selected|::SelectedInstructionEntry {
                     opcode: |selected|::SEL_OP_MAT_BOOL,
@@ -202,27 +164,5 @@ machine compare(
                     ..
                 }
             )
-    }
-}
-
-machine append(
-    program: @mutable |selected|::SelectedInstructionProgram,
-    instruction: |selected|::SelectedInstructionEntry
-) -> bool {
-    let at: u64 = program.instruction_count;
-    let dst: u64 = instruction.destination_vreg;
-    transition at < program.instructions.length && dst < |selected|::MAX_SELECTED_VREGS {
-        false -> false,
-        true -> {
-            program.instructions[at] = instruction;
-            program.instruction_count = at + 1;
-            match program.vreg_count <= dst {
-                true -> {
-                    program.vreg_count = dst + 1;
-                },
-                false -> {}
-            };
-            true
-        }
     }
 }

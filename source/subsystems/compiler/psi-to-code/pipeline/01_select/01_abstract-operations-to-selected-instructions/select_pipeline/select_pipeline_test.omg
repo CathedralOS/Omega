@@ -969,3 +969,39 @@ public machine test_mixed_comparison_normalizes_and_checks_the_sign(
     bufs.abstract_program.operations[0].comparison.left_type = |abstract_ir|::SCALAR_TYPE_BOOL;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_INVALID_COMPARE);
 }
+
+public machine test_narrow_shift_and_add_use_selection_scratch(
+    bufs: @mutable SelectTestBufs
+)
+    satisfies SelectPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
+    bufs.abstract_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
+    bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
+    bufs.abstract_program.operations[0].has_immediate = false;
+    bufs.abstract_program.operations[0].right_value_id = 1;
+    bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instruction_count == 5);
+    require_ok(bufs.selected_program.instructions[0].immediate_value == 7 && bufs.selected_program.instructions[0].destination_vreg >= 4);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SHL_RR);
+    require_ok(bufs.selected_program.instructions[1].source_right_vreg == bufs.selected_program.instructions[0].destination_vreg);
+    require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && bufs.selected_program.instructions[2].destination_vreg == 2);
+    require_ok(bufs.selected_program.instructions[4].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && bufs.selected_program.instructions[4].destination_vreg == 3);
+    bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
+    bufs.abstract_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
+    bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
+    bufs.abstract_program.operations[0].shift_site.right = true;
+    bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SEXT_I8);
+    require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_SHR_S_RR);
+    require_ok(bufs.selected_program.instructions[2].source_left_vreg == bufs.selected_program.instructions[1].destination_vreg);
+    bufs.abstract_program.facts.count = 1;
+    bufs.abstract_program.facts.rows[0] = operation_fact(1, 17);
+    bufs.abstract_program.operations[0].shift = |integer|::shift_policy_exact(17);
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[0].opcode == |selected_ir|::SEL_OP_SEXT_I8);
+    require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SHR_S_RR && bufs.selected_program.instructions[1].source_right_vreg == 1);
+}

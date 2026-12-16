@@ -8,7 +8,7 @@ use {backend_target_lowering_preparation}/legalization_and_projection.omg as leg
 use {backend_target_lowering_preparation}/native_geometry_and_bindings.omg as geometry;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {target_vocabulary}/arithmetic.omg;
-use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith_policy;
+use {arithmetic_policies_and_shifts}/integer_carrier.omg as word;
 use {arithmetic_policies_and_shifts}/immediate_folding.omg as imm_fold;
 use {boolean_branch_fusion}/boolean_branch_fusion.omg as branch_fuse;
 use {boolean_value_and_conversion}/compare.omg;
@@ -230,21 +230,6 @@ machine immediate_fits_add_sub(
     }
 }
 
-machine emit_instruction(
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
-    instruction: |selected_ir|::SelectedInstructionEntry
-) -> bool {
-    let write_index: u64 = out_selected.instruction_count;
-    transition write_index < |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-        false -> false,
-        true -> {
-            out_selected.instructions[write_index] = instruction;
-            out_selected.instruction_count = write_index + 1u64;
-            true
-        }
-    }
-}
-
 machine integer_carrier(
     ty: u8
 ) -> |arithmetic|::OptSaturatingCarrier {
@@ -288,7 +273,7 @@ machine select_trapping_integer(
                 |abstract_ir|::signed_integer(form.operand_type) -> |arithmetic|::TRAP_OP_CONVERT_SIGNED,
                 _ -> |arithmetic|::TRAP_OP_CONVERT_UNSIGNED
             };
-            let emitted: bool = emit_instruction(
+            let emitted: bool = |word|::append(
                 out_selected,
                 |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_TRAPPING_INTEGER,
@@ -405,6 +390,50 @@ machine count_fits(
     }
 }
 
+// The machine shift masks a word count. Narrow wrapping shifts use
+// the width of the shifted value, independent of the count's carrier.
+machine masked_count(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    source: u64,
+    width: u64,
+    next: @mutable u64
+) -> u64 {
+    let temp: u64 = $next;
+    transition temp < MAX_TRACKED_VREGS && width > 0 && width < 64 {
+        false -> MAX_TRACKED_VREGS,
+        true -> {
+            let mask: u64 = width - 1;
+            let encoded: |a64_imm|::OptionalU32 = match program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                true -> |a64_imm|::aarch64_logical_immediate_encoding(mask),
+                false -> |a64_imm|::OptionalU32 { .. }
+            };
+            let folded: |imm_fold|::DecodedImmediate = |imm_fold|::bitwise_and_mask_width(mask, to_imm_fold_arch(program.target_arch));
+            let ok: bool = |word|::append(
+                program,
+                |selected_ir|::SelectedInstructionEntry {
+                    opcode: match folded.ok {
+                        true -> |selected_ir|::SEL_OP_AND_MASK,
+                        false -> |selected_ir|::SEL_OP_AND_RI
+                    },
+                    register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+                    destination_vreg: temp,
+                    source_left_vreg: source,
+                    immediate_value: mask,
+                    shift_amount: (folded.immediate & 255) as u8,
+                    logical_imm_encoded: encoded.present,
+                    logical_imm_bits: encoded.value,
+                    ..
+                }
+            );
+            $next = temp + 1;
+            match ok {
+                true -> temp,
+                false -> MAX_TRACKED_VREGS
+            }
+        }
+    }
+}
+
 machine select_integer_shift(
     operation: @|abstract_ir|::AbstractOperationEntry,
     block_id: u64,
@@ -458,18 +487,31 @@ machine select_integer_shift(
                                 false -> |selected_ir|::SEL_OP_SHR_U_RR
                             }
                     };
-                    let emitted: bool = emit_instruction(
+                    let wrapping: bool = operation.shift.kind == |integer|::SHIFT_POLICY_WRAPPING;
+                    mutable next: u64 = state.highest_vreg;
+                    let count: u64 = match wrapping && !immediate && width < 64 {
+                        true -> masked_count(out_selected, operation.right_value_id, width, @mutable next),
+                        false -> operation.right_value_id
+                    };
+                    let value: u64 = match site.right {
+                        true -> |word|::normalize(out_selected, operation.left_value_id, operation.result_scalar_type, @mutable next),
+                        false -> operation.left_value_id
+                    };
+                    let emitted: bool = value < MAX_TRACKED_VREGS && (immediate || count < MAX_TRACKED_VREGS) && |word|::normalized_result(
                         out_selected,
                         |selected_ir|::SelectedInstructionEntry {
                             opcode: opcode,
                             register_class: operation.register_class,
                             destination_vreg: operation.result_value_id,
-                            source_left_vreg: operation.left_value_id,
-                            source_right_vreg: operation.right_value_id,
+                            source_left_vreg: value,
+                            source_right_vreg: count,
                             immediate_value: decoded.immediate,
                             shift_amount: (decoded.immediate & 255) as u8,
                             ..
-                        }
+                        },
+                        operation.result_scalar_type,
+                        wrapping && !site.right,
+                        next
                     );
                     match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0) {
                         true -> |selected_ir|::SELECT_OK,
@@ -528,7 +570,7 @@ machine select_integer_arithmetic(
                 },
                 false -> {}
             };
-            let emitted: bool = emit_instruction(
+            let emitted: bool = |word|::normalized_result(
                 out_selected,
                 |selected_ir|::SelectedInstructionEntry {
                     opcode: opcode,
@@ -559,7 +601,10 @@ machine select_integer_arithmetic(
                     },
                     writes_flags: sat && target_arch != |abstract_ir|::TARGET_ARCH_ALPHA,
                     ..
-                }
+                },
+                operation.result_scalar_type,
+                arith.policy == |integer|::OVERFLOW_WRAPPING,
+                state.highest_vreg
             );
             match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0) {
                 true -> |selected_ir|::SELECT_OK,
@@ -596,16 +641,8 @@ machine select_single_operation(
             let emit_pos: u64 = out_selected.instruction_count;
             match op_kind == |abstract_ir|::ADMIT_OP_CONST_INT {
                 true -> {
-                    let scalar_desc: |arith_policy|::ScalarTypeDesc = |arith_policy|::ScalarTypeDesc {
-                        tag: match operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL {
-                            true -> |arith_policy|::SCALAR_BOOL,
-                            false -> |arith_policy|::SCALAR_INT
-                        },
-                        signed: |abstract_ir|::signed_integer(operation.result_scalar_type),
-                        bits: |abstract_ir|::integer_bits(operation.result_scalar_type) as u64
-                    };
-                    let norm_kind: u64 = |arith_policy|::integer_carrier_normalization(scalar_desc);
-                    let emitted: bool = emit_instruction(
+                    let norm_kind: u64 = |word|::normalization(operation.result_scalar_type);
+                    let emitted: bool = |word|::append(
                         out_selected,
                         |selected_ir|::SelectedInstructionEntry {
                             opcode: |selected_ir|::SEL_OP_MOV_IMM64,
@@ -634,7 +671,6 @@ machine select_single_operation(
                                 false -> operation.immediate_magnitude
                             };
                             let is_copy: bool = op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || (conversion && ext_w == 64);
-                            let unsigned: bool = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || (conversion && !|abstract_ir|::signed_integer(source));
                             let ext_width_ok: bool = is_copy || ext_w == 8u64 || ext_w == 16u64 || ext_w == 32u64;
                             match ext_width_ok {
                                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
@@ -644,14 +680,14 @@ machine select_single_operation(
                                         true -> {
                                             let unary_opc: u8 = match {
                                                 is_copy -> |selected_ir|::SEL_OP_COPY_I64,
-                                                unsigned && ext_w == 8u64 -> |selected_ir|::SEL_OP_ZEXT_U8,
-                                                unsigned && ext_w == 16u64 -> |selected_ir|::SEL_OP_ZEXT_U16,
-                                                unsigned -> |selected_ir|::SEL_OP_ZEXT_U32,
-                                                ext_w == 8u64 -> |selected_ir|::SEL_OP_SEXT_I8,
-                                                ext_w == 16u64 -> |selected_ir|::SEL_OP_SEXT_I16,
-                                                _ -> |selected_ir|::SEL_OP_SEXT_I32
+                                                conversion -> |word|::extension(source),
+                                                _ ->
+                                                    |word|::extension(|abstract_ir|::integer_type(
+                                                        (ext_w & 65535) as u16,
+                                                        op_kind == |abstract_ir|::ADMIT_OP_SEXT
+                                                    ))
                                             };
-                                            let emitted: bool = emit_instruction(
+                                            let emitted: bool = |word|::append(
                                                 out_selected,
                                                 |selected_ir|::SelectedInstructionEntry {
                                                     opcode: unary_opc,
@@ -687,7 +723,7 @@ machine select_single_operation(
                                                 _ -> 9u8
                                             };
                                             let alpha: bool = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
-                                            let emitted_cmp: bool = alpha || emit_instruction(
+                                            let emitted_cmp: bool = alpha || |word|::append(
                                                 out_selected,
                                                 |selected_ir|::SelectedInstructionEntry {
                                                     opcode: |selected_ir|::SEL_OP_CMP_RR,
@@ -698,7 +734,7 @@ machine select_single_operation(
                                                     ..
                                                 }
                                             );
-                                            let emitted_csel: bool = emit_instruction(
+                                            let emitted_csel: bool = |word|::append(
                                                 out_selected,
                                                 |selected_ir|::SelectedInstructionEntry {
                                                     opcode: match alpha {
@@ -725,8 +761,16 @@ machine select_single_operation(
                                     match is_arithmetic {
                                         true -> select_integer_arithmetic(@operation, target_arch, block_id, operation_index, state, out_selected),
                                         false ->
-                                            match op_kind == |abstract_ir|::ADMIT_OP_BIT_AND || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR {
+                                            match op_kind == |abstract_ir|::ADMIT_OP_BIT_AND || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR
+                                                    || op_kind == |abstract_ir|::ADMIT_OP_NOT {
                                                 true -> {
+                                                    let invert: bool = op_kind == |abstract_ir|::ADMIT_OP_NOT;
+                                                    let has_immediate: bool = invert || operation.has_immediate;
+                                                    let immediate: u64 = match {
+                                                        !invert -> operation.immediate_magnitude,
+                                                        operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL -> 1,
+                                                        _ -> 18446744073709551615u64
+                                                    };
                                                     mutable opcode: u8 = |selected_ir|::SEL_OP_AND_RR;
                                                     mutable logical_encoded: bool = false;
                                                     mutable logical_bits: u32 = 0u32;
@@ -735,14 +779,14 @@ machine select_single_operation(
                                                     mutable inline_folded: bool = false;
                                                     match op_kind == |abstract_ir|::ADMIT_OP_BIT_AND {
                                                         true -> {
-                                                            match operation.has_immediate {
+                                                            match has_immediate {
                                                                 true -> {
                                                                     let mask_res: |imm_fold|::DecodedImmediate = |imm_fold|::bitwise_and_mask_width(
-                                                                        operation.immediate_magnitude,
+                                                                        immediate,
                                                                         imm_arch
                                                                     );
                                                                     let a64_enc: |a64_imm|::OptionalU32 = match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
-                                                                        true -> |a64_imm|::aarch64_logical_immediate_encoding(operation.immediate_magnitude),
+                                                                        true -> |a64_imm|::aarch64_logical_immediate_encoding(immediate),
                                                                         false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
                                                                     };
                                                                     match mask_res.ok {
@@ -756,7 +800,7 @@ machine select_single_operation(
                                                                         },
                                                                         false ->
                                                                             match a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
-                                                                                    && operation.immediate_magnitude <= X86_IMM32_MAX) {
+                                                                                    && immediate <= X86_IMM32_MAX) {
                                                                                 true -> {
                                                                                     opcode = |selected_ir|::SEL_OP_AND_RI;
                                                                                     logical_encoded = a64_enc.present;
@@ -783,13 +827,13 @@ machine select_single_operation(
                                                             };
                                                         },
                                                         false -> {
-                                                            let a64_enc: |a64_imm|::OptionalU32 = match operation.has_immediate && target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
-                                                                true -> |a64_imm|::aarch64_logical_immediate_encoding(operation.immediate_magnitude),
+                                                            let a64_enc: |a64_imm|::OptionalU32 = match has_immediate && target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
+                                                                true -> |a64_imm|::aarch64_logical_immediate_encoding(immediate),
                                                                 false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
                                                             };
-                                                            let inline_imm: bool = operation.has_immediate && (a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
-                                                                && operation.immediate_magnitude <= X86_IMM32_MAX));
-                                                            let use_imm: bool = inline_imm || (operation.has_immediate && operation.right_value_id == 0u64);
+                                                            let inline_imm: bool = has_immediate && (a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
+                                                                && immediate <= X86_IMM32_MAX));
+                                                            let use_imm: bool = inline_imm || (has_immediate && operation.right_value_id == 0u64);
                                                             logical_encoded = a64_enc.present;
                                                             logical_bits = a64_enc.value;
                                                             uses_immediate = use_imm;
@@ -804,7 +848,7 @@ machine select_single_operation(
                                                                     match use_imm {
                                                                         true ->
                                                                             match target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL
-                                                                                    && operation.immediate_magnitude == 1u64 {
+                                                                                    && immediate == 1u64 {
                                                                                 true -> |selected_ir|::SEL_OP_ALPHA_BOOL_NOT,
                                                                                 false -> |selected_ir|::SEL_OP_XOR_RI
                                                                             },
@@ -828,7 +872,7 @@ machine select_single_operation(
                                                                 },
                                                                 false -> {}
                                                             };
-                                                            let emitted: bool = emit_instruction(
+                                                            let emitted: bool = |word|::normalized_result(
                                                                 out_selected,
                                                                 |selected_ir|::SelectedInstructionEntry {
                                                                     opcode: opcode,
@@ -836,12 +880,15 @@ machine select_single_operation(
                                                                     destination_vreg: operation.result_value_id,
                                                                     source_left_vreg: operation.left_value_id,
                                                                     source_right_vreg: operation.right_value_id,
-                                                                    immediate_value: operation.immediate_magnitude,
+                                                                    immediate_value: immediate,
                                                                     shift_amount: mask_width,
                                                                     logical_imm_encoded: logical_encoded,
                                                                     logical_imm_bits: logical_bits,
                                                                     ..
-                                                                }
+                                                                },
+                                                                operation.result_scalar_type,
+                                                                invert,
+                                                                state.highest_vreg
                                                             );
                                                             match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0u64) {
                                                                 true -> |selected_ir|::SELECT_OK,
@@ -921,7 +968,7 @@ machine select_single_operation(
                                                                                                 true -> |selected_ir|::SEL_OP_CALL_DIRECT,
                                                                                                 false -> |selected_ir|::SEL_OP_CALL_EXTERNAL
                                                                                             };
-                                                                                            let emitted: bool = emit_instruction(
+                                                                                            let emitted: bool = |word|::append(
                                                                                                 out_selected,
                                                                                                 |selected_ir|::SelectedInstructionEntry {
                                                                                                     opcode: call_opcode,
@@ -985,7 +1032,7 @@ machine select_single_operation(
                                                                                                 true -> |selected_ir|::SEL_OP_LOAD_MEM,
                                                                                                 false -> |selected_ir|::SEL_OP_STORE_MEM
                                                                                             };
-                                                                                            let emitted: bool = emit_instruction(
+                                                                                            let emitted: bool = |word|::append(
                                                                                                 out_selected,
                                                                                                 |selected_ir|::SelectedInstructionEntry {
                                                                                                     opcode: mem_opcode,
