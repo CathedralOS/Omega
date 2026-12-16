@@ -498,7 +498,16 @@ pub(crate) fn package_policies(
 ) -> Result<Vec<semantic_vocabulary::MachineId>, String> {
     review_inventory(module)?;
     let mut roots = Vec::new();
-    if module.interfaces.callback_applications.is_empty() {
+    // An entryless inventory can contain pending provider or raw-access
+    // declarations even without callback registrations. A policy needs
+    // separate review exactly when ordinary publication cannot cover it.
+    let root = module
+        .machines
+        .first()
+        .map(|m| TargetMachineCallable::Machine(m.id));
+    if module.interfaces.calling_policy_requests.is_empty()
+        || first_unreviewed_publication_row(module, root).is_none()
+    {
         return Ok(roots);
     }
     for request in &module.interfaces.calling_policy_requests {
