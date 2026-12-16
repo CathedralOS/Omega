@@ -123,6 +123,19 @@ pub(super) fn lower_authored_assembly(
         }
     }
 
+    for &(_, _, reg_target, _) in &register_slots {
+        lowerer.assembly_target_requirement = lowerer
+            .assembly_target_requirement
+            .intersect(reg_target)
+            .ok_or_else(|| {
+                reject(
+                    lowerer.machine_id,
+                    asm_source,
+                    "assembly registers require incompatible target architectures",
+                )
+            })?;
+    }
+
     let mut has_flag_producer = false;
     let mut has_zero_branch = false;
     let mut has_flags_snapshot = false;
@@ -1036,6 +1049,16 @@ fn lower_block_instructions(
                 ));
             }
         }
+        lowerer.assembly_target_requirement = lowerer
+            .assembly_target_requirement
+            .intersect(contract.target)
+            .ok_or_else(|| {
+                reject(
+                    lowerer.machine_id,
+                    instr_source,
+                    "assembly instructions require incompatible target architectures",
+                )
+            })?;
     }
     Ok(())
 }
