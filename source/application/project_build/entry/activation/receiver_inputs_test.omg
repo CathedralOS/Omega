@@ -1,5 +1,7 @@
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_tests.omg as tests;
+use host/installed_requests.omg as installed;
+use {checked_program_to_psi}/production/build_requests.omg as source;
 use activation/returned_product.omg as product;
 use {omega_interpreter}/engine.omg;
 use {omega_interpreter}/memory/storage.omg;
@@ -18,6 +20,8 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
 use {wire}/record_views.omg as views;
 
 public data Buffers {
+    session: |installed|::Session;
+    companion: |source|::Companions;
     input: |publish|::CanonicalPublishInput;
     scratch: |publish|::CanonicalPublishScratch;
     artifact: [u8; 16384];
@@ -203,6 +207,8 @@ machine invoke(
     crashes? Trap
 {
     let size: u64 = published.written;
+    buffers.companion.entry_id = selected;
+    buffers.companion.fingerprint = published.fingerprint;
     transition size <= buffers.artifact.length {
         false -> {
             crash Trap;
@@ -212,6 +218,8 @@ machine invoke(
                 @buffers.artifact[..size],
                 published.fingerprint,
                 selected,
+                @buffers.companion,
+                @mutable buffers.session,
                 spans,
                 bytes,
                 10000,

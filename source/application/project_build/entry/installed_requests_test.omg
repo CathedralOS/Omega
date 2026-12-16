@@ -1,0 +1,111 @@
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {omega_interpreter}/engine.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {psi_declaration_encoding}/tags.omg;
+use {wire}/record_views.omg as views;
+use dependency_requests.omg as dependencies;
+use installed_requests.omg as installed;
+use receiver_inputs.omg as receiver;
+use receiver_inputs_test.omg as fixtures;
+
+public trait InstalledRequestTests {
+    machine run(
+        buffers: @mutable |fixtures|::Buffers
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine sites(
+    companion: @mutable |source|::Companions
+) {
+    companion.entry_id = 2;
+    companion.fingerprint[31] = 17;
+    companion.count = 3;
+    companion.calls[0] = |source|::Call {
+        machine_id: 8,
+        operation_id: 1,
+        boundary_id: 4,
+        request: |source|::Request::RegisterPath
+    };
+    companion.calls[1] = |source|::Call {
+        machine_id: 8,
+        operation_id: 2,
+        boundary_id: 5,
+        request: |source|::Request::RegisterBundled
+    };
+    companion.calls[2] = |source|::Call {
+        machine_id: 9,
+        operation_id: 1,
+        boundary_id: 6,
+        request: |source|::Request::RegisterGit
+    };
+}
+
+public machine test_checked_sites_follow_the_publication_and_expire_between_builds(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    sites(@mutable buffers.companion);
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.host.site_count == 3 && buffers.session.calls[0].machine_id == 8 && buffers.session.calls[2].machine_id == 9);
+    |fixtures|::check(buffers.session.host.sites[0].source in |dependencies|::Source::Path && buffers.session.calls[0].boundary_id == 4);
+    |fixtures|::check(buffers.session.host.sites[1].source in |dependencies|::Source::Bundled && buffers.session.calls[1].operation_id == 2);
+    |fixtures|::check(buffers.session.host.sites[2].source in |dependencies|::Source::Git && buffers.session.host.sites[2].call.boundary_id == 6);
+    let first: u64 = buffers.session.host.registrations.owner.activation_id;
+    buffers.session.host.registrations.count = 1;
+    buffers.session.host.used = 4;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 1, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.host.registrations.count == 0 && buffers.session.host.used == 0);
+    buffers.companion.fingerprint[31] = 18;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.fingerprint = fingerprint;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(first != 0 && buffers.session.host.registrations.owner.activation_id != first);
+    buffers.companion.count = 0;
+    |fixtures|::check(|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.host.registrations.owner.activation_id == 0);
+}
+
+public machine test_invalid_last_site_never_installs_a_prefix(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    sites(@mutable buffers.companion);
+    let fingerprint: [u8; 32] = buffers.companion.fingerprint;
+    buffers.companion.refused = true;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.refused = false;
+    buffers.companion.calls[2].operation_id = 0;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.calls[2].operation_id = 1;
+    buffers.companion.calls[2].request = |source|::Request::Unsupported;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.last_activation == 0);
+}
+
+public machine test_extra_companion_cannot_install_a_service_on_a_closed_entry(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    let published: |publish|::CanonicalPublishResult = |fixtures|::program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
+    sites(@mutable buffers.companion);
+    mutable spans: [|views|::FieldSpan; 1];
+    match |fixtures|::invoke(buffers, published, 1, @spans[..0], "") {
+        |receiver|::Invocation::Stopped { event } -> |fixtures|::check(event in |engine|::RunEvent::NoTargetEntry),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |fixtures|::check(buffers.session.host.site_count == 0 && buffers.session.host.registrations.count == 0 && buffers.session.host.used == 0);
+}

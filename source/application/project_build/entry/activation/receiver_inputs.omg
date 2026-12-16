@@ -17,6 +17,9 @@ use {psi_declaration_encoding}/wire.omg;
 use {wire}/record_views.omg as views;
 use activation/returned_product.omg as product;
 use activation/returned_tests.omg as tests;
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use host/installed_requests.omg as installed;
+use host/dependency_requests.omg as dependencies;
 
 public data Invocation [copy] {
     case InvalidPublication;
@@ -180,6 +183,52 @@ public machine invoke_compiled_build(
     artifact: @[u8],
     fingerprint: [u8; 32],
     selected: u64,
+    companion: @|source|::Companions,
+    session: @mutable |installed|::Session,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    vm: @mutable |storage|::InterpreterState,
+    product_text: @mutable [u8]
+) -> Invocation
+    terminates?
+{
+    transition |installed|::install(companion, selected, @fingerprint, session) {
+        false -> Invocation::InvalidPublication,
+        true -> {
+            let result: Invocation = launch(
+                artifact,
+                fingerprint,
+                selected,
+                session,
+                spans,
+                bytes,
+                work_budget,
+                identities,
+                declaration_scratch,
+                metadata,
+                tables,
+                vm,
+                product_text
+            );
+            match result {
+                Invocation::Completed { .. } -> {},
+                _ -> |installed|::clear(session)
+            };
+            result
+        }
+    }
+}
+
+machine launch(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    selected: u64,
+    session: @mutable |installed|::Session,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
     work_budget: u64,
@@ -227,8 +276,11 @@ public machine invoke_compiled_build(
                             initial.fields.sequence_field_id = field_id;
                             transition {
                                 receiver == 0 || argument_index != 0 || length != spans.length || byte_count != bytes.length -> Invocation::InvalidReceiver,
+                                session.host.site_count > session.calls.length -> Invocation::Capacity,
                                 _ -> {
-                                    let result: |engine|::RecordInvocation = |engine|::execute_record_with_contents(
+                                    let request_count: u64 = session.host.site_count;
+                                    session.host.receiver_type = receiver;
+                                    let step: |engine|::RecordStart = |engine|::start_record_with_requests(
                                         artifact,
                                         fingerprint,
                                         selected,
@@ -236,10 +288,19 @@ public machine invoke_compiled_build(
                                         initial.fields,
                                         spans,
                                         bytes,
+                                        @session.calls[..request_count],
                                         work_budget,
                                         identities,
                                         declaration_scratch,
                                         metadata,
+                                        tables,
+                                        vm
+                                    );
+                                    let result: |engine|::RecordInvocation = |dependencies|::finish(
+                                        @mutable session.host,
+                                        artifact,
+                                        @session.calls[..request_count],
+                                        step,
                                         tables,
                                         vm
                                     );

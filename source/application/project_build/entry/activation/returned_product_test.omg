@@ -232,10 +232,14 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
             check(start <= artifact.length && size <= artifact.length - start && summary.identity_count <= b.identities.length);
             check(summary.counts.structural_type_count == 6);
             mutable empty: [|views|::FieldSpan; 1];
+            b.companion.entry_id = 1;
+            b.companion.fingerprint = published.fingerprint;
             let result: |receiver|::Invocation = |receiver|::invoke_compiled_build(
                 artifact,
                 published.fingerprint,
                 1,
+                @b.companion,
+                @mutable b.session,
                 @empty[..0],
                 "",
                 10000,

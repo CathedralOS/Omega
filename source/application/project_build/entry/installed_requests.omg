@@ -1,0 +1,103 @@
+// Bind the source companion to this publication before lending the plan.
+// The interpreter receives only identities. The application alone knows
+// which dependency operation each source declaration selected.
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {omega_interpreter}/record_requests.omg as requests;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {build_host_requests}/activation_handles.omg as handles;
+use {build_host_requests}/registrations.omg;
+use dependency_requests.omg as dependencies;
+
+public data Session {
+    last_activation: u64;
+    host: |dependencies|::Host;
+    calls: [|requests|::Site; |publish|::CANONICAL_MAX_STRUCT_OPS];
+}
+
+// Keep the issuing counter for the lifetime of the command workspace.
+// Neither a failed launch nor a new Build can consume prior registrations.
+public machine clear(
+    session: @mutable Session
+) {
+    session.host.receiver_type = 0;
+    session.host.site_count = 0;
+    session.host.used = 0;
+    session.host.registrations = |registrations|::Registrations { .. };
+}
+
+machine same_fingerprint(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    at: u64
+) -> bool
+    requires at <= 32
+    terminates by 32 - at
+{
+    transition {
+        at == 32 -> true,
+        left[at] != right[at] -> false,
+        _ -> same_fingerprint(left, right, at + 1)
+    }
+}
+
+public machine install(
+    companion: @|source|::Companions,
+    entry: u64,
+    fingerprint: @[u8; 32],
+    session: @mutable Session
+) -> bool {
+    clear(session);
+    let count: u64 = companion.count;
+    let last: u64 = session.last_activation;
+    transition {
+        companion.refused || entry == 0 || companion.entry_id != entry -> false,
+        !same_fingerprint(@companion.fingerprint, fingerprint, 0) -> false,
+        count > companion.calls.length || count > session.calls.length || count > session.host.sites.length -> false,
+        count == 0 -> true,
+        last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> false,
+        !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..count], 0) -> false,
+        _ -> {
+            session.last_activation = last + 1;
+            session.host.registrations.owner.activation_id = last + 1;
+            session.host.site_count = count;
+            true
+        }
+    }
+}
+
+machine collect(
+    source_calls: @[|source|::Call],
+    calls: @mutable [|requests|::Site],
+    sites: @mutable [|dependencies|::Site],
+    index: u64
+) -> bool
+    requires index <= source_calls.length
+    terminates by source_calls.length - index
+{
+    transition {
+        index == source_calls.length -> true,
+        index >= calls.length || index >= sites.length -> false,
+        _ -> {
+            let row: |source|::Call = source_calls[index];
+            let site: |requests|::Site = |requests|::Site {
+                machine_id: row.machine_id,
+                operation_id: row.operation_id,
+                boundary_id: row.boundary_id
+            };
+            let kind: |dependencies|::Source = match row.request {
+                |source|::Request::RegisterPath -> |dependencies|::Source::Path,
+                |source|::Request::RegisterBundled -> |dependencies|::Source::Bundled,
+                |source|::Request::RegisterGit -> |dependencies|::Source::Git,
+                |source|::Request::Unsupported -> |dependencies|::Source::Unknown
+            };
+            transition {
+                row.machine_id == 0 || row.operation_id == 0 || row.boundary_id == 0 || kind in |dependencies|::Source::Unknown -> false,
+                _ -> {
+                    calls[index] = site;
+                    sites[index] = |dependencies|::Site { call: site, source: kind };
+                    collect(source_calls, calls, sites, index + 1)
+                }
+            }
+        }
+    }
+}
