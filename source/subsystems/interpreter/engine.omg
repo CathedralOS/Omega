@@ -31,6 +31,7 @@ use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as fields;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {terminal_work}/meter.omg;
@@ -1709,6 +1710,108 @@ machine eval_structural_path(
     }
 }
 
+// Scalar reads and case copies carry canonical paths. Their fields are
+// declaration IDs, whereas operand paths already contain storage identities.
+// A case prefixes structural payloads. Scalar payloads live on the parent.
+machine eval_canonical_path(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @|st|::InterpreterState,
+    place: |st|::PlaceBinding,
+    scalar: bool
+) -> PathRead {
+    mutable segments: [|fields|::CanonicalStructuralSegment; 8];
+    let count: |wire|::ReadU64Result = |fields|::decode_canonical_structural_path(reader, semantic, @mutable segments[..]);
+    let leaf: |wire|::ReadU64Result = match scalar && count.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: count.status, value: 0 }
+    };
+    transition leaf.status == |codec|::CODEC_OK && count.value <= segments.length {
+        true -> project(stypes, vm, place, @segments[..count.value], 0, |st|::empty_path(), place.type_id, 0, leaf.value),
+        false -> PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. }
+    }
+
+    machine project(
+        stypes: @[|structural|::StructuralRow],
+        vm: @|st|::InterpreterState,
+        place: |st|::PlaceBinding,
+        segments: @[|fields|::CanonicalStructuralSegment],
+        index: u64,
+        path: |st|::PathKey,
+        current: u64,
+        selected: u64,
+        leaf: u64
+    ) -> PathRead
+        requires index <= segments.length
+        terminates by segments.length - index
+    {
+        let invalid: PathRead = PathRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. };
+        let owner: u64 = unwrap_ref_type_loop(stypes, current, 8);
+        let depth: u64 = (place.path.len as u64) + (path.len as u64);
+        transition {
+            index == segments.length && leaf == 0 && selected == 0 -> PathRead { status: |codec|::CODEC_OK, path: path, type_id: current },
+            depth >= |st|::MAX_PATH_DEPTH -> invalid,
+            index >= segments.length -> {
+                let identity: u64 = resolve_case_field_identity(vm, owner, selected, leaf);
+                match leaf != 0 && identity < 4294967296u64 {
+                    true -> PathRead {
+                            status: |codec|::CODEC_OK,
+                            path: |st|::path_append(path, |st|::SEG_KIND_FIELD, identity),
+                            type_id: owner
+                        },
+                    false -> invalid
+                }
+            },
+            _ -> {
+                let segment: |fields|::CanonicalStructuralSegment = segments[index];
+                transition {
+                    segment.tag == |fields|::SEG_FIELD -> {
+                        let identity: u64 = resolve_case_field_identity(vm, owner, selected, segment.value);
+                        transition identity < 4294967296u64 {
+                            false -> invalid,
+                            true -> {
+                                let child: u64 = |st|::lookup_field_target_type(vm, owner, path, identity as u32);
+                                let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_FIELD, identity);
+                                project(stypes, vm, place, segments, index + 1, next, child, 0, leaf)
+                            }
+                        }
+                    },
+                    selected != 0 -> invalid,
+                    segment.tag == |fields|::SEG_FIXED_INDEX -> {
+                        let shape: |st|::ArrayShape = |st|::lookup_array_shape(vm, owner);
+                        let next: |st|::PathKey = |st|::path_append(path, |st|::SEG_KIND_INDEX, segment.value);
+                        match segment.value < shape.extent {
+                            true -> project(stypes, vm, place, segments, index + 1, next, shape.element, 0, leaf),
+                            false -> invalid
+                        }
+                    },
+                    segment.tag == |fields|::SEG_CASE -> {
+                        let full: |st|::PathKey = |st|::path_concat_loop(place.path, path, 0);
+                        let active: |st|::CaseLookupResult = |st|::case_get(vm, place.root_id, full);
+                        let next: |st|::PathKey = match index + 1 < segments.length {
+                            true -> |st|::path_append(path, |st|::SEG_KIND_CASE, segment.value),
+                            false -> path
+                        };
+                        match active.found && active.case_id == segment.value {
+                            true -> project(stypes, vm, place, segments, index + 1, next, owner, segment.value, leaf),
+                            false -> invalid
+                        }
+                    },
+                    segment.tag == |fields|::SEG_REFERENT -> {
+                        let target: u64 = unwrap_ref_type_loop(stypes, current, 1);
+                        match target != current {
+                            true -> project(stypes, vm, place, segments, index + 1, path, target, 0, leaf),
+                            false -> invalid
+                        }
+                    },
+                    _ -> invalid
+                }
+            }
+        }
+    }
+}
+
 machine eval_structural_argument(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -3103,8 +3206,8 @@ machine exec_op_payload(
         // 153: PackedFloatUnary (F16<->F32 & Hmin/Hmax via ieee_binary16)
         153u8 -> exec_packed_float_unary(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
         // 84, 85: StructuralLeafCopy / StructuralCaseLeafCopy
-        84u8 -> exec_struct_leaf_copy(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
-        85u8 -> exec_struct_leaf_copy(r, semantic, stypes, vm, has_pres, pres_id, pres_ty),
+        84u8 -> exec_struct_leaf_copy(r, semantic, stypes, vm, false, has_pres, pres_id, pres_ty),
+        85u8 -> exec_struct_leaf_copy(r, semantic, stypes, vm, true, has_pres, pres_id, pres_ty),
         // 112: ElementViewLength
         112u8 -> exec_collection_length(r, semantic, stypes, vm, false, has_sres, sres_id, sres_ty),
         // 159: CpuSupports
@@ -4873,23 +4976,17 @@ machine exec_struct_field_read(
     let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
     let pr: PathRead = match pid.status == |codec|::CODEC_OK && pl.found {
-        true -> eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id),
+        true -> eval_canonical_path(r, semantic, stypes, vm, pl.binding, true),
         false -> PathRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 path: |st|::empty_path(),
                 type_id: 0u64
             }
     };
-    let fid: |wire|::ReadU64Result = match pr.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
-        false -> |wire|::ReadU64Result { status: pr.status, value: 0u64 }
-    };
-    transition fid.status == |codec|::CODEC_OK && pl.found && has_sres {
+    transition pr.status == |codec|::CODEC_OK && pl.found && has_sres {
         false -> yield_op(RunEvent::Malformed { code: 82u8 }),
         true -> {
-            let p1: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
-            let ident: u64 = |st|::resolve_field_identity(vm, fid.value);
-            let full_p: |st|::PathKey = |st|::path_append(p1, |st|::SEG_KIND_FIELD, ident);
+            let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
             let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, full_p);
             let val: |vals|::ScalarVal = match cell.found {
                 true -> cell.val,
@@ -5424,15 +5521,17 @@ machine exec_struct_leaf_copy(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
+    canonical: bool,
     has_pres: bool,
     pres_id: u64,
     pres_ty: u64
 ) -> OpOutcome {
     let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
     let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
-    let pr: PathRead = match pid.status == |codec|::CODEC_OK && pl.found {
-        true -> eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id),
-        false -> PathRead {
+    let pr: PathRead = match {
+        pid.status == |codec|::CODEC_OK && pl.found && canonical -> eval_canonical_path(r, semantic, stypes, vm, pl.binding, false),
+        pid.status == |codec|::CODEC_OK && pl.found -> eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id),
+        _ -> PathRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 path: |st|::empty_path(),
                 type_id: 0u64
