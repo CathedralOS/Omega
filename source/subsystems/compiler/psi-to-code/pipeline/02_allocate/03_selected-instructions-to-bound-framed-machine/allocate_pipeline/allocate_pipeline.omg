@@ -130,7 +130,7 @@ machine max_call_args_for_abi(
 ) -> u64 {
     match {
         abi == |frame_proto|::ABI_ALPHA -> 8u64,
-        abi == |frame_proto|::ABI_SYSV_AMD64 -> 6u64,
+        abi == |frame_proto|::ABI_SYSV_AMD64 -> 8u64,
         abi == |frame_proto|::ABI_MICROSOFT_X64 -> 4u64,
         abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64 -> 8u64,
         _ -> 0u64
@@ -1434,13 +1434,22 @@ machine prebind_parameters(
                 true -> false,
                 false -> {
                     let abi_preg: u8 = param_preg_for_abi(abi, param_index);
-                    match abi_preg != |bound_ir|::PHYS_REG_NONE {
+                    let stacked: bool = abi == |frame_proto|::ABI_SYSV_AMD64 && param_index >= 6 && param_index < 8;
+                    match abi_preg != |bound_ir|::PHYS_REG_NONE || stacked {
+                        false -> false,
                         true -> {
                             state.defined[vreg_id] = true;
                             state.assigned_preg[vreg_id] = abi_preg;
                             state.assigned_spill[vreg_id] = |bound_ir|::SPILL_SLOT_NONE;
                             record_definition(state, vreg_id, true);
-                            mark_pool_reg_used(state, abi_preg, vreg_id);
+                            match stacked {
+                                // The prologue must establish the incoming value in a
+                                // preserved home before any block or call can use it.
+                                true -> {
+                                    state.graph.crossing[0] = state.graph.crossing[0] | (1u64 << (param_index & 63));
+                                },
+                                false -> mark_pool_reg_used(state, abi_preg, vreg_id)
+                            };
                             match state.allocated_vregs < 18446744073709551615u64 {
                                 true -> {
                                     state.allocated_vregs = state.allocated_vregs + 1u64;
@@ -1448,19 +1457,6 @@ machine prebind_parameters(
                                 false -> {}
                             };
                             prebind_parameters(abi, param_count, param_index + 1u64, state)
-                        },
-                        false -> {
-                            transition state.spill_slot_count >= 1024u64 {
-                                true -> false,
-                                false -> {
-                                    let slot: u16 = (state.spill_slot_count + 1u64) as u16;
-                                    state.spill_slot_count = state.spill_slot_count + 1u64;
-                                    state.defined[vreg_id] = true;
-                                    state.assigned_preg[vreg_id] = |bound_ir|::PHYS_REG_NONE;
-                                    state.assigned_spill[vreg_id] = slot;
-                                    prebind_parameters(abi, param_count, param_index + 1u64, state)
-                                }
-                            }
                         }
                     }
                 }

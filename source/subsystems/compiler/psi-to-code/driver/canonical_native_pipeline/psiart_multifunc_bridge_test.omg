@@ -277,7 +277,7 @@ machine text_has_u32(
     }
 }
 
-public machine test_psiart_v4_six_sysv_and_eight_aapcs64_call_args_five_stage_native(
+public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
     bufs: @mutable PsiartMultifuncTestBufs
 )
     satisfies PsiartMultifuncBridgeTests::run
@@ -554,7 +554,7 @@ public machine test_psiart_v4_six_sysv_and_eight_aapcs64_call_args_five_stage_na
     );
     require_ok(!win64_six.admitted && win64_six.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && win64_six.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
 
-    // 2. Eight-argument direct call: admitted on AAPCS64 (x0..x7), refused fail-closed on SysV AMD64 (max 6).
+    // 2. Eight-argument direct call: AAPCS64 uses x0..x7, Linux x64 uses six registers and two stack words.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let main8_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
@@ -805,14 +805,64 @@ public machine test_psiart_v4_six_sysv_and_eight_aapcs64_call_args_five_stage_na
     require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_eight.text_byte_length, 3506504703u32, 0u64));
     require_ok(text_has_u32(@bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[..], arm64_eight.text_byte_length, 2432762879u32, 0u64));
 
-    // Negative twin: SysV AMD64 supports at most 6 register arguments.
+    // Both stack parameters are placed in homes before entering the callee.
     let x64_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
         @bufs.psiart_bytes[0u64..pub8.written],
         |target_profile_mod|::PROFILE_LINUX_X64,
         @mutable bufs.bridge_workspace,
         @mutable bufs.image_output[..]
     );
-    require_ok(!x64_eight.admitted && x64_eight.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && x64_eight.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+    require_ok(x64_eight.admitted && x64_eight.failed_stage == |driver|::STAGE_NONE);
+    require_ok((bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_move_mask & 192) == 192);
+    require_ok(bufs.bridge_workspace.pipeline_workspace.bound_program.instructions[8].call_arg_count == 8);
+    let mac_eight: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+        @bufs.psiart_bytes[0u64..pub8.written],
+        |target_profile_mod|::PROFILE_MACOS_X64,
+        @mutable bufs.bridge_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!mac_eight.admitted && mac_eight.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && mac_eight.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+
+    // The seventh argument alone still occupies a 16-byte outgoing area.
+    bufs.publish_input.param_count = 7;
+    bufs.publish_input.machines[1].param_count = 7;
+    bufs.publish_input.arg_count = 7;
+    bufs.publish_input.ops[8].argument_count = 7;
+    bufs.publish_input.ops[12].right = 2;
+    check_seven(bufs, true);
+    // A narrow stack word needs an explicit width, even when unused.
+    bufs.publish_input.params[6].value.scalar_type = |scalar_body|::unsigned_type(8);
+    bufs.publish_input.ops[6].result.scalar_type = |scalar_body|::unsigned_type(8);
+    bufs.publish_input.ops[12].left = 1;
+    check_seven(bufs, false);
+
+    machine check_seven(
+        state_bufs: @mutable PsiartMultifuncTestBufs,
+        supported: bool
+    )
+        crashes? Trap
+    {
+        let artifact: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
+            @state_bufs.publish_input,
+            @mutable state_bufs.publish_scratch,
+            @mutable state_bufs.psiart_bytes[..]
+        );
+        require_ok(artifact.ok && artifact.written > 0 && artifact.written <= state_bufs.psiart_bytes.length);
+        let native: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_psiart_v4_via_canonical_native_pipeline(
+            @state_bufs.psiart_bytes[..artifact.written],
+            |target_profile_mod|::PROFILE_LINUX_X64,
+            @mutable state_bufs.bridge_workspace,
+            @mutable state_bufs.image_output[..]
+        );
+        match supported {
+            true -> {
+                require_ok(native.admitted && native.failed_stage == |driver|::STAGE_NONE);
+                require_ok((state_bufs.bridge_workspace.pipeline_workspace.bound_program.functions[1].parameter_move_mask & 192) == 64);
+            },
+            false ->
+                require_ok(!native.admitted && native.failed_stage == |psiart_bridge|::BRIDGE_STAGE_DECODE && native.status_code == |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE)
+        }
+    }
 }
 
 public machine test_psiart_v4_unary_not_widen_and_saturating_ops_five_stage_native(

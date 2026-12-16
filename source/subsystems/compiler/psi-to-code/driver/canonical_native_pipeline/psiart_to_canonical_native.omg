@@ -2412,13 +2412,36 @@ machine translate_blocks(
     }
 }
 
+// The current stack transport reads and writes full integer words. Keep
+// narrower stack arguments closed until their exact payload widths are carried.
+machine stack_words(
+    profile: u8,
+    params: @[|scalar_body|::ScalarValue; 64],
+    first: u64,
+    count: u64
+) -> bool {
+    transition {
+        profile != |target_profile_mod|::PROFILE_LINUX_X64 || first > 57 || count < 7 || count > 8 -> false,
+        !word(params[first + 6].scalar_type) -> false,
+        count == 7 -> true,
+        first > 56 -> false,
+        _ -> word(params[first + 7].scalar_type)
+    }
+
+    machine word(
+        ty: |scalar_body|::ScalarType
+    ) -> bool {
+        is_supported_fixed_int(ty) && ty.width == 64
+    }
+}
+
 machine translate_machines(
     summary: @|scalar_inspection|::ScalarProgram,
     params: @[|scalar_body|::ScalarValue; 64],
     ops: @[|scalar_body|::ScalarOperation; OP_CAPACITY],
     arguments: @[u64; 64],
     entry_machine_id: u64,
-    max_reg_args: u64,
+    profile: u8,
     machine_index: u64,
     machine_count: u64,
     block_cursor: u64,
@@ -2447,7 +2470,8 @@ machine translate_machines(
             let first_block: u64 = machine_summary.body.first_block;
             let block_count: u64 = machine_summary.body.block_count;
             let param_count: u64 = machine_summary.body.parameter_count;
-            let bad_params: bool = param_count > max_reg_args || (machine_summary.id == entry_machine_id && param_count != 0u64);
+            let bad_params: bool = (machine_summary.id == entry_machine_id && param_count != 0) || (param_count > max_reg_args_for_profile(profile)
+                && !stack_words(profile, params, machine_param_base, param_count));
             let unsupported_alpha: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && ((machine_summary.body.crash_mask & |scalar_body|::CRASH_MASK_ABORT) != 0u8
                 || (machine_summary.id == entry_machine_id && !|scalar_body|::same_type(
                 machine_summary.body.result.scalar_type,
@@ -2534,7 +2558,7 @@ machine translate_machines(
                                         ops,
                                         arguments,
                                         entry_machine_id,
-                                        max_reg_args,
+                                        profile,
                                         machine_index + 1u64,
                                         machine_count,
                                         translated.total_blocks,
@@ -2590,7 +2614,7 @@ public machine compile_psiart_v4_via_canonical_native_pipeline_with_limits(
                                                 @workspace.operations,
                                                 @workspace.arguments,
                                                 id,
-                                                max_reg_args,
+                                                selected_profile,
                                                 0u64,
                                                 machine_count,
                                                 0u64,
