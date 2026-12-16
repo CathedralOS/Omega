@@ -670,11 +670,12 @@ public machine resolve_imported_with_entry(
             transition named in ModuleResult::Complete {
                 false -> named,
                 true -> {
-                    // A standalone Product can name its own entry. Build and
-                    // shared prelude declarations must never become file members.
-                    let local_entry: bool = selection.shared_count == 0 && selection.namespace_count == 0 && !entry_file.has_package_identity
-                        && entry_file.origin == |custody|::SOURCE_ORIGIN_USER && entry_file.resolution_stratum == |custody|::STRATUM_BASE && entry_file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT;
-                    let configured: ModuleResult = register(entry, entry_file, roots, bytes, additional, imports, bindings, resolved, local_entry, 0);
+                    // Retain file identity for both standalone and package
+                    // Products. Only standalone imports can target the entry.
+                    let product_entry: bool = selection.shared_count == 0 && selection.namespace_count == 0 && entry_file.origin == |custody|::SOURCE_ORIGIN_USER
+                        && entry_file.resolution_stratum == |custody|::STRATUM_BASE && entry_file.dependency_scope == |provenance|::DEP_SCOPE_PRODUCT
+                        && (!entry_file.has_package_identity || |provenance|::package_key_is_valid(entry_file.package_identity));
+                    let configured: ModuleResult = register(entry, entry_file, roots, bytes, additional, imports, bindings, resolved, product_entry, 0);
                     transition configured in ModuleResult::Complete {
                         false -> configured,
                         true -> {
@@ -1052,7 +1053,7 @@ public machine resolve_imported_with_entry(
         imports: @[|selected|::SourceImportBinding],
         bindings: @[ResolvedPage],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
-        local_entry: bool,
+        product_entry: bool,
         i: u64
     ) -> ModuleResult
         requires pages.length <= bindings.length && i <= imports.length && imports.length <= resolved.file_aliases.length
@@ -1060,7 +1061,7 @@ public machine resolve_imported_with_entry(
     {
         transition {
             !|rside|::is_ok(resolved) -> ModuleResult::Capacity,
-            i == imports.length && local_entry && entry_file.path.len > 0 -> {
+            i == imports.length && product_entry && entry_file.path.len > 0 -> {
                 // SourceInputs::validate_logical_filenames requires unique
                 // logical names within this Product instance.
                 mutable seen: [bool; |rside|::MAX_NAMES];
@@ -1073,7 +1074,7 @@ public machine resolve_imported_with_entry(
                 let at: u64 = locate(pages, row.importer_source_id, 0);
                 let back: bool = row.declaration_source_id == entry_file.source_id.index;
                 transition {
-                    back && !local_entry -> ModuleResult::InvalidPage { index: target },
+                    back && (!product_entry || entry_file.has_package_identity) -> ModuleResult::InvalidPage { index: target },
                     !back && (target >= pages.length || bindings[target].module_scope <= |rside|::ROOT_SYMBOL) -> ModuleResult::InvalidPage { index: target },
                     _ -> {
                         let name: u32 = match {
@@ -1115,7 +1116,7 @@ public machine resolve_imported_with_entry(
                                             same_instance: access.same_instance
                                         };
                                         resolved.file_alias_count = i + 1;
-                                        register(entry, entry_file, roots, bytes, pages, imports, bindings, resolved, local_entry, i + 1)
+                                        register(entry, entry_file, roots, bytes, pages, imports, bindings, resolved, product_entry, i + 1)
                                     }
                                 }
                             }
