@@ -216,9 +216,8 @@ machine finish(
     used: u64
 ) -> Result {
     mutable member: |tree|::TreeIdentity;
-    mutable entry: EntryPath = EntryPath::Missing;
     |tree|::begin(@mutable member, entries.length);
-    transition feed(bytes, entries, @mutable member, @mutable entry, 0) {
+    transition feed(bytes, entries, @mutable member, 0) {
         false -> Result::InvalidLibrary,
         true -> {
             let identity: [u8; 32] = |tree|::finish(@member);
@@ -233,7 +232,7 @@ machine finish(
                 count: entries.length,
                 byte_count: used,
                 content: |digest|::dde_finish(@encoder),
-                entry: entry
+                entry: entry_path(bytes, entries, Root::Relative)
             }
         }
     }
@@ -242,7 +241,6 @@ machine finish(
         bytes: @[u8],
         entries: @[Entry],
         state: @mutable |tree|::TreeIdentity,
-        selected: @mutable EntryPath,
         index: u64
     ) -> bool
         requires index <= entries.length
@@ -251,21 +249,7 @@ machine finish(
         transition {
             index == entries.length -> true,
             !observe(entries[index], bytes, state) -> false,
-            _ -> {
-                let row: Entry = entries[index];
-                // Only member-relative root files can become the entry.
-                let path: |views|::FieldSpan = |views|::FieldSpan { offset: row.start, length: row.end -| row.start };
-                match {
-                    !row.directory && |views|::view_bytes_equal(bytes, path, "build.omg") -> {
-                        $selected = EntryPath::Build { file: row };
-                    },
-                    !row.directory && |views|::view_bytes_equal(bytes, path, "main.omg") && !($selected in EntryPath::Build) -> {
-                        $selected = EntryPath::Main { file: row };
-                    },
-                    _ -> {}
-                };
-                feed(bytes, entries, state, selected, index + 1)
-            }
+            _ -> feed(bytes, entries, state, index + 1)
         }
     }
 }
@@ -316,6 +300,50 @@ public machine file_in(
             }
         }
     }
+}
+
+// An acquired member has already removed the directory prefix. After
+// visiting another child only the original inventory remains available.
+// Apply the same entry precedence to both views.
+data Root [copy] {
+    case Relative;
+    case Inventory(directory: u64);
+}
+
+machine entry_path(
+    bytes: @[u8],
+    entries: @[Entry],
+    root: Root
+) -> EntryPath {
+    transition lookup(bytes, entries, root, "build.omg") {
+        FileLookup::Found { file } -> EntryPath::Build { file: file },
+        FileLookup::Invalid -> EntryPath::Missing,
+        FileLookup::Missing ->
+            match lookup(bytes, entries, root, "main.omg") {
+                FileLookup::Found { file } -> EntryPath::Main { file: file },
+                _ -> EntryPath::Missing
+            }
+    }
+
+    machine lookup(
+        bytes: @[u8],
+        entries: @[Entry],
+        root: Root,
+        path: @[u8]
+    ) -> FileLookup {
+        match root {
+            Root::Relative -> file(bytes, entries, path),
+            Root::Inventory { directory } -> file_in(bytes, entries, directory, path)
+        }
+    }
+}
+
+public machine entry_in(
+    bytes: @[u8],
+    entries: @[Entry],
+    directory: u64
+) -> EntryPath {
+    entry_path(bytes, entries, Root::Inventory { directory: directory })
 }
 
 data Order [copy] {
