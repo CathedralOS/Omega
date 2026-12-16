@@ -201,6 +201,22 @@ machine byte_field_length_requires_the_exact_prefix_and_leaf()
     expect(|place|::measured_index_goal(@ops[..], @segments[..], 1, source, 0, count) in |place|::MeasuredIndexGoal::MissingExtent);
 }
 
+machine fixed_index_checks_keep_the_declared_width()
+    satisfies PsiSemanticsStructuralProjectionsTests::run
+    crashes? Trap
+{
+    let upper: |place|::FixedIndexChecks = |place|::fixed_index_checks(1, false, 8, 255);
+    let none: |place|::FixedIndexChecks = |place|::fixed_index_checks(1, false, 8, 256);
+    let both: |place|::FixedIndexChecks = |place|::fixed_index_checks(1, true, 8, 127);
+    let lower: |place|::FixedIndexChecks = |place|::fixed_index_checks(1, true, 8, 128);
+    expect(upper.valid && !upper.nonnegative && upper.below_extent);
+    expect(none.valid && !none.nonnegative && !none.below_extent);
+    expect(both.valid && both.nonnegative && both.below_extent);
+    expect(lower.valid && lower.nonnegative && !lower.below_extent);
+    expect(!|place|::fixed_index_checks(0, false, 8, 9).valid);
+    expect(!|place|::fixed_index_checks(1, true, 0, 8).valid);
+}
+
 machine runtime_index_bounds_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
     crashes? Trap
