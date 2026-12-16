@@ -179,7 +179,7 @@ public machine skip_operation_kind_payload_pub(
     mutable empty: [|prefix|::IdentitySlot; 1];
     mutable goals: [|evidence|::GoalLink; 1];
     let result: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
-    decode_operation_payload(reader, bytes, @empty[..0], @mutable sites, @mutable goals[..0], operation_tag, result)
+    decode_operation_payload(reader, bytes, @empty[..0], @mutable sites, 0, @mutable goals[..0], operation_tag, result)
 }
 
 public machine skip_terminator_payload_pub(
@@ -1268,7 +1268,7 @@ machine decode_single_operation(
         false -> contract_status
     };
     let kind_status: u8 = match result_status == |codec|::CODEC_OK {
-        true -> decode_operation_kind(reader, bytes, keys, sites, goals, scalar_result),
+        true -> decode_operation_kind(reader, bytes, keys, sites, operation.value, goals, scalar_result),
         false -> result_status
     };
     match keys.length > 0 && kind_status == |codec|::CODEC_OK {
@@ -1388,13 +1388,14 @@ machine decode_operation_kind(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
     goals: @mutable [|evidence|::GoalLink],
     result: |places|::ScalarTypeWire
 ) -> u8 {
     let tag_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     match tag_result.status != |codec|::CODEC_OK {
         true -> tag_result.status,
-        false -> decode_operation_payload(reader, bytes, keys, sites, goals, tag_result.value, result)
+        false -> decode_operation_payload(reader, bytes, keys, sites, psi_operation, goals, tag_result.value, result)
     }
 }
 
@@ -1405,6 +1406,7 @@ machine decode_operation_payload(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
     goals: @mutable [|evidence|::GoalLink],
     operation_tag: u8,
     result: |places|::ScalarTypeWire
@@ -1413,7 +1415,7 @@ machine decode_operation_payload(
         operation_tag >= |scalar|::TAG_INTEGER_EXACT_CAST && operation_tag <= |scalar|::TAG_SAT_REM -> {
             let row: |scalar|::ProofBearingRow = |scalar|::row_for_tag(operation_tag);
             match row.valid {
-                true -> read_integer_goal(reader, bytes, keys, sites, goals, row, result),
+                true -> read_integer_goal(reader, bytes, keys, sites, psi_operation, goals, row, result),
                 false -> |codec|::CODEC_ERR_INVALID_TAG
             }
         },
@@ -1454,6 +1456,7 @@ machine read_integer_goal(
     bytes: @[u8],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
+    psi_operation: u64,
     goals: @mutable [|evidence|::GoalLink],
     row: |scalar|::ProofBearingRow,
     result: |places|::ScalarTypeWire
@@ -1483,6 +1486,7 @@ machine read_integer_goal(
                             sites.exhausted = true;
                         },
                         _ -> {
+                            goals[i].psi_operation = psi_operation;
                             goals[i].site = site;
                             goals[i].previous = sites.goal_head;
                             sites.goal_head = i + 1;
@@ -7091,7 +7095,7 @@ public machine scan_machine_body_sync(
                 mutable goals: [|evidence|::GoalLink; 1];
                 let op_tag_offset: u64 = r.offset;
                 let kind_s: u8 = match res_s == |codec|::CODEC_OK {
-                    true -> decode_operation_kind(r, b, ks, ss, @mutable goals[..0], scalar_result),
+                    true -> decode_operation_kind(r, b, ks, ss, 0, @mutable goals[..0], scalar_result),
                     false -> res_s
                 };
                 let cross: |wire|::ReadOptIdResult = match kind_s == |codec|::CODEC_OK {

@@ -834,6 +834,12 @@ machine check_candidate_match(
     mutable values: [|evidence|::ValueSlot; 32];
     require_ok(|catalog|::decode_body_with_sites(@mutable reader, body, @mutable row, @keys[..], @mutable sites, @mutable goals[..], @mutable values[..]));
     require_true(reader.offset == body.length && !sites.exhausted && sites.ambiguous == ambiguous && sites.matched == expected);
+    match owner == 7 && obligation == 101 && !ambiguous {
+        true -> {
+            require_true(goals[0].psi_operation == 1 && goals[0].site.operation == 24);
+        },
+        false -> {}
+    }
 }
 
 // Rust's installed calling policy contains an exact addition even when
