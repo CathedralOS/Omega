@@ -564,7 +564,7 @@ pub fn attach_side_table_program_entry_contracts(
                     let integer_type = |name: &str| {
                         let (sign, bits) = match name {
                             "i32" => (semantic_vocabulary::IntegerSign::Signed, 32),
-                            "u64" => (semantic_vocabulary::IntegerSign::Unsigned, 64),
+                            "u64" | "address" => (semantic_vocabulary::IntegerSign::Unsigned, 64),
                             _ => (semantic_vocabulary::IntegerSign::Unsigned, 32),
                         };
                         semantic_vocabulary::ScalarType::Integer(
