@@ -1564,6 +1564,29 @@ public machine test_defaulted_array_application()
     require_ok(!invalid.ok && invalid.written == 0);
 }
 
+public trait ByteArrayApplicationTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine test_direct_application_publishes_fixed_byte_literals()
+    satisfies ByteArrayApplicationTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "machine main() crashes? Trap { let key: [u8; 3] = \"A\\0Z\"; transition key[1] == 0u8 && key[2] == 90u8 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let accepted: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(accepted.ok && accepted.written > 0 && publication.publication.byte_literal_count == 0);
+    require_ok(workspace.lowered.insts[0].op == |lpir|::OP_CONST_BYTES && workspace.lowered.insts[0].arg_b == 3);
+    workspace.lowered.insts[0].arg_b = 2;
+    require_ok(!|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
+    let mismatched: @[u8] = "machine main() { let key: [u8; 2] = \"A\\0Z\"; }";
+    require_ok(!(|envelope|::parse_through_check_text(mismatched, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_direct_application_reads_record_array()
     satisfies ResolvePipelineTests::run
     crashes? Trap

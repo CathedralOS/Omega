@@ -982,6 +982,11 @@ machine supported_expressions(
                     index < typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_DATA,
                 // Stage 07 checks each owned array element against its declared
                 // storage and binds the selector to a fixed path or a checked index.
+                // Only fixed byte arrays have an owned direct representation.
+                // Use the decoded byte span, including embedded zero bytes.
+                |values|::ExpressionNode::String { byte_start, byte_end } ->
+                    index < typed.expr_types.length && byte_start <= byte_end && |tside|::type_kind(@typed.pool, typed.expr_types[index]) == |tside|::TY_KIND_ARRAY
+                        && |tside|::accepts_byte_literal(@typed.pool, typed.expr_types[index], (byte_end - byte_start) as u64),
                 |values|::ExpressionNode::ArrayLiteral { elements } -> {
                     let array: u32 = typed.expr_types[index];
                     match |tside|::array_length(@typed.pool, array) {
