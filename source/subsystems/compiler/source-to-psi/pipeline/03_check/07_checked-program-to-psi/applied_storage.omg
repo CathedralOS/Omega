@@ -47,17 +47,21 @@ public machine nominal_argument(
     }
 }
 
-// Imported external bindings live in their own file scope. Resolution
-// records this vocabulary only for the authenticated bundled source.
-// A matching type name in an unrelated module is insufficient.
-public machine installed_binding(
+// Imported native locators and declaration results live in file scopes.
+// Resolution records the vocabulary of the installed core file. Match the
+// role and canonical name before using the toolchain type coordinate.
+public machine installed_record(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     owner: u32
 ) -> bool {
     let selected: |vocabulary|::CoreVocabularyResult = |symbols|::symbol_vocabulary(resolved, owner);
     let slot: u64 = (owner as u64) -| 1;
+    let kind: u8 = selected.vocab.sub;
+    let description: bool = selected.vocab.tag == |vocabulary|::CV_REFLECTION && (kind == |vocabulary|::REFL_PARAMETER_INFO || kind == |vocabulary|::REFL_FIELD_INFO
+        || kind == |vocabulary|::REFL_CASE_INFO);
     transition {
-        !selected.found || selected.vocab.tag != |vocabulary|::CV_EXTERNAL_BINDING || slot >= |symbols|::MAX_SYMBOLS -> false,
+        !selected.found || slot >= |symbols|::MAX_SYMBOLS -> false,
+        !description && selected.vocab.tag != |vocabulary|::CV_EXTERNAL_BINDING -> false,
         resolved.symbol_kind[slot] != |symbols|::KIND_DATA -> false,
         _ -> {
             let name: @[u8] = |vocabulary|::core_vocabulary_declaration_name(selected.vocab);
@@ -76,7 +80,7 @@ public machine known_owner(
         true -> {
             let parent: u32 = resolved.symbol_parent[slot];
             let prefix: @[u8] = |symbols|::isa_module_prefix(resolved, parent);
-            parent == |symbols|::ROOT_SYMBOL || prefix.length > 0 || |symbols|::contract_module(resolved, parent) || installed_binding(resolved, owner)
+            parent == |symbols|::ROOT_SYMBOL || prefix.length > 0 || |symbols|::contract_module(resolved, parent) || installed_record(resolved, owner)
         }
     }
 }
