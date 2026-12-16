@@ -59,6 +59,8 @@ package. For example, compiler_build reads BuildSourceSelection.source_id
 through the planner and needs
 [inputs/source/anonymous-owner](../../../source/subsystems/compiler/build/inputs/source/anonymous-owner).
 Verify every retained path exists before compiling the group. Include the root in this check.
+The application test reads BoundFramedMachineProgram.admitted through the
+backend workspace and needs a direct bound-framed-machine dependency.
 For ParameterBoundsTests the lower_source_batch walk reads SourceId.index,
 so the source-to-psi root must keep its direct foundation/source-text edge.
 Compare the original direct edges whose endpoints remain against the scoped
