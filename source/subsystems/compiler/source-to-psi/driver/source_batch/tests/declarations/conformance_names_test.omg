@@ -181,6 +181,22 @@ public machine test_static_call_uses_the_concrete_implementation()
     );
 }
 
+public machine test_concrete_provider_needs_a_definition_for_a_requirement()
+    satisfies ConformanceNamesTests::run
+    crashes? Trap
+{
+    resolve("trait Show { machine row() -> u32 { 7 } } Selected satisfies Show {} machine hold() -> u32 { Selected::row() }", |side|::REFUSAL_NONE);
+    resolve("trait Show { machine row() -> u32; } Selected satisfies Show {} machine hold() -> u32 { Selected::row() }", |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+    resolve(
+        "trait Show { machine row() -> u32; } Selected satisfies Show {} machine hold() -> Row { Selected::row } data Row = machine() -> u32 reaches none;",
+        |side|::REFUSAL_UNDECLARED_IDENTIFIER
+    );
+    resolve(
+        "machine read() -> u32 { 7 } trait Show { machine row() -> u32; } Selected satisfies Show { Show::row = read; } machine hold() -> u32 { Selected::row() }",
+        |side|::REFUSAL_NONE
+    );
+}
+
 public machine test_implementation_reference_requires_one_visible_machine()
     satisfies ConformanceNamesTests::run
     crashes? Trap

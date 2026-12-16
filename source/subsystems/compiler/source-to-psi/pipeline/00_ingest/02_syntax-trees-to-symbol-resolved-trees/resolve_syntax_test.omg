@@ -1239,6 +1239,16 @@ public machine test_single_file_conformance_head_and_builtin_unbounded_ints()
     let trait_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, trait_name, true, 0u32, 0u64, 15u64);
     let req_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, trait_sym, combine_name, true, 0u32, 28u64, 35u64);
 
+    // Model the authored default that this empty provider inherits.
+    match req_sym > 0 && (req_sym as u64) <= resolved.machine_overloads.length {
+        true -> {
+            resolved.machine_overloads[(req_sym - 1) as u64].has_body = true;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
     let conf_decl: |machines|::ConformanceItem = |machines|::ConformanceItem {
         alias: make_ident(16, 27),
         trait_reference: make_handle(0),
