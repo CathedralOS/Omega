@@ -1,5 +1,6 @@
 // build/evaluation/host/bindings/bindings.rs. Each execution of prepare
 // creates a fresh pending request. All operations share that ticket space.
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use {build_host_requests}/dependency_options.omg as options;
 
 public data Owner [copy] {
@@ -43,7 +44,23 @@ public data Binding [copy] {
     bind: Site;
 }
 
+// Each publication row owns the authored paths. Keep its index here,
+// alongside the option evaluated during this particular execution.
+public data ProviderForm [copy] {
+    case Plain;
+    case Target;
+    case Mode;
+    case TargetedMode;
+}
+
+public data Provider [copy] {
+    index: u64;
+    target: u8;
+    mode: u8;
+}
+
 public data Selection [copy] {
+    case Provider(index: u64, form: ProviderForm);
     case Root(index: u64);
     case Service(occurrence: u32, identity: u32);
 }
@@ -73,11 +90,17 @@ public data Activation {
     committed: u64;
     services: [|options|::IssuedServiceRow; 128];
     service_count: u64;
+    provider_sites: u64;
+    providers: [Provider; 512];
+    provider_count: u64;
 }
 
 public data Arguments [copy] {
     case Original(receiver: Receiver);
     case Unsigned(ticket: u64);
+    case Target(ticket: u64, code: u64);
+    case Mode(ticket: u64, mode: u8);
+    case TargetedMode(ticket: u64, code: u64, mode: u8);
     case Describe(ticket: u64, structural_type: u64);
     case Invalid;
 }
@@ -99,6 +122,8 @@ public machine begin(
     host.issued = 0;
     host.consumed = 0;
     host.service_count = 0;
+    host.provider_count = 0;
+    host.provider_sites = 0;
     host.root_count = 0;
     host.committed = 0;
     host.count = 0;
@@ -192,6 +217,23 @@ public machine install_service(
     )
 }
 
+public machine install_provider(
+    host: @mutable Activation,
+    prepare: Site,
+    select: Site,
+    index: u64,
+    form: ProviderForm
+) -> bool {
+    transition {
+        index != host.provider_sites || index >= host.pairs.length -> false,
+        !register(host, Pair { prepare: prepare, commit: select, selection: Selection::Provider { index: index, form: form } }) -> false,
+        _ -> {
+            host.provider_sites = index + 1;
+            true
+        }
+    }
+}
+
 machine same_fingerprint(
     left: @[u8; 32],
     right: @[u8; 32],
@@ -257,15 +299,15 @@ public machine dispatch(
             },
             matches(host.pairs[end - 1].commit, site) -> {
                 let selection: Selection = host.pairs[end - 1].selection;
-                transition arguments {
-                    Arguments::Unsigned { ticket } -> consume(host, selection, ticket, 0),
-                    Arguments::Describe { ticket, structural_type } ->
-                        match structural_type == 0 {
-                            true -> Result::Refused,
-                            false -> consume(host, selection, ticket, structural_type)
-                        },
-                    _ -> Result::Refused
-                }
+                let presented: u64 = match arguments {
+                    Arguments::Unsigned { ticket } -> ticket,
+                    Arguments::Describe { ticket,.. } -> ticket,
+                    Arguments::Target { ticket,.. } -> ticket,
+                    Arguments::Mode { ticket,.. } -> ticket,
+                    Arguments::TargetedMode { ticket,.. } -> ticket,
+                    _ -> host.issued
+                };
+                consume(host, selection, presented, arguments)
             },
             _ -> select(host, site, arguments, end - 1)
         }
@@ -276,7 +318,7 @@ machine consume(
     host: @mutable Activation,
     selection: Selection,
     ticket: u64,
-    structural_type: u64
+    arguments: Arguments
 ) -> Result {
     transition {
         host.issued > host.pending.length || ticket >= host.issued || host.consumed >= host.issued -> Result::Refused,
@@ -284,7 +326,7 @@ machine consume(
         _ -> {
             let consumed: u64 = host.consumed + 1;
             let pending: Selection = host.pairs[host.pending[ticket] - 1].selection;
-            let result: Result = commit(host, selection, pending, structural_type);
+            let result: Result = commit(host, selection, pending, arguments);
             transition result {
                 Result::Refused -> result,
                 _ -> {
@@ -301,15 +343,26 @@ machine commit(
     host: @mutable Activation,
     selection: Selection,
     pending: Selection,
-    structural_type: u64
+    arguments: Arguments
 ) -> Result {
     transition selection {
+        Selection::Provider { index, form } -> {
+            transition pending {
+                Selection::Provider { index as prepared,.. } -> {
+                    transition {
+                        index != prepared || index >= host.provider_sites -> Result::Refused,
+                        _ -> select_provider(host, index, form, arguments)
+                    }
+                },
+                _ -> Result::Refused
+            }
+        },
         Selection::Root { index } -> {
             let next: u64 = host.committed;
             transition pending {
                 Selection::Root { index as prepared } -> {
                     transition {
-                        structural_type != 0 || next >= host.executed.length -> Result::Refused,
+                        !(arguments in Arguments::Unsigned) || next >= host.executed.length -> Result::Refused,
                         index >= host.root_count || prepared >= host.root_count || index >= host.roots.length || prepared >= host.roots.length ->
                             Result::Refused,
                         !same_request(host.roots[prepared], host.roots[index]) -> Result::Refused,
@@ -324,6 +377,10 @@ machine commit(
             }
         },
         Selection::Service { occurrence, identity } -> {
+            let structural_type: u64 = match arguments {
+                Arguments::Describe { structural_type as ty,.. } -> ty,
+                _ -> 0
+            };
             transition pending {
                 Selection::Service { occurrence as origin, identity as application } -> {
                     transition {
@@ -348,6 +405,42 @@ machine commit(
     }
 }
 
+// The caller has decoded the option from its own checked declaration.
+// Never truncate a target code to a byte before consulting the catalog.
+machine select_provider(
+    host: @mutable Activation,
+    index: u64,
+    form: ProviderForm,
+    arguments: Arguments
+) -> Result {
+    let target: u8 = match arguments {
+        Arguments::Target { code,.. } -> |catalog|::product_target_from_code(code),
+        Arguments::TargetedMode { code,.. } -> |catalog|::product_target_from_code(code),
+        _ -> |catalog|::TARGET_NONE
+    };
+    let mode: u8 = match arguments {
+        Arguments::Mode { mode as value,.. } -> value,
+        Arguments::TargetedMode { mode as value,.. } -> value,
+        _ -> |catalog|::COMP_MODE_FUSED
+    };
+    let accepted: bool = match form {
+        ProviderForm::Plain -> arguments in Arguments::Unsigned,
+        ProviderForm::Target -> (arguments in Arguments::Target) && target != |catalog|::TARGET_NONE,
+        ProviderForm::Mode -> arguments in Arguments::Mode,
+        ProviderForm::TargetedMode -> (arguments in Arguments::TargetedMode) && target != |catalog|::TARGET_NONE
+    };
+    let at: u64 = host.provider_count;
+    transition {
+        !accepted || at >= host.providers.length -> Result::Refused,
+        mode != |catalog|::COMP_MODE_FUSED && mode != |catalog|::COMP_MODE_INDEPENDENT -> Result::Refused,
+        _ -> {
+            host.providers[at] = Provider { index: index, target: target, mode: mode };
+            host.provider_count = at + 1;
+            Result::Unit
+        }
+    }
+}
+
 // The caller applies the executed rows only on a clean return.
 public data Completion [copy] {
     case Returned(count: u64);
@@ -367,6 +460,7 @@ public machine finish(
         false -> {
             host.committed = 0;
             host.service_count = 0;
+            host.provider_count = 0;
             Completion::Refused
         }
     }
@@ -376,5 +470,6 @@ public machine returned_to(
     host: @Activation,
     owner: Owner
 ) -> bool {
-    host.returned && !host.active && host.issued == host.consumed && host.committed <= host.consumed && matches_owner(host, owner)
+    host.returned && !host.active && host.issued == host.consumed && host.committed <= host.consumed && host.provider_count <= host.consumed -| host.committed
+        && matches_owner(host, owner)
 }
