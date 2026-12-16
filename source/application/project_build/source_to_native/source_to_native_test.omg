@@ -548,28 +548,13 @@ public machine test_saved_identity_workspace(
     let slots: u64 = |records|::identity_slots(bytes, |closed|::default_load_limits());
     mutable supplied: [|prefix|::IdentitySlot; 16385];
     require_ok(slots > 0 && slots < supplied.length);
-    require_ok(|application|::inspect_saved_with_slots(
-        bytes,
-        expected.identity,
-        @mutable supplied[..0],
-        @mutable buffers.application_workspace.verification.state
-    ) in |application|::SavedInspection::Malformed);
-    require_ok(|application|::inspect_saved_with_slots(
-        bytes,
-        expected.identity,
-        @mutable supplied[..slots],
-        @mutable buffers.application_workspace.verification.state
-    ) in |application|::SavedInspection::Matched);
-    require_ok(|application|::inspect_saved_with_slots(
-        bytes,
-        expected.identity,
-        @mutable supplied[..],
-        @mutable buffers.application_workspace.verification.state
-    ) in |application|::SavedInspection::Matched);
+    require_ok(|application|::inspect_saved_with_slots(bytes, expected.identity, @mutable supplied[..0], @mutable buffers.application_workspace) in |application|::SavedInspection::Malformed);
+    require_ok(|application|::inspect_saved_with_slots(bytes, expected.identity, @mutable supplied[..slots], @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
+    require_ok(|application|::inspect_saved_with_slots(bytes, expected.identity, @mutable supplied[..], @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
     // Reopening with an independently sized index still requires producer custody.
     mutable wrong: [u8; 32] = expected.identity;
     wrong[0] = wrong[0] ^ 1u8;
-    require_ok(|application|::inspect_saved_with_slots(bytes, wrong, @mutable supplied[..slots], @mutable buffers.application_workspace.verification.state) in |application|::SavedInspection::ManifestMismatch);
+    require_ok(|application|::inspect_saved_with_slots(bytes, wrong, @mutable supplied[..slots], @mutable buffers.application_workspace) in |application|::SavedInspection::ManifestMismatch);
 }
 
 public machine test_checked_saved_application_inspection(

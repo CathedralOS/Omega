@@ -1160,16 +1160,7 @@ machine emit_attempt(
 {
     transition {
         !from_saved -> |executable|::emit_default_application(@project.workspace, slot, false, @mutable project.emission, image),
-        artifact.length > 0 ->
-            |executable|::emit_saved_with_slots(
-                artifact,
-                project.portable.manifest,
-                directory.target,
-                ids,
-                @mutable project.emission.verification.state,
-                @mutable project.emission.backend_workspace,
-                image
-            ),
+        artifact.length > 0 -> |executable|::emit_saved_with_slots(artifact, project.portable.manifest, directory.target, ids, @mutable project.emission, image),
         _ -> |executable|::Outcome::PublicationFailed
     }
 }

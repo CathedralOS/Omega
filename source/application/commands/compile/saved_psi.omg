@@ -15,7 +15,7 @@ public machine check(
 ) -> bool
     reaches |process|::StandardError
 {
-    match |executable|::inspect_saved_with_slots(bytes, options.identity, ids, @mutable workspace.verification.state) {
+    match |executable|::inspect_saved_with_slots(bytes, options.identity, ids, @mutable workspace) {
         |executable|::SavedInspection::Malformed { reason } -> {
             |err|::ErrorConsole::write("error: ");
             |diagnostics|::report(reason);

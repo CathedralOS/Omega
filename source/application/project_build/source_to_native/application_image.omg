@@ -160,7 +160,7 @@ public machine emit_saved_application(
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome {
-    emit_saved_with_slots(
+    emit_verified_input(
         artifact,
         manifest,
         target,
@@ -172,6 +172,17 @@ public machine emit_saved_application(
 }
 
 public machine emit_saved_with_slots(
+    artifact: @[u8],
+    manifest: [u8; 32],
+    target: u8,
+    ids: @mutable [|prefix|::IdentitySlot],
+    workspace: @mutable Workspace,
+    image: @mutable [u8]
+) -> Outcome {
+    emit_verified_input(artifact, manifest, target, ids, @mutable workspace.verification.state, @mutable workspace.backend_workspace, image)
+}
+
+machine emit_verified_input(
     artifact: @[u8],
     manifest: [u8; 32],
     target: u8,
@@ -315,10 +326,19 @@ public machine inspect_saved_application(
     manifest: [u8; 32],
     workspace: @mutable Workspace
 ) -> SavedInspection {
-    inspect_saved_with_slots(artifact, manifest, @mutable workspace.verification.ids[..], @mutable workspace.verification.state)
+    inspect_saved_input(artifact, manifest, @mutable workspace.verification.ids[..], @mutable workspace.verification.state)
 }
 
 public machine inspect_saved_with_slots(
+    artifact: @[u8],
+    manifest: [u8; 32],
+    ids: @mutable [|prefix|::IdentitySlot],
+    workspace: @mutable Workspace
+) -> SavedInspection {
+    inspect_saved_input(artifact, manifest, ids, @mutable workspace.verification.state)
+}
+
+machine inspect_saved_input(
     artifact: @[u8],
     manifest: [u8; 32],
     ids: @mutable [|prefix|::IdentitySlot],
