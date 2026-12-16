@@ -433,6 +433,43 @@ machine main() -> u64 {
 ",
         ),
         (
+            "sums",
+            "\
+data Choice [copy] {
+    case Empty;
+    case Value(value: u64);
+}
+
+machine extract(choice: Choice) -> u64 {
+    transition choice {
+        Choice::Value { value } -> value,
+        Choice::Empty {} -> 0
+    }
+}
+
+machine main() -> u64 {
+    extract(Choice::Value { value: 42 })
+}
+",
+        ),
+        (
+            "loops",
+            "\
+machine countdown(remaining: u64, total: u64) -> u64
+terminates by remaining
+{
+    transition remaining > 0 {
+        true -> countdown(remaining - 1, total +% remaining),
+        false -> total
+    }
+}
+
+machine main() -> u64 {
+    countdown(5, 0)
+}
+",
+        ),
+        (
             "domains",
             "\
 data Counter [copy] {
