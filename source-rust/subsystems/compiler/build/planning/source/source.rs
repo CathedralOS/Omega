@@ -567,14 +567,8 @@ pub fn prepare_in_project(
         );
     }
     if let Some(build_source) = assembled.build_source
-        && is_planning_source_side_table_eligible(
-            inputs.is_some(),
-            !supplied_libraries.is_empty(),
-            assembled.anonymous_owner.is_some() && build_source.is_default(),
-            assembled.build_source_acquisition.is_some(),
-            !assembled.generated_source_custody.is_empty(),
-            !preparations.stages[preparations.first_stage_in_package..].is_empty(),
-        )
+        && execution.interpreter_providers.is_empty()
+        && execution.prepared_unsafe_atoms.is_empty()
         && let Ok(stage) = assembled.build_stage_source()
     {
         let mut scratch = if timings.is_enabled() {
@@ -621,18 +615,39 @@ pub fn prepare_in_project(
                         &judgment.invocation,
                         request.root,
                         &execution,
+                        inputs,
                         assembled.anonymous_owner.as_ref(),
                     )
                 {
+                    let preceding_entries = preparations.stages
+                        [preparations.first_stage_in_package..]
+                        .iter()
+                        .map(|(_, stage)| {
+                            stage
+                                .configuration
+                                .executed_entry
+                                .as_ref()
+                                .map(|entry| &entry.declaration)
+                                .ok_or_else(|| {
+                                    refusal(
+                                        "a preparing Build lost its entered declaration".to_owned(),
+                                    )
+                                })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
                     timings.extend(&scratch);
                     let mut side_table_usage = judgment.declaration_usage;
                     side_table_usage.extend(&provisional_usage);
                     let evaluation = crate::build_execution::prepare_side_table_build_evaluation(
                         crate::build_execution::SideTableBuildEvaluationRequest {
+                            preceding_entries,
                             execution_purpose: BuildExecutionPurpose::Source,
                             root_path: request.root,
                             invocation: judgment.invocation,
+                            package_inputs: inputs,
                             anonymous_source: assembled.anonymous_owner.as_ref(),
+                            generated_source_custody: &assembled.generated_source_custody,
+                            source_acquisition: assembled.build_source_acquisition.as_ref(),
                             needs_owner_check: needs_provisional_check,
                             execution,
                             artifact_only: request.artifact_only,
@@ -913,22 +928,6 @@ pub(super) fn check_provisional_subject_via_side_tables(
     Some(usage)
 }
 
-fn is_planning_source_side_table_eligible(
-    has_package_inputs: bool,
-    has_supplied_libraries: bool,
-    has_default_anonymous_owner: bool,
-    has_build_source_acquisition: bool,
-    has_generated_source_custody: bool,
-    has_preceding_stages: bool,
-) -> bool {
-    !has_package_inputs
-        && !has_supplied_libraries
-        && !has_default_anonymous_owner
-        && !has_build_source_acquisition
-        && !has_generated_source_custody
-        && !has_preceding_stages
-}
-
 /// Pre-check that a compiled [`source_compiler::SideTableBuildInvocation`] can
 /// be admitted by the zero-`TypedTrees` Build host before moving `execution`
 /// out of `prepare_in_project`. Admits interpreted providers, `Build::*` host
@@ -939,6 +938,7 @@ fn can_admit_side_table_build_without_moving_execution(
     invocation: &source_compiler::SideTableBuildInvocation,
     root_path: &Path,
     execution: &BuildExecutionInputs,
+    package_inputs: Option<&PackageCompilationInputs>,
     anonymous_source: Option<&package_compilation::AnonymousSourceCapture>,
 ) -> bool {
     use source_compiler::representations::declaration_selection::BuildSelectionRequest;
@@ -1031,7 +1031,7 @@ fn can_admit_side_table_build_without_moving_execution(
         .unwrap_or(&fallback_sources);
     crate::build_execution::prepare_filesystem_scope(
         root_path,
-        None,
+        package_inputs,
         anonymous_source,
         sources,
         execution.profile,
@@ -1496,19 +1496,6 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
 
     #[test]
     fn planning_source_admission_admits_invocation_and_refuses_portable_or_unbound_boundary() {
-        assert!(is_planning_source_side_table_eligible(
-            false, false, false, false, false, false
-        ));
-        assert!(!is_planning_source_side_table_eligible(
-            true, false, false, false, false, false
-        ));
-        assert!(!is_planning_source_side_table_eligible(
-            false, false, true, false, false, false
-        ));
-        assert!(!is_planning_source_side_table_eligible(
-            false, false, false, true, false, false
-        ));
-
         let valid_source = r#"
 data BuildProduct<'storage> {
     case Unselected;
@@ -1537,6 +1524,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
             Path::new("."),
             &execution,
             None,
+            None,
         ));
         assert!(valid_judgment.invocation.accepted.source_map().is_some());
 
@@ -1562,6 +1550,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
                 &portable.invocation,
                 Path::new("."),
                 &execution,
+                None,
                 None,
             ),
             "Portable publication must fail closed for Build execution"
@@ -1596,6 +1585,7 @@ machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches ForeignHostO
                 &unbound_judgment.invocation,
                 Path::new("."),
                 &execution,
+                None,
                 None,
             ),
             "unbound foreign boundary import must fail closed"
@@ -1773,6 +1763,121 @@ machine build(builder: @mutable BuildPlan) {
         assert!(
             failure.is_err(),
             "invalid non-entry helper machine must fail closed during provisional check"
+        );
+    }
+
+    #[test]
+    fn side_table_default_build_and_mismatched_source_acquisition_custody() {
+        struct NoServices;
+        impl crate::PlanningServices for NoServices {}
+
+        // Positive twin: synthesized default Build (main.omg without build.omg)
+        // runs on the side-table path and retains its original source acquisition.
+        let default_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "side-table-default-build",
+            false,
+        )
+        .expect("create default build temp dir");
+        let main_path = default_dir.path().join("main.omg");
+        std::fs::write(&main_path, "public machine main() {}\n").expect("write main.omg");
+        let captured = package_compilation::capture_anonymous_compilation_source(&main_path)
+            .expect("capture default build source");
+        let execution = BuildExecutionInputs {
+            profile: Some(TargetProfile::LinuxX64),
+            ..Default::default()
+        };
+        let stage = prepare_in_project(
+            PlanningRequest {
+                root: &main_path,
+                sources: PlanningSources::Captured(&captured),
+                execution,
+                artifact_only: false,
+            },
+            SourcePreparation::default(),
+            &mut package_compilation::source_assembly::ProjectCore::default(),
+            CompileTimings::default(),
+        )
+        .expect("prepare synthesized default Build via side-table path");
+        let returned =
+            crate::interpret(stage, &mut NoServices).expect("interpret synthesized default Build");
+        assert!(
+            returned.returned().declaration().is_none(),
+            "synthesized default Build has no authored project declaration"
+        );
+
+        // Negative twin: a BuildStageAcquisition bound to another capture must fail closed.
+        let stage = standalone_build_stage(
+            r#"
+data BuildProduct<'storage> {
+    case Unselected;
+    case Package(name: @'storage [u8]);
+}
+data BuildPackageRoot { case Current; }
+data BuildDirectories {}
+data BuildPlan<'storage> {
+    product: BuildProduct<'storage>;
+    package_root: BuildPackageRoot;
+    directories: BuildDirectories;
+}
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches none {
+    plan.product = BuildProduct::Package { name: "demo" };
+}
+"#,
+            "build",
+        );
+        let mut timings = CompileTimings::default();
+        let judgment = stage
+            .compile_side_table_with_timings(&mut timings)
+            .expect("compile standalone build");
+        let foreign_checkpoint =
+            package_compilation::source_assembly::ImmutableSourceParseCheckpoint::prepare_in_project(
+                package_compilation::source_assembly::CapturedBuildEntry::Initial(&main_path),
+                None,
+                Some(&captured),
+                &mut package_compilation::source_assembly::ProjectCore::default(),
+                &mut timings,
+                &mut SourcePreparation::default()
+                    .catalogue()
+                    .expect("source catalogue"),
+            )
+            .expect("prepare foreign checkpoint");
+        let foreign_assembled = foreign_checkpoint
+            .assemble_supplied_build_libraries(
+                Arc::default(),
+                &source_compiler::InterpretedProviderSelections::default(),
+                &mut timings,
+                &mut SourcePreparation::default()
+                    .catalogue()
+                    .expect("source catalogue"),
+            )
+            .expect("assemble foreign acquisition");
+        let foreign_acquisition = foreign_assembled
+            .build_source_acquisition
+            .expect("assembled supplied libraries carries BuildStageAcquisition");
+        let refusal = crate::build_execution::prepare_side_table_build_evaluation(
+            crate::build_execution::SideTableBuildEvaluationRequest {
+                preceding_entries: Vec::new(),
+                execution_purpose: BuildExecutionPurpose::Source,
+                root_path: Path::new("."),
+                invocation: judgment.invocation,
+                package_inputs: None,
+                anonymous_source: None,
+                generated_source_custody: &[],
+                source_acquisition: Some(&foreign_acquisition),
+                needs_owner_check: false,
+                execution: BuildExecutionInputs::default(),
+                artifact_only: false,
+                default_source: false,
+            },
+            &mut timings,
+        );
+        let messages = match refusal {
+            Ok(_) => panic!("mismatched BuildStageAcquisition must fail closed"),
+            Err(failure) => diagnostics::join_messages(&failure.into_diagnostics()),
+        };
+        assert!(
+            messages.contains("the Build library inputs belong to another source activation"),
+            "unexpected refusal: {messages}"
         );
     }
 }
