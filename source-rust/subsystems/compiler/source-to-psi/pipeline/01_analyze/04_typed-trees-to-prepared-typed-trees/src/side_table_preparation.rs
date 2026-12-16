@@ -236,12 +236,64 @@ struct ConformanceMethodRecord {
     member_index: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BuildFacetKind {
+    BuildLog,
+    BuildDeclarations,
+    BuildTests,
+    TestGroupSettings,
+    RequiredOutput,
+    ProductTypeSchema,
+    ProductProviderRef,
+    Optimizations,
+}
+
+impl BuildFacetKind {
+    fn from_data_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "BuildLog" => Self::BuildLog,
+            "BuildDeclarations" => Self::BuildDeclarations,
+            "BuildTests" => Self::BuildTests,
+            "TestGroupSettings" => Self::TestGroupSettings,
+            "RequiredOutput" => Self::RequiredOutput,
+            "ProductTypeSchema" => Self::ProductTypeSchema,
+            "ProductProviderRef" => Self::ProductProviderRef,
+            "Optimizations" => Self::Optimizations,
+            _ => return None,
+        })
+    }
+
+    fn allows_method(self, method_name: &str) -> bool {
+        match self {
+            Self::BuildLog => method_name == "write_line",
+            Self::BuildDeclarations => matches!(method_name, "entry" | "schema" | "provider"),
+            Self::BuildTests => method_name == "group",
+            Self::TestGroupSettings => matches!(
+                method_name,
+                "engine"
+                    | "tag"
+                    | "stdin"
+                    | "stdout"
+                    | "stderr"
+                    | "file"
+                    | "directory"
+                    | "private_filesystem"
+            ),
+            Self::RequiredOutput | Self::ProductTypeSchema | Self::ProductProviderRef => {
+                method_name == "path"
+            }
+            Self::Optimizations => matches!(method_name, "enable" | "emit_report"),
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct DeclarationIndex {
     consts: Vec<ConstDeclRecord>,
     machines: Vec<MachineTemplateRecord>,
     conformance_methods: Vec<ConformanceMethodRecord>,
     atomic_type_symbols: Vec<u32>,
+    build_facet_type_symbols: Vec<(u32, BuildFacetKind)>,
 }
 
 /// Deterministic high-bit namespace tag for synthesized conformance-member machine IDs
@@ -313,6 +365,12 @@ impl DeclarationIndex {
         index.atomic_type_symbols.sort_unstable();
         index.atomic_type_symbols.dedup();
         index
+            .build_facet_type_symbols
+            .sort_unstable_by_key(|&(symbol_id, _)| symbol_id);
+        index
+            .build_facet_type_symbols
+            .dedup_by_key(|(symbol_id, _)| *symbol_id);
+        index
     }
 
     fn index_item(
@@ -332,6 +390,13 @@ impl DeclarationIndex {
             .map_or(NONE_SENTINEL, |symbol| symbol.raw());
 
         match syntax.items.item(item_handle) {
+            Item::Data(data) => {
+                if symbol_id != NONE_SENTINEL
+                    && let Some(facet) = BuildFacetKind::from_data_name(data.name.as_str(syntax))
+                {
+                    self.build_facet_type_symbols.push((symbol_id, facet));
+                }
+            }
             Item::Const(constant) => {
                 if symbol_id != NONE_SENTINEL {
                     self.consts.push(ConstDeclRecord {
@@ -424,6 +489,21 @@ impl DeclarationIndex {
     #[inline]
     fn is_atomic_type_symbol(&self, symbol_id: u32) -> bool {
         symbol_id != NONE_SENTINEL && self.atomic_type_symbols.binary_search(&symbol_id).is_ok()
+    }
+
+    #[inline]
+    fn is_build_facet_method(&self, symbol_id: u32, method_name: &str) -> bool {
+        if symbol_id == NONE_SENTINEL {
+            return false;
+        }
+        self.build_facet_type_symbols
+            .binary_search_by_key(&symbol_id, |&(id, _)| id)
+            .ok()
+            .is_some_and(|position| {
+                self.build_facet_type_symbols[position]
+                    .1
+                    .allows_method(method_name)
+            })
     }
 
     #[inline]
@@ -1143,6 +1223,21 @@ fn evaluate_const_expression(
                 )?;
                 let left_value = prepared.const_value(left_id)?;
                 let right_value = prepared.const_value(right_id)?;
+                if is_deferred_layout_query_const(prepared, left_value)
+                    || is_deferred_layout_query_const(prepared, right_value)
+                {
+                    let mut encoded = String::from("layout_query:bin(");
+                    append_prepared_const_encoding(prepared, left_id, &mut encoded);
+                    encoded.push(',');
+                    append_prepared_const_encoding(prepared, right_id, &mut encoded);
+                    encoded.push(')');
+                    let value_id =
+                        prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
+                    prepared.record_expression_const(expression_slot, value_id);
+                    prepared.metrics.const_folded_count =
+                        prepared.metrics.const_folded_count.saturating_add(1);
+                    return Some(value_id);
+                }
                 let result_bit_width = typed
                     .expression_type(expression_slot)
                     .and_then(|type_id| integer_carrier_bit_width(type_id, typed));
@@ -1178,6 +1273,10 @@ fn evaluate_const_expression(
                 owner_symbol_id,
             )?;
             let inner_value = prepared.const_value(inner_id)?;
+            if is_deferred_layout_query_const(prepared, inner_value) {
+                prepared.record_expression_const(expression_slot, inner_id);
+                return Some(inner_id);
+            }
             let target_type = dense_index
                 .type_reference_slot(cast.target_type)
                 .and_then(|slot| typed.type_reference_type(slot));
@@ -1191,6 +1290,28 @@ fn evaluate_const_expression(
                 require_const,
                 prepared,
             )
+        }
+        ExpressionNode::Call(call) => {
+            if let Some(value_id) = evaluate_const_layout_query_call(
+                syntax,
+                dense_index,
+                typed,
+                prepared,
+                expression_slot,
+                call,
+            ) {
+                return Some(value_id);
+            }
+            if require_const {
+                prepared.record_refusal(PrepareRefusal {
+                    kind: PrepareRefusalKind::NonConstExpression,
+                    span_start,
+                    span_end,
+                    related_symbol_id: owner_symbol_id,
+                    specialization: None,
+                });
+            }
+            None
         }
         _ => {
             if require_const {
@@ -1208,6 +1329,117 @@ fn evaluate_const_expression(
 
     let value = folded_value?;
     let value_id = prepared.push_const_value(value);
+    prepared.record_expression_const(expression_slot, value_id);
+    prepared.metrics.const_folded_count = prepared.metrics.const_folded_count.saturating_add(1);
+    Some(value_id)
+}
+
+fn is_deferred_layout_query_const(prepared: &PreparedSideTable, value: PreparedConstValue) -> bool {
+    let PreparedConstValue::EvaluatedRef { index } = value else {
+        return false;
+    };
+    matches!(
+        prepared.evaluated_constants.get(index as usize),
+        Some(EvaluatedConstant::Encoded(text)) if text.starts_with("layout_query:")
+    )
+}
+
+fn primitive_layout_bytes(type_id: TypeId, typed: &TypedSideTable) -> Option<u64> {
+    let row = unwrap_carrier_type_row(type_id, typed)?;
+    match row.kind {
+        TypeKind::Unit => Some(0),
+        TypeKind::Bool => Some(1),
+        TypeKind::Int => {
+            let bits = row.data_second;
+            match bits {
+                1..=8 => Some(1),
+                9..=16 => Some(2),
+                17..=32 => Some(4),
+                33..=64 => Some(8),
+                65..=128 => Some(16),
+                _ => None,
+            }
+        }
+        TypeKind::Float => match row.data_first {
+            32 => Some(4),
+            64 => Some(8),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn evaluate_const_layout_query_call(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    expression_slot: u32,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Option<ConstValueId> {
+    if call.receiver.is_valid()
+        || !syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .is_empty()
+    {
+        return None;
+    }
+    let callee_name = if call.callee.is_valid() {
+        match syntax.expressions.expression(call.callee) {
+            ExpressionNode::Name { members, .. } => syntax
+                .expressions
+                .identifier_path_members(*members)
+                .last()
+                .map(|ident| ident.as_str(syntax))
+                .unwrap_or(""),
+            _ => "",
+        }
+    } else {
+        call.target.as_str(syntax)
+    };
+    if !language_core::data_layout_queries::is_data_layout_query_spelling(callee_name, false, false)
+    {
+        return None;
+    }
+    let static_arg = call.machine_arguments.first().or_else(|| {
+        if call.callee.is_valid()
+            && let ExpressionNode::Name {
+                application: Some(application),
+                ..
+            } = syntax.expressions.expression(call.callee)
+        {
+            application.arguments.first()
+        } else {
+            None
+        }
+    })?;
+    let primitive_bytes = if static_arg.type_reference.is_valid() {
+        dense_index
+            .type_reference_slot(static_arg.type_reference)
+            .and_then(|slot| typed.type_reference_type(slot))
+            .and_then(|type_id| primitive_layout_bytes(type_id, typed))
+    } else if let Some(ident) = static_arg.path.last() {
+        match ident.as_str(syntax) {
+            "Unit" => Some(0),
+            "bool" | "u8" | "i8" => Some(1),
+            "u16" | "i16" => Some(2),
+            "u32" | "i32" | "f32" | "char" => Some(4),
+            "u64" | "i64" | "f64" | "address" | "usize" | "isize" => Some(8),
+            "u128" | "i128" => Some(16),
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    let value_id = if let Some(bytes) = primitive_bytes {
+        prepared.push_const_value(PreparedConstValue::Uint(bytes))
+    } else {
+        prepared.push_evaluated_constant(EvaluatedConstant::Encoded(format!(
+            "layout_query:{callee_name}"
+        )))
+    };
     prepared.record_expression_const(expression_slot, value_id);
     prepared.metrics.const_folded_count = prepared.metrics.const_folded_count.saturating_add(1);
     Some(value_id)
@@ -2368,7 +2600,16 @@ fn close_specializations(
                                 carrier_row.data_first,
                                 method_name,
                             );
-                            if is_builtin_slice_len || is_builtin_atomic || is_callable_field {
+                            let is_build_facet = matches!(
+                                carrier_row.kind,
+                                TypeKind::Data | TypeKind::GenericInstance
+                            ) && index
+                                .is_build_facet_method(carrier_row.data_first, method_name);
+                            if is_builtin_slice_len
+                                || is_builtin_atomic
+                                || is_callable_field
+                                || is_build_facet
+                            {
                                 prepared.record_closed_call(
                                     caller_spec,
                                     local_index,

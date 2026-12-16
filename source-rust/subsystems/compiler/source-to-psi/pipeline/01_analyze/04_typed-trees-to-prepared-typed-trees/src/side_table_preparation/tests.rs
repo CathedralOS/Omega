@@ -1706,3 +1706,243 @@ fn side_table_closes_atomic_once_callable_fields_evidence_args_and_partial_gener
         "excess explicit static arguments must fail closed with StaticArityMismatch"
     );
 }
+
+#[test]
+fn prepares_build_facet_method_calls_and_refuses_unknown_build_facet_method() {
+    let run_facet_call = |facet_name: &str, method_name: &str| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let facet_data_item =
+            syntax.push_root_item(Item::Data(syntax_trees::item::DataDefinition {
+                name: Identifier::generated(facet_name),
+                is_public: true,
+                supply_mode: Default::default(),
+                lifetime_parameters: Vec::new(),
+                type_parameters: Default::default(),
+                generic_instance: None,
+                conformance_bounds: Vec::new(),
+                properties: Default::default(),
+                quotient: None,
+                cleanup_selection: None,
+                requires_facts: Default::default(),
+                members: Default::default(),
+            }));
+        let receiver_expr = syntax.expressions.insert(ExpressionNode::Name {
+            members: Default::default(),
+            application: None,
+        });
+        let call_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: ExpressionHandle::default(),
+                    receiver: receiver_expr,
+                    target: Identifier::generated(method_name),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: Box::new([]),
+                    arguments: Default::default(),
+                    evidence_arguments: Default::default(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(call_expr));
+        let stmt_ref = syntax.items.append_statement_handle(stmt);
+        let state = syntax.items.insert_state(&State {
+            name: Identifier::generated("build"),
+            statements: HandleSpan::from_parts(stmt_ref, 1),
+            ..Default::default()
+        });
+        let state_ref = syntax.items.append_state_handle(state);
+        let main_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("build"),
+            states: HandleSpan::from_parts(state_ref, 1),
+            ..Default::default()
+        }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_facet = SymbolId::from_zero_based(1);
+        let sym_main = SymbolId::from_zero_based(2);
+        resolved.bind_item_symbol(&dense, facet_data_item, sym_facet);
+        resolved.bind_item_symbol(&dense, main_item, sym_main);
+
+        let mut typed = build_typed_side_table(&syntax, 4);
+        let facet_type = typed.type_pool.intern(
+            TypeKind::Data,
+            sym_facet.raw(),
+            0,
+            typed_trees::side_table::TypeId::NONE,
+        );
+        let receiver_slot = dense.expression_slot(receiver_expr).unwrap();
+        typed.bind_expression_type(receiver_slot, facet_type);
+
+        prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
+    };
+
+    assert!(
+        run_facet_call("BuildLog", "write_line").is_ok(),
+        "BuildLog::write_line facet method must prepare cleanly"
+    );
+    assert!(
+        run_facet_call("BuildTests", "group").is_ok(),
+        "BuildTests::group facet method must prepare cleanly"
+    );
+    assert!(
+        run_facet_call("BuildDeclarations", "entry").is_ok(),
+        "BuildDeclarations::entry facet method must prepare cleanly"
+    );
+    assert!(
+        run_facet_call("BuildLog", "nonexistent")
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::UnresolvedCallTarget),
+        "unknown BuildLog method must fail closed with UnresolvedCallTarget"
+    );
+    assert!(
+        run_facet_call("OrdinaryData", "write_line")
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::UnresolvedCallTarget),
+        "ordinary non-facet Data receiver must still fail closed with UnresolvedCallTarget"
+    );
+}
+
+#[test]
+fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+
+    // const BYTE_PLUS_ONE = size_of::<u8>() + 1;
+    let size_u8_call =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::default(),
+                receiver: ExpressionHandle::default(),
+                target: Identifier::generated("size_of"),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([StaticMachineArgument {
+                    type_reference: Default::default(),
+                    path: Box::new([Identifier::generated("u8")]),
+                    application: None,
+                    const_literal: None,
+                    evidence_projection: None,
+                }]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let lit_one = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let add_u8 = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: size_u8_call,
+            operator: BinaryOperator::Add,
+            right: lit_one,
+            policy: ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let const_u8_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("BYTE_PLUS_ONE"),
+        initializer: add_u8,
+        ..Default::default()
+    })));
+
+    // const MAIN_PLUS_ONE = size_of::<Main>() + 1; (deferred target-layout query)
+    let size_main_call =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::default(),
+                receiver: ExpressionHandle::default(),
+                target: Identifier::generated("size_of"),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([StaticMachineArgument {
+                    type_reference: Default::default(),
+                    path: Box::new([Identifier::generated("Main")]),
+                    application: None,
+                    const_literal: None,
+                    evidence_projection: None,
+                }]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let lit_one_b = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let add_main = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: size_main_call,
+            operator: BinaryOperator::Add,
+            right: lit_one_b,
+            policy: ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let const_main_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("MAIN_PLUS_ONE"),
+        initializer: add_main,
+        ..Default::default()
+    })));
+
+    let dense = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+    let sym_u8 = SymbolId::from_zero_based(1);
+    let sym_main = SymbolId::from_zero_based(2);
+    resolved.bind_item_symbol(&dense, const_u8_item, sym_u8);
+    resolved.bind_item_symbol(&dense, const_main_item, sym_main);
+    let typed = build_typed_side_table(&syntax, 4);
+
+    let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+    assert!(
+        prepared.is_ok(),
+        "const layout queries should prepare cleanly, got: {:?}",
+        prepared.refusals()
+    );
+    let u8_const_id = prepared.symbol_const_id(sym_u8.raw()).unwrap();
+    assert_eq!(
+        prepared.const_value(u8_const_id),
+        Some(PreparedConstValue::Uint(2))
+    );
+    assert!(prepared.symbol_const_id(sym_main.raw()).is_some());
+
+    // Negative twin: ordinary runtime call in const initializer must still fail closed.
+    let mut bad_syntax = SyntaxTrees::new(SourceId(1));
+    let bad_call =
+        bad_syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::default(),
+                receiver: ExpressionHandle::default(),
+                target: Identifier::generated("runtime_fn"),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let bad_const = bad_syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("BAD"),
+        initializer: bad_call,
+        ..Default::default()
+    })));
+    let bad_dense = bad_syntax.dense_index();
+    let mut bad_resolved = ResolvedSideTable::from_dense_index(&bad_dense);
+    bad_resolved.bind_item_symbol(&bad_dense, bad_const, SymbolId::from_zero_based(1));
+    let bad_typed = build_typed_side_table(&bad_syntax, 2);
+    let bad_prepared =
+        prepare_syntax_side_table(&bad_syntax, &bad_dense, &bad_resolved, &bad_typed);
+    assert!(
+        bad_prepared
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::NonConstExpression),
+        "runtime call in const initializer must fail closed with NonConstExpression"
+    );
+}
