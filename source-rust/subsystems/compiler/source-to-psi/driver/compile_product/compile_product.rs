@@ -256,14 +256,126 @@ pub fn prepare_product_from_side_tables(
 /// End-to-end zero-`TypedTrees` Product compilation result combining
 /// Product preparation (`prepare_product_from_side_tables`) with Stage 05/06/07
 /// checking, a source-free [`checked_program_to_psi::AcceptedTerminalSummary`],
-/// and a sealed portable [`crate::PublishedPsi`].
+/// settled provider work, checked runtime permission declarations, published
+/// behavior exclusions, and a sealed portable [`crate::PublishedPsi`].
 pub struct SideTableCompiledProduct {
     pub prepared: SideTablePreparedProduct,
+    pub provider_work: Vec<(String, SideTableProviderWork)>,
+    pub runtime_declarations: crate::RuntimePermissionDeclarations,
+    pub behavior_exclusions: Vec<build_model::behavior_exclusions::PublishedBehaviorExclusion>,
     pub summary: checked_program_to_psi::AcceptedTerminalSummary,
     pub publication: crate::driver::judge_lowered_source::SourcePublication,
     pub psi: crate::PublishedPsi,
     pub advisories: Vec<Diagnostic>,
     pub stats: crate::driver::frontend_stats::FrontendStageStats,
+}
+
+fn publish_side_table_behavior_exclusion(
+    exclusion: &SideTableAuthoredBehaviorExclusion,
+) -> build_model::behavior_exclusions::PublishedBehaviorExclusion {
+    let kind = match &exclusion.kind {
+        SideTableBehaviorExclusionKind::CrashCause(cause) => {
+            build_model::behavior_exclusions::PublishedBehaviorExclusionKind::CrashCause(*cause)
+        }
+        SideTableBehaviorExclusionKind::PhysicalAuthorityClass(class) => {
+            build_model::behavior_exclusions::PublishedBehaviorExclusionKind::PhysicalAuthorityClass(
+                *class,
+            )
+        }
+        SideTableBehaviorExclusionKind::Service { display_name, .. } => {
+            build_model::behavior_exclusions::PublishedBehaviorExclusionKind::Service(
+                display_name.clone(),
+            )
+        }
+    };
+    build_model::behavior_exclusions::PublishedBehaviorExclusion {
+        kind,
+        source_span: exclusion.source_span,
+    }
+}
+
+fn authored_root_grant_from_side_table(
+    grant: &SideTableAuthoredRootGrant,
+    sources: &crate::source_inputs::SourceMap,
+) -> (
+    symbols::root_grants::AuthoredRootGrant,
+    Option<semantic_vocabulary::PackageKeyIdentity>,
+) {
+    let package = sources
+        .get(grant.source_span.source_id)
+        .and_then(|file| file.package_identity);
+    let (selector, subject) = match &grant.subject {
+        SideTableRootGrantSubject::Provider { path, .. } => (
+            path.clone(),
+            symbols::root_grants::RootGrantSubject::Provider {
+                declaration: path.clone(),
+                application: None,
+            },
+        ),
+        SideTableRootGrantSubject::BoundaryRequirement { path, .. } => (
+            path.clone(),
+            symbols::root_grants::RootGrantSubject::BoundaryRequirement {
+                declaration: path.clone(),
+                callable: path.clone(),
+            },
+        ),
+        SideTableRootGrantSubject::AcceptedMachine { symbol, path } => (
+            path.clone(),
+            symbols::root_grants::RootGrantSubject::AcceptedMachine {
+                declaration: path.clone(),
+                machine: symbols::SymbolHandle::from_parts(symbol.raw(), 1),
+            },
+        ),
+    };
+    (
+        symbols::root_grants::AuthoredRootGrant {
+            selector,
+            subject,
+            subject_package: package,
+            selecting_machine: symbols::SymbolHandle::from_parts(grant.selecting_machine.raw(), 1),
+            source_span: grant.source_span,
+            selected_targets: Vec::new(),
+        },
+        package,
+    )
+}
+
+fn settle_compiled_product_provider_work(
+    prepared: &SideTablePreparedProduct,
+    product: &ProductSourceInputs<'_>,
+) -> Vec<(String, SideTableProviderWork)> {
+    let mut required_slots: Vec<symbol_resolved_trees::side_table::SymbolId> = prepared
+        .providers
+        .iter()
+        .chain(prepared.default_providers.iter())
+        .map(|selection| selection.subject.symbol)
+        .collect();
+    required_slots.sort_unstable();
+    required_slots.dedup();
+
+    let mut targets: Vec<&str> = product
+        .realization_targets
+        .iter()
+        .chain(product.calling_targets.iter())
+        .copied()
+        .collect();
+    targets.sort_unstable();
+    targets.dedup();
+
+    targets
+        .into_iter()
+        .map(|target| {
+            let work = settle_provider_work_from_side_tables(
+                &required_slots,
+                &[],
+                &prepared.providers,
+                &prepared.default_providers,
+                &[],
+                target,
+            );
+            (target.to_owned(), work)
+        })
+        .collect()
 }
 
 /// Compile a settled [`crate::StageSource`] end-to-end through
@@ -388,6 +500,25 @@ pub fn compile_product_via_side_tables(
     })?;
     stats.record_lowered_elaboration(&elaboration);
 
+    let authored_grants: Vec<_> = prepared_product
+        .policy
+        .grants
+        .iter()
+        .map(|grant| authored_root_grant_from_side_table(grant, &source.parsed.files))
+        .collect();
+    let runtime_declarations = crate::RuntimePermissionDeclarations::from_side_tables(
+        &typed.ast,
+        &source.parsed.files,
+        &authored_grants,
+    );
+    let behavior_exclusions: Vec<_> = prepared_product
+        .policy
+        .exclusions
+        .iter()
+        .map(publish_side_table_behavior_exclusion)
+        .collect();
+    let provider_work = settle_compiled_product_provider_work(&prepared_product, &source.product);
+
     // Drop all frontend AST and side-table memory at the Stage 05 translation cliff.
     drop(prepared_side_table);
     drop(typed);
@@ -431,6 +562,9 @@ pub fn compile_product_via_side_tables(
 
     Ok(SideTableCompiledProduct {
         prepared: prepared_product,
+        provider_work,
+        runtime_declarations,
+        behavior_exclusions,
         summary,
         publication,
         psi,

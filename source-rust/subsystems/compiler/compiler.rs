@@ -110,26 +110,33 @@ pub fn check_with_declaration_usage(
     check_with_retained_typing_and_declaration_usage(source, None, declaration_usage, timings)
 }
 
-fn side_table_source_is_self_contained(source: &StageSource<'_>) -> bool {
+fn side_table_source_supports_local_providers(source: &StageSource<'_>) -> bool {
     SideTablePipelineRequest::is_product_stage_source_eligible(source)
         && source.product.subject.is_none()
         && source.product.reach_policy.edges.is_empty()
-        && source.product.policy.declared.is_empty()
-        && source.product.policy.executed.is_empty()
         && source.product.policy.native_bindings.is_empty()
         && source.product.policy.native_exports.is_empty()
-        && source.product.policy.exclusions.is_empty()
         && source.product.default_provider_selections.is_empty()
         && source.product.native_bindings.evaluation.is_none()
         && source.product.native_bindings.packages.is_empty()
 }
 
-fn side_table_psi_is_self_contained(artifact: &PublishedPsi) -> bool {
-    let module = artifact.semantic_module();
-    module.interfaces.boundary_machines.is_empty()
-        && module.interfaces.provider_selections.is_empty()
-        && module.interfaces.external_providers.is_empty()
-        && module.interfaces.boundary_application_demands.is_empty()
+fn side_table_psi_has_no_external_providers(artifact: &PublishedPsi) -> bool {
+    artifact
+        .semantic_module()
+        .interfaces
+        .external_providers
+        .is_empty()
+}
+
+fn side_table_provider_work_ready(compiled: &SideTableCompiledProduct, target_name: &str) -> bool {
+    !compiled.provider_work.iter().any(|(target, work)| {
+        target == target_name
+            && matches!(
+                work,
+                source_compiler::compile_product::SideTableProviderWork::PrepareLayouts(_)
+            )
+    })
 }
 
 fn scratch_timings(timings: &source_compiler::CompileTimings) -> source_compiler::CompileTimings {
@@ -141,7 +148,7 @@ fn scratch_timings(timings: &source_compiler::CompileTimings) -> source_compiler
 }
 
 /// Check a settled `StageSource` with optional retained typing, routing
-/// eligible self-contained compilations (`retained.is_none()`) through the
+/// eligible local-provider compilations (`retained.is_none()`) through the
 /// zero-`TypedTrees` additive side-table pipeline with fail-closed fallback.
 pub fn check_with_retained_typing_and_declaration_usage(
     source: StageSource<'_>,
@@ -149,7 +156,7 @@ pub fn check_with_retained_typing_and_declaration_usage(
     declaration_usage: Option<&mut DeclarationUsageAdvisories>,
     timings: &mut source_compiler::CompileTimings,
 ) -> Result<Vec<Diagnostic>, Vec<Diagnostic>> {
-    if retained.is_none() && side_table_source_is_self_contained(&source) {
+    if retained.is_none() && side_table_source_supports_local_providers(&source) {
         let mut observed_usage = declaration_usage
             .as_ref()
             .map(|_| DeclarationUsageAdvisories::default());
@@ -159,7 +166,7 @@ pub fn check_with_retained_typing_and_declaration_usage(
             None,
             observed_usage.as_mut(),
             &mut side_table_timings,
-        ) && side_table_psi_is_self_contained(&compiled.psi)
+        ) && side_table_psi_has_no_external_providers(&compiled.psi)
         {
             timings.extend(&side_table_timings);
             if let (Some(target_usage), Some(observed)) = (declaration_usage, observed_usage) {
@@ -582,7 +589,7 @@ pub fn compile_with_timings(
                 source.product.calling_targets,
                 |_| "this product emits Psi before target operations",
             )?;
-            if side_table_source_is_self_contained(&source) {
+            if side_table_source_supports_local_providers(&source) {
                 let mut observed_usage = options
                     .declaration_usage
                     .as_ref()
@@ -593,7 +600,7 @@ pub fn compile_with_timings(
                     None,
                     observed_usage.as_mut(),
                     &mut side_table_timings,
-                ) && side_table_psi_is_self_contained(&compiled.psi)
+                ) && side_table_psi_has_no_external_providers(&compiled.psi)
                 {
                     timings.extend(&side_table_timings);
                     if let Some(out_advisories) = options.advisories {
@@ -835,28 +842,35 @@ impl Program<'_> {
                 suppliers,
             } => {
                 let can_try_side_table = cohort_entries.is_empty()
-                    && runtime_consent.is_none()
                     && target.isolated_execution_grant.is_none()
                     && target.semantic_bindings.is_empty()
                     && target.installation_assumptions.is_empty()
                     && ((target.package_permissions.is_none()
                         && SideTablePipelineRequest::is_product_stage_source_eligible(&source))
-                        || side_table_source_is_self_contained(&source));
+                        || side_table_source_supports_local_providers(&source));
                 if can_try_side_table {
                     let mut observed_usage = declaration_usage
                         .as_ref()
                         .map(|_| DeclarationUsageAdvisories::default());
                     let mut side_table_timings = scratch_timings(timings);
+                    let target_name = target.profile.target_name();
                     if let Ok(compiled) = SideTablePipelineRequest::compile_stage_product(
                         &source,
                         None,
                         observed_usage.as_mut(),
                         &mut side_table_timings,
-                    ) && (target.package_permissions.is_none()
-                        || side_table_psi_is_self_contained(&compiled.psi))
+                    ) && side_table_psi_has_no_external_providers(&compiled.psi)
+                        && side_table_provider_work_ready(&compiled, target_name)
                     {
-                        let artifact_identity = compiled.psi.manifest().identity();
-                        if let Ok(authorized) = authorize_current_compilation(compiled.psi) {
+                        let SideTableCompiledProduct {
+                            psi,
+                            advisories: compiled_advisories,
+                            runtime_declarations,
+                            behavior_exclusions,
+                            ..
+                        } = compiled;
+                        let artifact_identity = psi.manifest().identity();
+                        if let Ok(authorized) = authorize_current_compilation(psi) {
                             let saved_target = NativeTarget {
                                 profile: target.profile,
                                 requested_boundaries: Vec::new(),
@@ -867,7 +881,7 @@ impl Program<'_> {
                                 ),
                                 application: target.settings.application.clone(),
                                 optimizations: target.settings.optimizations,
-                                behavior_exclusions: &[],
+                                behavior_exclusions: &behavior_exclusions,
                                 x86_features: target.settings.x86_features,
                                 x86_scalar_fma_provider: target.settings.x86_scalar_fma_provider,
                             };
@@ -878,16 +892,38 @@ impl Program<'_> {
                                     &mut side_table_timings,
                                 )
                             {
-                                timings.extend(&side_table_timings);
-                                if let Some(out_advisories) = advisories {
-                                    out_advisories.extend(compiled.advisories);
+                                let consent_ok = match runtime_consent {
+                                    Some(accepted) => runtime_consent::component_assumptions(
+                                        prepared.component_descriptions(),
+                                    )
+                                    .and_then(|assumptions| {
+                                        runtime_consent::compare(
+                                            accepted,
+                                            source.product.subject,
+                                            &prepared,
+                                            &assumptions,
+                                            &target.semantic_bindings,
+                                            &runtime_declarations,
+                                        )
+                                    })
+                                    .is_ok(),
+                                    None => runtime_consent::component_assumptions(
+                                        prepared.component_descriptions(),
+                                    )
+                                    .is_ok_and(|assumptions| assumptions.is_empty()),
+                                };
+                                if consent_ok {
+                                    timings.extend(&side_table_timings);
+                                    if let Some(out_advisories) = advisories {
+                                        out_advisories.extend(compiled_advisories);
+                                    }
+                                    if let (Some(target_usage), Some(observed)) =
+                                        (declaration_usage, observed_usage)
+                                    {
+                                        target_usage.extend(&observed);
+                                    }
+                                    return Ok(prepared);
                                 }
-                                if let (Some(target_usage), Some(observed)) =
-                                    (declaration_usage, observed_usage)
-                                {
-                                    target_usage.extend(&observed);
-                                }
-                                return Ok(prepared);
                             }
                         }
                     }
@@ -1520,7 +1556,7 @@ machine main() -> u64 { add_one(41u64) }
         let Artifact::Psi(psi_artifact) = psi_output.artifact else {
             panic!("expected Artifact::Psi");
         };
-        assert!(side_table_psi_is_self_contained(&psi_artifact));
+        assert!(side_table_psi_has_no_external_providers(&psi_artifact));
         assert_eq!(psi_artifact.to_bytes(), expected.psi.to_bytes());
 
         let mut check_stage = standalone_stage(source_text);
@@ -1573,5 +1609,86 @@ machine main() -> u64 { add_one(41u64) }
         if let Ok(output) = runtime_result {
             assert!(matches!(output.artifact, Artifact::Runtime(_)));
         }
+    }
+
+    #[test]
+    fn boundary_trait_and_runtime_permission_declarations_route_via_side_tables() {
+        let source_text = "\
+boundary trait Console {
+    machine write(code: u64) -> u64 reaches none;
+}
+
+boundary trait ProcessExit {
+    machine exit(code: u64) -> u64 reaches none;
+}
+
+machine main() -> u64 {
+    42u64
+}
+";
+        let package = PackageKeyIdentity::from_digest([0x75; 32]).expect("fixture package key");
+        let pkg_inputs = package_compilation::PackageCompilationInputs::new(
+            package,
+            package_compilation::BuildDeclarationKind::Package,
+            vec![package_compilation::PackageSourceBinding::new(
+                package,
+                "console_boundary_pkg",
+                std::env::temp_dir(),
+            )],
+            Vec::new(),
+        )
+        .expect("build PackageCompilationInputs");
+        let scope = Arc::new(pkg_inputs.declaration_scope(
+            package_compilation::build_declarations::DependencyPurpose::Product,
+        ));
+
+        let mut st_timings = CompileTimings::default();
+        let compiled = compile_product_via_side_tables(
+            &standalone_stage(source_text),
+            None,
+            None,
+            &mut st_timings,
+        )
+        .expect("boundary-trait program compiles via side tables");
+
+        assert!(side_table_psi_has_no_external_providers(&compiled.psi));
+        assert!(compiled.behavior_exclusions.is_empty());
+
+        let fixture_package =
+            PackageKeyIdentity::from_digest([0x73; 32]).expect("standalone fixture package key");
+        let console_service = compiled
+            .runtime_declarations
+            .service_declaration("Console", fixture_package, false)
+            .expect("Console boundary service captured from side tables");
+        assert!(
+            console_service
+                .requirement_identity("Console::write", "Console")
+                .is_ok()
+        );
+        let exit_service = compiled
+            .runtime_declarations
+            .service_declaration("ProcessExit", fixture_package, false)
+            .expect("ProcessExit boundary service captured from side tables");
+        assert!(
+            exit_service
+                .requirement_identity("ProcessExit::exit", "ProcessExit")
+                .is_ok()
+        );
+
+        let mut psi_stage = standalone_stage(source_text);
+        psi_stage.product.declaration_scope = Some(Arc::clone(&scope));
+        let psi_output = compile(CompileRequest::Psi(psi_stage), CompileOptions::default())
+            .expect("CompileRequest::Psi routes boundary-trait program via side tables");
+        let Artifact::Psi(psi_artifact) = psi_output.artifact else {
+            panic!("expected Artifact::Psi");
+        };
+        assert_eq!(psi_artifact.to_bytes(), compiled.psi.to_bytes());
+
+        let mut check_stage = standalone_stage(source_text);
+        check_stage.product.declaration_scope = Some(scope);
+        let mut check_timings = CompileTimings::default();
+        let advisories = check_with_declaration_usage(check_stage, None, &mut check_timings)
+            .expect("check_with_declaration_usage succeeds for boundary-trait program");
+        assert!(advisories.is_empty());
     }
 }
