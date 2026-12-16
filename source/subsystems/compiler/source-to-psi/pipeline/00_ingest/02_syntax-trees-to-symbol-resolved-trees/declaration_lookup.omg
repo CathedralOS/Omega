@@ -152,7 +152,7 @@ public machine static_argument_symbol(
             transition implementation != |rside|::SYMBOL_NONE {
                 true -> implementation,
                 false -> {
-                    let value: u32 = resolve_named_path(resolved, resolved.active_module, name, source_id, PathRole::StaticValue);
+                    let value: u32 = resolve_named_path(resolved, owner, name, source_id, PathRole::StaticValue);
                     let value_kind: u8 = declaration_kind(resolved, value);
                     let concrete: bool = type_kind == |rside|::KIND_DATA || type_kind == |rside|::KIND_BUILTIN_TYPE;
                     transition {

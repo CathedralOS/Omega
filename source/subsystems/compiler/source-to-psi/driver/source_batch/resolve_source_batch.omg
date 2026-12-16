@@ -1177,3 +1177,129 @@ public machine resolve_imported_with_entry(
         }
     }
 }
+
+public data ImportBindResult [copy] {
+    case Complete(count: u64);
+    case Unmatched(import_ordinal: u64);
+    case Capacity;
+}
+
+// Automatically matches each `use` import in `roots` against `additional` parsed
+// sibling/bundled files by comparing the import's alias stem against each file's
+// logical path (`<alias>.omg` or `/<alias>.omg`), populating `imports` fail-closed.
+public machine bind_parsed_imports(
+    entry: @[u8],
+    entry_source_id: u64,
+    roots: @|parser|::ParsedRootItems,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    imports: @mutable [|selected|::SourceImportBinding]
+) -> ImportBindResult {
+    transition roots.import_count > imports.length || roots.import_count > roots.imports.length {
+        true -> ImportBindResult::Capacity,
+        false -> bind_loop(entry, entry_source_id, roots, bytes, additional, imports, 0)
+    }
+
+    machine bind_loop(
+        entry: @[u8],
+        entry_source_id: u64,
+        roots: @|parser|::ParsedRootItems,
+        bytes: @[u8],
+        additional: @[|batch|::ParsedSource],
+        imports: @mutable [|selected|::SourceImportBinding],
+        ordinal: u64
+    ) -> ImportBindResult
+        requires ordinal <= roots.import_count && roots.import_count <= imports.length && roots.import_count <= roots.imports.length
+        terminates by roots.import_count - ordinal
+    {
+        transition ordinal == roots.import_count {
+            true -> ImportBindResult::Complete { count: roots.import_count },
+            false -> {
+                let alias_ident: |syntax_ids|::Identifier = roots.imports[ordinal].alias;
+                let a_start: u64 = alias_ident.source_span.span.start;
+                let a_end: u64 = alias_ident.source_span.span.end;
+                transition a_start < a_end && a_end <= entry.length {
+                    false -> ImportBindResult::Unmatched { import_ordinal: ordinal },
+                    true -> {
+                        let matched: u64 = find_target(@entry[a_start..a_end], bytes, additional, 0);
+                        transition matched < additional.length {
+                            false -> ImportBindResult::Unmatched { import_ordinal: ordinal },
+                            true -> {
+                                imports[ordinal] = |selected|::SourceImportBinding {
+                                    importer_source_id: entry_source_id,
+                                    import_ordinal: ordinal,
+                                    declaration_source_id: additional[matched].file.source_id.index
+                                };
+                                bind_loop(entry, entry_source_id, roots, bytes, additional, imports, ordinal + 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_target(
+        alias: @[u8],
+        bytes: @[u8],
+        additional: @[|batch|::ParsedSource],
+        idx: u64
+    ) -> u64
+        requires idx <= additional.length
+        terminates by additional.length - idx
+    {
+        transition idx == additional.length {
+            true -> additional.length,
+            false -> {
+                let p_start: u64 = additional[idx].file.path.start;
+                let p_len: u64 = additional[idx].file.path.len;
+                let p_end: u64 = p_start +| p_len;
+                let ok: bool = match p_start <= p_end && p_end <= bytes.length && p_len == p_end - p_start {
+                    true -> path_matches_alias(@bytes[p_start..p_end], alias),
+                    false -> false
+                };
+                transition ok {
+                    true -> idx,
+                    false -> find_target(alias, bytes, additional, idx + 1)
+                }
+            }
+        }
+    }
+
+    machine path_matches_alias(
+        path: @[u8],
+        alias: @[u8]
+    ) -> bool {
+        // Match `<alias>.omg` or `.../<alias>.omg` (exact stem match before `.omg`).
+        transition path.length < 4 || alias.length == 0 || path.length - 4 < alias.length {
+            true -> false,
+            false -> {
+                let ext_start: u64 = path.length - 4;
+                let stem_start: u64 = ext_start - alias.length;
+                let boundary_ok: bool = stem_start == 0 || path[stem_start - 1] == 47u8 || path[stem_start - 1] == 92u8;
+                let ext_ok: bool = path[path.length - 4] == 46u8 && path[path.length - 3] == 111u8 && path[path.length - 2] == 109u8 && path[path.length - 1] == 103u8;
+                boundary_ok && ext_ok && stem_matches(path, stem_start, alias, 0)
+            }
+        }
+    }
+
+    machine stem_matches(
+        path: @[u8],
+        stem_start: u64,
+        alias: @[u8],
+        i: u64
+    ) -> bool
+        requires stem_start <= path.length && alias.length <= path.length - stem_start && i <= alias.length
+        terminates by alias.length - i
+    {
+        transition i == alias.length {
+            true -> true,
+            false -> {
+                transition path[stem_start + i] != alias[i] {
+                    true -> false,
+                    false -> stem_matches(path, stem_start, alias, i + 1)
+                }
+            }
+        }
+    }
+}
