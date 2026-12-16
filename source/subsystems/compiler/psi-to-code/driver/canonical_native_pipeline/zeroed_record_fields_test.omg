@@ -537,6 +537,16 @@ public machine test_empty_array_has_no_readable_index(
     bufs.publish_input.struct_ops[0].count_a = 1;
     require_ok(!admit(bufs));
     bufs.publish_input.struct_ops[0].count_a = 0;
+
+    // A default-initialized empty array has the same shape but no
+    // initializer list. It must still name a preceding scalar type.
+    bufs.publish_input.structural_types[1].target_type = 2;
+    require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 4, 2) == 0);
+    bufs.publish_input.structural_types[1].target_type = 1;
+    require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 4, 2) == 2);
+    bufs.publish_input.blocks.rows[0].op_count = 4;
+    bufs.publish_input.machines[0].structural_place_count = 2;
+    require_ok(admit_published(bufs, true));
     bufs.publish_input.structural_types[1].descriptor_cleanup = false;
     require_ok(!admit(bufs));
 }
