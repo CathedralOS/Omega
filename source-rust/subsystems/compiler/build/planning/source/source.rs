@@ -1474,22 +1474,21 @@ data BuildPlan<'storage> {
     package_root: BuildPackageRoot;
     directories: BuildDirectories;
 }
-machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches ForeignHostOp {
+machine build<'storage>(plan: @mutable BuildPlan<'storage>) reaches ForeignHostOp terminates? {
     _ = ForeignHostOp::ping();
     plan.product = BuildProduct::Package { name: "demo" };
 }
 "#;
-        if let Ok(unbound_judgment) = standalone_build_stage(unbound_boundary_source, "build")
+        let unbound_judgment = standalone_build_stage(unbound_boundary_source, "build")
             .compile_side_table_with_timings(&mut timings)
-        {
-            assert!(
-                !can_admit_side_table_build_without_moving_execution(
-                    &unbound_judgment.invocation,
-                    Path::new("."),
-                    &execution,
-                ),
-                "unbound foreign boundary import must fail closed"
-            );
-        }
+            .expect("compile build with foreign boundary trait");
+        assert!(
+            !can_admit_side_table_build_without_moving_execution(
+                &unbound_judgment.invocation,
+                Path::new("."),
+                &execution,
+            ),
+            "unbound foreign boundary import must fail closed"
+        );
     }
 }
