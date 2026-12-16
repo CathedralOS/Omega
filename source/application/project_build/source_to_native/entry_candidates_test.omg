@@ -49,7 +49,7 @@ public machine with_workspace<const Test: TestFn>()
 {
     mutable storage: Storage;
     mutable selected: |selection|::EntryContractSelection;
-    mutable suppliers: [u8; 12];
+    mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
     let slot: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_X64);
     require_true(|selection|::select_entry_slot(@mutable selected, slot, false) == |selection|::SEED_OK);
     require_true(|seed|::seed_entry_contracts(@selected, @suppliers, 91, 37, @mutable storage.bytes[..], 1, @mutable storage.sources) == |selection|::SEED_OK);
@@ -348,7 +348,7 @@ public machine typed_parent_requirements(
     crashes? Trap
 {
     mutable selected: |selection|::EntryContractSelection;
-    mutable suppliers: [u8; 12];
+    mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(|targets|::PROFILE_LINUX_ARM64);
     let cli: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(|targets|::PROFILE_LINUX_ARM64);
     require_true(|selection|::select_entry_slot(@mutable selected, primary, false) == |selection|::SEED_OK);

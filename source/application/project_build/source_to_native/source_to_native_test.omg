@@ -217,7 +217,7 @@ machine prepare_saved_targets(
     );
     require_ok(checked.ok && checked.entry_machine_id == 1);
     mutable selected: |selection|::EntryContractSelection;
-    mutable suppliers: [u8; 12];
+    mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
     mutable sources: |seed|::EntryContractSeeds;
     mutable source_bytes: [u8; 204800];
     mutable candidates: |installed|::InstalledProjection;
