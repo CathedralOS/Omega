@@ -1208,25 +1208,7 @@ impl AcceptedTerminalSource {
         if identities.is_empty() {
             return Ok(Default::default());
         }
-        canonicalize_unsafe_service_identities(&mut identities);
-        semantic_vocabulary::dependency_reach::UnsafeServices::from_rows(
-            module.interfaces.services.iter().map(|row| {
-                let atom = module.identities.text(row.identity).and_then(|identity| {
-                    identities
-                        .binary_search_by(|(existing, _)| existing.as_str().cmp(identity))
-                        .ok()
-                        .map(|index| identities[index].1)
-                });
-                (row.id, atom)
-            }),
-        )
-        .map_err(|_| {
-            vec![
-                Diagnostic::error("published service identities are not dense").with_refusal_kind(
-                    diagnostics::PublicationRefusalKind::AcceptedPublicationFailed,
-                ),
-            ]
-        })
+        unsafe_services_from_identities(module, &identities)
     }
 
     pub fn source(&self) -> &Arc<FrozenTypedTrees> {
@@ -1468,6 +1450,288 @@ pub fn dependency_calls_from_summaries(
         })
         .collect();
     semantic_vocabulary::dependency_reach::DependencyCallOrigins::from_entries(entries)
+}
+
+/// Flat source-free summary of one conformance candidate for Build provider
+/// backing resolution without reading `FrozenTypedTrees`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildBackingSummary {
+    pub symbol: symbols::SymbolHandle,
+    pub trait_symbol: symbols::SymbolHandle,
+    pub package: Option<semantic_vocabulary::PackageKeyIdentity>,
+    pub display_path: String,
+    pub is_public: bool,
+    pub trait_is_boundary: bool,
+    pub has_type_parameters: bool,
+    pub has_lifetime_parameters: bool,
+}
+
+/// Source-free provider backing supply pair (`slot` boundary trait + `provider`
+/// conformance symbol) decoupled from `typed_trees::source_state::trait_definition::Supply`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceFreeBuildBackingSupply {
+    pub slot: symbols::SymbolHandle,
+    pub provider: symbols::SymbolHandle,
+}
+
+/// Resolve the unique public closed boundary-trait implementation in `package`
+/// matching `declaration_path` from flat [`BuildBackingSummary`] rows without
+/// walking `FrozenTypedTrees`.
+pub fn build_backing_supply_from_summaries(
+    summaries: &[BuildBackingSummary],
+    package: semantic_vocabulary::PackageKeyIdentity,
+    declaration_path: &str,
+) -> Result<SourceFreeBuildBackingSupply, Vec<Diagnostic>> {
+    let refuse =
+        |reason: &str| {
+            vec![Diagnostic::error(reason).with_refusal_kind(
+                diagnostics::PublicationRefusalKind::BuildProviderPublicationFailed,
+            )]
+        };
+    let mut candidates = summaries.iter().filter(|summary| {
+        summary.is_public
+            && summary.package == Some(package)
+            && summary.display_path == declaration_path
+    });
+    let selected = candidates.next().ok_or_else(|| {
+        refuse("Build backing names no public implementation in its exact dependency package")
+    })?;
+    if candidates.next().is_some() {
+        return Err(refuse(
+            "Build backing declaration is ambiguous in its dependency package",
+        ));
+    }
+    if !selected.trait_is_boundary
+        || selected.has_type_parameters
+        || selected.has_lifetime_parameters
+    {
+        return Err(refuse(
+            "Build backing must name a closed implementation of a boundary requirement",
+        ));
+    }
+    Ok(SourceFreeBuildBackingSupply {
+        slot: selected.trait_symbol,
+        provider: selected.symbol,
+    })
+}
+
+/// Resolve core unsafe service atoms onto `module`'s published service indices
+/// directly from pre-extracted `(identity, atom)` pairs without `FrozenTypedTrees`.
+pub fn unsafe_services_from_identities(
+    module: &terminal_psi::TerminalModule,
+    identities: &[(String, language_core::core_vocabulary::UnsafeAtom)],
+) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
+    if identities.is_empty() {
+        return Ok(Default::default());
+    }
+    let mut canonical = identities.to_vec();
+    canonicalize_unsafe_service_identities(&mut canonical);
+    semantic_vocabulary::dependency_reach::UnsafeServices::from_rows(
+        module.interfaces.services.iter().map(|row| {
+            let atom = module.identities.text(row.identity).and_then(|identity| {
+                canonical
+                    .binary_search_by(|(existing, _)| existing.as_str().cmp(identity))
+                    .ok()
+                    .map(|index| canonical[index].1)
+            });
+            (row.id, atom)
+        }),
+    )
+    .map_err(|_| {
+        vec![
+            Diagnostic::error("published service identities are not dense")
+                .with_refusal_kind(diagnostics::PublicationRefusalKind::AcceptedPublicationFailed),
+        ]
+    })
+}
+
+/// Source-free accepted program summary over Stage 06's [`CheckedProgram`] and
+/// flat metadata tables, retaining zero `FrozenTypedTrees` or `PreparedTypedTrees`.
+#[derive(Debug)]
+pub struct AcceptedTerminalSummary {
+    closure: Arc<CheckedProgram>,
+    publication: terminal_codec::TerminalPublication,
+    source_map: Option<Arc<crate::source_inputs::SourceMap>>,
+    symbol_spans: Vec<(symbols::SymbolHandle, source_text::SourceSpan)>,
+    dependency_calls: Vec<lowered_source_publication::SourceDependencyCallSummary>,
+    unsafe_service_identities: Vec<(String, language_core::core_vocabulary::UnsafeAtom)>,
+    build_backings: Vec<BuildBackingSummary>,
+    source_selections: Option<crate::TerminalSourceSelections>,
+}
+
+impl AcceptedTerminalSummary {
+    pub fn from_checked_program(
+        closure: Arc<CheckedProgram>,
+        publication: terminal_codec::TerminalPublication,
+    ) -> Self {
+        Self {
+            closure,
+            publication,
+            source_map: None,
+            symbol_spans: Vec::new(),
+            dependency_calls: Vec::new(),
+            unsafe_service_identities: Vec::new(),
+            build_backings: Vec::new(),
+            source_selections: None,
+        }
+    }
+
+    pub fn with_source_map(mut self, source_map: Arc<crate::source_inputs::SourceMap>) -> Self {
+        self.source_map = Some(source_map);
+        self
+    }
+
+    pub fn with_symbol_spans(
+        mut self,
+        symbol_spans: Vec<(symbols::SymbolHandle, source_text::SourceSpan)>,
+    ) -> Self {
+        self.symbol_spans = symbol_spans;
+        self
+    }
+
+    pub fn with_dependency_calls(
+        mut self,
+        dependency_calls: Vec<lowered_source_publication::SourceDependencyCallSummary>,
+    ) -> Self {
+        self.dependency_calls = dependency_calls;
+        self
+    }
+
+    pub fn with_unsafe_service_identities(
+        mut self,
+        unsafe_service_identities: Vec<(String, language_core::core_vocabulary::UnsafeAtom)>,
+    ) -> Self {
+        self.unsafe_service_identities = unsafe_service_identities;
+        self
+    }
+
+    pub fn with_build_backings(mut self, build_backings: Vec<BuildBackingSummary>) -> Self {
+        self.build_backings = build_backings;
+        self
+    }
+
+    pub fn with_source_selections(
+        mut self,
+        source_selections: crate::TerminalSourceSelections,
+    ) -> Self {
+        self.source_selections = Some(source_selections);
+        self
+    }
+
+    pub fn closure(&self) -> &CheckedProgram {
+        &self.closure
+    }
+
+    pub fn module(&self) -> &terminal_psi::TerminalModule {
+        &self.closure.elaboration().module
+    }
+
+    pub const fn publication(&self) -> terminal_codec::TerminalPublication {
+        self.publication
+    }
+
+    pub fn is_invocation(&self) -> bool {
+        self.publication != terminal_codec::TerminalPublication::Portable
+    }
+
+    pub fn entry(&self) -> Option<semantic_vocabulary::MachineId> {
+        match self.closure.elaboration().module.entry {
+            Some(terminal_psi::TargetMachineCallable::Machine(machine)) => Some(machine),
+            _ => None,
+        }
+    }
+
+    pub fn machine_of(
+        &self,
+        declaration: symbols::SymbolHandle,
+    ) -> Option<semantic_vocabulary::MachineId> {
+        self.closure
+            .elaboration()
+            .machines
+            .iter()
+            .find_map(|(machine, symbol)| (*symbol == declaration).then_some(machine))
+    }
+
+    pub fn symbol_of_machine(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+    ) -> Option<symbols::SymbolHandle> {
+        self.closure.elaboration().machines.get(machine).copied()
+    }
+
+    pub fn source_span_of_symbol(
+        &self,
+        symbol: symbols::SymbolHandle,
+    ) -> Option<source_text::SourceSpan> {
+        self.symbol_spans
+            .iter()
+            .find_map(|(candidate, span)| (*candidate == symbol).then_some(*span))
+    }
+
+    pub fn source_map(&self) -> Option<&Arc<crate::source_inputs::SourceMap>> {
+        self.source_map.as_ref()
+    }
+
+    pub fn machine_sources(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+    ) -> Option<&terminal_check_tables::program::MachineSources> {
+        self.closure.elaboration().sources.get(machine)
+    }
+
+    pub fn supplied_requirements(&self) -> &[terminal_check_tables::program::SuppliedRequirement] {
+        &self.closure.elaboration().supplied
+    }
+
+    pub fn dependency_calls(&self) -> semantic_vocabulary::dependency_reach::DependencyCallOrigins {
+        dependency_calls_from_summaries(&self.dependency_calls)
+    }
+
+    pub fn source_selections(&self) -> Option<&crate::TerminalSourceSelections> {
+        self.source_selections.as_ref()
+    }
+
+    pub fn unsafe_services(
+        &self,
+    ) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
+        unsafe_services_from_identities(self.module(), &self.unsafe_service_identities)
+    }
+
+    pub fn boundary_requirements_declared(
+        &self,
+        context: &dyn BoundaryRequirementSourceContext,
+    ) -> Result<Vec<DeclaredBoundaryRequirement>, Diagnostic> {
+        boundary_requirements_declared_with_context(context, self.closure.elaboration())
+    }
+
+    pub fn boundary_call_reach(
+        &self,
+        entry: semantic_vocabulary::MachineId,
+        implementations: &[terminal_semantics::callable_values::CallableBoundaryImplementation],
+        target: Option<&str>,
+    ) -> Result<terminal_semantics::callable_values::ReachedBoundaryCalls, Diagnostic> {
+        psi_provider_selections::logical_reach::boundary_call_reach(
+            self.module(),
+            entry,
+            implementations,
+            target,
+        )
+    }
+
+    pub fn build_backing_supply(
+        &self,
+        package: semantic_vocabulary::PackageKeyIdentity,
+        declaration_path: &str,
+    ) -> Result<SourceFreeBuildBackingSupply, Vec<Diagnostic>> {
+        build_backing_supply_from_summaries(&self.build_backings, package, declaration_path)
+    }
+
+    pub fn publish(
+        &self,
+        timings: &mut artifacts::compile_timings::CompileTimings,
+    ) -> Result<crate::ProducedTerminalProgram, Vec<Diagnostic>> {
+        publish_checked_program(&self.closure, self.publication, timings)
+    }
 }
 
 #[cfg(test)]
@@ -1920,5 +2184,223 @@ mod tests {
         assert_eq!(declared[0].requirement, req_symbol);
         assert_eq!(declared[0].slot, slot_symbol);
         assert_eq!(declared[0].name, "Service::op");
+    }
+
+    #[test]
+    fn accepted_terminal_summary_serves_machine_symbol_dependency_and_publish_without_typed_trees()
+    {
+        use lowered_source_publication::SourceDependencyCallSummary;
+        use semantic_vocabulary::{
+            CallableInvocationSite, InvocationSite, OperationId, PackageKeyIdentity,
+            dependency_reach::DependencyCallOrigin,
+        };
+
+        let package = PackageKeyIdentity::from_digest([0x55; 32]).unwrap();
+        let dep_package = PackageKeyIdentity::from_digest([0x66; 32]).unwrap();
+        let text =
+            "machine helper(value: u64) -> u64 { value }\nmachine main() -> u64 { helper(9u64) }\n";
+        let lowered = crate::lower_fixture_via_side_tables(
+            &[crate::FixtureFile {
+                path: "summary_test/main.omg",
+                text,
+                root: "summary_test",
+                package: Some(package),
+                origin: source_admission::SourceOrigin::User,
+                scope: source_provenance::DependencyScope::Product,
+            }],
+            |_| Vec::new(),
+        );
+        let (judgment, _) =
+            crate::checking::judge_publication(lowered, Default::default(), Default::default())
+                .expect("check summary fixture");
+        let (_, closure, _) = judgment.into_source_and_program();
+
+        let mut source_map = crate::source_inputs::SourceMap::default();
+        let source_id = source_map
+            .add_checked_instance(
+                "summary_test/main.omg".into(),
+                text,
+                "summary_test".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let source_map = Arc::new(source_map);
+        let span = source_text::SourceSpan::new(source_id, source_text::Span::new(0, 14));
+        let symbol = symbols::SymbolHandle::from_parts(7, 1);
+        let entry_machine = match closure.elaboration().module.entry {
+            Some(terminal_psi::TargetMachineCallable::Machine(machine)) => machine,
+            other => panic!("expected entry machine, got {other:?}"),
+        };
+        let op_id = OperationId::new(1).unwrap();
+
+        let summary = AcceptedTerminalSummary::from_checked_program(
+            closure,
+            terminal_codec::TerminalPublication::Portable,
+        )
+        .with_source_map(Arc::clone(&source_map))
+        .with_symbol_spans(vec![(symbol, span)])
+        .with_dependency_calls(vec![SourceDependencyCallSummary {
+            machine: entry_machine,
+            site: InvocationSite::Operation(op_id),
+            path: "dep::call".into(),
+            span,
+            origin: Some(DependencyCallOrigin {
+                alias: "dep".into(),
+                package: dep_package,
+            }),
+        }]);
+
+        assert_eq!(summary.entry(), Some(entry_machine));
+        assert!(!summary.is_invocation());
+        assert_eq!(
+            summary.publication(),
+            terminal_codec::TerminalPublication::Portable
+        );
+        assert!(Arc::ptr_eq(summary.source_map().unwrap(), &source_map));
+        assert_eq!(summary.source_span_of_symbol(symbol), Some(span));
+        assert_eq!(
+            summary.source_span_of_symbol(symbols::SymbolHandle::from_parts(99, 1)),
+            None
+        );
+        if let Some(entry_symbol) = summary.symbol_of_machine(entry_machine) {
+            assert_eq!(summary.machine_of(entry_symbol), Some(entry_machine));
+        }
+        assert!(summary.source_selections().is_none());
+        assert!(summary.supplied_requirements().is_empty());
+        assert!(
+            summary
+                .boundary_requirements_declared(&SourceFreeBoundaryRequirementContext)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(summary.unsafe_services().is_ok());
+
+        let dep_origins = summary.dependency_calls();
+        let found = dep_origins
+            .get(&(
+                entry_machine,
+                CallableInvocationSite::Invocation(InvocationSite::Operation(op_id)),
+            ))
+            .and_then(|list| list.iter().next())
+            .expect("dependency call origin preserved on AcceptedTerminalSummary");
+        assert_eq!(found.alias, "dep");
+        assert_eq!(found.package, dep_package);
+
+        let produced = summary
+            .publish(&mut artifacts::compile_timings::CompileTimings::default())
+            .expect("source-free publish via AcceptedTerminalSummary");
+        let artifact = produced.into_portable_publication().unwrap();
+        assert!(!artifact.view().module().machines.is_empty());
+    }
+
+    #[test]
+    fn build_backing_supply_from_summaries_selects_unique_closed_boundary_and_refuses_invalid() {
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x71; 32]).unwrap();
+        let other_package =
+            semantic_vocabulary::PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
+        let slot = symbols::SymbolHandle::from_parts(10, 1);
+        let provider = symbols::SymbolHandle::from_parts(11, 1);
+        let valid = BuildBackingSummary {
+            symbol: provider,
+            trait_symbol: slot,
+            package: Some(package),
+            display_path: "pkg::HostProvider".into(),
+            is_public: true,
+            trait_is_boundary: true,
+            has_type_parameters: false,
+            has_lifetime_parameters: false,
+        };
+
+        let resolved = build_backing_supply_from_summaries(
+            std::slice::from_ref(&valid),
+            package,
+            "pkg::HostProvider",
+        )
+        .expect("unique public closed boundary conformance must resolve");
+        assert_eq!(resolved, SourceFreeBuildBackingSupply { slot, provider });
+
+        // Missing package / path refuses.
+        let missing = build_backing_supply_from_summaries(
+            std::slice::from_ref(&valid),
+            other_package,
+            "pkg::HostProvider",
+        )
+        .unwrap_err();
+        assert_eq!(
+            missing[0].refusal_kind,
+            Some(diagnostics::PublicationRefusalKind::BuildProviderPublicationFailed.into())
+        );
+
+        // Ambiguous duplicate refuses.
+        let ambiguous = build_backing_supply_from_summaries(
+            &[valid.clone(), valid.clone()],
+            package,
+            "pkg::HostProvider",
+        )
+        .unwrap_err();
+        assert!(ambiguous[0].message.contains("ambiguous"));
+
+        // Non-boundary trait refuses.
+        let non_boundary = BuildBackingSummary {
+            trait_is_boundary: false,
+            ..valid.clone()
+        };
+        let err =
+            build_backing_supply_from_summaries(&[non_boundary], package, "pkg::HostProvider")
+                .unwrap_err();
+        assert!(err[0].message.contains("closed implementation"));
+
+        // Generic conformance refuses.
+        let generic = BuildBackingSummary {
+            has_type_parameters: true,
+            ..valid
+        };
+        let err = build_backing_supply_from_summaries(&[generic], package, "pkg::HostProvider")
+            .unwrap_err();
+        assert!(err[0].message.contains("closed implementation"));
+    }
+
+    #[test]
+    fn unsafe_services_from_identities_resolves_retained_core_atoms_without_typed_trees() {
+        use language_core::core_vocabulary::UnsafeAtom;
+        use semantic_vocabulary::ServiceId;
+        use terminal_psi::{ServiceDeclaration, TerminalIdentityTableBuilder, TerminalModule};
+
+        let service_1 = ServiceId::new(1).unwrap();
+        let service_2 = ServiceId::new(2).unwrap();
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let unsafe_id = identities.intern("core::unsafe::Memory");
+        let safe_id = identities.intern("pkg::Console");
+        let mut module = TerminalModule {
+            identities: identities.build(),
+            ..TerminalModule::declarations()
+        };
+        module.interfaces.services.push(ServiceDeclaration {
+            id: service_1,
+            identity: unsafe_id,
+            parents: Vec::new(),
+        });
+        module.interfaces.services.push(ServiceDeclaration {
+            id: service_2,
+            identity: safe_id,
+            parents: Vec::new(),
+        });
+
+        let resolved = unsafe_services_from_identities(
+            &module,
+            &[
+                ("core::unsafe::Memory".into(), UnsafeAtom::RawMemoryRead),
+                ("core::unsafe::Memory".into(), UnsafeAtom::RawMemoryRead),
+            ],
+        )
+        .expect("source-free unsafe service resolution");
+        assert_eq!(
+            resolved.get(service_1).copied().flatten(),
+            Some(UnsafeAtom::RawMemoryRead)
+        );
+        assert_eq!(resolved.get(service_2).copied().flatten(), None);
     }
 }
