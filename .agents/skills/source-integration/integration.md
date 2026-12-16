@@ -206,3 +206,15 @@ with the reported path. The constructor moved and was later retired,
 leaving two different obsolete paths in older binaries. Run
 `mbx xtask check-rules` from the updated worker to refresh the checker
 before investigating source files or restoring retired paths.
+## Avoid duplicate interpreter runs
+
+Read the test plan before starting another process. On alpha.5,
+`build --tests` schedules both Psi and native when available. Running
+`run --tests` on the same cases concurrently duplicated interpreter work
+on a four-core host. Prefer one `build --compare-tests` batch for the
+changed groups. If only one case exhausts its Psi work budget, keep the
+other results and rerun only that case with `run --tests --psi-work-budget`
+in a focused copy. Preserve the original test body and inputs, including
+both target emissions from the same retained artifact. Record the budget
+and each engine's outcome separately. An incomplete comparison stays
+incomplete until both observations can be compared.
