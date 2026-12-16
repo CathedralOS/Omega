@@ -8986,3 +8986,159 @@ fn x86_readonly_packed_load256_rematerializes_without_spill_slot_while_unknown_b
         );
     }
 }
+
+#[test]
+fn runtime_spill_and_rematerialization_refuse_borrowed_case_dispatch_pointer() {
+    let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+    let jump_row = env.constraint(keys.jump).unwrap();
+    let ret_row = env.constraint(keys.return_unit).unwrap();
+
+    let build_program = |attach_borrowed_case: bool| {
+        let mut body = Body {
+            environment: &env,
+            instructions: Vec::new(),
+        };
+        let def_v0 = body.push(
+            SelectedInstructionKind::MaterializeI64 {
+                value: semantic_vocabulary::IntegerValue::Unsigned(42),
+            },
+            keys.materialize_i64,
+            &[0],
+        );
+        body.push(SelectedInstructionKind::CopyI64, keys.copy_i64, &[0, 1]);
+        let regs = vec![
+            VirtualRegister {
+                id: VirtualRegisterId(0),
+                scalar_type: unsigned(64),
+                class: gpr_class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: def_v0,
+                    operand: 0,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            },
+            scratch(1, gpr_class, unsigned(64)),
+        ];
+        let mut selected = program(&env, Vec::new(), regs, body, Vec::new());
+        let plan = Arc::make_mut(&mut selected.plan);
+        let func = &mut plan.functions[0];
+        let b0_insts = std::mem::take(&mut func.blocks[0].instructions);
+        let target_b = BlockId::new(2).unwrap();
+        let structural_case =
+            attach_borrowed_case.then(|| selected_instructions::SelectedStructuralCaseEdge {
+                source: selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                    place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    pointer: VirtualRegisterId(0),
+                    byte_size: 16,
+                },
+                case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+                case_tag: 0,
+                payloads: Vec::new(),
+                cleanup_actions: Vec::new(),
+            });
+        func.blocks = vec![
+            SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: b0_insts,
+                terminator: SelectedTerminator::Jump {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(10),
+                        kind: SelectedInstructionKind::Jump,
+                        constraint: jump_row.key,
+                        operands: Vec::new(),
+                        implicit_uses: jump_row.implicit_uses.clone(),
+                        implicit_defs: jump_row.implicit_defs.clone(),
+                        clobbers: jump_row.clobbers.clone(),
+                        provenance: Default::default(),
+                    },
+                    successor: SelectedSuccessor {
+                        block: SelectedBlockId(1),
+                        psi_edge: Some(EdgeId::new(1).unwrap()),
+                        source_target: target_b,
+                        role: SelectedSuccessorRole::Semantic,
+                        bindings: Vec::new(),
+                        structural_bindings: Vec::new(),
+                        structural_case,
+                        work: Vec::new(),
+                    },
+                },
+            },
+            SelectedBlock {
+                id: SelectedBlockId(1),
+                origin: SelectedBlockOrigin::Source(target_b),
+                instructions: Vec::new(),
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(11),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: ret_row.key,
+                        operands: Vec::new(),
+                        implicit_uses: ret_row.implicit_uses.clone(),
+                        implicit_defs: ret_row.implicit_defs.clone(),
+                        clobbers: ret_row.clobbers.clone(),
+                        provenance: Default::default(),
+                    },
+                    psi_return_edge: EdgeId::new(2).unwrap(),
+                },
+            },
+        ]
+        .into();
+        selected
+    };
+
+    // Positive control without Borrowed case dispatch pointer: both rematerialization and spill succeed.
+    let without_case = build_program(false);
+    assert!(
+        rematerialize_selected_runtime_value(
+            &without_case,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+            &dominance(&without_case),
+        )
+        .is_ok(),
+        "control constant v0 without Borrowed case pointer should rematerialize"
+    );
+    assert!(
+        spill_selected_runtime_value(
+            &without_case,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+            &dominance(&without_case),
+        )
+        .is_ok(),
+        "control constant v0 without Borrowed case pointer should spill"
+    );
+
+    // Negative twin with Borrowed { pointer: v0 }: both rematerialization and spill must fail closed.
+    let with_case = build_program(true);
+    assert!(matches!(
+        rematerialize_selected_runtime_value(
+            &with_case,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+            &dominance(&with_case),
+        ),
+        Err(RuntimeRematerializationError::UnsupportedUse)
+    ));
+    assert!(matches!(
+        spill_selected_runtime_value(
+            &with_case,
+            0,
+            VirtualRegisterId(0),
+            &env,
+            budget(),
+            &dominance(&with_case),
+        ),
+        Err(RuntimeSpillError::UnsupportedUse)
+    ));
+}
