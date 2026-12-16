@@ -2885,6 +2885,34 @@ machine record_destination(
     }
 }
 
+// The parser consumes the reference access before parsing the target.
+// For a shared scalar view, every bit pattern is valid on both sides.
+// Leave layout-dependent and domain-qualified storage to their own checks.
+machine shared_scalar_view(
+    pool: @|tside|::TypePool,
+    cast: |exprs|::TableCastExpression,
+    source: u32,
+    target: u32
+) -> bool {
+    let original: u32 = |tside|::type_data_a(pool, source);
+    let bits: u32 = width(pool, original);
+    |tside|::type_kind(pool, source) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(pool, source) == |tside|::REF_ACCESS_SHARED && cast.form.recast_access == |semantics|::REF_SHARED
+        && cast.domain == |numeric|::ARITH_EXACT && cast.semantic_domain.name.path.count == 0 && cast.semantic_domain.arguments.count == 0 && bits != 0
+        && bits == width(pool, target)
+
+    machine width(
+        pool: @|tside|::TypePool,
+        scalar: u32
+    ) -> u32 {
+        let kind: u8 = |tside|::type_kind(pool, scalar);
+        transition {
+            kind == |tside|::TY_KIND_INT -> |tside|::type_data_b(pool, scalar),
+            kind == |tside|::TY_KIND_FLOAT -> |tside|::type_data_a(pool, scalar),
+            _ -> 0
+        }
+    }
+}
+
 machine finish_expression_type(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -3197,13 +3225,14 @@ machine finish_expression_type(
                                     let kind: u8 = |tside|::type_kind(@typed.pool, src_ty);
                                     let invalid_proof: bool = kind == |tside|::TY_KIND_MATHEMATICAL_INTEGER && (typed.projection.machine_symbol == 0
                                         || expression.form.tag != |semantics|::CAST_FORM_VALUE || !|projections|::is_natural(typed, dst_ty));
-                                    match src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE || kind == |tside|::TY_KIND_POLICY_INTEGER
-                                            || invalid_proof {
-                                        true -> {
+                                    let recast: bool = |semantics|::cast_form_is_recast(expression.form);
+                                    match {
+                                        src_ty == |tside|::TYPE_NONE || dst_ty == |tside|::TYPE_NONE || kind == |tside|::TY_KIND_POLICY_INTEGER || invalid_proof || (recast && !shared_scalar_view(@typed.pool, expression, src_ty, dst_ty)) -> {
                                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_CAST, span_start, span_end, dst_ty, src_ty);
                                             |tside|::TYPE_NONE
                                         },
-                                        false -> dst_ty
+                                        recast -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, dst_ty, |tside|::REF_ACCESS_SHARED, 0),
+                                        _ -> dst_ty
                                     }
                                 }
                             }

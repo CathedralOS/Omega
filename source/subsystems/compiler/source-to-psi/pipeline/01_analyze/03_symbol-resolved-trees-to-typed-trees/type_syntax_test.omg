@@ -742,6 +742,79 @@ public machine test_comparisons_keep_distinct_fixed_integer_operands()
     }
 }
 
+public machine test_recast_preserves_the_shared_scalar_view()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "bits");
+    let input: u32 = |rside|::intern_name(@mutable resolved.names, "x");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 4);
+    resolved.expr_syms[0] = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, owner, input, false, 0, 5, 6);
+    resolved.type_syms[0] = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "u64"), |rside|::NS_TYPE);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { .. } };
+    tables.type_references.count = 1;
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(5, 6), .. };
+    tables.expressions.count = 2;
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1) };
+    tables.statements.count = 1;
+    tables.statements.handles[0] = make_handle(0);
+    tables.statements.handle_count = 1;
+    let shared: |semantics|::CastForm = |semantics|::cast_form_recast(|semantics|::REF_SHARED);
+    check(@mutable tables, @resolved, owner, |tside|::TYPE_I64, shared, true);
+    check(@mutable tables, @resolved, owner, |tside|::TYPE_F64, shared, true);
+    check(@mutable tables, @resolved, owner, |tside|::TYPE_I32, shared, false);
+    check(@mutable tables, @resolved, owner, |tside|::TYPE_ADDRESS, shared, false);
+    check(@mutable tables, @resolved, owner, |tside|::TYPE_I64, |semantics|::cast_form_recast(|semantics|::REF_MUTABLE), false);
+
+    machine check(
+        tables: @mutable |trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        owner: u32,
+        operand: u32,
+        form: |semantics|::CastForm,
+        accepted: bool
+    )
+        crashes? Trap
+    {
+        tables.expressions.nodes[1] = |exprs|::ExpressionNode::Cast {
+            expression: |exprs|::TableCastExpression {
+                value: make_handle(0),
+                target_type: make_handle(0),
+                domain: |numeric|::ARITH_EXACT,
+                form: form,
+                ..
+            }
+        };
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |type_declarations|::init_typed_side_table(resolved, @mutable typed);
+        let symbol: u64 = resolved.expr_syms[0] as u64;
+        transition symbol > 0 && symbol <= typed.sym_types.length {
+            false -> require_ok(false),
+            true -> {
+                let view: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, operand, |tside|::REF_ACCESS_SHARED, 0);
+                typed.sym_types[symbol - 1] = view;
+                let declaration: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+                mutable parameters: |machines|::ParameterPage;
+                mutable clauses: |machines|::ClausePage = zero_value::<|machines|::ClausePage>();
+                |typer|::type_machine_body("bits x", tables, resolved, @parameters, @clauses, declaration, owner, @mutable typed);
+                let target: u32 = typed.expr_types[1];
+                match accepted {
+                    false -> require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_INVALID_CAST),
+                    true -> {
+                        require_ok(|tside|::is_ok(@typed) && typed.expr_types[0] == view);
+                        require_ok(|tside|::type_kind(@typed.pool, target) == |tside|::TY_KIND_REFERENCE);
+                        require_ok(|tside|::type_data_a(@typed.pool, target) == |tside|::TYPE_U64 && |tside|::type_data_b(@typed.pool, target) == |tside|::REF_ACCESS_SHARED);
+                    }
+                };
+            }
+        }
+    }
+}
+
 public machine test_cyclic_reference_has_no_ranking_default()
     satisfies TypeSyntaxTests::run
     crashes? Trap
