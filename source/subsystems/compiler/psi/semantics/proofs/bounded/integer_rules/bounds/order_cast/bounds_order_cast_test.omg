@@ -11,8 +11,7 @@ machine assert_true(
     crashes? Trap
 {
     transition cond {
-        true -> {
-        },
+        true -> {},
         false -> {
             crash Trap;
         }
@@ -56,6 +55,9 @@ public machine test_cast_origin_selection()
     let maxs: [i64; 8] = [2147483647i64, 255i64, 32767i64, 0i64, 0i64, 0i64, 0i64, 0i64];
     let hi_sel: |boc|::CastOriginSelection = |boc|::select_tightest_cast_origin(has_ep, maxs, 3u64, false);
     assert_true(hi_sel.found && hi_sel.origin_index == 1u64);
+
+    // Count exceeding fixed capacity fails closed instead of silently truncating.
+    assert_true(!|boc|::select_tightest_cast_origin(has_ep, maxs, 9u64, false).found);
 }
 
 public machine test_float_exact_carrier_and_literal_decomp()
@@ -67,18 +69,21 @@ public machine test_float_exact_carrier_and_literal_decomp()
     assert_true(|boc|::carrier_all_values_float_exact(25u64, true, |boc|::FLOAT_BINARY32));
     assert_true(!|boc|::carrier_all_values_float_exact(25u64, false, |boc|::FLOAT_BINARY32));
     assert_true(!|boc|::carrier_all_values_float_exact(32u64, true, |boc|::FLOAT_BINARY32));
-    // Binary64: u53 & i54 fit; u64 does not.
+    // Binary64: u53 & i54 fit; u64 does not; unknown float format fails closed.
     assert_true(|boc|::carrier_all_values_float_exact(53u64, false, |boc|::FLOAT_BINARY64));
     assert_true(|boc|::carrier_all_values_float_exact(54u64, true, |boc|::FLOAT_BINARY64));
     assert_true(!|boc|::carrier_all_values_float_exact(64u64, false, |boc|::FLOAT_BINARY64));
+    assert_true(!|boc|::carrier_all_values_float_exact(24u64, false, 99u64));
 
     // 24 = 3 * 2^3 (bit_length = 5) is exact in f32.
     let d24: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(24u64, |boc|::FLOAT_BINARY32);
     assert_true(d24.exact && d24.odd_significand == 3u64 && d24.trailing_zeros == 3u64 && d24.bit_length == 5u64);
 
-    // 2^24 + 1 = 16777217 is NOT exact in f32, IS exact in f64.
+    // 2^24 + 1 = 16777217 is NOT exact in f32, IS exact in f64; unknown format fails closed.
     let d_f32: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(16777217u64, |boc|::FLOAT_BINARY32);
     assert_true(!d_f32.exact);
     let d_f64: |boc|::FloatLiteralDecomp = |boc|::decompose_float_exact_literal(16777217u64, |boc|::FLOAT_BINARY64);
     assert_true(d_f64.exact);
+    assert_true(!|boc|::decompose_float_exact_literal(0u64, 99u64).exact);
+    assert_true(!|boc|::decompose_float_exact_literal(24u64, 99u64).exact);
 }
