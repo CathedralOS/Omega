@@ -597,9 +597,7 @@ pub(crate) fn type_mentions_parameters(
                                 type_mentions_parameters(syntax, *argument, substitution)
                             }),
 
-                        TypeConstraintNode::Named(_) | TypeConstraintNode::ArithmeticDomain(_) => {
-                            false
-                        }
+                        TypeConstraintNode::Named(_) => false,
                     })
         }
         TypeReferenceNode::Reference { referee, .. } => {

@@ -364,7 +364,6 @@ impl<'source> FileQualifiers<'source> {
                                 self.mark_type_reference(trees, argument, role);
                             }
                         }
-                        TypeConstraintNode::ArithmeticDomain(_) => {}
                     }
                 }
             }

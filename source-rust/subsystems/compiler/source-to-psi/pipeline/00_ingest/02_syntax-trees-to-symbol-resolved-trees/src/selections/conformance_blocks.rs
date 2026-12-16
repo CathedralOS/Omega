@@ -1479,9 +1479,6 @@ fn collect_result_dispatch(
                 .span_or_empty(constrained.constraints)
             {
                 match constraint {
-                    TypeConstraint::ArithmeticDomain(domain) => {
-                        terms.push(format!("arithmetic:{}", domain.name()));
-                    }
                     TypeConstraint::Domain(domain) => {
                         let symbol = program
                             .symbols

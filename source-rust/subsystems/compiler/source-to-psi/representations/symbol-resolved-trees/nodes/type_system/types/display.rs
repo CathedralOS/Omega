@@ -39,8 +39,6 @@ impl TypeConstraint {
                 let _ = domain.arguments;
                 format!("in {}", domain.name)
             }
-
-            TypeConstraint::ArithmeticDomain(domain) => format!("in {}", domain.name()),
         }
     }
 }

@@ -1225,9 +1225,7 @@ pub(crate) fn type_reference_mentions_parameter(
                                 type_reference_mentions_parameter(syntax, argument, substitution)
                             }),
 
-                        TypeConstraintNode::Named(_) | TypeConstraintNode::ArithmeticDomain(_) => {
-                            false
-                        }
+                        TypeConstraintNode::Named(_) => false,
                     })
         }
         TypeReferenceNode::FixedArray { element_type, .. } => {

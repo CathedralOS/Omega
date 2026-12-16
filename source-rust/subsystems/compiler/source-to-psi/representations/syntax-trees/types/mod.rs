@@ -411,8 +411,6 @@ impl FixedArrayLength {
 )]
 pub enum TypeConstraintNode {
     Named(Identifier),
-
-    ArithmeticDomain(numerics::arithmetic::ArithmeticDomain),
     Domain(DomainConstraint),
 }
 

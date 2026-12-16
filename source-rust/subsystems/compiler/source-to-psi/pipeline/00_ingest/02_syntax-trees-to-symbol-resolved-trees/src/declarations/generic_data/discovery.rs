@@ -146,7 +146,6 @@ pub(crate) enum ClosedArgumentIdentity {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ClosedConstraintIdentity {
-    Arithmetic(numerics::arithmetic::ArithmeticDomain),
     Declaration(syntax_trees::item::ItemHandle),
     /*
         An indexed declared-domain application: the selected declaration plus

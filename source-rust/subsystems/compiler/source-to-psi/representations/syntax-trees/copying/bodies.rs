@@ -881,10 +881,6 @@ impl SyntaxCopy<'_> {
                         arguments: this.copy_type_reference_handle_span(other, domain.arguments),
                     })
                 }
-
-                TypeConstraintNode::ArithmeticDomain(domain) => {
-                    TypeConstraintNode::ArithmeticDomain(*domain)
-                }
             },
             |this, constraint| this.type_references.append_constraint(constraint),
         )

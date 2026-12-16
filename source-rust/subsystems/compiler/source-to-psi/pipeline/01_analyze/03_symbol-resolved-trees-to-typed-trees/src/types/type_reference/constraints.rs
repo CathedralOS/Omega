@@ -41,10 +41,6 @@ pub(crate) fn lower_type_constraint_node_span_from_table(
                     .collect::<Result<Vec<_>, _>>()?;
                 lower_domain_constraint_node(&domain.name, arguments, exposure)
             }
-
-            resolved::types::TypeConstraintNode::ArithmeticDomain(domain) => {
-                typed::types::TypeConstraintNode::ArithmeticDomain(*domain)
-            }
         };
         lowered.push(constraint);
     }
@@ -132,10 +128,6 @@ fn lower_type_constraint_node_with_context(
                 arguments,
                 exposure,
             ))
-        }
-
-        resolved::types::TypeConstraint::ArithmeticDomain(domain) => {
-            Ok(typed::types::TypeConstraintNode::ArithmeticDomain(*domain))
         }
     }
 }

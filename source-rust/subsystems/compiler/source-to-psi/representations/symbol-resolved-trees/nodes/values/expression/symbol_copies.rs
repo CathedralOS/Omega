@@ -1504,7 +1504,7 @@ impl SymbolCopy<'_, '_> {
                     None,
                 );
             }
-            TypeConstraint::Named(_) | TypeConstraint::ArithmeticDomain(_) => {}
+            TypeConstraint::Named(_) => {}
         }
         constraint
     }

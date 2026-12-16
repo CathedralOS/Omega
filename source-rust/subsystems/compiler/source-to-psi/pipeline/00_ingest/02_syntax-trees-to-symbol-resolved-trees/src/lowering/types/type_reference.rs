@@ -789,10 +789,6 @@ fn lower_type_constraint_handle(
                 receiving_application,
             }))
         }
-
-        syntax::types::TypeConstraintNode::ArithmeticDomain(domain) => {
-            Ok(TypeConstraint::ArithmeticDomain(*domain))
-        }
     }
 }
 
