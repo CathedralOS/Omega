@@ -292,7 +292,7 @@ public machine term_shift(
             w_kind[0] = 0u8;
             w_handle[0] = root;
             w_scope[0] = cutoff;
-            step(nodes, len, amount, @mutable w_kind, @mutable w_handle, @mutable w_scope, 1u64, @mutable vals, 0u64, 65536u64)
+            step(nodes, len, amount, @mutable w_kind[..], @mutable w_handle[..], @mutable w_scope[..], 1u64, @mutable vals[..], 0u64, 65536u64)
         }
     }
 
@@ -333,18 +333,18 @@ public machine term_shift(
         sc: u32,
         arity: u64,
         rem: u64,
-        w_kind: @mutable [u8; 64],
-        w_handle: @mutable [u32; 64],
-        w_scope: @mutable [u32; 64],
+        w_kind: @mutable [u8],
+        w_handle: @mutable [u32],
+        w_scope: @mutable [u32],
         sp: u64
     ) -> WorkPushResult
-        requires arity <= 4u64 && rem <= arity && sp <= MAX_TERM_STACK
-        ensures result.next_sp <= MAX_TERM_STACK
+        requires arity <= 4u64 && rem <= arity && sp <= w_kind.length && w_handle.length == w_kind.length && w_scope.length == w_kind.length
+        ensures result.next_sp <= w_kind.length
         terminates by rem
     {
         transition rem > 0u64 {
             true ->
-                match sp < MAX_TERM_STACK {
+                match sp < w_kind.length {
                     true -> {
                         let slot: u64 = rem - 1u64;
                         let binders: u32 = term_child_binders(node.tag, slot);
@@ -369,11 +369,11 @@ public machine term_shift(
         len: u32,
         h: u32,
         node: TermNode,
-        vals: @mutable [u32; 64],
+        vals: @mutable [u32],
         vsp: u64
     ) -> StepUpdateResult
-        requires vsp <= MAX_TERM_STACK
-        ensures result.next_vsp <= MAX_TERM_STACK
+        requires vsp <= vals.length
+        ensures result.next_vsp <= vals.length
     {
         let arity: u64 = term_child_count(node.tag);
         match arity == 0u64 || vsp < arity {
@@ -385,12 +385,24 @@ public machine term_shift(
             _ -> {
                 let base: u64 = vsp - arity;
                 let r0: u32 = vals[base];
-                let r1: u32 = match arity >= 2u64 {
-                    true -> vals[base + 1u64],
+                let r1: u32 = match arity >= 2u64 && base < vsp - 1u64 {
+                    true -> {
+                        let i1: u64 = base + 1u64;
+                        match i1 < vals.length {
+                            true -> vals[i1],
+                            _ -> node.c1
+                        }
+                    },
                     _ -> node.c1
                 };
-                let r2: u32 = match arity >= 3u64 {
-                    true -> vals[base + 2u64],
+                let r2: u32 = match arity >= 3u64 && base < vsp - 2u64 {
+                    true -> {
+                        let i2: u64 = base + 2u64;
+                        match i2 < vals.length {
+                            true -> vals[i2],
+                            _ -> node.c2
+                        }
+                    },
                     _ -> node.c2
                 };
                 let r3: u32 = match arity >= 4u64 {
@@ -429,15 +441,15 @@ public machine term_shift(
         nodes: @mutable [TermNode],
         len: u32,
         amount: u32,
-        w_kind: @mutable [u8; 64],
-        w_handle: @mutable [u32; 64],
-        w_scope: @mutable [u32; 64],
+        w_kind: @mutable [u8],
+        w_handle: @mutable [u32],
+        w_scope: @mutable [u32],
         wsp: u64,
-        vals: @mutable [u32; 64],
+        vals: @mutable [u32],
         vsp: u64,
         remaining_steps: u64
     ) -> TermOpResult
-        requires wsp <= MAX_TERM_STACK && vsp <= MAX_TERM_STACK
+        requires wsp <= w_kind.length && w_handle.length == w_kind.length && w_scope.length == w_kind.length && vsp <= vals.length
         terminates by remaining_steps
     {
         transition wsp > 0u64 {
@@ -463,7 +475,7 @@ public machine term_shift(
                                         let arity: u64 = term_child_count(node.tag);
                                         match arity == 0u64 {
                                             true ->
-                                                match vsp >= MAX_TERM_STACK {
+                                                match vsp >= vals.length {
                                                     true ->
                                                         TermOpResult {
                                                             status: KERNEL_ERR_STACK_OVERFLOW,
@@ -533,7 +545,7 @@ public machine term_shift(
                                                         }
                                                 },
                                             _ ->
-                                                match nwsp + 1u64 + arity > MAX_TERM_STACK {
+                                                match arity > w_kind.length - wsp {
                                                     true ->
                                                         TermOpResult {
                                                             status: KERNEL_ERR_STACK_OVERFLOW,
@@ -640,7 +652,7 @@ machine term_remap(
     mutable memo: |remap|::RemapMemo;
     |remap|::rm_init(@mutable memo);
     |remap|::rm_begin(@mutable memo);
-    step(@mutable memo, len, nodes, len, mode, param, @mutable w_kind, @mutable w_handle, @mutable w_scope, 1u64, @mutable vals, 0u64, 65536u64)
+    step(@mutable memo, len, nodes, len, mode, param, @mutable w_kind[..], @mutable w_handle[..], @mutable w_scope[..], 1u64, @mutable vals[..], 0u64, 65536u64)
 
     machine zero_u8(
         buf: @mutable [u8],
@@ -682,13 +694,13 @@ machine term_remap(
         h: u32,
         node: TermNode,
         sc: u32,
-        vals: @mutable [u32; 64],
+        vals: @mutable [u32],
         vsp: u64
     ) -> StepUpdateResult
-        requires vsp <= MAX_TERM_STACK
-        ensures result.next_vsp <= MAX_TERM_STACK
+        requires vsp <= vals.length
+        ensures result.next_vsp <= vals.length
     {
-        match vsp >= MAX_TERM_STACK {
+        match vsp >= vals.length {
             true -> StepUpdateResult {
                     status: KERNEL_ERR_STACK_OVERFLOW,
                     next_len: len,
@@ -857,18 +869,18 @@ machine term_remap(
         sc: u32,
         arity: u64,
         rem: u64,
-        w_kind: @mutable [u8; 64],
-        w_handle: @mutable [u32; 64],
-        w_scope: @mutable [u32; 64],
+        w_kind: @mutable [u8],
+        w_handle: @mutable [u32],
+        w_scope: @mutable [u32],
         sp: u64
     ) -> WorkPushResult
-        requires arity <= 4u64 && rem <= arity && sp <= MAX_TERM_STACK
-        ensures result.next_sp <= MAX_TERM_STACK
+        requires arity <= 4u64 && rem <= arity && sp <= w_kind.length && w_handle.length == w_kind.length && w_scope.length == w_kind.length
+        ensures result.next_sp <= w_kind.length
         terminates by rem
     {
         transition rem > 0u64 {
             true ->
-                match sp < MAX_TERM_STACK {
+                match sp < w_kind.length {
                     true -> {
                         let slot: u64 = rem - 1u64;
                         let binders: u32 = match mode == 2u8 {
@@ -896,11 +908,11 @@ machine term_remap(
         len: u32,
         h: u32,
         node: TermNode,
-        vals: @mutable [u32; 64],
+        vals: @mutable [u32],
         vsp: u64
     ) -> StepUpdateResult
-        requires vsp <= MAX_TERM_STACK
-        ensures result.next_vsp <= MAX_TERM_STACK
+        requires vsp <= vals.length
+        ensures result.next_vsp <= vals.length
     {
         let arity: u64 = term_child_count(node.tag);
         match arity == 0u64 || vsp < arity {
@@ -912,12 +924,24 @@ machine term_remap(
             _ -> {
                 let base: u64 = vsp - arity;
                 let r0: u32 = vals[base];
-                let r1: u32 = match arity >= 2u64 {
-                    true -> vals[base + 1u64],
+                let r1: u32 = match arity >= 2u64 && base < vsp - 1u64 {
+                    true -> {
+                        let i1: u64 = base + 1u64;
+                        match i1 < vals.length {
+                            true -> vals[i1],
+                            _ -> node.c1
+                        }
+                    },
                     _ -> node.c1
                 };
-                let r2: u32 = match arity >= 3u64 {
-                    true -> vals[base + 2u64],
+                let r2: u32 = match arity >= 3u64 && base < vsp - 2u64 {
+                    true -> {
+                        let i2: u64 = base + 2u64;
+                        match i2 < vals.length {
+                            true -> vals[i2],
+                            _ -> node.c2
+                        }
+                    },
                     _ -> node.c2
                 };
                 let r3: u32 = match arity >= 4u64 {
@@ -957,10 +981,10 @@ machine term_remap(
         memo: @mutable |remap|::RemapMemo,
         key: |handles|::GenHandle,
         scope: u32,
-        values: @[u32; 64],
+        values: @[u32],
         depth: u64
     ) {
-        match depth > 0u64 && depth <= MAX_TERM_STACK {
+        match depth > 0u64 && depth <= values.length {
             true -> {
                 let result: |handles|::GenHandle = |handles|::GenHandle { index: values[depth - 1u64], generation: 0u32 };
                 // If all overflow slots are taken the next visit simply recomputes.
@@ -977,15 +1001,15 @@ machine term_remap(
         len: u32,
         mode: u8,
         param: u32,
-        w_kind: @mutable [u8; 64],
-        w_handle: @mutable [u32; 64],
-        w_scope: @mutable [u32; 64],
+        w_kind: @mutable [u8],
+        w_handle: @mutable [u32],
+        w_scope: @mutable [u32],
         wsp: u64,
-        vals: @mutable [u32; 64],
+        vals: @mutable [u32],
         vsp: u64,
         remaining_steps: u64
     ) -> TermOpResult
-        requires wsp <= MAX_TERM_STACK && vsp <= MAX_TERM_STACK
+        requires wsp <= w_kind.length && w_handle.length == w_kind.length && w_scope.length == w_kind.length && vsp <= vals.length
         terminates by remaining_steps
     {
         transition wsp > 0u64 {
@@ -1012,7 +1036,7 @@ machine term_remap(
                                         let arity: u64 = term_child_count(node.tag);
                                         let cached: |remap|::RemapLookup = |remap|::rm_get(memo, key, sc);
                                         transition {
-                                            cached.found && vsp < MAX_TERM_STACK -> {
+                                            cached.found && vsp < vals.length -> {
                                                 vals[vsp] = cached.result.index;
                                                 step(
                                                     memo,
@@ -1060,7 +1084,7 @@ machine term_remap(
                                                 }
                                             },
                                             _ ->
-                                                match nwsp + 1u64 + arity > MAX_TERM_STACK {
+                                                match arity > w_kind.length - wsp {
                                                     true ->
                                                         TermOpResult {
                                                             status: KERNEL_ERR_STACK_OVERFLOW,
@@ -1225,7 +1249,7 @@ public machine weak_head_normalize(
     zero_u32(@mutable f_parent[..], 0u64);
     zero_u64(@mutable f_slot[..], 0u64);
     let work_budget: u64 = ((budget.remaining_steps as u64) + 1u64) * 130u64;
-    focus_loop(nodes, len, decls, root, budget, @mutable f_parent, @mutable f_slot, 0u64, work_budget)
+    focus_loop(nodes, len, decls, root, budget, @mutable f_parent[..], @mutable f_slot[..], 0u64, work_budget)
 
     machine zero_u32(
         buf: @mutable [u32],
@@ -1265,12 +1289,12 @@ public machine weak_head_normalize(
         decls: @[Declaration],
         cur: u32,
         budget: Budget,
-        f_parent: @mutable [u32; 64],
-        f_slot: @mutable [u64; 64],
+        f_parent: @mutable [u32],
+        f_slot: @mutable [u64],
         fsp: u64,
         remaining_work: u64
     ) -> TermOpResult
-        requires fsp <= MAX_TERM_STACK
+        requires fsp <= f_parent.length && f_slot.length == f_parent.length
         terminates by remaining_work
     {
         transition remaining_work == 0u64 {
@@ -1328,7 +1352,7 @@ public machine weak_head_normalize(
                                 let slot: u64 = weak_head_focus_slot(n.tag);
                                 match slot < 4u64 {
                                     true ->
-                                        match fsp < MAX_TERM_STACK {
+                                        match fsp < f_parent.length {
                                             true -> {
                                                 f_parent[fsp] = cur;
                                                 f_slot[fsp] = slot;
@@ -1373,12 +1397,12 @@ public machine weak_head_normalize(
         decls: @[Declaration],
         cur: u32,
         budget: Budget,
-        f_parent: @mutable [u32; 64],
-        f_slot: @mutable [u64; 64],
+        f_parent: @mutable [u32],
+        f_slot: @mutable [u64],
         fsp: u64,
         remaining_work: u64
     ) -> TermOpResult
-        requires fsp <= MAX_TERM_STACK
+        requires fsp <= f_parent.length && f_slot.length == f_parent.length
         terminates by remaining_work
     {
         transition remaining_work == 0u64 {
@@ -1580,8 +1604,8 @@ public machine assumption_closure_count(
             mutable d_stack: [u32; 64];
             zero_u32(@mutable t_stack[..], 0u64);
             zero_u32(@mutable d_stack[..], 0u64);
-            let tsp0: u64 = seed_roots(root_terms, @mutable t_stack, 0u64, 0u64);
-            run(nodes, len, decls, @mutable seen_terms, @mutable seen_decls, @mutable t_stack, tsp0, @mutable d_stack, 0u64, 0u64, 4096u64)
+            let tsp0: u64 = seed_roots(root_terms, @mutable t_stack[..], 0u64, 0u64);
+            run(nodes, len, decls, @mutable seen_terms[..], @mutable seen_decls[..], @mutable t_stack[..], tsp0, @mutable d_stack[..], 0u64, 0u64, 4096u64)
         }
     }
 
@@ -1603,15 +1627,15 @@ public machine assumption_closure_count(
 
     machine seed_roots(
         roots: @[u32],
-        t_stack: @mutable [u32; 64],
+        t_stack: @mutable [u32],
         root_index: u64,
         tsp: u64
     ) -> u64
-        requires root_index <= roots.length && tsp <= MAX_TERM_STACK
-        ensures result <= MAX_TERM_STACK
+        requires root_index <= roots.length && tsp <= t_stack.length
+        ensures result <= t_stack.length
         terminates by roots.length - root_index
     {
-        transition root_index < roots.length && tsp < MAX_TERM_STACK {
+        transition root_index < roots.length && tsp < t_stack.length {
             true -> {
                 t_stack[tsp] = roots[root_index];
                 seed_roots(roots, t_stack, root_index + 1u64, tsp + 1u64)
@@ -1621,10 +1645,10 @@ public machine assumption_closure_count(
     }
 
     machine mark_bit256(
-        bits: @mutable [u64; 4],
+        bits: @mutable [u64],
         idx: u64
     ) -> bool
-        requires idx < 256u64
+        requires idx < 256u64 && bits.length >= 4u64
     {
         let w: u64 = idx / 64u64;
         let b: u64 = idx % 64u64;
@@ -1638,16 +1662,16 @@ public machine assumption_closure_count(
         nodes: @[TermNode],
         len: u32,
         decls: @[Declaration],
-        seen_terms: @mutable [u64; 4],
-        seen_decls: @mutable [u64; 4],
-        t_stack: @mutable [u32; 64],
+        seen_terms: @mutable [u64],
+        seen_decls: @mutable [u64],
+        t_stack: @mutable [u32],
         tsp: u64,
-        d_stack: @mutable [u32; 64],
+        d_stack: @mutable [u32],
         dsp: u64,
         count: u64,
         remaining_steps: u64
     ) -> u64
-        requires tsp <= MAX_TERM_STACK && dsp <= MAX_TERM_STACK
+        requires seen_terms.length >= 4u64 && seen_decls.length >= 4u64 && t_stack.length >= 2u64 && tsp <= t_stack.length && dsp <= d_stack.length
         terminates by remaining_steps
     {
         transition remaining_steps == 0u64 {
@@ -1675,7 +1699,7 @@ public machine assumption_closure_count(
                                                             _ ->
                                                                 match mark_bit256(seen_decls, di) {
                                                                     true ->
-                                                                        match dsp < MAX_TERM_STACK {
+                                                                        match dsp < d_stack.length {
                                                                             true -> {
                                                                                 d_stack[dsp] = n.payload;
                                                                                 run(
@@ -1713,7 +1737,7 @@ public machine assumption_closure_count(
                                                     },
                                                     _ -> {
                                                         let arity: u64 = term_child_count(n.tag);
-                                                        match ntsp + arity > MAX_TERM_STACK {
+                                                        match arity > t_stack.length - ntsp {
                                                             true -> ASSUMPTION_CLOSURE_ERR,
                                                             _ -> {
                                                                 let next_tsp: u64 = push_node_children(n, arity, 0u64, t_stack, ntsp);
@@ -1777,14 +1801,14 @@ public machine assumption_closure_count(
         n: TermNode,
         arity: u64,
         slot: u64,
-        t_stack: @mutable [u32; 64],
+        t_stack: @mutable [u32],
         tsp: u64
     ) -> u64
-        requires slot <= arity && arity <= 4u64 && tsp <= MAX_TERM_STACK
-        ensures result <= MAX_TERM_STACK
+        requires slot <= arity && arity <= 4u64 && tsp <= t_stack.length
+        ensures result <= t_stack.length
         terminates by arity - slot
     {
-        transition slot < arity && tsp < MAX_TERM_STACK {
+        transition slot < arity && tsp < t_stack.length {
             true -> {
                 t_stack[tsp] = term_child_at(n, slot);
                 push_node_children(n, arity, slot + 1u64, t_stack, tsp + 1u64)

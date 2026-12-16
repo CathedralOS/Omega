@@ -171,7 +171,7 @@ public machine level_parameter_arity(
     mutable pending: [u32; 64];
     zero_u32(@mutable pending[..], 0u64);
     pending[0u64] = root;
-    walk(nodes, len, @mutable pending, 1u64, 0u32, 65536u64)
+    walk(nodes, len, @mutable pending[..], 1u64, 0u32, 65536u64)
 
     machine zero_u32(
         buf: @mutable [u32],
@@ -192,12 +192,12 @@ public machine level_parameter_arity(
     machine walk(
         nodes: @[LevelNode],
         len: u32,
-        pending: @mutable [u32; 64],
+        pending: @mutable [u32],
         sp: u64,
         arity: u32,
         remaining_steps: u64
     ) -> u32
-        requires sp <= MAX_WORK_STACK
+        requires sp <= pending.length
         terminates by remaining_steps
     {
         transition sp == 0u64 {
@@ -230,7 +230,7 @@ public machine level_parameter_arity(
                                         walk(nodes, len, pending, sp, arity, remaining_steps - 1u64)
                                     },
                                     3u8 ->
-                                        match sp < MAX_WORK_STACK {
+                                        match sp < pending.length {
                                             true -> {
                                                 pending[next_sp] = n.right;
                                                 pending[sp] = n.left;
@@ -443,7 +443,7 @@ public machine level_normalize(
     zero_u64(@mutable pend_off[..], 0u64);
     pend_h[0u64] = root;
     pend_off[0u64] = 0u64;
-    walk(nodes, len, @mutable pend_h, @mutable pend_off, 1u64, @mutable form, 65536u64);
+    walk(nodes, len, @mutable pend_h[..], @mutable pend_off[..], 1u64, @mutable form, 65536u64);
     match form.ok && form.count > 0u64 && form.max_param_offset >= form.constant {
         true -> {
             form.constant = 0u64;
@@ -487,13 +487,13 @@ public machine level_normalize(
     machine walk(
         nodes: @[LevelNode],
         len: u32,
-        pend_h: @mutable [u32; 64],
-        pend_off: @mutable [u64; 64],
+        pend_h: @mutable [u32],
+        pend_off: @mutable [u64],
         sp: u64,
         form: @mutable NormalLevel,
         remaining_steps: u64
     )
-        requires sp <= MAX_WORK_STACK
+        requires sp <= pend_h.length && pend_off.length == pend_h.length
         terminates by remaining_steps
     {
         transition sp > 0u64 && form.ok {
@@ -537,7 +537,7 @@ public machine level_normalize(
                                             }
                                         },
                                     3u8 ->
-                                        match sp < MAX_WORK_STACK {
+                                        match sp < pend_h.length {
                                             true -> {
                                                 pend_h[next_sp] = n.right;
                                                 pend_off[next_sp] = off;
@@ -722,7 +722,7 @@ public machine level_instantiate(
     zero_u32(@mutable values[..], 0u64);
     work_kind[0] = 0u8;
     work_handle[0] = root;
-    step(nodes, len, arguments, @mutable work_kind, @mutable work_handle, 1u64, @mutable values, 0u64, 65536u64)
+    step(nodes, len, arguments, @mutable work_kind[..], @mutable work_handle[..], 1u64, @mutable values[..], 0u64, 65536u64)
 
     machine zero_u8(
         buf: @mutable [u8],
@@ -760,14 +760,14 @@ public machine level_instantiate(
         nodes: @mutable [LevelNode],
         len: u32,
         arguments: @[u32],
-        work_kind: @mutable [u8; 64],
-        work_handle: @mutable [u32; 64],
+        work_kind: @mutable [u8],
+        work_handle: @mutable [u32],
         wsp: u64,
-        values: @mutable [u32; 64],
+        values: @mutable [u32],
         vsp: u64,
         remaining_steps: u64
     ) -> LevelAllocResult
-        requires wsp <= MAX_WORK_STACK && vsp <= MAX_WORK_STACK
+        requires wsp <= work_kind.length && work_handle.length == work_kind.length && vsp <= values.length
         terminates by remaining_steps
     {
         transition wsp > 0u64 {
@@ -791,7 +791,7 @@ public machine level_instantiate(
                                         let n: LevelNode = nodes[idx];
                                         match n.tag {
                                             0u8 ->
-                                                match vsp < MAX_WORK_STACK {
+                                                match vsp < values.length {
                                                     true -> {
                                                         values[vsp] = wh;
                                                         step(
@@ -817,7 +817,7 @@ public machine level_instantiate(
                                                 let ai: u64 = n.payload as u64;
                                                 match ai < arguments.length {
                                                     true ->
-                                                        match vsp < MAX_WORK_STACK {
+                                                        match vsp < values.length {
                                                             true -> {
                                                                 values[vsp] = arguments[ai];
                                                                 step(
@@ -850,7 +850,7 @@ public machine level_instantiate(
                                                 }
                                             },
                                             2u8 ->
-                                                match next_wsp + 2u64 <= MAX_WORK_STACK {
+                                                match work_kind.length >= 2u64 && next_wsp <= work_kind.length - 2u64 {
                                                     true -> {
                                                         work_kind[next_wsp] = 1u8;
                                                         work_handle[next_wsp] = 0u32;
@@ -876,7 +876,7 @@ public machine level_instantiate(
                                                         }
                                                 },
                                             3u8 ->
-                                                match next_wsp + 3u64 <= MAX_WORK_STACK {
+                                                match work_kind.length >= 3u64 && next_wsp <= work_kind.length - 3u64 {
                                                     true -> {
                                                         work_kind[next_wsp] = 2u8;
                                                         work_handle[next_wsp] = 0u32;
