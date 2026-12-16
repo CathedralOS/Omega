@@ -1828,7 +1828,6 @@ dependencies = [
  "package-compilation",
  "package-manager",
  "platform-custody",
- "prepared-source",
  "product-publication",
  "provider-admission",
  "provider-choice-inputs",
@@ -1860,7 +1859,6 @@ dependencies = [
  "terminal-semantics",
  "terminal-work",
  "tokens",
- "typed-trees",
  "worker-budget",
 ]
 

@@ -2,11 +2,11 @@
 use build_model::behavior_exclusions::AuthoredBehaviorExclusion;
 use package_compilation::normalized_build_settings::EvaluatedBuildSettings;
 use provider_choice_inputs::{NativeBuildSupply, ProviderSelection};
+use source_compiler::representations::source_state::opaque_representations::OpaqueRepresentationSelection;
 use source_declarations::source_selections::{
     RootBinding, ServiceAuditRegistration, TestGroupRegistration, WireCompatibilityDemand,
 };
 use symbols::root_grants::AuthoredRootGrant;
-use typed_trees::source_state::opaque_representations::OpaqueRepresentationSelection;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BuildConfig {
@@ -38,9 +38,9 @@ pub struct ExecutedBuildEntry {
 impl ExecutedBuildEntry {
     pub fn rejoin(
         &self,
-        typed: &typed_trees::source_state::TypedTrees,
+        typed: &source_compiler::representations::source_state::TypedTrees,
     ) -> Result<symbols::SymbolHandle, Vec<diagnostics::Diagnostic>> {
-        typed_trees::source_state::source_subjects::rejoin_build_activation(
+        source_compiler::representations::source_state::source_subjects::rejoin_build_activation(
             typed,
             self.declaration.source().package_identity,
             &self.declaration,
@@ -196,7 +196,7 @@ impl ComputedBuildConfig {
 
     pub fn selected_machine_identity(
         &self,
-        typed: &typed_trees::source_state::TypedTrees,
+        typed: &source_compiler::representations::source_state::TypedTrees,
     ) -> Result<Option<String>, Vec<diagnostics::Diagnostic>> {
         self.executed_entry
             .as_ref()

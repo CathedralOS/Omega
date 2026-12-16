@@ -15,6 +15,10 @@ pub use driver::compile_build::{
 };
 pub use driver::core_store::{CoreArtifactBackend, register_core_artifact_backend};
 pub use driver::declaration_usage::DeclarationUsageAdvisories;
+pub use driver::frontend_stats::{
+    FrontendStageStats, LoweredPsiStageCounts, PreparedStageCounts, ResolvedStageCounts,
+    StageBaselineSnapshot, SyntaxStageCounts, TypedStageCounts,
+};
 pub use driver::package_handoff::{
     InterpretedProviderSelections, PackageHandoffDeclarations, package_handoff_declarations,
     package_handoff_declarations_with_timings,

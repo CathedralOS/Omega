@@ -21,7 +21,6 @@ psi-authorization = { path = "../psi/artifact/authorization" }
 psi-provider-selections = { path = "../psi/execution-inputs/providers" }
 psi-target-layouts = { path = "../psi/execution-inputs/target-layouts" }
 declaration-scope = { path = "../foundation/declaration-scope" }
-prepared-source = { path = "../source-to-psi/representations/prepared-source" }
 provider-choice-inputs = { path = "../source-to-psi/representations/provider-choice-inputs" }
 retained-product-selections = { path = "../source-to-psi/representations/retained-product-selections" }
 review-evidence = { path = "../../package-manager/review/evidence" }
@@ -59,7 +58,6 @@ symbols = { path = "../foundation/declaration-identity" }
 numerics = { path = "../foundation/numerics" }
 language-core = { path = "../foundation/language-core" }
 terminal-semantics = { path = "../psi/semantics" }
-typed-trees = { path = "../source-to-psi/representations/typed-trees" }
 worker-budget = { path = "../foundation/worker-budget" }
 
 [dev-dependencies]
