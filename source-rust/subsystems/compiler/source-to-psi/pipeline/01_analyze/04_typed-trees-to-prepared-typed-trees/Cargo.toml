@@ -18,6 +18,8 @@ application-identity = { path = "../../../../psi/identities/applications" }
 prepared-source = { path = "../../../representations/prepared-source" }
 source-admission = { path = "../../../representations/source-files/custody" }
 source-declarations = { path = "../../../representations/symbol-resolved-trees/declarations" }
+symbol-resolved-trees = { path = "../../../representations/symbol-resolved-trees" }
+syntax-trees = { path = "../../../representations/syntax-trees" }
 typed-trees = { path = "../../../representations/typed-trees" }
 numeric-literals = { path = "../../../../foundation/numeric-literals" }
 source-text = { path = "../../../../../../foundation/source-text" }
