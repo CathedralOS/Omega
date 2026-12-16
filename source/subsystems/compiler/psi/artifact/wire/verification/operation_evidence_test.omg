@@ -1,3 +1,6 @@
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {wire}/codec_bytes.omg as bytes;
 use {wire}/hashes/digest_encoder.omg as digest;
 use loading_and_sections.omg as loading;
@@ -204,6 +207,44 @@ public machine test_every_seal_binds_parts_and_all_digest_bytes()
     require_true(intact(@data [..], 2));
     data [148] = 5;
     require_true(invalid(@data [..]));
+}
+
+// These check framing, independently of the semantic validity of the rules.
+machine envelope_consumed(
+    data: @[u8]
+) -> bool {
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data);
+    proof.status == |codec|::CODEC_OK && reader.offset == data.length
+}
+
+public machine test_proof_rule_count_excludes_fixed_premises()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 43];
+    // Two rows. Transport with no equalities still takes its premise.
+    require_true(|bytes|::write_bytes(@mutable data [..], 0, "\x01\0\0\0\0\0\0\0\x0b\0\x02\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 14, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 21, "\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0").ok);
+    require_true(envelope_consumed(@data [..35]));
+    data [21] = 8;
+    require_true(envelope_consumed(@data [..35]));
+    data [21] = 5;
+    require_true(!envelope_consumed(@data [..35]));
+    data [22] = 1;
+    require_true(envelope_consumed(@data [..35]));
+    // Float conversion has one mandatory premise and a flagged second one.
+    require_true(|bytes|::write_bytes(@mutable data [..], 21, "\x1f\0\x01\0\0\0\x01\0\0\0\0").ok);
+    require_true(envelope_consumed(@data [..32]));
+    data [22] = 1;
+    require_true(!envelope_consumed(@data [..32]));
+    data [10] = 3;
+    require_true(|bytes|::write_bytes(@mutable data [..], 21, "\x02\0\x01\0\0\0\x01").ok);
+    require_true(|bytes|::write_bytes(@mutable data [..], 28, "\x1f\x01\x01\0\0\0\x01\0\0\0\0\x01\0\0\0").ok);
+    require_true(envelope_consumed(@data [..]));
+    data [29] = 2;
+    require_true(!envelope_consumed(@data [..]));
 }
 
 public machine test_sealed_goal_must_equal_the_root_conclusion()

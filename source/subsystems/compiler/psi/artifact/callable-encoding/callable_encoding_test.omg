@@ -328,17 +328,73 @@ public machine test_scalar_predicate_telescope_and_proof_rule_arities()
     // ProofRule child arity classification & primitive judgments.
     require_true(|ec|::is_valid_primitive_judgment_tag(|ec|::PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL));
     require_true(!|ec|::is_valid_primitive_judgment_tag(6u8));
-    require_true(|ec|::proof_rule_child_arity(2u8) == |ec|::PROOF_ARITY_LEAF);
-    require_true(|ec|::proof_rule_child_arity(13u8) == |ec|::PROOF_ARITY_UNARY);
-    require_true(|ec|::proof_rule_child_arity(10u8) == |ec|::PROOF_ARITY_BINARY);
-    require_true(|ec|::proof_rule_child_arity(19u8) == |ec|::PROOF_ARITY_TERNARY);
-    require_true(|ec|::proof_rule_child_arity(5u8) == |ec|::PROOF_ARITY_VARIABLE);
-    require_true(|ec|::proof_rule_child_arity(31u8) == |ec|::PROOF_ARITY_FLAGGED_ONE_OR_TWO);
-    require_true(|ec|::proof_rule_child_arity(35u8) == |ec|::PROOF_ARITY_INVALID);
+    // Every rule's fixed premises, including the non-list child in tags 0 and 8.
+    let fixed: [u8; 35] = [
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        3,
+        2,
+        2,
+        2,
+        1,
+        2,
+        2,
+        1,
+        0,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        2
+    ];
+    check_layouts(@fixed[..], 0);
+    require_true(|ec|::proof_rule_layout(2).payload == |ec|::PAYLOAD_JUDGMENT);
+    require_true(|ec|::proof_rule_layout(5).payload == |ec|::PAYLOAD_CHILD_COUNT);
+    require_true(|ec|::proof_rule_layout(31).payload == |ec|::PAYLOAD_COMPUTED_FLAG);
 
     // Reach parameter kinds validation (0..=5 valid, 6 rejected).
     let kinds_ok: [u8; 6] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8];
     let kinds_bad: [u8; 2] = [2u8, 6u8];
     require_true(|ec|::validate_reach_parameter_kinds(@kinds_ok[..]) == |md|::CALLABLE_OK);
     require_true(|ec|::validate_reach_parameter_kinds(@kinds_bad[..]) == |md|::CALLABLE_ERR_INVALID_TAG);
+}
+
+machine check_layouts(
+    fixed: @[u8],
+    index: u64
+)
+    requires index <= 256
+    terminates by 256 - index
+    crashes? Trap
+{
+    transition index < 256 {
+        false -> {},
+        true -> {
+            let rule: |ec|::ProofRuleLayout = |ec|::proof_rule_layout(index as u8);
+            match index < fixed.length {
+                true -> require_true(rule.payload != |ec|::PAYLOAD_INVALID && rule.fixed_children == (fixed[index] as u64)),
+                false -> require_true(rule.payload == |ec|::PAYLOAD_INVALID)
+            };
+            check_layouts(fixed, index + 1)
+        }
+    }
 }
