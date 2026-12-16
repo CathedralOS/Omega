@@ -281,6 +281,7 @@ pub(super) struct BodyLowerer<'a, 'ctx> {
     self_substitution: Option<Expression>,
     borrowed_local_names: Vec<String>,
     active_dispatch_case: Option<usize>,
+    pub(super) assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
 }
 
 fn lower_single_machine(
@@ -399,6 +400,7 @@ fn lower_single_machine(
         self_substitution: None,
         borrowed_local_names,
         active_dispatch_case: None,
+        assembly_target_requirement,
     };
 
     let ranking = if !scratch.ranking_subject_handles.is_empty() {
@@ -478,6 +480,7 @@ fn lower_single_machine(
     }
 
     let body_slots = lowerer.scope.slots.clone();
+    let assembly_target_requirement = lowerer.assembly_target_requirement;
     scratch.record_machine_watermarks();
 
     Ok((
@@ -3935,6 +3938,20 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         place.result = Some(ValueType::record(view_rec));
                     } else if let Some(ty) = result_type {
                         place.result = Some(ty);
+                    }
+                    if borrow.access != language_core::ReferenceAccess::Shared {
+                        let place_result = place.result;
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Borrow {
+                                access: borrow.access,
+                                place: Box::new(place),
+                                home: None,
+                                window: None,
+                            },
+                            result: place_result,
+                            source,
+                        });
                     }
                     return Ok(place);
                 }

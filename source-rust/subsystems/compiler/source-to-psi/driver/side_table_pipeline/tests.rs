@@ -1861,6 +1861,91 @@ fn side_table_vs_legacy_psi_execution_parity() {
 }
 
 #[test]
+fn side_table_vs_legacy_mutable_slice_and_checked_asm_execution_parity() {
+    let root = repo_root();
+    let cases = [
+        (
+            "recursive_buffer_fill",
+            "samples/spec/language/recursive_buffer_fill/main.omg",
+            true,
+            true,
+        ),
+        (
+            "checked_asm_zero_branch",
+            "samples/spec/language/checked_asm_zero_branch/main.omg",
+            true,
+            false,
+        ),
+        (
+            "checked_asm_zero_branch_local",
+            "samples/spec/language/checked_asm_zero_branch/local/main.omg",
+            true,
+            false,
+        ),
+        (
+            "checked_asm_rank_decrease_local",
+            "samples/spec/language/checked_asm_rank_decrease/local/main.omg",
+            true,
+            false,
+        ),
+    ];
+
+    for (label, relative_path, include_core, expect_executed) in cases {
+        let full_path = root.join(relative_path);
+        let source_text = std::fs::read_to_string(&full_path)
+            .unwrap_or_else(|error| panic!("read sample {relative_path}: {error}"));
+        let legacy = publish_legacy_portable(&source_text, "main", include_core)
+            .unwrap_or_else(|errors| panic!("legacy publish failed for {label}: {errors:?}"));
+        let additive = publish_additive_portable_for_entry(&source_text, "main", include_core)
+            .unwrap_or_else(|errors| panic!("additive publish failed for {label}: {errors:?}"));
+        assert_sealed_psi_artifact(&legacy);
+        assert_sealed_psi_artifact(&additive);
+
+        let legacy_outcome = execute_sealed_psi_artifact(&legacy);
+        let additive_outcome = execute_sealed_psi_artifact(&additive);
+        if expect_executed {
+            assert!(
+                matches!(legacy_outcome, SealedPsiExecutionOutcome::Executed(_)),
+                "{label}: expected legacy Executed(_), got {legacy_outcome:?}"
+            );
+            assert_eq!(
+                additive_outcome, legacy_outcome,
+                "{label}: side-table diverged from legacy"
+            );
+        } else {
+            assert!(
+                matches!(
+                    (&legacy_outcome, &additive_outcome),
+                    (
+                        SealedPsiExecutionOutcome::SkippedRequiresArgumentsOrSupply(l),
+                        SealedPsiExecutionOutcome::SkippedRequiresArgumentsOrSupply(a),
+                    ) if l.contains("assembly catalog target requirement")
+                        && a.contains("assembly catalog target requirement")
+                ),
+                "{label}: expected matching assembly target requirement refusal, got legacy={legacy_outcome:?} vs side_table={additive_outcome:?}"
+            );
+        }
+    }
+
+    // Fail-closed negative twin: mixing x86_64 and AArch64 registers in one asm machine is refused.
+    let mixed_target_asm = r#"
+machine main() {
+    let _: u32 = mixed_targets();
+}
+
+asm machine mixed_targets() -> u32 {
+    mov eax, 1;
+    mov w0, 2;
+    ret;
+}
+"#;
+    assert!(
+        publish_additive_portable_for_entry(mixed_target_asm, "main", true).is_err(),
+        "mixing x86_64 and AArch64 registers in an asm machine must be refused fail-closed"
+    );
+}
+
+#[test]
 fn full_samples_side_table_vs_legacy_execution_parity_sweep() {
     if std::env::var_os("OMEGA_FULL_EXECUTION_PARITY_SWEEP").is_none() {
         return;

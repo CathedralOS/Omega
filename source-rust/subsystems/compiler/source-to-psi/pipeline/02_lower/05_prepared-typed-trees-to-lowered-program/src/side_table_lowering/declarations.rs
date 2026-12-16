@@ -309,36 +309,45 @@ pub(crate) fn lower_declarations_and_signatures(
                 if param.relevance == language_core::BindingRelevance::Erased {
                     erased.push(position);
                 }
-                let access = if let syntax_trees::types::TypeReferenceNode::Reference {
-                    access,
-                    referee,
-                    ..
-                } = context
-                    .syntax
-                    .type_references
-                    .type_reference(param.type_reference)
-                {
-                    if matches!(
-                        context.syntax.type_references.type_reference(*referee),
-                        syntax_trees::types::TypeReferenceNode::Slice { .. }
-                    ) {
-                        None
+                let (access, is_slice_ref) =
+                    if let syntax_trees::types::TypeReferenceNode::Reference {
+                        access,
+                        referee,
+                        ..
+                    } = context
+                        .syntax
+                        .type_references
+                        .type_reference(param.type_reference)
+                    {
+                        let is_slice = matches!(
+                            context.syntax.type_references.type_reference(*referee),
+                            syntax_trees::types::TypeReferenceNode::Slice { .. }
+                        );
+                        if !is_slice || *access != language_core::ReferenceAccess::Shared {
+                            (Some(*access), is_slice)
+                        } else {
+                            (None, false)
+                        }
                     } else {
-                        Some(*access)
-                    }
-                } else {
-                    context.reference_access(raw_ty)
-                };
+                        (context.reference_access(raw_ty), false)
+                    };
                 if let Some(access) = access {
-                    let home = match value_type {
-                        crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
-                        _ => None,
+                    let (referent, home) = if is_slice_ref {
+                        (BorrowedReferent::Slice, None)
+                    } else {
+                        let home = match value_type {
+                            crate::body::ValueType::Scalar(scalar, _) => {
+                                Some(format!("{scalar:?}"))
+                            }
+                            _ => None,
+                        };
+                        (BorrowedReferent::Value, home)
                     };
                     borrowed.push(Borrowed {
                         position,
                         proof_fields: Vec::new(),
                         access,
-                        referent: BorrowedReferent::Value,
+                        referent,
                         regions: Regions::NONE,
                         home,
                     });
@@ -935,34 +944,45 @@ fn lower_machine_signature(
                 qualification.policy = Some(policy);
             }
             let position = parameters.len();
-            let syntax_ref_access = match context
+            let (syntax_ref_access, is_slice_ref) = match context
                 .syntax
                 .type_references
                 .type_reference(param.type_reference)
             {
                 syntax_trees::types::TypeReferenceNode::Reference {
                     access, referee, ..
-                } if !matches!(
-                    context.syntax.type_references.type_reference(*referee),
-                    syntax_trees::types::TypeReferenceNode::Slice { .. }
-                ) =>
-                {
-                    Some(*access)
+                } => {
+                    let is_slice = matches!(
+                        context.syntax.type_references.type_reference(*referee),
+                        syntax_trees::types::TypeReferenceNode::Slice { .. }
+                    );
+                    if !is_slice || *access != language_core::ReferenceAccess::Shared {
+                        (Some(*access), is_slice)
+                    } else {
+                        (None, false)
+                    }
                 }
-                _ => None,
+                _ => (None, false),
             };
             if let Some(access) =
                 syntax_ref_access.or_else(|| context.reference_access(concrete_type_id))
             {
-                let home = match value_type {
-                    crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
-                    crate::body::ValueType::Record(..) | crate::body::ValueType::Rigid(_) => None,
+                let (referent, home) = if is_slice_ref {
+                    (BorrowedReferent::Slice, None)
+                } else {
+                    let home = match value_type {
+                        crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                        crate::body::ValueType::Record(..) | crate::body::ValueType::Rigid(_) => {
+                            None
+                        }
+                    };
+                    (BorrowedReferent::Value, home)
                 };
                 borrowed.push(Borrowed {
                     position,
                     proof_fields: Vec::new(),
                     access,
-                    referent: BorrowedReferent::Value,
+                    referent,
                     regions: Regions::NONE,
                     home,
                 });
