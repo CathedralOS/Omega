@@ -242,10 +242,10 @@ machine lookup_view(
         },
         false -> lexical(resolved, owner, name, resolved.symbol_count as u64)
     };
+    let builtin: u32 = |catalog|::ranking_view_from_canonical_path(spelling);
     transition {
         found.tag == |lookup|::LOOKUP_UNIQUE -> |rside|::RankingViewSelection::Declaration { symbol: found.first },
-        found.tag == |lookup|::LOOKUP_NOT_FOUND && |catalog|::ranking_view_from_canonical_path(spelling) == |catalog|::RANKING_VIEW_SLICE_LENGTH ->
-            |rside|::RankingViewSelection::Builtin { view_id: |catalog|::RANKING_VIEW_SLICE_LENGTH },
+        found.tag == |lookup|::LOOKUP_NOT_FOUND && builtin != |catalog|::RANKING_VIEW_NULL -> |rside|::RankingViewSelection::Builtin { view_id: builtin },
         _ -> |rside|::RankingViewSelection::Unresolved
     }
 }

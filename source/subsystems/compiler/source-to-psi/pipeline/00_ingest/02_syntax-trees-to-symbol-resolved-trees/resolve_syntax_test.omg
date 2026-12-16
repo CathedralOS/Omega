@@ -1,6 +1,8 @@
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/bundled_files.omg as core_files;
+use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
+use declaration_lookup.omg as declarations;
 use resolve_syntax.omg as resolver;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
@@ -830,4 +832,112 @@ public machine test_standard_builtins_and_conformance_member_lookup()
 
     let bad_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), |rside|::ROOT_SYMBOL, @mutable resolved);
     require_ok(bad_sym == 0u32 && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+}
+
+public machine test_const_generic_call_arguments_and_builtin_nat_ranking_views()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+
+    // Non-plain generic machine (`const` parameter) resolves static machine arguments
+    // via `WORK_STATIC_ARGUMENT`, while an undeclared argument stays `SYMBOL_NONE`.
+    let apply_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
+    let apply_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, apply_name, true, 0u32, 0, 0);
+    let param_name: u32 = |rside|::intern_name(@mutable resolved.names, "Step");
+    let param_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, apply_sym, param_name, false, 0u32, 0, 0);
+    let witness_name: u32 = |rside|::intern_name(@mutable resolved.names, "witness");
+    let witness_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, witness_name, true, 1u32, 0, 0);
+    require_ok(param_sym > 0u32 && witness_sym > 0u32);
+    match apply_sym > 0u32 && (apply_sym as u64) <= |rside|::MAX_SYMBOLS {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let apply_slot: u64 = (apply_sym - 1u32) as u64;
+            resolved.type_parameters[apply_slot] = make_span(0, 1);
+            resolved.generic_binders[apply_slot] = |rside|::GenericBinders { plain_types: false, bounded: false, .. };
+
+            let source: @[u8] = "apply witness missing Nat::BoundedDistance Nat::IncreasingTo Nat::Descending Nat::Other";
+            mutable tables: |trees|::SyntaxTreeTables;
+            |trees|::clear(@mutable tables);
+            tables.text.sources[0].generation = 1u32;
+            mutable signatures: |machines|::MachinePage;
+            signatures.used = 0;
+            mutable parameters: |machines|::ParameterPage;
+            parameters.used = 0;
+            tables.expressions.path_count = 10;
+            tables.expressions.path_members[0] = make_ident(6, 13);
+            tables.expressions.path_members[1] = make_ident(14, 21);
+            tables.expressions.path_members[2] = make_ident(22, 25);
+            tables.expressions.path_members[3] = make_ident(27, 42);
+            tables.expressions.path_members[4] = make_ident(43, 46);
+            tables.expressions.path_members[5] = make_ident(48, 60);
+            tables.expressions.path_members[6] = make_ident(61, 64);
+            tables.expressions.path_members[7] = make_ident(66, 76);
+            tables.expressions.path_members[8] = make_ident(77, 80);
+            tables.expressions.path_members[9] = make_ident(82, 87);
+            tables.expressions.static_count = 2;
+            tables.expressions.static_arguments[0] = |exprs|::StaticMachineArgument::Name {
+                path: make_span(0, 1),
+                application: |exprs|::StaticSymbolApplication { .. }
+            };
+            tables.expressions.static_arguments[1] = |exprs|::StaticMachineArgument::Name {
+                path: make_span(1, 1),
+                application: |exprs|::StaticSymbolApplication { .. }
+            };
+            tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+                name: make_ident(0, 5),
+                members: |rel|::PageHandleSpan { .. },
+                application: |exprs|::StaticSymbolApplication { .. }
+            };
+            tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
+                value: |exprs|::TableCallExpression {
+                    callee: make_handle(0),
+                    machine_arguments: make_span(0, 1),
+                    ..
+                }
+            };
+            tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+                value: |exprs|::TableCallExpression {
+                    callee: make_handle(0),
+                    machine_arguments: make_span(1, 1),
+                    ..
+                }
+            };
+            tables.expressions.count = 3;
+
+            _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(1), |rside|::ROOT_SYMBOL, @mutable resolved);
+            require_ok(|resolver|::is_ok(@resolved) && resolved.static_syms[0] == witness_sym && resolved.expr_syms[0] == apply_sym);
+
+            _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2), |rside|::ROOT_SYMBOL, @mutable resolved);
+            require_ok(|resolver|::is_ok(@resolved) && resolved.static_syms[1] == |rside|::SYMBOL_NONE);
+
+            // Built-in canonical Nat ranking views resolve when not shadowed; unknown views stay Unresolved.
+            |declarations|::resolve_ranking_view(source, @tables, make_span(2, 2), apply_sym, @mutable resolved);
+            require_ok(
+                match resolved.ranking_views[apply_slot] {
+                    |rside|::RankingViewSelection::Builtin { view_id } -> view_id == |catalog|::RANKING_VIEW_NAT_BOUNDED_DISTANCE,
+                    _ -> false
+                }
+            );
+            |declarations|::resolve_ranking_view(source, @tables, make_span(4, 2), apply_sym, @mutable resolved);
+            require_ok(
+                match resolved.ranking_views[apply_slot] {
+                    |rside|::RankingViewSelection::Builtin { view_id } -> view_id == |catalog|::RANKING_VIEW_NAT_INCREASING_TO,
+                    _ -> false
+                }
+            );
+            |declarations|::resolve_ranking_view(source, @tables, make_span(6, 2), apply_sym, @mutable resolved);
+            require_ok(
+                match resolved.ranking_views[apply_slot] {
+                    |rside|::RankingViewSelection::Builtin { view_id } -> view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING,
+                    _ -> false
+                }
+            );
+            |declarations|::resolve_ranking_view(source, @tables, make_span(8, 2), apply_sym, @mutable resolved);
+            require_ok(resolved.ranking_views[apply_slot] in |rside|::RankingViewSelection::Unresolved);
+        }
+    };
 }
