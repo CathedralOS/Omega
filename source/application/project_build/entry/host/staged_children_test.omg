@@ -213,6 +213,18 @@ public machine test_invalid_late_child_cannot_leave_a_partial_plan(
     |planner|::manifest_init(@mutable manifest);
     let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, "parent");
     require_ok(parent.ok);
+    buffers.host.dependencies[1].service_count = 1;
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
+    require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.text_len == 6);
+    buffers.host.dependencies[1].service_count = 0;
+    buffers.host.dependencies[1].deferred_count = 1;
+    collect(buffers, "system");
+    manifest.has_invalid_dependency = false;
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
+    require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.text_len == 6);
+    buffers.host.dependencies[1].deferred_count = 0;
+    collect(buffers, "system");
+    manifest.has_invalid_dependency = false;
     buffers.host.dependencies[1].locator.offset = 10;
     require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
     require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && manifest.text_len == 6);
