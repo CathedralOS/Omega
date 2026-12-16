@@ -1103,6 +1103,23 @@ fn expand_domain_constraints_on_scope(
         }
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
         if facts.is_empty() {
+            let has_domain_operator = context.syntax.roots.items.iter().any(|&item_handle| {
+                let syntax_trees::item::Item::Machine(machine) =
+                    context.syntax.items.item(item_handle)
+                else {
+                    return false;
+                };
+                machine.spelling.is_some() && machine.name.as_str(context.syntax).contains(short)
+            });
+            if !has_domain_operator {
+                return Err(refuse(
+                    base_scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Contract(
+                        "nominal domain qualification without lowered carrier facts",
+                    ),
+                ));
+            }
             continue;
         }
         let mut domain_scope = if let Some((place_id, record_id)) = self_structural {

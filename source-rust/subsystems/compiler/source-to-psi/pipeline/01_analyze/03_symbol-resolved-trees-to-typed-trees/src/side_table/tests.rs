@@ -2462,3 +2462,82 @@ fn types_lifetime_only_generic_and_symbolic_array_extent_and_refuses_mismatch() 
         "mismatched element type with symbolic array extent must be refused"
     );
 }
+
+#[test]
+fn refuses_signed_array_extents_bad_generic_arity_and_const_array_args_fail_closed() {
+    let valid = "
+        data Word { bits: u32; }
+        data Pair<A, B> { first: A; second: B; }
+        data Buffer<T, const N: u64> { items: [T; N]; }
+        data Plain<const N: u8> = Word;
+        data Loan<'r> { item: @'r u8; }
+        data Keep<T> = Word;
+        machine ok<'r, const N: u64>(
+            a: [u8; N],
+            b: [u8; N + 1],
+            p: Keep<Pair<u8, u16>>,
+            l: Keep<Loan<'r>>,
+            c: Plain<2u8>
+        ) -> Word { c }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "unsigned array extents, valid generic arity, and valid const alias must type cleanly; stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+
+    for (label, invalid) in [
+        (
+            "signed const param array length",
+            "machine f<const N: i32>(a: [u8; N]) {}",
+        ),
+        (
+            "signed const expr array length",
+            "machine f<const N: i32>(a: [u8; N + 1]) {}",
+        ),
+        (
+            "builtin type with generic arguments",
+            "data Word { bits: u32; } data Plain<T> = Word; machine f(v: Plain<u8<u16>>) -> Word { v }",
+        ),
+        (
+            "missing generic arity in type argument",
+            "data Word { bits: u32; } data Pair<A, B> { first: A; second: B; } data Plain<T> = Word; machine f(v: Plain<Pair>) -> Word { v }",
+        ),
+        (
+            "missing lifetime arity in type argument",
+            "data Word { bits: u32; } data Loan<'r> { item: @'r u8; } data Plain<T> = Word; machine f<'r>(v: Plain<Loan>) -> Word { v }",
+        ),
+        (
+            "const value passed to type parameter",
+            "data Word { bits: u32; } data Pair<A, B> { first: A; second: B; } data Plain<T> = Word; machine f(v: Plain<Pair<1, u8>>) -> Word { v }",
+        ),
+        (
+            "wrong integer type for const alias parameter",
+            "data Word { bits: u32; } data Plain<const N: u8> = Word; machine f(x: Plain<2u16>) {}",
+        ),
+        (
+            "type passed for const alias parameter",
+            "data Word { bits: u32; } data Plain<const N: u8> = Word; machine f(x: Plain<u16>) {}",
+        ),
+        (
+            "runtime local passed for const alias parameter",
+            "data Word { bits: u32; } data Plain<const N: u8> = Word; machine f(v: u8, x: Plain<v>) {}",
+        ),
+        (
+            "mismatched const param forwarding in transparent alias",
+            "data Buffer<T, const N: u64> { items: [T; N]; } data Broken<const N: u8> = Buffer<u8, N>; machine f() {}",
+        ),
+        (
+            "const array literal generic argument refused fail-closed",
+            "machine take<const A: [u7; 2]>() {} public machine probe() { take::<([5u7, 128u7])>(); }",
+        ),
+    ] {
+        let typed_invalid = parse_resolve_and_type(invalid);
+        assert!(
+            !typed_invalid.is_ok(),
+            "case `{label}` must be refused fail-closed in Stage 03"
+        );
+    }
+}
