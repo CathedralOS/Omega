@@ -7,6 +7,7 @@ machine build(
 ) {
     builder.product = BuildProduct::Package { name: "prepared_typed_trees_to_lowered_program" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../foundation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../source" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/syntax-trees" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/symbol-resolved-trees/symbol-table" }));
     _ = Build::dependency(

@@ -105,6 +105,9 @@ public const OP_COLLECTION_WINDOW: u8 = 44u8;
 // A stored monomorphic machine. arg_a selects the specialization, arg_b
 // names its declaration and type_id is its callable signature.
 public const OP_MACHINE_VALUE: u8 = 46u8;
+// IEEE 754 binary32 (arg_a == 0, zero-extended bits in imm_u64) or
+// binary64 (arg_a == 1, full bits in imm_u64) floating-point constant.
+public const OP_CONST_FLOAT: u8 = 47u8;
 
 // Fail-closed Stage 05 refusal kinds.
 public const LOWER_REFUSAL_NONE: u8 = 0u8;

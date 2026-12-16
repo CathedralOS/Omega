@@ -19,7 +19,9 @@ use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 //   or IR table capacity overflow.
 
 use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {syntax_trees_text}/types/types.omg as references;
+use {omega_source}/lexer.omg as source_lexer;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
@@ -1184,10 +1186,163 @@ machine scalar_zero(
 ) -> u32 {
     transition {
         ty == |tside|::TYPE_BOOL -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_BOOL, ty, 0, 0, 0),
+        ty == |tside|::TYPE_F32 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_FLOAT, ty, 0, 0, 0),
+        ty == |tside|::TYPE_F64 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_FLOAT, ty, 1, 0, 0),
         |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT -> |lpir|::VALUE_NONE,
+        |tside|::type_data_b(@typed.pool, ty) == 128u32 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_INTEGER128, ty, 0, 0, 0),
         |tside|::type_data_a(@typed.pool, ty) == 1 -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_INT, ty, 0, 0, 0),
         _ -> |lpir|::append_inst(program, block, |lpir|::OP_CONST_UINT, ty, 0, 0, 0)
     }
+}
+
+machine parse_signed_float_bits(
+    bytes: @[u8],
+    start: u64,
+    len: u64,
+    want_f64: bool
+) -> |source_lexer|::ParsedFloat {
+    let invalid: |source_lexer|::ParsedFloat = |source_lexer|::ParsedFloat {
+        bits: 0u64,
+        is_f64: 0u8,
+        suf_kind: |source_lexer|::FLT_SUF_NONE,
+        ok: false
+    };
+    transition len > 0u64 && start < bytes.length && len <= bytes.length - start {
+        false -> invalid,
+        true -> {
+            let negative: bool = bytes[start] == 45u8;
+            let body_start: u64 = match negative {
+                true -> start + 1u64,
+                false -> start
+            };
+            let body_len: u64 = match negative {
+                true -> len - 1u64,
+                false -> len
+            };
+            transition body_len == 0u64 {
+                true -> invalid,
+                false -> {
+                    let parsed: |source_lexer|::ParsedFloat = |source_lexer|::parse_float_span(bytes, body_start, body_len, want_f64);
+                    transition !parsed.ok {
+                        true -> invalid,
+                        false -> {
+                            let sign_bit: u64 = match parsed.is_f64 != 0u8 {
+                                true -> 9223372036854775808u64,
+                                false -> 2147483648u64
+                            };
+                            let final_bits: u64 = match negative {
+                                true -> parsed.bits ^ sign_bit,
+                                false -> parsed.bits
+                            };
+                            |source_lexer|::ParsedFloat {
+                                bits: final_bits,
+                                is_f64: parsed.is_f64,
+                                suf_kind: parsed.suf_kind,
+                                ok: true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_float_literal(
+    source: @[u8],
+    spelling: |fspell|::FloatSpelling,
+    expr_ty: u32,
+    span_start: u64,
+    span_end: u64,
+    block_id: u32,
+    program: @mutable |lpir|::LoweredProgram
+) -> u32 {
+    let is_f32: bool = expr_ty == |tside|::TYPE_F32;
+    let is_f64: bool = expr_ty == |tside|::TYPE_F64;
+    let is_untyped: bool = expr_ty == |tside|::TYPE_UNTYPED_FLOAT;
+    transition !is_f32 && !is_f64 && !is_untyped {
+        true -> {
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, expr_ty);
+            |lpir|::VALUE_NONE
+        },
+        false ->
+            match spelling.kind == |fspell|::FLOAT_KIND_MATERIALIZED {
+                true -> {
+                    let mat_f64: bool = spelling.format == |fspell|::FLOAT_FMT_F64;
+                    let mat_f32: bool = spelling.format == |fspell|::FLOAT_FMT_F32;
+                    let target_ty: u32 = match {
+                        is_f32 && mat_f32 -> |tside|::TYPE_F32,
+                        is_f64 && mat_f64 -> |tside|::TYPE_F64,
+                        is_untyped && mat_f32 -> |tside|::TYPE_F32,
+                        is_untyped && mat_f64 -> |tside|::TYPE_F64,
+                        _ -> |tside|::TYPE_NONE
+                    };
+                    match target_ty == |tside|::TYPE_NONE {
+                        true -> {
+                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, expr_ty);
+                            |lpir|::VALUE_NONE
+                        },
+                        false -> {
+                            let width_flag: u32 = match target_ty == |tside|::TYPE_F64 {
+                                true -> 1u32,
+                                false -> 0u32
+                            };
+                            |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_FLOAT, target_ty, width_flag, 0u32, spelling.presented_bits)
+                        }
+                    }
+                },
+                false -> {
+                    let want_f64: bool = !is_f32;
+                    let parsed: |source_lexer|::ParsedFloat = match spelling.kind == |fspell|::FLOAT_KIND_OWNED {
+                        true -> parse_signed_float_bits(@spelling.owned_bytes[..], 0u64, spelling.owned_len, want_f64),
+                        false -> {
+                            let s_start: u64 = spelling.span_start as u64;
+                            let s_end: u64 = spelling.span_end as u64;
+                            match spelling.kind == |fspell|::FLOAT_KIND_SOURCE_BACKED && s_start < s_end && s_end <= source.length {
+                                true -> parse_signed_float_bits(source, s_start, s_end - s_start, want_f64),
+                                false -> |source_lexer|::ParsedFloat {
+                                        bits: 0u64,
+                                        is_f64: 0u8,
+                                        suf_kind: |source_lexer|::FLT_SUF_NONE,
+                                        ok: false
+                                    }
+                            }
+                        }
+                    };
+                    let suffix_mismatch: bool = (parsed.suf_kind == |source_lexer|::FLT_SUF_F32 && is_f64) || (parsed.suf_kind == |source_lexer|::FLT_SUF_F64
+                        && is_f32);
+                    match !parsed.ok || suffix_mismatch {
+                        true -> {
+                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, expr_ty);
+                            |lpir|::VALUE_NONE
+                        },
+                        false -> {
+                            let target_ty: u32 = match parsed.is_f64 != 0u8 {
+                                true -> |tside|::TYPE_F64,
+                                false -> |tside|::TYPE_F32
+                            };
+                            |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_FLOAT, target_ty, parsed.is_f64 as u32, 0u32, parsed.bits)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine window_mutable_upgrade_matches(
+    typed: @|tside|::TypedSyntaxSideTable,
+    window_ty: u32,
+    borrow_ty: u32
+) -> bool {
+    let win_slice: u32 = |tside|::type_data_a(@typed.pool, window_ty);
+    let bor_slice: u32 = |tside|::type_data_a(@typed.pool, borrow_ty);
+    |tside|::type_kind(@typed.pool, window_ty) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, window_ty) == |tside|::REF_ACCESS_SHARED
+        && |tside|::type_kind(@typed.pool, win_slice) == |tside|::TY_KIND_SLICE && |tside|::type_kind(@typed.pool, borrow_ty) == |tside|::TY_KIND_REFERENCE
+        && |tside|::type_data_b(@typed.pool, borrow_ty) == |tside|::REF_ACCESS_MUTABLE && |tside|::type_kind(@typed.pool, bor_slice) == |tside|::TY_KIND_SLICE
+        && |tside|::type_data_a(@typed.pool, win_slice) != |tside|::TYPE_NONE && |tside|::type_data_a(@typed.pool, win_slice) == |tside|::type_data_a(
+        @typed.pool,
+        bor_slice
+    )
 }
 
 // Only local declarations may use the retained single-hop alias. Omitted
@@ -1689,6 +1844,21 @@ machine finish_lower_expr(
                         true -> emit_const_value(program, block_id, expr_ty, folded),
                         false -> {
                             match node {
+                                |exprs|::ExpressionNode::Float { spelling } ->
+                                    emit_float_literal(source, spelling, expr_ty, span_start, span_end, block_id, program),
+                                |exprs|::ExpressionNode::ZeroValue { .. } -> {
+                                    let zero_scalar: u32 = scalar_zero(typed, expr_ty, block_id, program);
+                                    let zero_kind: u8 = |tside|::type_kind(@typed.pool, expr_ty);
+                                    match {
+                                        zero_scalar != |lpir|::VALUE_NONE -> zero_scalar,
+                                        (zero_kind == |tside|::TY_KIND_DATA || zero_kind == |tside|::TY_KIND_ARRAY) && !|record_storage|::uninhabited(@typed.pool, program, expr_ty) ->
+                                            |lpir|::append_inst(program, block_id, |lpir|::OP_ESTABLISH_ZEROED_STRUCTURAL, expr_ty, 0u32, 0u32, 0u64),
+                                        _ -> {
+                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, expr_ty);
+                                            |lpir|::VALUE_NONE
+                                        }
+                                    }
+                                },
                                 |exprs|::ExpressionNode::Integer { value, digits,.. } ->
                                     match |numbers|::needs_integer128(value) {
                                         true -> emit_integer128(source, digits, value, typed, expr_ty, block_id, program),
@@ -1820,13 +1990,17 @@ machine finish_lower_expr(
                                 |exprs|::ExpressionNode::Borrow { expression } -> {
                                     let target_val: u32 = get_expr_val(val_map, expression.target);
                                     let id: u64 = target_val as u64;
-                                    // The direct syntax @xs[a..b] denotes the view itself.
+                                    // The direct syntax @xs[a..b] or @mutable xs[a..b] denotes the view itself.
                                     match id > 0 && id <= program.insts.length && program.insts[id - 1].op == |lpir|::OP_COLLECTION_WINDOW {
                                         false -> |lpir|::append_inst(program, block_id, |lpir|::OP_BORROW, expr_ty, target_val, expression.access as u32, 0u64),
                                         true ->
-                                            match (expression.access == 0 || expression.access == 1) && program.insts[id - 1].type_id == expr_ty {
-                                                true -> target_val,
-                                                false -> {
+                                            match {
+                                                (expression.access == 0 || expression.access == 1) && program.insts[id - 1].type_id == expr_ty -> target_val,
+                                                expression.access == 1 && window_mutable_upgrade_matches(typed, program.insts[id - 1].type_id, expr_ty) -> {
+                                                    program.insts[id - 1].type_id = expr_ty;
+                                                    target_val
+                                                },
+                                                _ -> {
                                                     |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, 0);
                                                     |lpir|::VALUE_NONE
                                                 }
