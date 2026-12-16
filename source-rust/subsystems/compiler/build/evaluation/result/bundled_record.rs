@@ -680,6 +680,17 @@ fn read_build_config<Context>(
     })
 }
 
+/// The capture depends on executed policy and its declaration anchors, but
+/// resource accounting always belongs to the current Build invocation.
+pub(crate) fn write_handoff_policy(
+    computed: &ComputedBuildConfig,
+    output: &mut RecordWriter,
+) -> Result<(), RecordError> {
+    let mut policy = computed.clone();
+    policy.evaluation_usage = None;
+    write_computed_config(&policy, output)
+}
+
 fn write_computed_config(
     computed: &ComputedBuildConfig,
     output: &mut RecordWriter,

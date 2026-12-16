@@ -38,7 +38,7 @@ pub fn register_core_artifact_backend(backend: &'static dyn CoreArtifactBackend)
     let _ = BACKEND.set(backend);
 }
 
-pub(crate) fn backend() -> Option<&'static dyn CoreArtifactBackend> {
+pub fn backend() -> Option<&'static dyn CoreArtifactBackend> {
     BACKEND.get().copied()
 }
 

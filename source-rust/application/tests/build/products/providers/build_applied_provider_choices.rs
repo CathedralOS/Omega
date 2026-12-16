@@ -60,6 +60,19 @@ machine main() reaches |provider|::Reading<{tag}u64> {{
 }
 
 fn check_package(name: &str, build: &str, files: &[(&str, &str)], main: &str) -> (bool, String) {
+    let root = staged_package(name, build, files, main);
+    project::status(&project::omega(
+        &root.path().join("program"),
+        &["build", "--target", "linux_x86_64", "build.omg"],
+    ))
+}
+
+fn staged_package(
+    name: &str,
+    build: &str,
+    files: &[(&str, &str)],
+    main: &str,
+) -> platform_custody::temporary_directory::TemporaryDirectory {
     let root = project::stage(
         name,
         &[
@@ -79,10 +92,69 @@ machine build(builder: @mutable BuildPlan) {
         ],
     );
     project::write(&root.path().join("reading"), files);
-    project::status(&project::omega(
-        &root.path().join("program"),
-        &["build", "--target", "linux_x86_64", "build.omg"],
-    ))
+    root
+}
+
+#[test]
+fn adding_a_provider_invalidates_an_empty_dependency_handoff() {
+    use std::process::{Command, Stdio};
+    let empty = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "reading" };
+    _ = builder.tests.group::<|app|::ReadingTests::run>();
+}
+"#;
+    let package =
+        format!("{PACKAGE}\npublic trait ReadingTests {{ machine run() crashes? Trap; }}\n");
+    let root = staged_package(
+        "handoff_invalidation",
+        empty,
+        &[("main.omg", &package)],
+        "use {reading}/main.omg as provider;
+machine main() reaches |provider|::Reading<17u64> {
+    let result: u64 = |provider|::Reading::<17u64>::total();
+}
+",
+    );
+    let cache = root.path().join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let compile = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args([
+                "build",
+                "--target",
+                "linux_x86_64",
+                "--timings-tsv",
+                "build.omg",
+            ])
+            .current_dir(root.path().join("program"))
+            .env("OMEGA_CACHE_DIR", &cache)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        project::status(&output)
+    };
+    let hit = "Dependency Handoff\tdependency handoff / reuse admitted declarations";
+    let (success, cold) = compile();
+    assert!(!success && cold.contains("has no provider"), "{cold}");
+    let (success, warm) = compile();
+    assert!(
+        !success && warm.contains("has no provider") && warm.contains(hit),
+        "{warm}"
+    );
+
+    let selected = empty.replace("    _ = builder.tests", "    Build::select_provider::<|app|::Reading<17u64>, |app|::FirstReading<[|app|::Holder<u64>; 2], 17u64>>(builder, linux_x86_64);\n    _ = builder.tests");
+    project::write(root.path(), &[("reading/build.omg", &selected)]);
+    let (success, changed) = compile();
+    assert!(success && !changed.contains(hit), "{changed}");
+    let (success, restored) = compile();
+    assert!(success && restored.contains(hit), "{restored}");
+    project::write(root.path(), &[("reading/build.omg", empty)]);
+    let (success, reverted) = compile();
+    assert!(
+        !success && reverted.contains("has no provider"),
+        "{reverted}"
+    );
 }
 
 #[test]

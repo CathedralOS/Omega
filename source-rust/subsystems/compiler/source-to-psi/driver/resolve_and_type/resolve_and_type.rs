@@ -192,6 +192,34 @@ impl ResolveAndTypeRequest {
         )
     }
 
+    fn source_context(&self) -> SourceContext {
+        SourceContext {
+            bindings: self.top_level_bindings.clone(),
+            declaration_scope: self.selection_authority.clone(),
+            build_helper_identity: self.build_helper_identity.into(),
+            purpose: self.purpose,
+        }
+    }
+
+    fn prechecked_key(
+        &self,
+        context: &SourceContext,
+        body_demand: &BodyDemandRequest,
+    ) -> Option<([u8; 32], [u8; 32])> {
+        let selection_digest = core_store::source_selection_digest(
+            &self.root_sources,
+            &self.source_items,
+            &self.syntax,
+        )?;
+        core_store::prechecked_core_key_with_sources_digest(
+            &self.sources,
+            &selection_digest,
+            context,
+            &self.core_scope,
+            body_demand,
+        )
+    }
+
     fn prepare_with_body_scope(
         mut self,
         eager_scope: resolution::DeferredBodyScope,
@@ -204,12 +232,7 @@ impl ResolveAndTypeRequest {
         if matches!(body_demand, BodyDemandRequest::ProductDemand { .. }) {
             core_store::release_declaration_bases();
         }
-        let context = SourceContext {
-            bindings: self.top_level_bindings.clone(),
-            declaration_scope: self.selection_authority.clone(),
-            build_helper_identity: self.build_helper_identity.into(),
-            purpose: self.purpose,
-        };
+        let context = self.source_context();
         let is_declaration_handoff =
             matches!(body_demand, BodyDemandRequest::DeclarationEntryFiles(_));
         let has_toolchain = core_store::has_toolchain_sources(&self.sources);
@@ -217,20 +240,7 @@ impl ResolveAndTypeRequest {
         let can_use_core_store = (retain_frontend || is_declaration_handoff) && has_toolchain;
         let lookup = (can_use_core_store && timings.is_enabled()).then(std::time::Instant::now);
         let core_key_and_digest = can_use_core_store
-            .then(|| {
-                let selection_digest = core_store::source_selection_digest(
-                    &self.root_sources,
-                    &self.source_items,
-                    &self.syntax,
-                )?;
-                core_store::prechecked_core_key_with_sources_digest(
-                    &self.sources,
-                    &selection_digest,
-                    &context,
-                    &self.core_scope,
-                    &body_demand,
-                )
-            })
+            .then(|| self.prechecked_key(&context, &body_demand))
             .flatten();
         let will_retain = retain_frontend && self.frontends.is_shared();
         let retain_full_core =

@@ -98,10 +98,9 @@ impl<'a> StageSource<'a> {
             extra_files,
             provider_conformances,
         };
-        self.resolve_with(timings, move |mut request, timings| {
-            request.body_demand = demand;
-            request.prepare(timings)
-        })
+        let (product, mut request) = self.resolution_request()?;
+        request.body_demand = demand;
+        Ok((product, request.prepare(timings)?))
     }
 
     /// Resolve and type declarations for dependency Build handoff without
@@ -110,6 +109,32 @@ impl<'a> StageSource<'a> {
         self,
         timings: &mut CompileTimings,
     ) -> Result<(ProductSourceInputs<'a>, SourceTypingCheckpoint), Vec<Diagnostic>> {
+        let (product, request) = self.declaration_request()?;
+        Ok((product, request.prepare_declarations(timings)?))
+    }
+
+    /// Identify the same declaration request as the prechecked core. Captured
+    /// declarations retain paths, so relocation must invalidate a saved handoff.
+    pub fn declaration_source_key(self) -> Option<[u8; 32]> {
+        use record_storage::Record;
+        let (product, request) = self.declaration_request().ok()?;
+        let (key, _) = request.prechecked_key(&request.source_context(), &request.body_demand)?;
+        let mut writer = record_storage::RecordWriter::new(Default::default());
+        product.subject.write(&mut writer).ok()?;
+        product.policy.activation_owner.write(&mut writer).ok()?;
+        for file in request.sources.files() {
+            file.path.write(&mut writer).ok()?;
+            file.package_root.write(&mut writer).ok()?;
+        }
+        Some(crate::driver::core_store::hash_domain(
+            b"omega-declaration-source-v1",
+            &[&key, &writer.finish()],
+        ))
+    }
+
+    fn declaration_request(
+        self,
+    ) -> Result<(ProductSourceInputs<'a>, ResolveAndTypeRequest), Vec<Diagnostic>> {
         let mut entry_files = Vec::new();
         if let Some(activation) = self.product.policy.activation
             && let Some(id) = self.parsed.files.rejoined_source_id(activation.source())
@@ -136,20 +161,14 @@ impl<'a> StageSource<'a> {
             }
         }
         let demand = BodyDemandRequest::DeclarationEntryFiles(entry_files);
-        self.resolve_with(timings, move |mut request, timings| {
-            request.body_demand = demand;
-            request.prepare_declarations(timings)
-        })
+        let (product, mut request) = self.resolution_request()?;
+        request.body_demand = demand;
+        Ok((product, request))
     }
 
-    fn resolve_with(
+    fn resolution_request(
         self,
-        timings: &mut CompileTimings,
-        prepare: impl FnOnce(
-            ResolveAndTypeRequest,
-            &mut CompileTimings,
-        ) -> Result<SourceTypingCheckpoint, Vec<Diagnostic>>,
-    ) -> Result<(ProductSourceInputs<'a>, SourceTypingCheckpoint), Vec<Diagnostic>> {
+    ) -> Result<(ProductSourceInputs<'a>, ResolveAndTypeRequest), Vec<Diagnostic>> {
         let primary = self.parsed.roots.first().copied().ok_or_else(|| {
             vec![
                 Diagnostic::error("Product stage has no root source")
@@ -179,10 +198,7 @@ impl<'a> StageSource<'a> {
             target_profiles,
         };
         request.selection_authority = self.product.declaration_scope.clone();
-        let continuation = prepare(
-            request.with_build_entry(self.product.policy.activation),
-            timings,
-        )?;
-        Ok((self.product, continuation))
+        let request = request.with_build_entry(self.product.policy.activation);
+        Ok((self.product, request))
     }
 }

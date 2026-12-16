@@ -13,7 +13,9 @@ pub use driver::compile_build::{
     PendingBuildImport, PreparedBuildInvocation, ProductDeclarationFrontier,
     ProductDeclarationSource, TypedBuildInterval,
 };
-pub use driver::core_store::{CoreArtifactBackend, register_core_artifact_backend};
+pub use driver::core_store::{
+    CoreArtifactBackend, backend as core_artifact_backend, register_core_artifact_backend,
+};
 pub use driver::declaration_usage::DeclarationUsageAdvisories;
 pub use driver::frontend_stats::{
     FrontendStageStats, LoweredPsiStageCounts, PreparedStageCounts, ResolvedStageCounts,
