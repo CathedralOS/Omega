@@ -113,6 +113,16 @@ pub(crate) fn index_file_aliases(
                 let nat_scope = symbols.ensure_source_module(file.source_id);
                 symbols.set_core_nat_module(nat_scope);
             }
+            if relative.starts_with("authority/")
+                || relative.contains("/authority/")
+                || relative == "memory/unsafe.omg"
+                || relative.ends_with("/memory/unsafe.omg")
+                || relative == "process/process_exit.omg"
+                || relative.ends_with("/process/process_exit.omg")
+            {
+                let service_scope = symbols.ensure_source_module(file.source_id);
+                symbols.add_core_service_module(service_scope);
+            }
             if relative == "proof/foundation.omg"
                 || relative.ends_with("/proof/foundation.omg")
                 || relative == "foundation.omg"
@@ -137,6 +147,25 @@ pub(crate) fn index_file_aliases(
                             None,
                         );
                     }
+                }
+            }
+        }
+        // Record same-package product module scopes visible to user `DependencyScope::Build`
+        // sources (e.g. `build.omg` referencing `InitSlot` / `plugin_init` declared in sibling
+        // `main.omg` under the same `package_root` and `package_identity`).
+        for build_file in source_map.files() {
+            if build_file.dependency_scope != source_provenance::DependencyScope::Build
+                || build_file.origin == source_admission::SourceOrigin::Toolchain
+            {
+                continue;
+            }
+            for product_file in source_map.files() {
+                if product_file.dependency_scope == source_provenance::DependencyScope::Product
+                    && product_file.package_root == build_file.package_root
+                    && product_file.package_identity == build_file.package_identity
+                {
+                    let product_scope = symbols.ensure_source_module(product_file.source_id);
+                    symbols.add_build_package_product_module(build_file.source_id, product_scope);
                 }
             }
         }

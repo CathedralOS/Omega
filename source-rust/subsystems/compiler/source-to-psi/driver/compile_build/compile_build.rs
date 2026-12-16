@@ -2099,6 +2099,7 @@ machine build(builder: @mutable Build) {
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(1)
             .max(1);
+        let filter = std::env::var("OMEGA_BUILD_SWEEP_FILTER").ok();
 
         let mut total = 0usize;
         let mut passed = 0usize;
@@ -2107,7 +2108,12 @@ machine build(builder: @mutable Build) {
         let mut buckets: Vec<(String, usize, String)> = Vec::new();
 
         for (index, build_path) in build_files.iter().enumerate() {
-            if index % stride != 0 {
+            if let Some(ref needle) = filter {
+                let path_str = build_path.to_string_lossy().replace('\\', "/");
+                if !path_str.contains(needle.as_str()) {
+                    continue;
+                }
+            } else if index % stride != 0 {
                 continue;
             }
             let Ok(build_text) = std::fs::read_to_string(build_path) else {
@@ -2186,6 +2192,19 @@ machine build(builder: @mutable Build) {
                         import_queue.push((build_source_id, Some(alias), found));
                     }
                 }
+            }
+            let sibling_main = sample_dir.join("main.omg");
+            if sibling_main.is_file() {
+                import_queue.push((
+                    build_source_id,
+                    None,
+                    (
+                        sibling_main,
+                        sample_dir.to_path_buf(),
+                        SourceOrigin::User,
+                        source_provenance::DependencyScope::Product,
+                    ),
+                ));
             }
             {
                 let trees_mut = std::sync::Arc::make_mut(&mut syntax.trees);
@@ -2326,6 +2345,14 @@ machine build(builder: @mutable Build) {
                 }
                 Err(diagnostics) => {
                     failed += 1;
+                    if filter.is_some() {
+                        for diag in &diagnostics {
+                            eprintln!(
+                                "  DIAG {rel}: stage={:?} span={:?} msg={}",
+                                diag.stage, diag.source_span, diag.message
+                            );
+                        }
+                    }
                     let first = &diagnostics[0];
                     let stage_label = format!("{:?}", first.stage);
                     if let Some((_, count)) =
@@ -2344,8 +2371,8 @@ machine build(builder: @mutable Build) {
                 }
             }
         }
-        stage_counts.sort_by(|left, right| right.1.cmp(&left.1));
-        buckets.sort_by(|left, right| right.1.cmp(&left.1));
+        stage_counts.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+        buckets.sort_by_key(|entry| std::cmp::Reverse(entry.1));
         eprintln!(
             "BUILD_OMG_STAGE02_07_SWEEP total={total} passed={passed} failed={failed} stride={stride}"
         );
