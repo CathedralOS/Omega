@@ -187,3 +187,134 @@ fn check_flag_readers(pair: SelectedInstructionPairRule) {
         }
     }
 }
+
+#[test]
+fn byte_view_address_preserves_either_nonliteral_operand() {
+    let mut pairs = pairs_for(Optimization::SelectedIncomingU12ByteViewAddressOffset);
+    pairs.sort_by_key(|pair| pair.victim_operand());
+    assert_eq!(pairs.len(), 2);
+    check_offset(pairs[0], 0, SelectedInstructionKind::ByteViewAddress);
+    check_offset(pairs[1], 1, SelectedInstructionKind::ByteViewAddress);
+}
+
+fn check_offset(
+    pair: SelectedInstructionPairRule,
+    literal_operand: u16,
+    consumer: SelectedInstructionKind,
+) {
+    let shape = pair.operand_shape();
+    assert_eq!(pair.victim_operand(), literal_operand);
+    assert_eq!(shape.survivor_operand(), Some(1 - literal_operand));
+    assert_eq!(shape.result_operand(pair.result()), Some(2));
+    assert_eq!(pair.rewritten_row_roles(), Some((true, true)));
+    assert!(pair.matches_consumer(consumer));
+    for invalid in [4096, 4097, u64::MAX] {
+        assert!(!pair.admits_immediate(invalid));
+    }
+    for byte_offset in 0..4096u32 {
+        let value = u64::from(byte_offset);
+        assert!(
+            pair.matches_producer(SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(u128::from(value)),
+            })
+        );
+        assert!(pair.admits_immediate(value));
+        assert_eq!(pair.fold_immediate(value), Some(value));
+        let expected = match consumer {
+            SelectedInstructionKind::Load8Indexed => SelectedInstructionKind::Load8 { byte_offset },
+            SelectedInstructionKind::ByteViewAddress => {
+                SelectedInstructionKind::AddressOffset { byte_offset }
+            }
+            _ => unreachable!(),
+        };
+        assert_eq!(pair.rewrite_consumer(consumer, value, None), Some(expected));
+    }
+}
+
+#[test]
+fn indexed_load_preserves_one_byte_read_and_faults() {
+    use crate::selected_rewrites::analyses::prepared_machine_effect_catalog;
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        MachineEncodedMemoryEffect::*, MachineEncodedTrapBehavior, MachineSemanticKind,
+    };
+    use std::sync::Arc;
+    use target::NativeTarget;
+
+    let pairs = pairs_for(Optimization::SelectedIncomingU12Load8IndexedOffset);
+    assert_eq!(pairs.len(), 1);
+    let pair = pairs[0];
+    check_offset(pair, 1, SelectedInstructionKind::Load8Indexed);
+    let effects = pair.machine_effects();
+    for target in NativeTarget::hosted_targets() {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let prepared = prepared_machine_effect_catalog(target, environment.constraints()).unwrap();
+        let catalog = prepared.catalog();
+        let indexed = catalog
+            .declaration_by_semantic(MachineSemanticKind::Load8Indexed)
+            .unwrap();
+        let load = catalog
+            .declaration_by_semantic(MachineSemanticKind::Load8)
+            .unwrap();
+        assert!(!indexed.alternatives.is_empty() && !load.alternatives.is_empty());
+        assert!(effects.admits_rewritten(load));
+        assert!(effects.admits_consumer(indexed, load), "{target:?}");
+        for (position, alternative) in indexed.alternatives.iter().enumerate() {
+            let mut changed = indexed.clone();
+            let alternatives = Arc::make_mut(&mut changed.alternatives);
+            Arc::make_mut(&mut alternatives[position]).encoded.memory = ReadIndexedPointerV1 {
+                pointer_operand: 0,
+                index_operand: 2,
+                byte_count: 1,
+            };
+            assert!(!effects.admits_consumer(&changed, load));
+            assert_eq!(
+                alternative.encoded.memory,
+                ReadIndexedPointerV1 {
+                    pointer_operand: 0,
+                    index_operand: 1,
+                    byte_count: 1
+                }
+            );
+            assert_eq!(
+                alternative.encoded.trap,
+                MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+            );
+        }
+        for (position, alternative) in load.alternatives.iter().enumerate() {
+            assert_eq!(
+                alternative.encoded.memory,
+                ReadPointerV1 {
+                    pointer_operand: 0,
+                    byte_count: 1
+                }
+            );
+            assert_eq!(
+                alternative.encoded.trap,
+                MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+            );
+            // A single mismatched alternative must invalidate the entire fold.
+            for memory in [
+                ReadPointerV1 {
+                    pointer_operand: 1,
+                    byte_count: 1,
+                },
+                ReadPointerV1 {
+                    pointer_operand: 0,
+                    byte_count: 2,
+                },
+            ] {
+                let mut changed = load.clone();
+                Arc::make_mut(&mut Arc::make_mut(&mut changed.alternatives)[position])
+                    .encoded
+                    .memory = memory;
+                assert!(!effects.admits_consumer(indexed, &changed));
+            }
+            let mut changed = load.clone();
+            Arc::make_mut(&mut Arc::make_mut(&mut changed.alternatives)[position])
+                .encoded
+                .trap = MachineEncodedTrapBehavior::NeverV1;
+            assert!(!effects.admits_consumer(indexed, &changed));
+        }
+    }
+}
