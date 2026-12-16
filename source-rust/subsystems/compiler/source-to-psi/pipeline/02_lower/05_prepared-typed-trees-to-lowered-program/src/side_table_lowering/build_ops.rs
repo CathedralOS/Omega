@@ -10,11 +10,15 @@ use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionHandle, ExpressionNode, TableCallExpression};
 use terminal_check_tables::{Checked, Construct};
 
-use crate::body::{ArmGuard, Statement, Target};
+use crate::body::{ArmGuard, Expression, ExpressionKind, Statement, Target};
 use crate::{Unserved, refuse};
 
 use super::bodies::{BodyLowerer, SideTableCallSite};
 use super::context::SideTableRootBinding;
+
+pub(super) fn is_designated_build_call(syntax: &SyntaxTrees, call: &TableCallExpression) -> bool {
+    extract_build_operation_name(syntax, call).is_some()
+}
 
 fn extract_build_operation_name<'a>(
     syntax: &'a SyntaxTrees,
@@ -169,6 +173,55 @@ pub(super) fn try_lower_designated_build_statement(
                 path: format!("Build::{operation_name}"),
                 span: call_span,
             });
+        }
+        "dependency" | "service" => {
+            let Some(&builder_arg) = arguments.first() else {
+                return Err(refuse(
+                    lowerer.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("designated Build::* operation requires a builder argument"),
+                ));
+            };
+            let _ = lowerer.lower_expression(builder_arg)?;
+            if operation_name == "dependency"
+                && let Some(&description_arg) = arguments.get(1)
+            {
+                let _ = lowerer.lower_expression(description_arg)?;
+            }
+            lowerer.collected_calls.push(SideTableCallSite {
+                machine: lowerer.machine_id,
+                path: format!("Build::{operation_name}"),
+                span: call_span,
+            });
+            if is_tail {
+                let result_type = lowerer
+                    .context
+                    .effective_expression_type(None, expr_handle)
+                    .map(|raw_ty| lowerer.context.lower_type(lowerer.machine_id, raw_ty, &[]))
+                    .transpose()?
+                    .flatten();
+                let target = if result_type.is_some() {
+                    Target::Value(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Record {
+                            fields: Vec::new(),
+                            erased: Vec::new(),
+                            mutable_omission: None,
+                            package_witnesses: Vec::new(),
+                        },
+                        result: result_type,
+                        source: call_origin,
+                    })
+                } else {
+                    Target::Unit
+                };
+                out.push(Statement::Arm {
+                    guard: ArmGuard::Always,
+                    target,
+                    source: call_origin,
+                });
+            }
+            return Ok(true);
         }
         "select"
         | "select_provider"
