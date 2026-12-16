@@ -22,6 +22,7 @@ use {stage03_items_and_atomics}/items.omg as item_rules;
 use {stage03_type_reference_lowering}/arithmetic_and_constraint_subjects.omg as ref_arith;
 use {stage03_undeclared_type_names}/undeclared_type_names.omg as undecl;
 use types/type_packages_and_borrows.omg as pkg_bor;
+use types/implementation_values.omg;
 
 public const TYPE_WORKLIST_CAP: u64 = 256u64;
 public const TYPE_WORKLIST_FUEL: u64 = (|types|::TYPE_NODE_CAPACITY + |exprs|::STATIC_ARGUMENT_CAPACITY) * 2u64;
@@ -785,7 +786,16 @@ public machine lower_type_or_application(
                                                                 // argument is a value, not a child type.
                                                                 match lookup_symbol_kind(resolved, resolved.type_syms[slot]) == |rside|::KIND_BUILTIN_TYPE {
                                                                     true -> {},
-                                                                    false -> type_arguments(tables, arguments, TYPE_PHASE_EXPAND, stack, typed)
+                                                                    false -> {
+                                                                        |implementation_values|::prepare(
+                                                                            tables,
+                                                                            resolved,
+                                                                            resolved.type_syms[slot],
+                                                                            arguments,
+                                                                            typed
+                                                                        );
+                                                                        type_arguments(tables, arguments, TYPE_PHASE_EXPAND, stack, typed)
+                                                                    }
                                                                 },
                                                             |types|::TypeReferenceNode::ConstructorCarrier { selection } ->
                                                                 push_type_work(stack, STATIC_EXPAND, selection, typed),

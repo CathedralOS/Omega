@@ -1,0 +1,130 @@
+// Mirror data_applications.rs::closed_implementation for a data type
+// with two arguments <T, const P: Trait<T>>. The subject is a closed
+// builtin type. The selected implementation itself has no binders.
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/types/types.omg as refs;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+
+machine has_kind(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    kind: u8
+) -> bool {
+    let id: u64 = symbol as u64;
+    id > 0 && symbol <= table.symbol_count && id <= |symbols|::MAX_SYMBOLS && table.symbol_kind[id - 1] == kind
+}
+
+// The argument of the formal must refer to this data declaration's
+// first binder. The provider's argument resolves under its own owner.
+machine requirement(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    subject: u32,
+    provider: u32
+) -> u32 {
+    let id: u64 = owner as u64;
+    let supplied: u64 = provider as u64;
+    transition {
+        id == 0 || id > |symbols|::MAX_SYMBOLS || supplied == 0 || supplied > |symbols|::MAX_SYMBOLS -> 0,
+        table.generic_binders[id - 1].lifetimes != 0 || table.type_parameters[id - 1].count != 2 -> 0,
+        table.generic_binders[supplied - 1].lifetimes != 0 || table.type_parameters[supplied - 1].count != 0 -> 0,
+        _ -> {
+            let first: u32 = table.type_parameters[id - 1].start.arena_index;
+            transition first == 0 {
+                true -> 0,
+                false -> {
+                    let parameter: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first - 1, |symbols|::KIND_GENERIC_PARAM);
+                    let binder: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first, |symbols|::KIND_GENERIC_PARAM);
+                    let at: u64 = binder as u64;
+                    transition {
+                        parameter == 0 || at == 0 || at > table.implementation_heads.length -> 0,
+                        _ -> {
+                            let bound: |symbols|::ImplementationHead = table.implementation_heads[at - 1];
+                            let actual: |symbols|::ImplementationHead = table.implementation_heads[supplied - 1];
+                            let selected: u64 = bound.selected_trait as u64;
+                            transition {
+                                selected == 0 || selected > |symbols|::MAX_SYMBOLS || bound.selected_trait != actual.selected_trait -> 0,
+                                !has_kind(table, bound.selected_trait, |symbols|::KIND_TRAIT) -> 0,
+                                table.type_parameters[selected - 1].count != 1 || table.generic_binders[selected - 1].lifetimes != 0 || !table.generic_binders[selected - 1].plain_types ->
+                                    0,
+                                bound.subject_name == 0 || actual.subject_name == 0 -> 0,
+                                |symbols|::lookup_lexical(table, binder, bound.subject_name, |symbols|::NS_TYPE) != parameter -> 0,
+                                |symbols|::lookup_lexical(table, provider, actual.subject_name, |symbols|::NS_TYPE) != subject -> 0,
+                                _ -> bound.selected_trait
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine named_symbol(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    handle: |spans|::PageHandle
+) -> u32 {
+    let id: u64 = handle.arena_index as u64;
+    transition {
+        handle.generation == 0 || handle.generation != tables.text.sources[0].generation -> 0,
+        id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length -> 0,
+        _ ->
+            match tables.type_references.nodes[id - 1] {
+                |refs|::TypeReferenceNode::Named { .. } -> resolved.type_syms[id - 1],
+                _ -> 0
+            }
+    }
+}
+
+// Validate the pair before the postorder walk expands its arguments.
+// The static value belongs only to this use. The provider symbol never
+// acquires a type that could be used as an ordinary type argument.
+public machine prepare(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    arguments: |spans|::PageHandleSpan,
+    typed: @mutable |types|::TypedSyntaxSideTable
+) {
+    let first: u64 = arguments.start.arena_index as u64;
+    transition {
+        !resolved.has_file_selection || arguments.count != 2 || !has_kind(resolved, owner, |symbols|::KIND_DATA) -> {},
+        first == 0 || first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length -> {},
+        arguments.start.generation != tables.text.sources[0].generation -> {},
+        _ -> {
+            let handle: |spans|::PageHandle = tables.type_references.arguments[first];
+            let provider: u32 = named_symbol(tables, resolved, handle);
+            transition has_kind(resolved, provider, |symbols|::KIND_CONFORMANCE) {
+                false -> {},
+                true -> {
+                    let subject: u32 = named_symbol(tables, resolved, tables.type_references.arguments[first - 1]);
+                    let index: u64 = subject as u64;
+                    let at: u64 = handle.arena_index as u64;
+                    let required: u32 = requirement(resolved, owner, subject, provider);
+                    transition {
+                        required == 0 || !has_kind(resolved, subject, |symbols|::KIND_BUILTIN_TYPE) || index == 0 || index > typed.sym_types.length ->
+                            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
+                        at == 0 || at > typed.type_ref_types.length || typed.sym_types[index - 1] == |types|::TYPE_NONE ->
+                            |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, provider),
+                        _ -> {
+                            let subject_type: u32 = typed.sym_types[index - 1];
+                            let value: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_CONST_IMPLEMENTATION, provider, required, subject_type);
+                            let prior: u32 = typed.type_ref_types[at - 1];
+                            transition {
+                                value == |types|::TYPE_NONE -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
+                                prior != |types|::TYPE_NONE && prior != value ->
+                                    |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, value, prior),
+                                _ -> {
+                                    typed.type_ref_types[at - 1] = value;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

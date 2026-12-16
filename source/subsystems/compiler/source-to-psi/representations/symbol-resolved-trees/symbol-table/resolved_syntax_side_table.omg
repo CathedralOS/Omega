@@ -155,6 +155,9 @@ public data ImplementationHead [copy] {
     source_id: u64;
     qualifier: u32;
     name: u32;
+    subject_name: u32;
+    // Filled only after the binder and provider select the same declaration.
+    selected_trait: u32;
 }
 
 public data MachineBody [copy] {
