@@ -360,6 +360,13 @@ public machine test_encode_declaration_header_and_shapes()
     assert_eq_u32(dec.multiplicity as u32, 2u32);
     assert_eq_u32(dec.shape.shape_tag as u32, |stw|::TAG_REFERENCE as u32);
 
+    // Case header accepts absent TerminalIdentityIndex (0) and rejects zero Psi case_id.
+    writer.offset = 0u64;
+    assert_eq_u32(|stw|::encode_case_header(@mutable writer, @mutable buf[..], 0u32, 5u64, 0u32, 2u64) as u32, |codec|::CODEC_OK as u32);
+    assert_eq_u64(writer.offset, 20u64);
+    writer.offset = 0u64;
+    assert_eq_u32(|stw|::encode_case_header(@mutable writer, @mutable buf[..], 1u32, 0u64, 2u32, 0u64) as u32, |codec|::CODEC_ERR_ZERO_IDENTITY as u32);
+
     // Negative twins: owned access on reference and linear claim with unrestricted multiplicity refuse.
     writer.offset = 0u64;
     assert_eq_u32(|stw|::encode_reference_shape(@mutable writer, @mutable buf[..], 2u64, 1u8) as u32, |codec|::CODEC_ERR_INVALID_TAG as u32);

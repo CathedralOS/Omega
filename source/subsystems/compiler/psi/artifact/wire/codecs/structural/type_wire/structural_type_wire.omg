@@ -684,7 +684,7 @@ public machine encode_case_header(
     field_count: u64
 ) -> u8 {
     transition {
-        case_id == 0u64 || identity == 0u32 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        case_id == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         _ -> {
             let s0: u8 = |wire|::write_u32(writer, bytes, declaration_identity);
             let s1: u8 = match s0 == |codec|::CODEC_OK {

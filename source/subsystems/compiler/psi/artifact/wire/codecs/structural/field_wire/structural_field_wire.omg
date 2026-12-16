@@ -175,31 +175,21 @@ public machine encode_field_type(
             }
         },
         FieldType::Erased { identity } -> {
-            transition {
-                identity == 0u32 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-                _ -> {
-                    let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_ERASED_PLAIN);
-                    match s0 == |codec|::CODEC_OK {
-                        true -> |wire|::write_u32(writer, bytes, identity),
-                        false -> s0
-                    }
-                }
+            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_ERASED_PLAIN);
+            match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, bytes, identity),
+                false -> s0
             }
         },
         FieldType::ErasedScalar { identity, value } -> {
-            transition {
-                identity == 0u32 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
-                _ -> {
-                    let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_ERASED_SCALAR);
-                    let s1: u8 = match s0 == |codec|::CODEC_OK {
-                        true -> |wire|::write_u32(writer, bytes, identity),
-                        false -> s0
-                    };
-                    match s1 == |codec|::CODEC_OK {
-                        true -> |places|::encode_scalar_type_wire(writer, bytes, value),
-                        false -> s1
-                    }
-                }
+            let s0: u8 = |wire|::write_u8(writer, bytes, TAG_FIELD_ERASED_SCALAR);
+            let s1: u8 = match s0 == |codec|::CODEC_OK {
+                true -> |wire|::write_u32(writer, bytes, identity),
+                false -> s0
+            };
+            match s1 == |codec|::CODEC_OK {
+                true -> |places|::encode_scalar_type_wire(writer, bytes, value),
+                false -> s1
             }
         },
         FieldType::IeeeFloat { format } -> {

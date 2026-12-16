@@ -333,8 +333,30 @@ public machine test_encode_field_and_field_type_round_trip()
     assert_true(|sfw|::encode_field(@mutable writer, @mutable buf[..], @field_struct) == |codec|::CODEC_OK);
     assert_true(|sfw|::decode_field(@buf[..], 0u64, @mutable dec) == |codec|::CODEC_OK && dec.end == writer.offset);
 
-    // Negative twin: zero erased identity refuses.
+    // Absent TerminalIdentityIndex (0) round-trips for Erased and ErasedScalar,
+    // matching decode_field_type and Rust structural_field_wire.rs.
     writer.offset = 0u64;
-    assert_true(|sfw|::encode_field_type(@mutable writer, @mutable buf[..], |sfw|::FieldType::Erased { identity: 0u32 }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    assert_true(|sfw|::encode_field_type(@mutable writer, @mutable buf[..], |sfw|::FieldType::Erased { identity: 0u32 }) == |codec|::CODEC_OK);
+    mutable reader: |wire|::WireReader = |wire|::reader_new();
+    mutable decoded_erased: |sfw|::FieldType;
+    assert_true(|sfw|::decode_field_type(@mutable reader, @buf[..], @mutable decoded_erased) == |codec|::CODEC_OK);
+    assert_true(reader.offset == writer.offset);
+    match decoded_erased {
+        |sfw|::FieldType::Erased { identity } -> assert_true(identity == 0u32),
+        _ -> assert_true(false)
+    };
+
+    writer.offset = 0u64;
+    assert_true(|sfw|::encode_field_type(@mutable writer, @mutable buf[..], |sfw|::FieldType::ErasedScalar { identity: 0u32, value: scalar_u32 }) == |codec|::CODEC_OK);
+    reader.offset = 0u64;
+    assert_true(|sfw|::decode_field_type(@mutable reader, @buf[..], @mutable decoded_erased) == |codec|::CODEC_OK);
+    assert_true(reader.offset == writer.offset);
+    match decoded_erased {
+        |sfw|::FieldType::ErasedScalar { identity, value } -> assert_true(identity == 0u32 && value.sub_tag == 2u8 && value.width_bits == 32u16),
+        _ -> assert_true(false)
+    };
+
+    // Negative twin: zero Psi structural type_id still refuses.
+    writer.offset = 0u64;
     assert_true(|sfw|::encode_field_type(@mutable writer, @mutable buf[..], |sfw|::FieldType::Structural { type_id: 0u64 }) == |codec|::CODEC_ERR_ZERO_IDENTITY);
 }
