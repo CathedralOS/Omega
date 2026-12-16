@@ -15,6 +15,12 @@ data Member [copy] {
     case Unsupported;
 }
 
+public data Mode [copy] {
+    case Build;
+    case Check;
+    case Run;
+}
+
 public data Admission [copy] {
     case Refused;
     case Selected(entry: |staged|::Preparation);
@@ -27,7 +33,7 @@ public machine admit(
     inventory: @|capture|::Inventory,
     prepared: |staged|::Preparation,
     path: @mutable [u8],
-    checking: bool
+    mode: Mode
 ) -> Admission
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
@@ -41,7 +47,7 @@ public machine admit(
                     && inventory.used <= inventory.paths.length {
                 false -> Admission::Refused,
                 true -> {
-                    let package_check: bool = checking && |tokens|::bytes_equal(@path[name_start..end], "main.omg");
+                    let package_check: bool = (mode in Mode::Check) && |tokens|::bytes_equal(@path[name_start..end], "main.omg");
                     let prefix: u64 = |src|::append_bytes(@mutable scratch[..], 0, @path[..name_start]);
                     mutable has_build: bool = false;
                     let admitted: bool = match {
@@ -57,6 +63,7 @@ public machine admit(
                                 @mutable scratch[..],
                                 0,
                                 false,
+                                mode,
                                 @mutable has_build
                             )
                     };
@@ -119,6 +126,18 @@ machine select_main(
     }
 }
 
+machine report_error(
+    mode: Mode
+)
+    reaches |process|::StandardError
+{
+    match mode {
+        Mode::Run -> |err|::ErrorConsole::write("Psi compile FAILED:"),
+        _ -> {}
+    };
+    |err|::ErrorConsole::write("\n  error: ");
+}
+
 machine check_members(
     pool: @[u8],
     entries: @[|selection|::CaptureEntry],
@@ -128,6 +147,7 @@ machine check_members(
     scratch: @mutable [u8],
     index: u64,
     selected: bool,
+    mode: Mode,
     has_build: @mutable bool
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
@@ -138,7 +158,7 @@ machine check_members(
 {
     transition {
         index == entries.length && !selected -> {
-            |err|::ErrorConsole::write("\n  error: ");
+            report_error(mode);
             |err|::ErrorConsole::write(path);
             |err|::ErrorConsole::write_line(": required compilation source is absent from the caller-selected inventory");
             false
@@ -170,7 +190,7 @@ machine check_members(
                             false
                         },
                         member in Member::Absent && entry.obligation == |selection|::OBLIGATION_REQUIRED -> {
-                            |err|::ErrorConsole::write("\n  error: ");
+                            report_error(mode);
                             |err|::ErrorConsole::write(@path[..root_end]);
                             |err|::ErrorConsole::write(": required source capture entry `");
                             |err|::ErrorConsole::write(name);
@@ -187,6 +207,7 @@ machine check_members(
                                 scratch,
                                 index + 1,
                                 selected || (member in Member::File && |tokens|::bytes_equal(name, @path[start..])),
+                                mode,
                                 has_build
                             )
                     }

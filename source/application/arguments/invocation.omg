@@ -55,6 +55,7 @@ public data RunUsageReason [copy] {
     case UnexpectedPositional;
     case MissingRootPath;
     case MaxBytesRequiresPsi;
+    case InputsRequireSource;
     case TrustedArtifactRequiresPsi;
 }
 
@@ -165,7 +166,7 @@ public data Invocation [copy] {
     case Version;
     case VersionUsage;
     case Build(request: |compile|::ProjectBuildRequest);
-    case InputUsage(issue: |capture|::Issue);
+    case InputUsage(issue: |capture|::Issue, run: bool);
     case DiscoveryFailed;
     case BuildUsage(reason: |compile|::BuildRefusal);
     case SectionUsage(issue: |section|::Issue, run: bool);
