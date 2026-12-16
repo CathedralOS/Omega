@@ -5899,6 +5899,17 @@ public machine synchronization_free(
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables
 ) -> bool {
+    synchronous_graph(semantic, summary, tables, false)
+}
+
+// A source host still has to match every boundary operation to its own
+// supplied call site. This scan alone never admits a boundary for execution.
+public machine synchronous_graph(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    expect_slots: bool
+) -> bool {
     let count: u64 = summary.counts.machine_count;
     transition {
         count == 0u64 || count > tables.machines.length -> false,
@@ -5910,7 +5921,7 @@ public machine synchronization_free(
             observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
             // Indirect calls always create an obligation, even for a closed catalog.
             scan_machines_sync(semantic, machines, false, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);
-            stats.out_ok && stats.rows > 0u64 && stats.obligations == 0u64 && !stats.has_slots
+            stats.out_ok && stats.rows > 0u64 && stats.obligations == 0u64 && stats.has_slots == expect_slots
         }
     }
 }
