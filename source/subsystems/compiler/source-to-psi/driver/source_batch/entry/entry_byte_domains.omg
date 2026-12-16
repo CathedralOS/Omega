@@ -1,0 +1,154 @@
+// byte_predicates.rs::domain_byte_predicate_fact. The installed calling
+// vocabulary shares no expression slots with the policy body. Retain the
+// primitive while the original declaration and its import page are live.
+// Resolution separately checks the direct [u8] carrier at each field use.
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use driver/source_batch/entry/entry_calling.omg as calling;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/expressions/values.omg;
+use {stage01_data_and_domain_declarations}/imports.omg;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
+use {compiler_foundation}/language-core/bundled_files.omg as bundled;
+use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as sealed;
+use {psi_tokens}/keywords.omg;
+
+public machine predicate(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    declaration: |decl|::DomainDefinition
+) -> u8 {
+    let generation: u32 = declaration.target_type.generation;
+    let facts: |rel|::PageHandleSpan = declaration.requires_facts;
+    let start: u64 = facts.start.arena_index as u64;
+    transition {
+        !(declaration.classification in |decl|::DomainClassification::Absent) || declaration.access_policy.arena_index != 0 || declaration.cleanup_selection.arena_index != 0 ->
+            0,
+        declaration.index_arguments.count != 0 || declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 -> 0,
+        generation == 0 || facts.count != 1 || facts.start.generation != generation || start == 0 || start > roots.clauses.fact_count as u64 || start > roots.clauses.facts.length ->
+            0,
+        _ ->
+            match roots.clauses.facts[start - 1] {
+                |machines|::ProofFact::Expression { value } ->
+                    match node(@roots.tables.expressions, value, generation) {
+                        |values|::ExpressionNode::Call { value as call } -> observation(source, roots, @roots.tables.expressions, call, generation),
+                        _ -> 0
+                    },
+                _ -> 0
+            }
+    }
+}
+
+// A missing node never matches a call, name or loan on this path.
+machine node(
+    page: @|values|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    generation: u32
+) -> |values|::ExpressionNode {
+    let index: u64 = handle.arena_index as u64;
+    transition handle.generation == generation && index > 0 && index <= page.count && index <= page.nodes.length {
+        true -> page.nodes[index - 1],
+        false -> |values|::ExpressionNode::Boolean { value: false }
+    }
+}
+
+machine observation(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    page: @|values|::ExpressionTable,
+    call: |values|::TableCallExpression,
+    generation: u32
+) -> u8 {
+    let start: u64 = call.arguments.start.arena_index as u64;
+    transition {
+        !call.target_is_static || call.receiver.arena_index != 0 || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) -> 0,
+        call.lifetime_arguments.count != 0 || call.machine_arguments.count != 0 || call.evidence_arguments.count != 0 || call.arguments.count != 1 -> 0,
+        call.arguments.start.generation != generation || start == 0 || start > page.handle_count as u64 || start > page.expression_handles.length -> 0,
+        !whole_subject(source, page, page.expression_handles[start - 1], generation) -> 0,
+        _ ->
+            match node(page, call.callee, generation) {
+                |values|::ExpressionNode::Name { name, members, application } ->
+                    match members.count == 1 && members.start.generation == generation && name.source_gen == generation && !|values|::has_application(application)
+                            && application.member.arena_index == 0 {
+                        true -> imported_observer(source, roots, |calling|::text(source, name), generation, 0),
+                        false -> 0
+                    },
+                _ -> 0
+            }
+    }
+}
+
+machine whole_subject(
+    source: @[u8],
+    page: @|values|::ExpressionTable,
+    argument: |rel|::PageHandle,
+    generation: u32
+) -> bool {
+    match node(page, argument, generation) {
+        |values|::ExpressionNode::Borrow { expression as loan } ->
+            loan.access == |semantics|::REF_SHARED && match node(page, loan.target, generation) {
+                |values|::ExpressionNode::Indexed { expression as view } -> {
+                    let whole: bool = match node(page, view.index, generation) {
+                        |values|::ExpressionNode::Range { expression } ->
+                            expression.start.arena_index == 0 && expression.end.arena_index == 0 && !expression.end_inclusive,
+                        _ -> false
+                    };
+                    match node(page, view.collection, generation) {
+                        |values|::ExpressionNode::Name { name, members, application } ->
+                            whole && members.count <= 1 && name.source_gen == generation && !|values|::has_application(application) && application.member.arena_index == 0
+                                && |keywords|::lexeme_equals(|calling|::text(source, name), "self"),
+                        _ -> false
+                    }
+                },
+                _ -> false
+            },
+        _ -> false
+    }
+}
+
+// The parser rejects duplicate aliases. Only a qualified, single-component
+// head from the bundled byte observer can supply this evidence.
+machine imported_observer(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    head: @[u8],
+    generation: u32,
+    index: u64
+) -> u8
+    requires index <= roots.import_count
+    terminates by roots.import_count - index
+{
+    transition {
+        index == roots.import_count || index >= roots.imports.length || head.length <= 4 -> 0,
+        _ -> {
+            let item: |imports|::UseItem = roots.imports[index];
+            let alias: @[u8] = |calling|::text(source, item.alias);
+            let size: u64 = alias.length;
+            let suffix: u64 = size +| 4;
+            let start: u64 = item.components.start.arena_index as u64;
+            transition {
+                size == 0 || suffix >= head.length || suffix <= 4 -> imported_observer(source, roots, head, generation, index + 1),
+                !|keywords|::lexeme_equals(@head[..1], "|") || !|keywords|::lexeme_equals(@head[suffix - 3..suffix], "|::") || !|keywords|::lexeme_equals(@head[1..suffix - 3], alias) ->
+                    imported_observer(source, roots, head, generation, index + 1),
+                item.alias.source_gen != generation || item.root.source_gen != generation || !|keywords|::lexeme_equals(|calling|::text(source, item.root), "omega") ->
+                    0,
+                item.components.start.generation != generation || item.components.count != 4 || start == 0 || start + 3 > roots.members.length || start + 3 > roots.used as u64 ->
+                    0,
+                !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start - 1]), "language") || !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start]), "core") || !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start + 1]), "collections") || !|keywords|::lexeme_equals(|calling|::text(source, roots.members[start + 2]), "byte_observation") ->
+                    0,
+                _ -> {
+                    let result: |sealed|::SealedIntrinsicResult = |sealed|::sealed_intrinsic_classify_bundled(
+                        |bundled|::BF_CORE_BYTE_OBSERVATION,
+                        @head[suffix..]
+                    );
+                    transition result.found && result.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && result.intrinsic.sub == |sealed|::CP_BYTE_OBSERVATION {
+                        true -> |predicates|::pred_mask_bit(result.intrinsic.aux),
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}

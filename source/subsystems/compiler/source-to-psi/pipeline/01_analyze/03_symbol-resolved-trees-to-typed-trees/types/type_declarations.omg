@@ -1156,6 +1156,7 @@ public machine type_domain_declaration(
             bind_const_parameters(tables, resolved, symbol, declaration.generics.type_parameters, 0, typed);
             typed.domain_predicates[(symbol - 1) as u64] = |tside|::DomainPredicate {
                 indices: declaration.index_arguments,
+                byte_mask: 0,
                 direct_const_indices: direct_const_indices(tables, resolved, symbol, declaration.generics.type_parameters, declaration.index_arguments, 0),
                 subject: subject,
                 facts: declaration.requires_facts

@@ -12,6 +12,7 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use driver/source_batch/entry/entry_realization.omg as realized;
 use driver/source_batch/entry/entry_candidates.omg as candidates;
 use driver/source_batch/entry/entry_calling.omg as calling;
+use driver/source_batch/entry/entry_byte_domains.omg as byte_domains;
 use driver/source_batch/entry/entry_vocabulary.omg as vocabulary;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
@@ -125,7 +126,7 @@ machine bind(
             let scope: u32 = |symbols|::insert_symbol_raw(table, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
             let owner: u32 = table.active_module;
             table.active_module = scope;
-            let indexed: bool = index_imports(imported, page, policy_index, table, 0);
+            let indexed: bool = index_imports(imported, page, policy_index, table, typed, 0);
             table.active_module = owner;
             transition {
                 name == 0 || scope <= |symbols|::ROOT_SYMBOL || !indexed -> missing,
@@ -174,6 +175,7 @@ machine index_imports(
     roots: @|parser|::ParsedRootItems,
     policy: u64,
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
     index: u64
 ) -> bool
     requires index <= roots.count
@@ -186,7 +188,15 @@ machine index_imports(
             let root: |parser|::Root = roots.items[index];
             match root {
                 |parser|::Root::Domain { declaration } -> {
-                    _ = |resolve|::index_domain_declaration(source, @roots.tables, declaration, index as u32, table);
+                    let slot: u64 = table.domain_count;
+                    let symbol: u32 = |resolve|::index_domain_declaration(source, @roots.tables, declaration, index as u32, table);
+                    match symbol > 0 && (symbol as u64) <= typed.domain_predicates.length && slot < table.domain_count && slot < table.domains.length
+                            && table.domains[slot].symbol == symbol && table.domains[slot].byte_slice {
+                        true -> {
+                            typed.domain_predicates[(symbol - 1) as u64].byte_mask = |byte_domains|::predicate(source, roots, declaration);
+                        },
+                        false -> {}
+                    };
                 },
                 |parser|::Root::Trait { declaration } ->
                     match index == policy {
@@ -212,7 +222,7 @@ machine index_imports(
                     },
                 _ -> {}
             };
-            index_imports(source, roots, policy, table, index + 1)
+            index_imports(source, roots, policy, table, typed, index + 1)
         }
     }
 }

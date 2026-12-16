@@ -700,6 +700,26 @@ machine variants(
     }
 }
 
+// Installed domain symbols and the record they qualify must come from
+// the same retained contract. An unknown qualification cannot degrade to
+// an ordinary byte view just because its storage type was already interned.
+machine byte_predicate(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    owner: u32,
+    domain: u32
+) -> u8 {
+    let slot: u64 = (domain as u64) -| 1;
+    let record: u64 = (owner as u64) -| 1;
+    transition {
+        domain == 0 || domain > resolved.symbol_count || slot >= |resolved_table|::MAX_SYMBOLS || slot >= typed.domain_predicates.length -> 0,
+        owner == 0 || owner > resolved.symbol_count || record >= |resolved_table|::MAX_SYMBOLS -> 0,
+        resolved.symbol_kind[slot] != |resolved_table|::KIND_DOMAIN || resolved.symbol_parent[slot] != resolved.symbol_parent[record] -> 0,
+        !|resolved_table|::contract_module(resolved, resolved.symbol_parent[slot]) -> 0,
+        _ -> typed.domain_predicates[slot].byte_mask
+    }
+}
+
 machine members(
     resolved: @|resolved_table|::ResolvedSyntaxSideTable,
     typed: @|typed_table|::TypedSyntaxSideTable,
@@ -728,7 +748,7 @@ machine members(
             transition {
                 field.erased || field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || index >= |resolved_table|::MAX_SYMBOLS || ty == 0 || ty > map.ids.length ->
                     Declaration::Unsupported,
-                resolved.symbol_parent[index] != owner || resolved.symbol_kind[index] != |resolved_table|::KIND_FIELD || typed.sym_types[index] != field.type_id || typed.byte_field_domains[index] != 0 ->
+                resolved.symbol_parent[index] != owner || resolved.symbol_kind[index] != |resolved_table|::KIND_FIELD || typed.sym_types[index] != field.type_id ->
                     Declaration::Unsupported,
                 field.type_id != applied && !|applications|::direct_argument(resolved, typed, application.receiver, field.type_id, applied) ->
                     Declaration::Unsupported,
@@ -736,10 +756,14 @@ machine members(
                 _ -> {
                     let name: Name = push_name(resolved, field.symbol, "", input);
                     let child: u64 = map.ids[ty - 1];
+                    let domain: u32 = typed.byte_field_domains[index];
+                    let bits: u8 = byte_predicate(resolved, typed, owner, domain);
                     transition {
                         name.full -> Declaration::Full,
                         name.len == 0 || child > input.structural_type_count || child > input.structural_types.length -> Declaration::Unsupported,
                         child == 0 && fixed_storage_scalar(applied) == |typed_table|::TYPE_NONE -> Declaration::Unsupported,
+                        domain != 0 && (!|field_wire|::is_valid_nonempty_predicate_bits(bits) || !|views|::shared_bytes(@typed.pool, applied) || child == 0 || input.structural_types[child - 1].shape_tag != |type_wire|::TAG_BYTE_SEQUENCE) ->
+                            Declaration::Unsupported,
                         _ -> {
                             let inline: bool = view && child > 0 && input.structural_types[child - 1].shape_tag == |type_wire|::TAG_BYTE_SEQUENCE;
                             let value: |field_wire|::FieldType = match child > 0 {
@@ -749,12 +773,19 @@ machine members(
                                     spec.owns_linear_claim = spec.owns_linear_claim && row.multiplicity != |declaration|::MULTIPLICITY_LINEAR;
                                     spec.no_code_affine_cleanup = spec.no_code_affine_cleanup && row.no_code_affine_cleanup;
                                     spec.descriptor_cleanup = spec.descriptor_cleanup && row.descriptor_cleanup;
-                                    match inline {
-                                        true ->
+                                    match {
+                                        inline && bits != 0 ->
+                                            |field_wire|::FieldType::PredicateByteSequence {
+                                                value: |field_wire|::PredicateByteSeqRecord {
+                                                    carrier: |canonical_publish|::borrowed_byte_carrier(|declaration|::ACCESS_SHARED_BORROW),
+                                                    predicate_bits: bits
+                                                }
+                                            },
+                                        inline ->
                                             |field_wire|::FieldType::ByteSequence {
                                                 carrier: |canonical_publish|::borrowed_byte_carrier(|declaration|::ACCESS_SHARED_BORROW)
                                             },
-                                        false -> |field_wire|::FieldType::Structural { type_id: child }
+                                        _ -> |field_wire|::FieldType::Structural { type_id: child }
                                     }
                                 },
                                 false -> |field_wire|::FieldType::Scalar {
