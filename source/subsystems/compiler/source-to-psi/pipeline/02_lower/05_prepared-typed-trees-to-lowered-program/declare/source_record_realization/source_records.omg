@@ -360,12 +360,12 @@ machine hash_expected_symbol_handle(
 }
 
 machine inline_handles_contains_loop(
-    inline_handles: @[ExpectedSymbolHandle; 16],
+    inline_handles: @[ExpectedSymbolHandle],
     count: u64,
     target_handle: ExpectedSymbolHandle,
     cursor_index: u64
 ) -> bool
-    requires count <= EXPECTED_SYMBOL_INLINE_LIMIT
+    requires count <= inline_handles.length
     requires cursor_index <= count
     terminates by count - cursor_index
 {
@@ -439,12 +439,12 @@ machine probe_expected_symbol_slot_loop(
 }
 
 machine spill_inline_handles_loop(
-    inline_handles: @[ExpectedSymbolHandle; 16],
+    inline_handles: @[ExpectedSymbolHandle],
     count: u64,
     open_slots: @mutable [ExpectedSymbolSlot],
     entry_index: u64
 ) -> bool
-    requires count <= EXPECTED_SYMBOL_INLINE_LIMIT
+    requires count <= inline_handles.length
     requires open_slots.length > 0u64
     requires entry_index <= count
     terminates by count - entry_index
@@ -474,7 +474,7 @@ public machine expected_symbol_set_insert(
             match count <= EXPECTED_SYMBOL_INLINE_LIMIT {
                 false -> EXPECTED_SYMBOL_FULL,
                 true ->
-                    match inline_handles_contains_loop(@symbol_set.inline_handles, count, candidate, 0u64) {
+                    match inline_handles_contains_loop(@symbol_set.inline_handles[..], count, candidate, 0u64) {
                         true -> EXPECTED_SYMBOL_DUPLICATE,
                         false ->
                             match count < EXPECTED_SYMBOL_INLINE_LIMIT {
@@ -488,7 +488,7 @@ public machine expected_symbol_set_insert(
                                         true -> EXPECTED_SYMBOL_FULL,
                                         false -> {
                                             clear_expected_symbol_slots_loop(open_slots, 0u64);
-                                            let spilled_ok: bool = spill_inline_handles_loop(@symbol_set.inline_handles, count, open_slots, 0u64);
+                                            let spilled_ok: bool = spill_inline_handles_loop(@symbol_set.inline_handles[..], count, open_slots, 0u64);
                                             match spilled_ok {
                                                 false -> EXPECTED_SYMBOL_FULL,
                                                 true -> {

@@ -373,13 +373,13 @@ machine any_decl_in_remap_step(
 }
 
 machine zero_prop_visited(
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     idx: u64
 )
-    requires idx <= 16u64
-    terminates by 16u64 - idx
+    requires idx <= visited.length
+    terminates by visited.length - idx
 {
-    match idx < 16u64 {
+    match idx < visited.length {
         false -> {},
         true -> {
             visited[idx] = 0u64;
@@ -396,12 +396,13 @@ machine prop_mentions_remap_loop(
     remap_count: u64,
     stack: @mutable [u64],
     sp: u64,
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     rem_unvisited: u64
 ) -> bool
     requires stack.length <= 64u64
     requires sp <= stack.length
     requires sp <= 64u64
+    requires visited.length >= 16u64
     requires rem_unvisited <= 1024u64
     terminates by 65u64 * rem_unvisited + sp
 {
@@ -528,9 +529,9 @@ public machine proposition_mentions_remap(
 ) -> bool {
     mutable stack: [u64; 64];
     mutable visited: [u64; 16];
-    zero_prop_visited(@mutable visited, 0u64);
+    zero_prop_visited(@mutable visited[..], 0u64);
     stack[0u64] = root_idx;
-    prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, @mutable visited, 1024u64)
+    prop_mentions_remap_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, @mutable visited[..], 1024u64)
 }
 
 machine remap_decls_slice_step(
@@ -580,12 +581,13 @@ machine remap_prop_loop(
     stack: @mutable [u64],
     sp: u64,
     replaced: u64,
-    visited: @mutable [u64; 16],
+    visited: @mutable [u64],
     rem_unvisited: u64
 ) -> u64
     requires stack.length <= 64u64
     requires sp <= stack.length
     requires sp <= 64u64
+    requires visited.length >= 16u64
     requires rem_unvisited <= 1024u64
     terminates by 65u64 * rem_unvisited + sp
 {
@@ -715,9 +717,9 @@ machine remap_proposition_decls(
 ) -> u64 {
     mutable stack: [u64; 64];
     mutable visited: [u64; 16];
-    zero_prop_visited(@mutable visited, 0u64);
+    zero_prop_visited(@mutable visited[..], 0u64);
     stack[0u64] = root_idx;
-    remap_prop_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, 0u64, @mutable visited, 1024u64)
+    remap_prop_loop(nodes, children, app_decls, remap, remap_count, @mutable stack[..], 1u64, 0u64, @mutable visited[..], 1024u64)
 }
 
 machine process_app_ensures_step(

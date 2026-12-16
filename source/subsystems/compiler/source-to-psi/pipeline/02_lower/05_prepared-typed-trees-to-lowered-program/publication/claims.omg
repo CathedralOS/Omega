@@ -971,10 +971,10 @@ public machine propagate_claim_bearing_types_bfs(
         true -> {},
         false -> {
             mutable parent_masks: [u64; 64];
-            build_parent_masks(type_count, edges, 0u64, @mutable parent_masks);
+            build_parent_masks(type_count, edges, 0u64, @mutable parent_masks[..]);
             mutable worklist: [u64; 64];
-            let seed_count: u64 = seed_claim_types(type_count, @needs_claim_walk[..], 0u64, @mutable worklist, 0u64);
-            bfs_claim_parents(type_count, @parent_masks, needs_claim_walk, @mutable worklist, 0u64, seed_count, type_count);
+            let seed_count: u64 = seed_claim_types(type_count, @needs_claim_walk[..], 0u64, @mutable worklist[..], 0u64);
+            bfs_claim_parents(type_count, @parent_masks[..], needs_claim_walk, @mutable worklist[..], 0u64, seed_count, type_count);
         }
     }
 
@@ -991,9 +991,9 @@ public machine propagate_claim_bearing_types_bfs(
         count: u64,
         rows: @[ClaimTypeEdge],
         edge_index: u64,
-        parent_masks: @mutable [u64; 64]
+        parent_masks: @mutable [u64]
     )
-        requires count <= 64u64 && edge_index <= rows.length
+        requires count <= 64u64 && count <= parent_masks.length && edge_index <= rows.length
         terminates by rows.length - edge_index
     {
         transition edge_index < rows.length {
@@ -1015,10 +1015,10 @@ public machine propagate_claim_bearing_types_bfs(
         count: u64,
         flags: @[bool],
         slot_index: u64,
-        worklist: @mutable [u64; 64],
+        worklist: @mutable [u64],
         seed_count: u64
     ) -> u64
-        requires count <= 64u64 && count <= flags.length && slot_index <= count && seed_count <= 64u64
+        requires count <= 64u64 && count <= flags.length && slot_index <= count && seed_count <= 64u64 && worklist.length >= 64u64
         ensures result <= 64u64
         terminates by count - slot_index
     {
@@ -1042,10 +1042,10 @@ public machine propagate_claim_bearing_types_bfs(
         parents_mask: u64,
         parent_slot: u64,
         flags: @mutable [bool],
-        worklist: @mutable [u64; 64],
+        worklist: @mutable [u64],
         tail_index: u64
     ) -> u64
-        requires count <= 64u64 && count <= flags.length && parent_slot <= count && tail_index <= 64u64
+        requires count <= 64u64 && count <= flags.length && parent_slot <= count && tail_index <= 64u64 && worklist.length >= 64u64
         ensures result <= 64u64
         terminates by count - parent_slot
     {
@@ -1067,14 +1067,19 @@ public machine propagate_claim_bearing_types_bfs(
 
     machine bfs_claim_parents(
         count: u64,
-        parent_masks: @[u64; 64],
+        parent_masks: @[u64],
         flags: @mutable [bool],
-        worklist: @mutable [u64; 64],
+        worklist: @mutable [u64],
         head_index: u64,
         tail_index: u64,
         remaining_steps: u64
     )
-        requires count <= 64u64 && count <= flags.length && head_index <= 64u64 && tail_index <= 64u64
+        requires count <= 64u64
+            && count <= flags.length
+            && count <= parent_masks.length
+            && head_index <= 64u64
+            && tail_index <= 64u64
+            && worklist.length >= 64u64
         terminates by remaining_steps
     {
         transition remaining_steps > 0u64 && head_index < tail_index && head_index < 64u64 {

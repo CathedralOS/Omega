@@ -53,10 +53,10 @@ public machine propagate_case_cleanup_types(
             match types.length <= 64u64 && types.length <= type_flags.length {
                 true -> {
                     mutable parent_masks: [u64; 64];
-                    build_reverse_parent_masks(types, fields, type_flags, 0u64, @mutable parent_masks);
+                    build_reverse_parent_masks(types, fields, type_flags, 0u64, @mutable parent_masks[..]);
                     mutable worklist: [u64; 64];
-                    let seed_count: u64 = seed_flagged_types(@type_flags[..], types.length, 0u64, @mutable worklist, 0u64);
-                    bfs_parent_masks(@parent_masks, types.length, type_flags, @mutable worklist, 0u64, seed_count, types.length);
+                    let seed_count: u64 = seed_flagged_types(@type_flags[..], types.length, 0u64, @mutable worklist[..], 0u64);
+                    bfs_parent_masks(@parent_masks[..], types.length, type_flags, @mutable worklist[..], 0u64, seed_count, types.length);
                 },
                 false -> {
                     run_fixed_point(types, fields, type_flags, types.length);
@@ -81,9 +81,9 @@ public machine propagate_case_cleanup_types(
         parent_bit: u64,
         field_offset: u64,
         remaining_count: u64,
-        parent_masks: @mutable [u64; 64]
+        parent_masks: @mutable [u64]
     ) -> bool
-        requires type_count <= 64u64
+        requires type_count <= 64u64 && type_count <= parent_masks.length
         terminates by remaining_count
     {
         transition remaining_count == 0u64 || field_offset >= fields.length {
@@ -116,9 +116,9 @@ public machine propagate_case_cleanup_types(
         fields: @[StructuralFieldEdge],
         type_flags: @mutable [bool],
         parent_slot: u64,
-        parent_masks: @mutable [u64; 64]
+        parent_masks: @mutable [u64]
     )
-        requires types.length <= 64u64 && types.length <= type_flags.length && parent_slot <= types.length
+        requires types.length <= 64u64 && types.length <= type_flags.length && types.length <= parent_masks.length && parent_slot <= types.length
         terminates by types.length - parent_slot
     {
         transition parent_slot < types.length {
@@ -175,10 +175,10 @@ public machine propagate_case_cleanup_types(
         type_flags: @[bool],
         type_count: u64,
         slot_index: u64,
-        worklist: @mutable [u64; 64],
+        worklist: @mutable [u64],
         seed_count: u64
     ) -> u64
-        requires type_count <= 64u64 && type_count <= type_flags.length && slot_index <= type_count && seed_count <= 64u64
+        requires type_count <= 64u64 && type_count <= type_flags.length && slot_index <= type_count && seed_count <= 64u64 && worklist.length >= 64u64
         ensures result <= 64u64
         terminates by type_count - slot_index
     {
@@ -202,10 +202,10 @@ public machine propagate_case_cleanup_types(
         type_count: u64,
         parent_slot: u64,
         type_flags: @mutable [bool],
-        worklist: @mutable [u64; 64],
+        worklist: @mutable [u64],
         tail_index: u64
     ) -> u64
-        requires type_count <= 64u64 && type_count <= type_flags.length && parent_slot <= type_count && tail_index <= 64u64
+        requires type_count <= 64u64 && type_count <= type_flags.length && parent_slot <= type_count && tail_index <= 64u64 && worklist.length >= 64u64
         ensures result <= 64u64
         terminates by type_count - parent_slot
     {
@@ -226,15 +226,20 @@ public machine propagate_case_cleanup_types(
     }
 
     machine bfs_parent_masks(
-        parent_masks: @[u64; 64],
+        parent_masks: @[u64],
         type_count: u64,
         type_flags: @mutable [bool],
-        worklist: @mutable [u64; 64],
+        worklist: @mutable [u64],
         head_index: u64,
         tail_index: u64,
         remaining_steps: u64
     )
-        requires type_count <= 64u64 && type_count <= type_flags.length && head_index <= 64u64 && tail_index <= 64u64
+        requires type_count <= 64u64
+            && type_count <= type_flags.length
+            && type_count <= parent_masks.length
+            && head_index <= 64u64
+            && tail_index <= 64u64
+            && worklist.length >= 64u64
         terminates by remaining_steps
     {
         transition remaining_steps > 0u64 && head_index < tail_index && head_index < 64u64 {
