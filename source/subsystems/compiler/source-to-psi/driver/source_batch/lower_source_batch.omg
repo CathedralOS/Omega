@@ -179,11 +179,13 @@ public machine lower_policy(
     helpers: @|syntax|::ParsedText,
     imported: @|resolve|::ResolvedPage,
     types: @|typing|::TypedPage,
-    facts: @[|prepare|::PreparedPage; 3],
+    facts: @[|prepare|::PreparedPage],
     resolved: @mutable |rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
     body: @mutable PolicyProgram
-) -> bool {
+) -> bool
+    requires 3 <= facts.length
+{
     clear_policy(body);
     let layouts: ModuleResult = lower_records(vocabulary, records, record_types, @facts[2], resolved, typed, @mutable body.facts, @mutable body.program);
     let first: ModuleResult = match layouts in ModuleResult::Complete {

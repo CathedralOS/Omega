@@ -924,7 +924,7 @@ public machine prepare_policy(
                 plan.root_syms[root],
                 plan.helper,
                 site,
-                @mutable facts,
+                @mutable facts[..],
                 @mutable helpers.policy.lowered.facts
             );
             transition ready && |lowering|::lower_policy(
@@ -939,7 +939,7 @@ public machine prepare_policy(
                     @helpers.parsed,
                     @helpers.binding,
                     @helpers.types,
-                    @facts,
+                    @facts[..],
                     @mutable workspace.symbols,
                     typed,
                     @mutable helpers.policy.lowered

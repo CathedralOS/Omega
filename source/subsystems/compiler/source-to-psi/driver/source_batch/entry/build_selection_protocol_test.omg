@@ -70,7 +70,7 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
     mutable page: |resolve_batch|::ResolvedPage;
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
-    |resolve_batch|::resolve_file_headers(source, @parsed.roots, @mutable page.root_syms, @mutable symbols);
+    |resolve_batch|::resolve_file_headers(source, @parsed.roots, @mutable page.root_syms[..], @mutable symbols);
     check(|side|::is_ok(@symbols));
     let result: u32 = page.root_syms[0];
     let declaration: u32 = page.root_syms[2];

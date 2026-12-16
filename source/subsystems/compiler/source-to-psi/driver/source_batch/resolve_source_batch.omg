@@ -31,8 +31,8 @@ public machine resolve_parsed_file(
         false -> {},
         true -> {
             mutable root_syms: [u32; |parser|::ROOT_ITEM_CAPACITY];
-            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms, PageOrigin::User, resolved);
-            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms, 0u64, item_count, false, false, resolved);
+            index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, @mutable root_syms[..], PageOrigin::User, resolved);
+            resolve_roots(source, roots, @roots.members[0..member_count], @root_syms[..], 0u64, item_count, false, false, resolved);
         }
     }
 }
@@ -42,13 +42,13 @@ public machine resolve_parsed_file(
 public machine resolve_file_headers(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
-    root_syms: @mutable [u32; |parser|::ROOT_ITEM_CAPACITY],
+    root_syms: @mutable [u32],
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 ) {
     |stage02_resolve|::init_side_table(resolved);
     let item_count: u64 = roots.count;
     let member_count: u64 = roots.used as u64;
-    transition item_count <= roots.items.length && member_count <= roots.members.length {
+    transition item_count <= roots.items.length && item_count <= root_syms.length && member_count <= roots.members.length {
         false -> {},
         true -> {
             index_roots(source, roots, @roots.members[0..member_count], 0u64, item_count, root_syms, PageOrigin::User, resolved);
@@ -63,11 +63,11 @@ machine index_roots(
     members: @[|syntax_ids|::Identifier],
     root_index: u64,
     limit: u64,
-    root_syms: @mutable [u32; |parser|::ROOT_ITEM_CAPACITY],
+    root_syms: @mutable [u32],
     origin: PageOrigin,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
-    requires root_index <= limit && limit <= roots.items.length
+    requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
     terminates by limit - root_index
 {
     match root_index == 0 {
@@ -207,14 +207,14 @@ machine resolve_roots(
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     members: @[|syntax_ids|::Identifier],
-    root_syms: @[u32; |parser|::ROOT_ITEM_CAPACITY],
+    root_syms: @[u32],
     root_index: u64,
     limit: u64,
     toolchain: bool,
     headers_only: bool,
     resolved: @mutable |stage02_resolve|::ResolvedSyntaxSideTable
 )
-    requires root_index <= limit && limit <= roots.items.length
+    requires root_index <= limit && limit <= roots.items.length && limit <= root_syms.length
     terminates by limit - root_index
 {
     transition root_index < limit && |stage02_resolve|::is_ok(resolved) {
@@ -616,7 +616,7 @@ machine visit_page(
             resolved.active_module = binding.module_scope;
             binding.source_id = id;
             binding.generation = generation;
-            index_roots(source, roots, @roots.members[0..used], 0, count, @mutable binding.root_syms, origin, resolved);
+            index_roots(source, roots, @roots.members[0..used], 0, count, @mutable binding.root_syms[..], origin, resolved);
             match binding.module_scope == |rside|::ROOT_SYMBOL && resolved.has_file_selection {
                 true -> {
                     resolved.shared_end = resolved.symbol_count;
@@ -628,7 +628,7 @@ machine visit_page(
         },
         _ -> {
             resolved.active_module = binding.module_scope;
-            resolve_roots(source, roots, @roots.members[0..used], @binding.root_syms, 0, count, !(origin in PageOrigin::User), false, resolved);
+            resolve_roots(source, roots, @roots.members[0..used], @binding.root_syms[..], 0, count, !(origin in PageOrigin::User), false, resolved);
             resolved.active_module = |rside|::ROOT_SYMBOL;
             save_binding(resolved, binding);
             let empty: ResolvedPage = ResolvedPage { .. };
@@ -751,7 +751,7 @@ public machine resolve_imported_with_entry(
                         match bindings[index].module_scope != |rside|::SYMBOL_NONE {
                             true -> {
                                 load_binding(@bindings[index], resolved);
-                                resume(@bytes[start..end], @pages[index].parsed.roots, @bindings[index].root_syms, resolved, 0);
+                                resume(@bytes[start..end], @pages[index].parsed.roots, @bindings[index].root_syms[..], resolved, 0);
                                 save_binding(resolved, @mutable bindings[index]);
                                 resolved.active_module = |rside|::ROOT_SYMBOL;
                             },
@@ -770,7 +770,7 @@ public machine resolve_imported_with_entry(
     machine resume(
         source: @[u8],
         roots: @|parser|::ParsedRootItems,
-        symbols: @[u32; |parser|::ROOT_ITEM_CAPACITY],
+        symbols: @[u32],
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         index: u64
     )
@@ -780,31 +780,42 @@ public machine resolve_imported_with_entry(
         transition index < roots.count && index < roots.items.length && index < symbols.length && resolved.outstanding_bodies > 0 && |rside|::is_ok(resolved) {
             false -> {},
             true -> {
-                let id: u64 = symbols[index] as u64;
+                let raw_id: u32 = symbols[index];
                 let used: u64 = roots.used as u64;
-                match id > 0 && id <= |rside|::MAX_SYMBOLS && resolved.machine_bodies[id - 1] in |rside|::MachineBody::Requested && used <= roots.members.length {
+                match raw_id > 0u32 {
                     false -> {},
                     true -> {
-                        let item: |parser|::Root = roots.items[index];
-                        match item {
-                            |parser|::Root::Machine { declaration } -> {
-                                resolved.outstanding_bodies = resolved.outstanding_bodies - 1;
-                                // Mark before descending so a recursive reference
-                                // cannot request this declaration again.
-                                resolved.machine_bodies[id - 1] = |rside|::MachineBody::Complete;
-                                |stage02_resolve|::resolve_machine_body(
-                                    source,
-                                    @roots.tables,
-                                    @roots.signatures,
-                                    @roots.parameters,
-                                    @roots.clauses,
-                                    @roots.members[..used],
-                                    declaration,
-                                    symbols[index],
-                                    resolved
-                                );
-                            },
-                            _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, symbols[index], 0)
+                        let slot: u64 = (raw_id - 1u32) as u64;
+                        match slot < |rside|::MAX_SYMBOLS {
+                            false -> {},
+                            true -> {
+                                match resolved.machine_bodies[slot] in |rside|::MachineBody::Requested && used <= roots.members.length {
+                                    false -> {},
+                                    true -> {
+                                        let item: |parser|::Root = roots.items[index];
+                                        match item {
+                                            |parser|::Root::Machine { declaration } -> {
+                                                resolved.outstanding_bodies = resolved.outstanding_bodies - 1;
+                                                // Mark before descending so a recursive reference
+                                                // cannot request this declaration again.
+                                                resolved.machine_bodies[slot] = |rside|::MachineBody::Complete;
+                                                |stage02_resolve|::resolve_machine_body(
+                                                    source,
+                                                    @roots.tables,
+                                                    @roots.signatures,
+                                                    @roots.parameters,
+                                                    @roots.clauses,
+                                                    @roots.members[..used],
+                                                    declaration,
+                                                    raw_id,
+                                                    resolved
+                                                );
+                                            },
+                                            _ -> |rside|::record_refusal(resolved, |rside|::REFUSAL_INVALID_HANDLE, 0, 0, raw_id, 0)
+                                        };
+                                    }
+                                };
+                            }
                         };
                     }
                 };

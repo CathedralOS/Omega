@@ -789,7 +789,7 @@ public machine type_with_entry(
             |type_declarations|::init_typed_side_table(resolved, typed);
             let saved: |resolve_batch|::ResolvedPage = current_binding(resolved);
             let phases: [Pass; 3] = [Pass::Aliases, Pass::Signatures, Pass::Bodies];
-            let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @phases, 0);
+            let result: ModuleResult = run(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, @phases[..], 0);
             load_binding(@saved, resolved);
             let empty: TypedPage = TypedPage { .. };
             load_page(@empty, typed);
@@ -807,10 +807,10 @@ public machine type_with_entry(
         resolved: @mutable |rside|::ResolvedSyntaxSideTable,
         typed: @mutable |tside|::TypedSyntaxSideTable,
         output: @mutable [TypedPage],
-        phases: @[Pass; 3],
+        phases: @[Pass],
         phase: u64
     ) -> ModuleResult
-        requires phase <= 3 && additional.length == bindings.length && additional.length < output.length
+        requires 3 <= phases.length && phase <= 3 && additional.length == bindings.length && additional.length < output.length
         terminates by 3 - phase
     {
         transition phase < 3 {
