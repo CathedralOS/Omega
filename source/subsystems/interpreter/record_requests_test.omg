@@ -1,0 +1,231 @@
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {terminal_work}/meter.omg;
+use {wire}/record_views.omg as views;
+use engine.omg as eng;
+use engine_test.omg as fixtures;
+use memory/storage.omg as st;
+use record_requests.omg as requests;
+
+public trait RecordRequestTests {
+    machine run(
+        bufs: @mutable |fixtures|::EngineTestBufs
+    )
+        terminates?
+        crashes? Trap;
+}
+
+machine site(
+) -> |requests|::Site {
+    |requests|::Site { machine_id: 1, operation_id: 202, boundary_id: 13 }
+}
+
+// A constant, a call returning a structural marker, then a unit return.
+// The second call, when present, is still ahead of the execution cursor.
+machine write_graph(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    twice: bool,
+    access: u8
+) -> u64 {
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    let result: u64 = writer.offset;
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_STRUCTURAL);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 22);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::MULTIPLICITY_UNRESTRICTED);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    bufs.tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
+        start: result,
+        result_start: result,
+        end: writer.offset,
+        boundary_id: 13,
+        role: |calling|::BOUNDARY_ROLE_CALLABLE,
+        requirement_kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
+        completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
+        has_owning_service: true,
+        owning_service: 1,
+        parameter_count: 2,
+        scalar_parameter_count: 1,
+        structural_parameter_count: 1,
+        result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        ..
+    };
+    // Synchronization scans the whole body, including the header.
+    let start: u64 = writer.offset;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_optional_id(@mutable writer, @mutable bufs.semantic[..], false, 0);
+    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 10);
+    let blocks: u64 = writer.offset;
+    |fixtures|::write_block_prefix(
+        @mutable writer,
+        @mutable bufs.semantic[..],
+        10,
+        match twice {
+            true -> 3u32,
+            false -> 2u32
+        }
+    );
+    |fixtures|::write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 201, 1, true);
+    write_call(@mutable writer, @mutable bufs.semantic[..], 202, 9, access);
+    match twice {
+        true -> write_call(@mutable writer, @mutable bufs.semantic[..], 203, 10, access),
+        false -> {}
+    };
+    |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
+    |fixtures|::register_entry_machine(bufs, 0, blocks, writer.offset);
+    bufs.tables.machines[0].body.start = start;
+    writer.offset
+}
+
+machine write_call(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    operation: u64,
+    destination: u64,
+    access: u8
+) {
+    |fixtures|::write_op_header_struct(writer, buffer, operation, destination, 22);
+    _ = |wire|::write_u8(writer, buffer, 35);
+    _ = |wire|::write_id(writer, buffer, 13);
+    _ = |wire|::write_u32(writer, buffer, 1);
+    _ = |wire|::write_id(writer, buffer, 1);
+    _ = |wire|::write_u32(writer, buffer, 1);
+    |fixtures|::write_whole_struct_arg(writer, buffer, 8, access);
+    _ = |wire|::write_u32(writer, buffer, 0);
+    _ = |wire|::write_u32(writer, buffer, 0);
+    |fixtures|::write_op_trailer(writer, buffer);
+}
+
+machine launch(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    calls: @[|requests|::Site]
+) -> bool {
+    let summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 0);
+    mutable input: |eng|::EntryInput = |eng|::EntryInput { .. };
+    mutable spans: [|views|::FieldSpan; 1];
+    |eng|::init_with_requests(@bufs.semantic[..], @summary, @bufs.tables, 100, @mutable input, @spans[..0], "", calls, @mutable bufs.vm) == |eng|::INIT_OK
+}
+
+public machine test_all_sites_are_checked_before_entry(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    _ = write_graph(bufs, true, |tags|::ACCESS_SHARED_BORROW);
+    mutable calls: [|requests|::Site; 3];
+    calls[0] = site();
+    calls[1] = site();
+    calls[2] = site();
+    |fixtures|::require_ok(!launch(bufs, @calls[..1]));
+    |fixtures|::require_ok(!launch(bufs, @calls[..2]));
+    calls[1].operation_id = 203;
+    calls[1].machine_id = 2;
+    |fixtures|::require_ok(!launch(bufs, @calls[..2]));
+    calls[1].machine_id = 1;
+    calls[1].boundary_id = 14;
+    |fixtures|::require_ok(!launch(bufs, @calls[..2]));
+    calls[1].boundary_id = 13;
+    calls[2].operation_id = 204;
+    |fixtures|::require_ok(!launch(bufs, @calls[..]));
+    |fixtures|::require_ok(bufs.vm.frame_depth == 0);
+    |fixtures|::require_ok(launch(bufs, @calls[..2]));
+}
+
+machine prepare(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    calls: @[|requests|::Site],
+    access: u8
+) -> |mi|::ModuleSummary
+    crashes? Trap
+{
+    let length: u64 = write_graph(bufs, false, access);
+    |fixtures|::require_ok(launch(bufs, calls));
+    let loan: |st|::PlaceBinding = |st|::PlaceBinding {
+        kind: |st|::PLACE_HOME,
+        access: |tags|::ACCESS_MUTABLE_BORROW,
+        root_id: 41,
+        type_id: 31,
+        ..
+    };
+    |fixtures|::require_ok(|st|::frame_set_place(@mutable bufs.vm, 8, loan));
+    mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 0);
+    summary.sections.semantic_len = length;
+    |fixtures|::require_ok(|eng|::exec_one_op(@bufs.semantic[..], @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+    summary
+}
+
+public machine test_request_retains_arguments_and_withholds_result(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    let calls: [|requests|::Site; 1] = [site()];
+    let summary: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
+    let length: u64 = summary.sections.semantic_len;
+    transition length <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            |fixtures|::require_ok(!|report|::synchronization_free(semantic, @summary, @bufs.tables));
+            |fixtures|::require_ok(|report|::matches_sync_obligation_count(semantic, @summary, @bufs.tables, 1));
+            |fixtures|::require_ok(!|report|::matches_sync_obligation_count(semantic, @summary, @bufs.tables, 2));
+            mutable extra: |mi|::ModuleSummary = summary;
+            extra.counts.task_activation_demand_count = 1;
+            |fixtures|::require_ok(!|report|::matches_sync_obligation_count(semantic, @extra, @bufs.tables, 1));
+            |fixtures|::require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind != 0);
+            |fixtures|::require_ok(bufs.vm.frames[0].ops_remaining == 1);
+            mutable pending: |requests|::Pending;
+            _ = |eng|::exec_with_requests(semantic, @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
+            |fixtures|::require_ok(pending.available && pending.site.machine_id == 1 && pending.site.operation_id == 202 && pending.site.boundary_id == 13);
+            |fixtures|::require_ok(pending.scalar_count == 1 && bufs.vm.tmp_scalars[0].lo == 1 && pending.structural_count == 1);
+            |fixtures|::require_ok(bufs.vm.tmp_places[0].root_id == 41 && bufs.vm.tmp_places[0].access == |tags|::ACCESS_SHARED_BORROW);
+            |fixtures|::require_ok(pending.result_place == 9 && pending.result_type == 22 && !|st|::frame_get_place(@bufs.vm, 9).found);
+            |fixtures|::require_ok(bufs.vm.frames[0].ops_remaining == 0);
+        }
+    }
+}
+
+public machine test_invalid_request_never_yields_arguments(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    let calls: [|requests|::Site; 1] = [site()];
+    let summary: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_SHARED_BORROW);
+    mutable pending: |requests|::Pending;
+    bufs.tables.boundary_machines[0].has_attachment = true;
+    _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
+    |fixtures|::require_ok(!pending.available);
+    bufs.tables.boundary_machines[0].has_attachment = false;
+    |fixtures|::require_ok(!|requests|::accepts_result(@bufs.semantic[..], bufs.tables.boundary_machines[0], 23));
+    bufs.tables.boundary_machines[0].scalar_parameter_count = 0;
+    _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
+    |fixtures|::require_ok(!pending.available && bufs.vm.frames[0].ops_remaining == 1);
+    bufs.tables.boundary_machines[0].scalar_parameter_count = 1;
+    |meter|::meter_init_budget_only(@mutable bufs.vm.work, 0);
+    _ = |eng|::exec_with_requests(@bufs.semantic[..], @summary, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
+    |fixtures|::require_ok(!pending.available && bufs.vm.frames[0].ops_remaining == 1);
+    let owned: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_OWNED);
+    _ = |eng|::exec_with_requests(@bufs.semantic[..], @owned, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
+    |fixtures|::require_ok(!pending.available && bufs.vm.frames[0].ops_remaining == 1);
+}

@@ -5899,6 +5899,19 @@ public machine synchronization_free(
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables
 ) -> bool {
+    matches_sync_obligation_count(semantic, summary, tables, 0)
+}
+
+// Each boundary call contributes one obligation. The source host must
+// independently match exactly that many call sites in the complete graph.
+// Together the checks leave no room for any other obligation, even a
+// boundary exit. This count alone never admits a site for execution.
+public machine matches_sync_obligation_count(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    expected_calls: u64
+) -> bool {
     let count: u64 = summary.counts.machine_count;
     transition {
         count == 0u64 || count > tables.machines.length -> false,
@@ -5910,7 +5923,7 @@ public machine synchronization_free(
             observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
             // Indirect calls always create an obligation, even for a closed catalog.
             scan_machines_sync(semantic, machines, false, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64);
-            stats.out_ok && stats.rows > 0u64 && stats.obligations == 0u64 && !stats.has_slots
+            stats.out_ok && stats.rows > 0u64 && stats.obligations == expected_calls && stats.has_slots == (expected_calls != 0)
         }
     }
 }

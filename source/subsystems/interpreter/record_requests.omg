@@ -1,0 +1,87 @@
+// An embedding can inspect a request only at a call selected by the source
+// compiler. Nothing in the portable artifact supplies or authorizes a host.
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/wire.omg;
+
+public data Site [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    boundary_id: u64;
+}
+
+// Arguments occupy the first scalar_count and structural_count entries in
+// the current VM's argument buffers. The result place remains uninitialized.
+public data Pending [copy] {
+    available: bool;
+    site: Site;
+    scalar_count: u64;
+    structural_count: u64;
+    result_place: u64;
+    result_type: u64;
+}
+
+// An operation can belong to only one declaration, even if a second row
+// repeats that declaration or claims a different boundary for the same site.
+machine selected(
+    calls: @[Site],
+    site: Site
+) -> bool {
+    site.machine_id != 0 && site.operation_id != 0 && site.boundary_id != 0 && scan(calls, site, 0, false)
+
+    machine scan(
+        calls: @[Site],
+        site: Site,
+        index: u64,
+        found: bool
+    ) -> bool
+        requires index <= calls.length
+        terminates by calls.length - index
+    {
+        transition index == calls.length {
+            true -> found,
+            false -> {
+                let row: Site = calls[index];
+                transition {
+                    row.machine_id != site.machine_id || row.operation_id != site.operation_id -> scan(calls, site, index + 1, found),
+                    found || row.boundary_id != site.boundary_id -> false,
+                    _ -> scan(calls, site, index + 1, true)
+                }
+            }
+        }
+    }
+}
+
+machine zero_count(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8]
+) -> bool {
+    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    count.status == |codec|::CODEC_OK && count.value == 0
+}
+
+// Registration returns one unrestricted marker without domains or
+// references. Refuse a substituted carrier or a different completion mode.
+machine accepts_result(
+    semantic: @[u8],
+    row: |calling|::BoundaryMachineRow,
+    type_id: u64
+) -> bool {
+    transition {
+        row.has_declaration || row.has_numeric_intrinsic || row.has_attachment || row.has_result_lifetimes -> false,
+        row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT -> false,
+        row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.unconditional_termination -> false,
+        !row.has_owning_service || row.owning_service == 0 || row.result_tag != |tags|::CALL_RESULT_STRUCTURAL -> false,
+        row.result_start < row.start || row.result_start >= row.end || row.end > semantic.length -> false,
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
+            let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
+            let ty: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+            let mult: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
+            tag.status == |codec|::CODEC_OK && tag.value == row.result_tag && ty.status == |codec|::CODEC_OK && ty.value == type_id && mult.status == |codec|::CODEC_OK
+                && mult.value == |tags|::MULTIPLICITY_UNRESTRICTED && zero_count(@mutable reader, semantic) && zero_count(@mutable reader, semantic)
+                && reader.offset <= row.end
+        }
+    }
+}

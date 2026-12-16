@@ -4,6 +4,7 @@
 // or an independently prepared catalog.
 
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
+use record_requests.omg as requests;
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {interpreter_atomics_and_call_args}/atomic_operations.omg as atomics;
 use {interpreter_byte_sequences}/field_store.omg as bs_fstore;
@@ -382,6 +383,9 @@ machine skip_ops_for_index(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
+    machine_id: u64,
+    calls: @[|requests|::Site],
+    seen: @mutable u64,
     remaining: u64
 ) -> u8
     terminates by remaining
@@ -397,7 +401,38 @@ machine skip_ops_for_index(
                 site.status != |codec|::CODEC_OK -> site.status,
                 site.crossing -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 !synthetic && !admitted_operation(site, semantic, machines) -> |codec|::CODEC_ERR_INVALID_TAG,
-                _ -> skip_ops_for_index(reader, semantic, machines, remaining - 1u64)
+                calls.length > 0 && synthetic && !index_request(semantic, machine_id, site, calls, seen) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                _ -> skip_ops_for_index(reader, semantic, machines, machine_id, calls, seen, remaining - 1u64)
+            }
+        }
+    }
+}
+
+// Require an exact ordered correspondence, including dormant blocks.
+// The execution order may differ from this publication order.
+machine index_request(
+    semantic: @[u8],
+    machine_id: u64,
+    site: OperationSite,
+    calls: @[|requests|::Site],
+    seen: @mutable u64
+) -> bool {
+    let at: u64 = $seen;
+    transition {
+        site.tag != 35u8 || !site.has_place || site.has_scalar || site.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> false,
+        at >= calls.length -> false,
+        _ -> {
+            let row: |requests|::Site = calls[at];
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload };
+            let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
+            transition {
+                boundary.status != |codec|::CODEC_OK || reader.offset > site.trailer_offset -> false,
+                row.machine_id != machine_id || row.operation_id != site.id || row.boundary_id != boundary.value -> false,
+                !|requests|::selected(calls, row) -> false,
+                _ -> {
+                    $seen = at + 1;
+                    true
+                }
             }
         }
     }
@@ -424,6 +459,9 @@ machine index_machine_blocks_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
+    machine_id: u64,
+    calls: @[|requests|::Site],
+    seen: @mutable u64,
     entry_block: u64,
     vm: @mutable |st|::InterpreterState,
     remaining: u64
@@ -446,9 +484,9 @@ machine index_machine_blocks_loop(
                     let count: |wire|::ReadU32Result = read_block_count(reader, semantic, blk_id.value == entry_block);
                     transition {
                         count.status != |codec|::CODEC_OK -> INIT_ERR_MALFORMED,
-                        skip_ops_for_index(reader, semantic, machines, count.value as u64) != |codec|::CODEC_OK -> INIT_ERR_MALFORMED,
+                        skip_ops_for_index(reader, semantic, machines, machine_id, calls, seen, count.value as u64) != |codec|::CODEC_OK -> INIT_ERR_MALFORMED,
                         read_terminator(reader, semantic, machines).status != |codec|::CODEC_OK -> INIT_ERR_MALFORMED,
-                        _ -> index_machine_blocks_loop(reader, semantic, machines, entry_block, vm, remaining - 1u64)
+                        _ -> index_machine_blocks_loop(reader, semantic, machines, machine_id, calls, seen, entry_block, vm, remaining - 1u64)
                     }
                 }
             }
@@ -459,6 +497,8 @@ machine index_machine_blocks_loop(
 machine index_all_machines(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
+    calls: @[|requests|::Site],
+    seen: @mutable u64,
     vm: @mutable |st|::InterpreterState,
     idx: u64
 ) -> u8
@@ -480,11 +520,21 @@ machine index_all_machines(
                             let start_slot: u64 = vm.block_total;
                             vm.machine_block_starts[idx] = start_slot;
                             vm.machine_block_counts[idx] = bcnt.value as u64;
-                            let st_code: u8 = index_machine_blocks_loop(@mutable r, semantic, machines, m.body.entry_block, vm, bcnt.value as u64);
+                            let st_code: u8 = index_machine_blocks_loop(
+                                @mutable r,
+                                semantic,
+                                machines,
+                                m.body.machine_id,
+                                calls,
+                                seen,
+                                m.body.entry_block,
+                                vm,
+                                bcnt.value as u64
+                            );
                             match {
                                 st_code != INIT_OK -> st_code,
                                 r.offset != m.body.blocks_end -> INIT_ERR_MALFORMED,
-                                _ -> index_all_machines(semantic, machines, vm, idx + 1u64)
+                                _ -> index_all_machines(semantic, machines, calls, seen, vm, idx + 1u64)
                             }
                         }
                     }
@@ -1410,6 +1460,7 @@ data EntryInput [copy] {
     record_type: u64;
     root_id: u64;
     contents: RecordInputs;
+    pending: |requests|::Pending;
 }
 
 machine accepts_record_entry(
@@ -1516,6 +1567,22 @@ machine init_with_contents(
     bytes: @[u8],
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
+    let empty: [|requests|::Site; 0] = [];
+    init_with_requests(semantic, summary, tables, work_budget, input, spans, bytes, @empty[..], vm)
+}
+
+machine init_with_requests(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    work_budget: u64,
+    input: @mutable EntryInput,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
+    calls: @[|requests|::Site],
+    vm: @mutable |st|::InterpreterState
+) -> u8 {
+    input.pending = |requests|::Pending { .. };
     input.root_id = 0;
     vm.block_total = 0u64;
     vm.field_map_count = 0u64;
@@ -1561,10 +1628,15 @@ machine init_with_contents(
                                     transition st_idx_status == INIT_OK {
                                         false -> st_idx_status,
                                         true -> {
-                                            let idx_status: u8 = index_all_machines(semantic, machines, vm, 0u64);
+                                            mutable seen: u64 = 0;
+                                            let idx_status: u8 = index_all_machines(semantic, machines, calls, @mutable seen, vm, 0u64);
                                             transition idx_status == INIT_OK {
                                                 false -> idx_status,
-                                                true -> launch_entry(semantic, machines, stypes, id, input, spans, bytes, vm)
+                                                true ->
+                                                    match seen == calls.length {
+                                                        true -> launch_entry(semantic, machines, stypes, id, input, spans, bytes, vm),
+                                                        false -> INIT_ERR_MALFORMED
+                                                    }
                                             }
                                         }
                                     }
@@ -2365,6 +2437,19 @@ machine exec_one_op(
     tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState
 ) -> OpOutcome {
+    let none: [|requests|::Site; 0] = [];
+    mutable pending: |requests|::Pending;
+    exec_with_requests(semantic, summary, tables, vm, @none[..], @mutable pending)
+}
+
+machine exec_with_requests(
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState,
+    calls: @[|requests|::Site],
+    pending: @mutable |requests|::Pending
+) -> OpOutcome {
     let count: u64 = summary.counts.machine_count;
     let stcount: u64 = summary.counts.structural_type_count;
     transition vm.frame_depth > 0u64 && vm.frame_depth <= |st|::MAX_CALL_DEPTH && count <= tables.machines.length && stcount <= tables.structural_types.length {
@@ -2379,6 +2464,19 @@ machine exec_one_op(
                 frame.ops_remaining == 0u64 -> yield_op(RunEvent::Malformed { code: 2u8 }),
                 site.status != |codec|::CODEC_OK -> yield_op(RunEvent::Malformed { code: 6u8 }),
                 !frame_contains(frame, machines, vm, r.offset) -> yield_op(RunEvent::Malformed { code: 6u8 }),
+                site.tag == 35u8 && calls.length != 0 ->
+                    stage_request(
+                        semantic,
+                        tables,
+                        @tables.structural_types[..stcount],
+                        summary.counts.boundary_machine_count,
+                        vm,
+                        fidx,
+                        site,
+                        r.offset,
+                        calls,
+                        pending
+                    ),
                 !admitted_operation(site, semantic, machines) -> yield_op(RunEvent::SynchronizationRefused),
                 _ -> {
                     let charged: OpOutcome = charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.id, site.tag));
@@ -5852,6 +5950,105 @@ machine exec_c_numeric_boundary(
     }
 }
 
+data CallCounts [copy] {
+    ok: bool;
+    scalars: u64;
+    structural: u64;
+}
+
+// Yield the actual arguments to the source host. Never route a Build
+// request through the name-based numeric or console handlers.
+machine stage_request(
+    semantic: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    stypes: @[|structural|::StructuralRow],
+    count: u64,
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    site: OperationSite,
+    after: u64,
+    calls: @[|requests|::Site],
+    pending: @mutable |requests|::Pending
+) -> OpOutcome
+    requires fidx < |st|::MAX_CALL_DEPTH
+{
+    mutable r: |wire|::WireReader = |wire|::WireReader { offset: site.payload };
+    let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
+    let key: |requests|::Site = |requests|::Site {
+        machine_id: vm.frames[fidx].machine_id,
+        operation_id: site.id,
+        boundary_id: boundary.value
+    };
+    let remaining: u64 = vm.frames[fidx].ops_remaining;
+    let refused: OpOutcome = yield_op(RunEvent::SynchronizationRefused);
+    transition {
+        site.crossing || !site.has_place || site.has_scalar || site.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> refused,
+        boundary.status != |codec|::CODEC_OK || count > tables.boundary_machines.length || remaining == 0 -> refused,
+        !|requests|::selected(calls, key) || |st|::frame_get_place(vm, site.place_id).found -> refused,
+        _ -> {
+            let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@tables.boundary_machines[..count], boundary.value);
+            transition found.found && found.index < count {
+                false -> refused,
+                true -> {
+                    let row: |access_calling|::BoundaryMachineRow = tables.boundary_machines[found.index];
+                    transition !|requests|::accepts_result(semantic, row, site.place_type) {
+                        true -> refused,
+                        false -> {
+                            let charged: OpOutcome = charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.id, site.tag));
+                            transition charged.kind != 0 {
+                                true -> charged,
+                                false -> {
+                                    let args: CallCounts = evaluate_boundary_arguments(@mutable r, semantic, stypes, vm);
+                                    transition {
+                                        !args.ok || args.scalars != row.scalar_parameter_count || args.structural != row.structural_parameter_count -> refused,
+                                        !|requests|::zero_count(@mutable r, semantic) || !|requests|::zero_count(@mutable r, semantic) || r.offset != site.trailer_offset ->
+                                            refused,
+                                        _ -> {
+                                            vm.frames[fidx].op_offset = after;
+                                            vm.frames[fidx].ops_remaining = remaining - 1;
+                                            $pending = |requests|::Pending {
+                                                available: true,
+                                                site: key,
+                                                scalar_count: args.scalars,
+                                                structural_count: args.structural,
+                                                result_place: site.place_id,
+                                                result_type: site.place_type
+                                            };
+                                            yield_op(RunEvent::Unavailable)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The ordinary boundary handler and the source host observe precisely the
+// same values, including reborrows and selected structural paths.
+machine evaluate_boundary_arguments(
+    r: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState
+) -> CallCounts {
+    let scnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
+    let sc_ok: bool = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, scnt.value as u64);
+    let stcnt: |wire|::ReadU32Result = match sc_ok {
+        true -> |wire|::read_u32(r, semantic),
+        false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
+    };
+    let st_ok: bool = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, stcnt.value as u64);
+    CallCounts {
+        ok: st_ok,
+        scalars: scnt.value as u64,
+        structural: stcnt.value as u64
+    }
+}
+
 machine exec_boundary_call_op(
     r: @mutable |wire|::WireReader,
     semantic: @[u8],
@@ -5870,19 +6067,13 @@ machine exec_boundary_call_op(
     requires fidx < |st|::MAX_CALL_DEPTH
 {
     let bid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
-    let scnt: |wire|::ReadU32Result = match bid.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u32(r, semantic),
-        false -> |wire|::ReadU32Result { status: bid.status, value: 0u32 }
+    let counts: CallCounts = match bid.status == |codec|::CODEC_OK {
+        true -> evaluate_boundary_arguments(r, semantic, stypes, vm),
+        false -> CallCounts { .. }
     };
-    let sc_ok: bool = scnt.status == |codec|::CODEC_OK && eval_scalar_ids_loop(r, semantic, vm, 0u64, scnt.value as u64);
-    let stcnt: |wire|::ReadU32Result = match sc_ok {
-        true -> |wire|::read_u32(r, semantic),
-        false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
-    };
-    let st_ok: bool = stcnt.status == |codec|::CODEC_OK && eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, stcnt.value as u64);
     let bcount: u64 = summary.counts.boundary_machine_count;
     let mcount: u64 = summary.counts.machine_count;
-    transition st_ok && bcount <= tables.boundary_machines.length && mcount <= tables.machines.length {
+    transition counts.ok && bcount <= tables.boundary_machines.length && mcount <= tables.machines.length {
         false -> yield_op(RunEvent::Malformed { code: 95u8 }),
         true -> {
             let bl: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@tables.boundary_machines[..bcount], bid.value);
@@ -5895,7 +6086,7 @@ machine exec_boundary_call_op(
                     let arg0_scalar_lo: u64 = vm.tmp_scalars[0u64].lo;
                     transition {
                         host_kind == |bounds|::HOST_BOUNDARY_STDOUT_WRITE -> {
-                            let staged: bool = (stcnt.value as u64) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, false);
+                            let staged: bool = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, false);
                             let staged_len: u64 = vm.out_len;
                             match staged && |st|::record_stream_output(vm, 1i64, staged_len) {
                                 true -> yield_op(RunEvent::WriteStdout { length: staged_len }),
@@ -5903,7 +6094,7 @@ machine exec_boundary_call_op(
                             }
                         },
                         host_kind == |bounds|::HOST_BOUNDARY_STDOUT_WRITE_LINE -> {
-                            let staged: bool = (stcnt.value as u64) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, true);
+                            let staged: bool = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, true);
                             let staged_len: u64 = vm.out_len;
                             match staged && |st|::record_stream_output(vm, 1i64, staged_len) {
                                 true -> yield_op(RunEvent::WriteStdout { length: staged_len }),
@@ -5911,7 +6102,7 @@ machine exec_boundary_call_op(
                             }
                         },
                         host_kind == |bounds|::HOST_BOUNDARY_STDOUT_WRITE_BYTE -> {
-                            transition (scnt.value as u64) >= 1u64 {
+                            transition (counts.scalars) >= 1u64 {
                                 false -> yield_op(RunEvent::Malformed { code: 98u8 }),
                                 true -> {
                                     vm.out_buf[0u64] = (arg0_scalar_lo & 255u64) as u8;
@@ -5924,7 +6115,7 @@ machine exec_boundary_call_op(
                             }
                         },
                         host_kind == |bounds|::HOST_BOUNDARY_STDERR_WRITE -> {
-                            let staged: bool = (stcnt.value as u64) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, false);
+                            let staged: bool = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, false);
                             let staged_len: u64 = vm.out_len;
                             match staged && |st|::record_stream_output(vm, 2i64, staged_len) {
                                 true -> yield_op(RunEvent::WriteStderr { length: staged_len }),
@@ -5932,7 +6123,7 @@ machine exec_boundary_call_op(
                             }
                         },
                         host_kind == |bounds|::HOST_BOUNDARY_STDERR_WRITE_LINE -> {
-                            let staged: bool = (stcnt.value as u64) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, true);
+                            let staged: bool = (counts.structural) >= 1u64 && |st|::stage_place_bytes_to_out(semantic, vm, arg0_place, true);
                             let staged_len: u64 = vm.out_len;
                             match staged && |st|::record_stream_output(vm, 2i64, staged_len) {
                                 true -> yield_op(RunEvent::WriteStderr { length: staged_len }),
@@ -5940,7 +6131,7 @@ machine exec_boundary_call_op(
                             }
                         },
                         host_kind == |bounds|::HOST_BOUNDARY_STDERR_WRITE_BYTE -> {
-                            transition (scnt.value as u64) >= 1u64 {
+                            transition (counts.scalars) >= 1u64 {
                                 false -> yield_op(RunEvent::Malformed { code: 101u8 }),
                                 true -> {
                                     vm.out_buf[0u64] = (arg0_scalar_lo & 255u64) as u8;
@@ -5970,7 +6161,7 @@ machine exec_boundary_call_op(
                                 row.identity
                             );
                             transition num_plan.matched {
-                                true -> exec_numeric_boundary(vm, num_plan.realization, scnt.value as u64, stcnt.value as u64, has_sres, sres_id, sres_ty),
+                                true -> exec_numeric_boundary(vm, num_plan.realization, counts.scalars, counts.structural, has_sres, sres_id, sres_ty),
                                 false -> {
                                     let c_num_kind: u8 = |bounds|::classify_c_numeric_boundary(semantic, identities, summary.identity_count, row.identity);
                                     transition c_num_kind != |bounds|::HOST_C_NUMERIC_NONE {
@@ -5978,8 +6169,8 @@ machine exec_boundary_call_op(
                                             exec_c_numeric_boundary(
                                                 vm,
                                                 c_num_kind,
-                                                scnt.value as u64,
-                                                stcnt.value as u64,
+                                                counts.scalars,
+                                                counts.structural,
                                                 has_sres,
                                                 sres_id,
                                                 sres_ty,
@@ -6005,8 +6196,8 @@ machine exec_boundary_call_op(
                                                             @tables.machines[..mcount],
                                                             vm,
                                                             exp.machine_id,
-                                                            scnt.value as u64,
-                                                            stcnt.value as u64,
+                                                            counts.scalars,
+                                                            counts.structural,
                                                             false
                                                         ) {
                                                         true -> pushed_op(),
@@ -6572,7 +6763,22 @@ public machine execute_compilation(
 {
     mutable input: EntryInput = EntryInput { .. };
     mutable empty: [|views|::FieldSpan; 1];
-    execute_bound(artifact, fingerprint, bound_entry, work_budget, identities, declaration_scratch, metadata, tables, @mutable input, @empty[..0], "", vm)
+    let calls: [|requests|::Site; 0] = [];
+    execute_bound(
+        artifact,
+        fingerprint,
+        bound_entry,
+        work_budget,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        @mutable input,
+        @empty[..0],
+        "",
+        @calls[..],
+        vm
+    )
 }
 
 // The returned root belongs to this run's workspace. Only normal completion
@@ -6633,18 +6839,85 @@ public machine execute_record_with_contents(
 ) -> RecordInvocation
     terminates?
 {
+    let calls: [|requests|::Site; 0] = [];
+    match start_record_with_requests(
+            artifact,
+            fingerprint,
+            bound_entry,
+            receiver_type_id,
+            fields,
+            spans,
+            bytes,
+            @calls[..],
+            work_budget,
+            identities,
+            declaration_scratch,
+            metadata,
+            tables,
+            vm
+        ) {
+        RecordStart::Finished { invocation } -> invocation,
+        RecordStart::Requested { .. } -> RecordInvocation { event: RunEvent::SynchronizationRefused, root_id: 0 }
+    }
+}
+
+public data RecordStart [copy] {
+    case Finished(invocation: RecordInvocation);
+    case Requested(call: |requests|::Pending);
+}
+
+// Reopen the source host's exact artifact. A request is an observation,
+// never a successful return, a supplied result or authority to perform I/O.
+public machine start_record_with_requests(
+    artifact: @[u8],
+    fingerprint: [u8; 32],
+    bound_entry: u64,
+    receiver_type_id: u64,
+    fields: RecordInputs,
+    spans: @[|views|::FieldSpan],
+    bytes: @[u8],
+    calls: @[|requests|::Site],
+    work_budget: u64,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |mi|::EntryMetadataBuffer,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RecordStart
+    terminates?
+{
     mutable input: EntryInput = EntryInput { record_type: receiver_type_id, contents: fields, .. };
     let event: RunEvent = match receiver_type_id == 0 {
         true -> RunEvent::NoTargetEntry,
         false ->
-            execute_bound(artifact, fingerprint, bound_entry, work_budget, identities, declaration_scratch, metadata, tables, @mutable input, spans, bytes, vm)
+            execute_bound(
+                artifact,
+                fingerprint,
+                bound_entry,
+                work_budget,
+                identities,
+                declaration_scratch,
+                metadata,
+                tables,
+                @mutable input,
+                spans,
+                bytes,
+                calls,
+                vm
+            )
     };
-    RecordInvocation {
-        event: event,
-        root_id: match event {
-            RunEvent::CompleteUnit -> input.root_id,
-            _ -> 0
-        }
+    transition input.pending.available {
+        true -> RecordStart::Requested { call: input.pending },
+        false ->
+            RecordStart::Finished {
+                invocation: RecordInvocation {
+                    event: event,
+                    root_id: match event {
+                        RunEvent::CompleteUnit -> input.root_id,
+                        _ -> 0
+                    }
+                }
+            }
     }
 }
 
@@ -6660,6 +6933,7 @@ machine execute_bound(
     input: @mutable EntryInput,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
+    calls: @[|requests|::Site],
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates?
@@ -6672,13 +6946,14 @@ machine execute_bound(
                 start > artifact.length || length > artifact.length - start || summary.matched_seal_count != summary.seal_count -> RunEvent::InvalidArtifact,
                 summary.counts.program_entry_contract_count != 0 || bound_entry == 0 -> RunEvent::NoTargetEntry,
                 !same_fingerprint(@summary.identity.program_fingerprint, @fingerprint, 0) -> RunEvent::ManifestMismatch,
-                input.record_type != 0 && summary.counts.boundary_machine_count != 0 -> RunEvent::NoTargetEntry,
+                input.record_type != 0 && summary.counts.boundary_machine_count != 0 && calls.length == 0 -> RunEvent::NoTargetEntry,
+                calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) -> RunEvent::NoTargetEntry,
                 _ ->
                     match summary.entry {
                         |prefix|::CallableEntry::Machine { id } -> {
                             transition {
                                 id != bound_entry -> RunEvent::NoTargetEntry,
-                                _ -> execute_selected(@artifact[start..start + length], @summary, tables, work_budget, input, spans, bytes, vm)
+                                _ -> execute_selected(@artifact[start..start + length], @summary, tables, work_budget, input, spans, bytes, calls, vm)
                             }
                         },
                         _ -> RunEvent::NoTargetEntry
@@ -6712,14 +6987,15 @@ machine execute_selected(
     input: @mutable EntryInput,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
+    calls: @[|requests|::Site],
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates?
 {
     transition {
-        !|report|::synchronization_free(semantic, selected, tables) -> RunEvent::SynchronizationRefused,
-        init_with_contents(semantic, selected, tables, work_budget, input, spans, bytes, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
-        _ -> step_until_event(semantic, selected, tables, vm)
+        !|report|::matches_sync_obligation_count(semantic, selected, tables, calls.length) -> RunEvent::SynchronizationRefused,
+        init_with_requests(semantic, selected, tables, work_budget, input, spans, bytes, calls, vm) != INIT_OK -> RunEvent::Malformed { code: 138u8 },
+        _ -> step_until_event(semantic, selected, tables, vm, calls, @mutable input.pending)
     }
 
     // Only the admitted branch above can enter this loop. The recursive
@@ -6728,7 +7004,9 @@ machine execute_selected(
         semantic: @[u8],
         summary: @|mi|::ModuleSummary,
         tables: @|catalog|::ModuleCatalogTables,
-        vm: @mutable |st|::InterpreterState
+        vm: @mutable |st|::InterpreterState,
+        calls: @[|requests|::Site],
+        pending: @mutable |requests|::Pending
     ) -> RunEvent
         terminates?
     {
@@ -6738,12 +7016,12 @@ machine execute_selected(
                 let fidx: u64 = vm.frame_depth - 1u64;
                 let ops_rem: u64 = vm.frames[fidx].ops_remaining;
                 let outcome: OpOutcome = match ops_rem > 0u64 {
-                    true -> exec_one_op(semantic, summary, tables, vm),
+                    true -> exec_with_requests(semantic, summary, tables, vm, calls, pending),
                     false -> exec_terminator(semantic, summary, tables, vm)
                 };
                 transition outcome.kind == 2u8 {
                     true -> outcome.event,
-                    false -> step_until_event(semantic, summary, tables, vm)
+                    false -> step_until_event(semantic, summary, tables, vm, calls, pending)
                 }
             }
         }
@@ -6784,7 +7062,8 @@ public machine execute_artifact(
                             selected.entry = |prefix|::CallableEntry::Machine { id: entry };
                             mutable input: EntryInput = EntryInput { .. };
                             mutable empty: [|views|::FieldSpan; 1];
-                            execute_selected(semantic, @selected, tables, work_budget, @mutable input, @empty[..0], "", vm)
+                            let calls: [|requests|::Site; 0] = [];
+                            execute_selected(semantic, @selected, tables, work_budget, @mutable input, @empty[..0], "", @calls[..], vm)
                         }
                     }
                 }
