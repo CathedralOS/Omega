@@ -9,6 +9,7 @@ public const WEIGHT_COLD: u64 = 1u64;
 public const TERM_NONE: u8 = 0u8;
 public const TERM_JUMP: u8 = 1u8;
 public const TERM_COND: u8 = 2u8;
+public const TERM_FALLTHROUGH: u8 = 3u8;
 
 public const NONE_IDX: u64 = 18446744073709551615u64;
 
@@ -133,7 +134,11 @@ machine cold_fixpoint_sweep_loop(
                         false ->
                             match b.term_kind == TERM_COND {
                                 true -> b.taken_or_jump < block_count && b.fallthrough < block_count && is_cold[b.taken_or_jump] && is_cold[b.fallthrough],
-                                false -> false
+                                false ->
+                                    match b.term_kind == TERM_FALLTHROUGH {
+                                        true -> b.fallthrough < block_count && is_cold[b.fallthrough],
+                                        false -> false
+                                    }
                             }
                     };
                     match all_succ_cold {
@@ -204,7 +209,7 @@ machine dfs_back_edges_loop(
                 true -> dfs_back_edges_loop(blocks, block_count, state, stack_node, stack_edge, top, back_tails, back_headers, back_count, budget - 1u64),
                 false -> {
                     let b: BlockSummary = blocks[u];
-                    let has_edge: bool = match b.term_kind == TERM_JUMP {
+                    let has_edge: bool = match b.term_kind == TERM_JUMP || b.term_kind == TERM_FALLTHROUGH {
                         true -> e_idx == 0u8,
                         false ->
                             match b.term_kind == TERM_COND {
@@ -218,9 +223,13 @@ machine dfs_back_edges_loop(
                             dfs_back_edges_loop(blocks, block_count, state, stack_node, stack_edge, top, back_tails, back_headers, back_count, budget - 1u64)
                         },
                         false -> {
-                            let v: u64 = match e_idx == 0u8 {
-                                true -> b.taken_or_jump,
-                                false -> b.fallthrough
+                            let v: u64 = match b.term_kind == TERM_FALLTHROUGH {
+                                true -> b.fallthrough,
+                                false ->
+                                    match e_idx == 0u8 {
+                                        true -> b.taken_or_jump,
+                                        false -> b.fallthrough
+                                    }
                             };
                             stack_edge[top] = e_idx + 1u8;
                             match v >= block_count {
@@ -342,7 +351,7 @@ machine mark_loop_preds_loop(
                 false ->
                     match pb.term_kind == TERM_COND {
                         true -> pb.taken_or_jump == curr || pb.fallthrough == curr,
-                        false -> false
+                        false -> pb.term_kind == TERM_FALLTHROUGH && pb.fallthrough == curr
                     }
             };
             match goes_to_curr && !in_loop[p] && p != header && q_tail < queue.length {
@@ -525,7 +534,7 @@ machine sum_empirical_in_loop(
                     match pb.term_kind == TERM_COND {
                         true ->
                             (pb.taken_or_jump < block_count && blocks[pb.taken_or_jump].block_id == dst_id) || (pb.fallthrough < block_count && blocks[pb.fallthrough].block_id == dst_id),
-                        false -> false
+                        false -> pb.term_kind == TERM_FALLTHROUGH && pb.fallthrough < block_count && blocks[pb.fallthrough].block_id == dst_id
                     }
             };
             match !has_edge {
@@ -831,7 +840,7 @@ machine seed_cond_fallthrough_loop(
         false -> true,
         true -> {
             let b: BlockSummary = blocks[idx];
-            match b.term_kind != TERM_COND {
+            match b.term_kind != TERM_COND && b.term_kind != TERM_FALLTHROUGH {
                 true -> seed_cond_fallthrough_loop(blocks, block_count, idx + 1u64, following, preceding),
                 false -> {
                     let fall: u64 = b.fallthrough;
@@ -1071,7 +1080,7 @@ machine score_warm_head_preds_loop(
                 false ->
                     match pb.term_kind == TERM_COND {
                         true -> pb.taken_or_jump == head || pb.fallthrough == head,
-                        false -> false
+                        false -> pb.term_kind == TERM_FALLTHROUGH && pb.fallthrough == head
                     }
             };
             match !has_edge {
@@ -1374,7 +1383,7 @@ machine blocks_terminators_valid(
                         false ->
                             match b.term_kind == TERM_COND {
                                 true -> b.taken_or_jump < block_count && b.fallthrough < block_count,
-                                false -> false
+                                false -> b.term_kind == TERM_FALLTHROUGH && b.fallthrough < block_count
                             }
                     }
             };
@@ -1437,7 +1446,8 @@ public machine compute_pgo_block_layout(
                 true -> {
                     let entry_block: BlockSummary = blocks[0];
                     let entry_self_loop: bool = (entry_block.term_kind == TERM_JUMP && entry_block.taken_or_jump == 0u64) || (entry_block.term_kind == TERM_COND
-                        && (entry_block.taken_or_jump == 0u64 || entry_block.fallthrough == 0u64));
+                        && (entry_block.taken_or_jump == 0u64 || entry_block.fallthrough == 0u64)) || (entry_block.term_kind == TERM_FALLTHROUGH
+                        && entry_block.fallthrough == 0u64);
                     is_cold[0] = false;
                     in_loop[0] = entry_self_loop;
                     dfs_state[0] = 2u8;
@@ -1640,7 +1650,11 @@ public machine propagate_cold_blocks_kahn_worklist(
                                     true -> 2u64,
                                     false -> 0u64
                                 },
-                            false -> 0u64
+                            false ->
+                                match summary.term_kind == TERM_FALLTHROUGH && summary.fallthrough < n {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                }
                         }
                 };
                 rem_warm[blk] = edge_count;
@@ -1698,7 +1712,13 @@ public machine propagate_cold_blocks_kahn_worklist(
                                 bump_count(p_counts, n, summary.taken_or_jump);
                                 bump_count(p_counts, n, summary.fallthrough);
                             },
-                            false -> {}
+                            false ->
+                                match summary.term_kind == TERM_FALLTHROUGH && summary.fallthrough < n {
+                                    true -> {
+                                        bump_count(p_counts, n, summary.fallthrough);
+                                    },
+                                    false -> {}
+                                }
                         }
                 };
                 count_preds(blocks, n, p_counts, blk + 1u64)
@@ -1801,7 +1821,13 @@ public machine propagate_cold_blocks_kahn_worklist(
                                 write_pred_edge(cursors, p_targets, n, blk, summary.taken_or_jump);
                                 write_pred_edge(cursors, p_targets, n, blk, summary.fallthrough);
                             },
-                            false -> {}
+                            false ->
+                                match summary.term_kind == TERM_FALLTHROUGH && summary.fallthrough < n {
+                                    true -> {
+                                        write_pred_edge(cursors, p_targets, n, blk, summary.fallthrough);
+                                    },
+                                    false -> {}
+                                }
                         }
                 };
                 scatter_preds(blocks, n, cursors, p_targets, blk + 1u64)
@@ -2053,7 +2079,13 @@ public machine compute_block_frequencies(
                                     false -> {}
                                 };
                             },
-                            false -> {}
+                            false ->
+                                match s.term_kind == TERM_FALLTHROUGH {
+                                    true -> {
+                                        record_edge(blks, n, prof, p_count, src, s.fallthrough, has_s, sum_s);
+                                    },
+                                    false -> {}
+                                }
                         }
                 };
                 accumulate_edges(blks, n, prof, p_count, has_s, sum_s, src + 1u64)
