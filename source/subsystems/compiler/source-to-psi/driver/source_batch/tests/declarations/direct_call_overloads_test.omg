@@ -243,6 +243,30 @@ public machine test_indexed_argument_length_uses_the_observed_list()
     check(publication.input.path_seg_count == 3 && publication.input.path_segs[2].u64_b == publication.input.evidence_seals[0].obligation_id);
 }
 
+public machine test_read_byte_after_guarding_both_argument_extents()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "data Options<'s> { arguments: @'s[@'s[u8]]; } machine main(options: @mutable Options) -> u8 { transition options.arguments.length > 1 { true -> { transition options.arguments[1].length > 0 { true -> options.arguments[1][0], false -> 0u8 } }, false -> 0u8 } }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    // Two projections of the second argument and a byte read from it.
+    check(publication.input.evidence_seal_count == 3);
+    let count: u64 = publication.input.struct_op_count;
+    check(count >= 2 && count <= publication.input.struct_ops.length);
+    check(publication.input.struct_ops[count - 2].op_tag == 115 && publication.input.struct_ops[count - 1].op_tag == 151);
+    check(publication.input.struct_ops[count - 2].first_a == publication.input.struct_ops[count - 1].first_a);
+    check(publication.input.struct_ops[count - 1].id_c == publication.input.evidence_seals[2].obligation_id);
+}
+
 public machine test_borrowed_direct_call_preserves_nested_fields()
     satisfies DirectCallOverloadTests::run
     crashes? Trap

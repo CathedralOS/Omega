@@ -51,6 +51,27 @@ public machine copy_element(
     }
 }
 
+// A one-byte read needs a strict bound on this selector. A wider load
+// would need to prove the complete width of the access.
+public machine prove_element(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    index: u64,
+    obligation: u64,
+    length: u64,
+    minimum: u64,
+    selector: |integer|::OperandFact
+) -> bool {
+    let goal: |place|::MeasuredIndexGoal = |place|::MeasuredIndexGoal::LessThan { obligation: obligation, index: index, length: length };
+    let extent: |integer|::OperandFact = |integer|::OperandFact {
+        has_bounds: true,
+        lo_mag: minimum,
+        hi_mag: 18446744073709551615,
+        ..
+    };
+    minimum > 0 && push(input, machine_id, goal, selector, extent)
+}
+
 // Both operands are u64 values in the measured-index goal. The facts
 // belong to those values at this projection, before any later effects.
 public machine push(
