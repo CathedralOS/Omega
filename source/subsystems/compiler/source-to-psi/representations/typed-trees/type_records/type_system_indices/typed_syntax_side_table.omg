@@ -153,6 +153,7 @@ public data TypePool {
 public data TypeEvidence [copy] {
     case None;
     case ArrayExtent(expected: u64, supplied: u64);
+    case ExplicitIntegerLiteral;
 }
 
 public data TypeRefusal [copy] {

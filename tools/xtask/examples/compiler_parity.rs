@@ -264,6 +264,22 @@ fn main() {
                 "`Missing` while reading the signature of `read`",
             ),
             (
+                "machine read() { let x: bool = 2u64; }",
+                "this literal has scalar carrier `u64` but its context requires `bool`",
+            ),
+            (
+                "machine read() { let x: u16 = 2u8; }",
+                "this literal has scalar carrier `u8` but its context requires `u16`",
+            ),
+            (
+                "machine read() -> i64 { 2u64 }",
+                "this literal has scalar carrier `u64` but its context requires `i64`",
+            ),
+            (
+                "machine take(xs: @[i64; 2]) {} machine read() { take(@[1, 2u64]); }",
+                "this literal has scalar carrier `u64` but its context requires `i64`",
+            ),
+            (
                 "machine read() { let xs: [u8; 2] = []; }",
                 "supplied array has 0 while reading the local binding of `read::entry::xs`",
             ),

@@ -1387,6 +1387,45 @@ machine destination_type(
     }
 }
 
+// Keep the expression that failed a receiving-type check, including an
+// individual element inside a literal. Only a written integer suffix can
+// explain a carrier conflict. Inferred values use the ordinary mismatch.
+machine reject_destination(
+    expressions: @|exprs|::ExpressionTable,
+    handle: |rel|::PageHandle,
+    expected: u32,
+    actual: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        !|tside|::is_ok(typed) -> {},
+        index == 0 || index > expressions.count || index > expressions.spans.length ->
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, expected, actual),
+        _ -> {
+            let row: u64 = index - 1;
+            |tside|::record_refusal(
+                typed,
+                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
+                expressions.spans[row].span.start,
+                expressions.spans[row].span.end,
+                expected,
+                actual
+            );
+            let explicit: bool = match expressions.nodes[row] {
+                |exprs|::ExpressionNode::Integer { value,.. } -> value.has_landing,
+                _ -> false
+            };
+            match explicit && expected != actual {
+                true -> {
+                    typed.refusal.evidence = |tside|::TypeEvidence::ExplicitIntegerLiteral;
+                },
+                false -> {}
+            };
+        }
+    }
+}
+
 // construction_destinations.rs::land_destination gives each array element
 // the receiving element type. Validate the whole range before publishing any
 // inferred integer types. A suffix or a typed value keeps its own carrier.
@@ -1494,15 +1533,7 @@ machine array_destination_type(
                                         actual == element || (actual == |tside|::TYPE_UNTYPED_INT && |tside|::type_kind(@typed.pool, element) == |tside|::TY_KIND_INT)
                                 };
                                 match !valid {
-                                    true ->
-                                        |tside|::record_refusal(
-                                            typed,
-                                            |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                            expressions.spans[row].span.start,
-                                            expressions.spans[row].span.end,
-                                            element,
-                                            actual
-                                        ),
+                                    true -> reject_destination(expressions, expressions.expression_handles[base + offset], element, actual, typed),
                                     false -> {}
                                 };
                             }
@@ -2052,15 +2083,7 @@ machine check_call_arguments(
                 let argument_type: u32 = destination_type(tables, resolved, argument, expected_type, typed);
                 match accepts_generic_call_argument(@typed.pool, expected_type, argument_type, 8u64) {
                     true -> {},
-                    false ->
-                        |tside|::record_refusal(
-                            typed,
-                            |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                            expr_span_start(tables, argument),
-                            expr_span_end(tables, argument),
-                            expected_type,
-                            argument_type
-                        )
+                    false -> reject_destination(@tables.expressions, argument, expected_type, argument_type, typed)
                 };
                 check_arguments(tables, resolved, argument_base, parameter_base, offset + 1u64, count, typed)
             },
@@ -2414,15 +2437,7 @@ machine check_struct_literal_fields(
                 let resolved_expected_ty: u32 = resolve_callable_type(resolved, typed, expected_ty);
                 match types_compatible_with_generic(@typed.pool, resolved_expected_ty, actual_ty) {
                     true -> {},
-                    false ->
-                        |tside|::record_refusal(
-                            typed,
-                            |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                            expr_span_start(tables, field_init.value),
-                            expr_span_end(tables, field_init.value),
-                            expected_ty,
-                            actual_ty
-                        )
+                    false -> reject_destination(@tables.expressions, field_init.value, expected_ty, actual_ty, typed)
                 };
                 check_fields(source, tables, resolved, receiver, base, offset + 1, count, fields, typed)
             },
@@ -4632,14 +4647,7 @@ machine drain_expr_worklist(
                                     match types_compatible_with_generic(@typed.pool, ann_ty, init_ty) {
                                         true -> ann_ty,
                                         false -> {
-                                            |tside|::record_refusal(
-                                                typed,
-                                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                                expr_span_start(tables, work.handle),
-                                                expr_span_end(tables, work.handle),
-                                                ann_ty,
-                                                init_ty
-                                            );
+                                            reject_destination(@tables.expressions, work.handle, ann_ty, init_ty, typed);
                                             |tside|::TYPE_NONE
                                         }
                                     }
@@ -4663,15 +4671,7 @@ machine drain_expr_worklist(
                                                     let rhs_ty: u32 = destination_type(tables, resolved, value.value, target_ty, typed);
                                                     match |tside|::types_compatible(@typed.pool, target_ty, rhs_ty) {
                                                         true -> {},
-                                                        false ->
-                                                            |tside|::record_refusal(
-                                                                typed,
-                                                                |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                                                expr_span_start(tables, value.value),
-                                                                expr_span_end(tables, value.value),
-                                                                target_ty,
-                                                                rhs_ty
-                                                            )
+                                                        false -> reject_destination(@tables.expressions, value.value, target_ty, rhs_ty, typed)
                                                     };
                                                 },
                                                 _ -> {}
@@ -4694,15 +4694,7 @@ machine drain_expr_worklist(
                             let actual_ty: u32 = destination_type(tables, resolved, work.handle, work.expected_type, typed);
                             match types_compatible_with_generic(@typed.pool, work.expected_type, actual_ty) {
                                 true -> {},
-                                false ->
-                                    |tside|::record_refusal(
-                                        typed,
-                                        |tside|::TYPE_REFUSAL_TYPE_MISMATCH,
-                                        expr_span_start(tables, work.handle),
-                                        expr_span_end(tables, work.handle),
-                                        work.expected_type,
-                                        actual_ty
-                                    )
+                                false -> reject_destination(@tables.expressions, work.handle, work.expected_type, actual_ty, typed)
                             };
                         },
                         work.kind == WORK_CHECK_BOOL -> {
