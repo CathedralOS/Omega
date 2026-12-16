@@ -2,15 +2,40 @@
 //! without a seed container or length prefix. See bootstrap/alpha/SEMANTICS.md.
 
 use super::{Instruction, Label, Register};
-use std::collections::BTreeMap;
+use semantic_vocabulary::{BlockId, MachineId};
 
 const MAX_TAPE_BYTES: usize = 16_777_212;
 
 #[derive(Default)]
 pub(crate) struct Tape {
     bytes: Vec<u8>,
-    offsets: BTreeMap<Label, usize>,
+    function_offsets: Vec<(MachineId, usize)>,
+    block_offsets: Vec<((MachineId, BlockId), usize)>,
+    local_offsets: Vec<((MachineId, usize), usize)>,
     fixups: Vec<(usize, Label)>,
+}
+
+fn insert_sorted_unique<K: Ord>(table: &mut Vec<(K, usize)>, key: K, offset: usize) -> bool {
+    if let Some((last, _)) = table.last()
+        && *last < key
+    {
+        table.push((key, offset));
+        return true;
+    }
+    match table.binary_search_by(|(existing, _)| existing.cmp(&key)) {
+        Ok(_) => false,
+        Err(index) => {
+            table.insert(index, (key, offset));
+            true
+        }
+    }
+}
+
+fn lookup_sorted<K: Ord>(table: &[(K, usize)], key: &K) -> Option<usize> {
+    table
+        .binary_search_by(|(existing, _)| existing.cmp(key))
+        .ok()
+        .map(|index| table[index].1)
 }
 
 fn physical(register: Register) -> Result<u8, String> {
@@ -23,11 +48,33 @@ fn physical(register: Register) -> Result<u8, String> {
 }
 
 impl Tape {
+    fn define_label(&mut self, label: Label, offset: usize) -> bool {
+        match label {
+            Label::Function(machine) => {
+                insert_sorted_unique(&mut self.function_offsets, machine, offset)
+            }
+            Label::Block(machine, block) => {
+                insert_sorted_unique(&mut self.block_offsets, (machine, block), offset)
+            }
+            Label::Local(machine, local) => {
+                insert_sorted_unique(&mut self.local_offsets, (machine, local), offset)
+            }
+        }
+    }
+
+    fn resolve_label(&self, label: Label) -> Option<usize> {
+        match label {
+            Label::Function(machine) => lookup_sorted(&self.function_offsets, &machine),
+            Label::Block(machine, block) => lookup_sorted(&self.block_offsets, &(machine, block)),
+            Label::Local(machine, local) => lookup_sorted(&self.local_offsets, &(machine, local)),
+        }
+    }
+
     pub(crate) fn append(&mut self, instructions: &[Instruction]) -> Result<(), String> {
         for &instruction in instructions {
             match instruction {
                 Instruction::Label(label) => {
-                    if self.offsets.insert(label, self.bytes.len()).is_some() {
+                    if !self.define_label(label, self.bytes.len()) {
                         return Err(format!("duplicate Alpha label {label:?}"));
                     }
                 }
@@ -96,12 +143,11 @@ impl Tape {
     }
 
     pub(crate) fn finish(mut self) -> Result<Vec<u8>, String> {
-        for (index, label) in self.fixups {
+        for &(index, label) in &self.fixups {
             let offset = self
-                .offsets
-                .get(&label)
+                .resolve_label(label)
                 .ok_or_else(|| format!("unresolved Alpha label {label:?}"))?;
-            self.bytes[index..index + 8].copy_from_slice(&(*offset as u64).to_le_bytes());
+            self.bytes[index..index + 8].copy_from_slice(&(offset as u64).to_le_bytes());
         }
         Ok(self.bytes)
     }

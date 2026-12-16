@@ -197,3 +197,38 @@ fn tape_rejects_symbolic_operands_and_missing_or_duplicate_labels() {
     tape.append(&[Instruction::Jump(label)]).unwrap();
     assert!(tape.finish().is_err());
 }
+
+#[test]
+fn tape_resolves_out_of_order_function_block_and_local_labels() {
+    let m1 = MachineId::new(1).unwrap();
+    let m2 = MachineId::new(2).unwrap();
+    let b1 = Label::Block(m1, BlockId::new(1).unwrap());
+    let b3 = Label::Block(m1, BlockId::new(3).unwrap());
+    let l0 = Label::Local(m1, 0);
+    let l2 = Label::Local(m1, 2);
+    let f1 = Label::Function(m1);
+    let f2 = Label::Function(m2);
+    let mut tape = Tape::default();
+    tape.append(&[
+        Instruction::Label(f2),
+        Instruction::Jump(f1),
+        Instruction::Label(b3),
+        Instruction::Jump(b1),
+        Instruction::Label(l2),
+        Instruction::Jump(l0),
+        Instruction::Label(l0),
+        Instruction::Label(b1),
+        Instruction::Label(f1),
+        Instruction::Halt(Fixed(0)),
+    ])
+    .unwrap();
+    let bytes = tape.finish().unwrap();
+    // Three 9-byte jumps at offsets 0, 9, 18 -> l0/b1/f1 all sit at offset 27.
+    assert_eq!(bytes.len(), 29);
+    for jump_start in [0usize, 9, 18] {
+        assert_eq!(bytes[jump_start], 0x0c);
+        let target = u64::from_le_bytes(bytes[jump_start + 1..jump_start + 9].try_into().unwrap());
+        assert_eq!(target, 27);
+    }
+    assert_eq!(&bytes[27..29], &[0x00, 0]);
+}

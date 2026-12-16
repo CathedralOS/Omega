@@ -47,8 +47,9 @@ The entry takes no arguments and returns unit. Functions support Booleans,
 fixed-width integers up to 64 bits (including unsigned 64-bit division and
 remainder, saturating add/sub/mul/div/rem, trapping integer arithmetic,
 shifts and conversions, bitwise AND/OR/XOR/NOT, scalar bit operations
-CLZ/CTZ/BSWAP, and wrapping/exact shifts), primitive locals, control flow,
-direct calls, returns and traps. Structural values, foreign or indirect calls
+CLZ/CTZ/BSWAP, wrapping/exact shifts, and Boolean/byte representation views),
+primitive locals, control flow, direct calls, no-normal calls, cleanup
+returns, returns and traps. Structural values, foreign or indirect calls
 and runtime services remain unsupported. A full compiler build requires more
 than this scalar subset.
 
