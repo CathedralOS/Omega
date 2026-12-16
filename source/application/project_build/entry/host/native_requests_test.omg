@@ -318,9 +318,20 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     buffers.companion.count = 4;
     check(!|sites|::install(@mutable bindings, @mutable f.host, @buffers.companion));
     check(f.host.count == 0 && f.host.native_sites == 0 && bindings.count == 0);
+    check(bindings.names.count == 0 && bindings.names.byte_len == 0);
     buffers.companion.count = 3;
     check(|sites|::install(@mutable bindings, @mutable f.host, @buffers.companion));
     check(bindings.count == 1 && bindings.selections[0].preparation == 1);
+    // Reusing the compiler scratch space cannot redirect an installed call.
+    buffers.companion.native_names.count = 0;
+    buffers.companion.native_names.byte_len = 0;
+    _ = |symbols|::intern_name(@mutable buffers.companion.native_names, "|io|::Send");
+    buffers.companion.calls[0] = buffers.companion.calls[1];
+    let saved: |sites|::Declaration = bindings.selections[0].declaration;
+    check(saved.occurrence == 5 && saved.selecting_machine.source_id == 2 && saved.selecting_machine.span.start == 4);
+    check(saved.operand.source_span.span.start == 18 && saved.operand.subject.written.start == 32);
+    check(saved.operand.subject.name != 0 && |symbols|::lookup_name_id(@bindings.names, "|io|::Read") == saved.operand.subject.name);
+    check(|symbols|::lookup_name_id(@bindings.names, "|io|::Send") == 0);
     check(|tickets|::dispatch(@mutable f.host, f.owner, prepare, args) in |tickets|::Result::Ticket);
     buffers.vm.waiting.call.site.operation_id = 8;
     check(execute(@mutable f, @mutable bindings, @buffers.vm) in |sites|::Outcome::Other);
@@ -328,6 +339,9 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     buffers.vm.waiting.call.site.boundary_id = 3;
     check(execute(@mutable f, @mutable bindings, @buffers.vm) in |sites|::Outcome::Refused);
     buffers.vm.waiting.call.site.boundary_id = 4;
+    bindings.owner.invocation = 5;
+    check(execute(@mutable f, @mutable bindings, @buffers.vm) in |sites|::Outcome::Refused);
+    bindings.owner.invocation = f.owner.invocation;
     check(execute(@mutable f, @mutable bindings, @buffers.vm) in |sites|::Outcome::Committed);
     check(|tickets|::finish(@mutable f.host, f.owner, true) in |tickets|::Completion::Returned);
     check(f.host.native_count == 1 && f.host.native_rows[0].index == 0 && bindings.imports[0].syscall_number == 257);
