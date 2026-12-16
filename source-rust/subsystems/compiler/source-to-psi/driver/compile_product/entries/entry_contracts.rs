@@ -277,6 +277,79 @@ impl super::super::ProductSourceInputs<'_> {
 /// Resolve the selected target entry schema inside its admitted contract
 /// source without projecting unrelated boundary declarations, conformances, or
 /// calling ABIs.
+/// Side-table counterpart of `selected_program_entry_boundary`: selects the
+/// unique product-scoped boundary trait [`SymbolId`] owned by `profile`'s
+/// physical entry contract over frozen `SyntaxTrees` + `ResolvedSideTable` +
+/// `SourceMap`, with zero `TypedTrees` dependency.
+#[allow(dead_code)]
+pub fn selected_program_entry_boundary_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    exact_sources: &[(source_text::SourceId, [u8; 32])],
+    profile: &SourceTarget,
+    boundary_schema: Option<&str>,
+) -> Result<SymbolId, Vec<Diagnostic>> {
+    let failure = |message: &str| {
+        vec![Diagnostic::error(message).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)]
+    };
+    let contract = physical_entry_contract(profile)?;
+    let schema = boundary_schema
+        .or(profile.boundary_schema)
+        .ok_or_else(|| failure("selected target has no calling boundary schema"))?;
+    let schema_leaf = schema.rsplit("::").next().unwrap_or(schema);
+    let mut matching = Vec::new();
+    for &handle in syntax.root_item_handles() {
+        let Item::Trait(definition) = syntax.root_item(handle) else {
+            continue;
+        };
+        if !definition.is_boundary || definition.name.as_str(syntax) != schema_leaf {
+            continue;
+        }
+        let span = definition.name.source_span();
+        let Some(file) = sources.get(span.source_id) else {
+            continue;
+        };
+        if file.package_identity != contract.package_owner
+            || file.dependency_scope != source_provenance::DependencyScope::Product
+            || file.resolution_stratum != source_admission::SourceResolutionStratum::Base
+        {
+            continue;
+        }
+        if file.package_identity.is_none()
+            && !exact_sources
+                .iter()
+                .any(|(source, _)| *source == file.source_id)
+        {
+            continue;
+        }
+        if !contract.owns(file) {
+            continue;
+        }
+        if let Some(symbol) = resolved.item_symbol(dense_index, handle) {
+            matching.push(symbol);
+        }
+    }
+    match matching.as_slice() {
+        [only] => Ok(*only),
+        [] => Err(vec![
+            Diagnostic::error(format!(
+                "selected target `{}` requires boundary schema `{schema}` from its owning package",
+                profile.name
+            ))
+            .with_refusal_kind(DriverRefusalKind::EntryContractInvalid),
+        ]),
+        _ => Err(vec![
+            Diagnostic::error(format!(
+                "selected target `{}` matched multiple boundary schemas named `{schema}`",
+                profile.name
+            ))
+            .with_refusal_kind(DriverRefusalKind::EntryContractInvalid),
+        ]),
+    }
+}
+
 pub fn selected_program_entry_boundary(
     typed: &crate::source_state::TypedTrees,
     exact_sources: &[(source_text::SourceId, [u8; 32])],
@@ -660,6 +733,57 @@ mod tests {
         assert_eq!(
             missing[0].refusal_kind,
             Some(DriverRefusalKind::EntryContractInvalid.into())
+        );
+    }
+
+    #[test]
+    fn selected_program_entry_boundary_from_side_tables_refuses_missing_schema() {
+        let mut files = crate::source_inputs::SourceMap::default();
+        let source_id = files
+            .add_checked_instance(
+                std::path::Path::new("product/main.omg").to_path_buf(),
+                "public machine main() {}",
+                "product".into(),
+                None,
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let parsed = crate::ParsedStageSources::parse(
+            std::sync::Arc::new(files.clone()),
+            vec![source_id],
+            vec![],
+        )
+        .unwrap();
+        let syntax = std::sync::Arc::unwrap_or_clone(parsed.syntax.trees);
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        );
+        let mut target = sample_target("linux_x86_64", "linux_x86_64", "ProgramEntry", None);
+        target.entry_contract = Some(
+            crate::compile_product::source_targets::SourceEntryContract {
+                manifest_identity: "test_target",
+                relative_source: "main.omg",
+                package_owner: None,
+                installed_root: std::path::PathBuf::from("product"),
+                source_digest: [0u8; 32],
+            },
+        );
+        let err = super::selected_program_entry_boundary_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &files,
+            &[(source_id, [0u8; 32])],
+            &target,
+            Some("ProgramEntry"),
+        )
+        .expect_err("missing boundary schema must fail closed");
+        assert!(
+            err.iter()
+                .any(|d| d.message.contains("requires boundary schema")),
+            "{err:?}"
         );
     }
 }
