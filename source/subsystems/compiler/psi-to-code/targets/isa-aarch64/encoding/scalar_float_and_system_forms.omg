@@ -9,6 +9,7 @@
 // `hosted/{hosted_exit_process.rs,hosted_write_byte.rs}`.
 
 use {wire}/codec_bytes.omg as cb;
+use {backend_target_aarch64}/model/saturating_forms.omg as sat;
 use {selected_instruction_operations}/aarch64_logical_immediate.omg as logical;
 use encoding/immediate_offset.omg as io;
 use selected_form_encoding.omg as sfe;
@@ -91,22 +92,6 @@ public const TRAP_OP_SHL: u8 = 5u8;
 public const TRAP_OP_SHR: u8 = 6u8;
 public const TRAP_OP_CONVERT_UNSIGNED: u8 = 7u8;
 public const TRAP_OP_CONVERT_SIGNED: u8 = 8u8;
-
-// Saturating realizations.
-public const SAT_ADD_U64: u8 = 0u8;
-public const SAT_SUB_UNSIGNED: u8 = 1u8;
-public const SAT_DIV_UNSIGNED: u8 = 2u8;
-public const SAT_REM_UNSIGNED: u8 = 3u8;
-public const SAT_REM_SIGNED: u8 = 4u8;
-public const SAT_CLAMP_NARROW_ADD: u8 = 5u8;
-public const SAT_CLAMP_NARROW_SUB: u8 = 6u8;
-public const SAT_CLAMP_NARROW_DIV: u8 = 7u8;
-public const SAT_CLAMP_NARROW_MUL: u8 = 8u8;
-public const SAT_MUL_I64: u8 = 9u8;
-public const SAT_MUL_U64: u8 = 10u8;
-public const SAT_OVERFLOW_I64_ADD: u8 = 11u8;
-public const SAT_OVERFLOW_I64_SUB: u8 = 12u8;
-public const SAT_DIV_I64: u8 = 13u8;
 
 // Simple scalar form kinds.
 public const SIMPLE_FIXED: u8 = 0u8;
@@ -664,44 +649,38 @@ public machine encode_load_store_64_pair(
 // Saturating integer forms (`core_encoding/selected_forms.rs::append_saturating`)
 // ---------------------------------------------------------------------------
 
-machine carrier_bound_base(
-    carrier: u8,
-    is_min: bool
-) -> u32 {
-    transition {
-        carrier == CARRIER_I8 && !is_min -> 2990545888u32, // 0xb240_1be0 (127)
-        carrier == CARRIER_I8 && is_min -> 2994332640u32, // 0xb279_e3e0 (-128)
-        carrier == CARRIER_I16 && !is_min -> 2990554080u32, // 0xb240_3be0 (32767)
-        carrier == CARRIER_I16 && is_min -> 2993800160u32, // 0xb271_c3e0 (-32768)
-        carrier == CARRIER_I32 && !is_min -> 2990570464u32, // 0xb240_7be0 (i32::MAX)
-        carrier == CARRIER_I32 && is_min -> 2992735200u32, // 0xb261_83e0 (i32::MIN)
-        carrier == CARRIER_I64 && !is_min -> 2990603232u32, // 0xb240_fbe0 (i64::MAX)
-        carrier == CARRIER_I64 && is_min -> 2990605280u32, // 0xb241_03e0 (i64::MIN)
-        carrier == CARRIER_U8 -> 2990546912u32, // 0xb240_1fe0 (255)
-        carrier == CARRIER_U16 -> 2990555104u32, // 0xb240_3fe0 (65535)
-        carrier == CARRIER_U32 -> 2990571488u32, // 0xb240_7fe0 (u32::MAX)
-        _ -> 0u32
-    }
-}
-
-machine carrier_bound_word(
-    carrier: u8,
-    is_min: bool,
+// ORR Xd, XZR, #bound encodings of the target's clamp bounds (BOUND_WORDS).
+machine bound_word(
+    bound: u64,
     rd: u8
 ) -> u32
-    requires rd < 32u8
+    requires rd < 32
 {
-    carrier_bound_base(carrier, is_min) | (rd as u32)
+    let word: u32 = match bound {
+        127 -> 2990545888,
+        18446744073709551488 -> 2994332640,
+        32767 -> 2990554080,
+        18446744073709518848 -> 2993800160,
+        2147483647 -> 2990570464,
+        18446744071562067968 -> 2992735200,
+        9223372036854775807 -> 2990603232,
+        9223372036854775808 -> 2990605280,
+        255 -> 2990546912,
+        65535 -> 2990555104,
+        4294967295 -> 2990571488,
+        _ -> 0
+    };
+    word | (rd as u32)
 }
 
 machine clamp_narrow_op(
-    realization: u8
+    operation: u8
 ) -> u32 {
-    transition {
-        realization == SAT_CLAMP_NARROW_ADD -> 2332033024u32, // 0x8b00_0000
-        realization == SAT_CLAMP_NARROW_SUB -> 3405774848u32, // 0xcb00_0000
-        realization == SAT_CLAMP_NARROW_DIV -> 2596277248u32, // 0x9ac0_0c00
-        _ -> 2600500224u32 // 0x9b00_7c00
+    match operation {
+        |sat|::SAT_OP_ADD -> 2332033024,
+        |sat|::SAT_OP_SUBTRACT -> 3405774848,
+        |sat|::SAT_OP_DIVIDE -> 2596277248,
+        _ -> 2600500224
     }
 }
 
@@ -730,8 +709,17 @@ machine carrier_bits(
     }
 }
 
+public machine saturating_needs_distinct_result(
+    operation: u8,
+    carrier: u8
+) -> bool {
+    let form: |sat|::SaturatingRealization = |sat|::realization_of(operation, carrier);
+    |sat|::realization_operand_count(form) == 4 || form.kind == |sat|::SAT_REAL_REMAINDER
+}
+
+// Use the same carrier ordinals as the selected program and target catalog.
 public machine encode_saturating_form(
-    realization: u8,
+    operation: u8,
     carrier: u8,
     left: u8,
     right: u8,
@@ -741,136 +729,136 @@ public machine encode_saturating_form(
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length
 {
-    transition left <= 30u8 && right <= 30u8 && val <= 30u8 && scratch <= 30u8 && carrier <= CARRIER_I64 {
-        true -> {
-            let needs_4: bool = realization >= SAT_CLAMP_NARROW_ADD;
-            let alias_ok: bool = match needs_4 {
-                true -> val != left && val != right && scratch != left && scratch != right && val != scratch,
-                _ -> true
-            };
-            transition alias_ok {
-                true -> {
-                    transition {
-                        realization == SAT_ADD_U64 -> push_w2(out, 0u64, |sfe|::word_rrr(2868903936u32, val, left, right), word_rr(3667865600u32, val, val)),
-                        realization == SAT_SUB_UNSIGNED ->
-                            push_w2(out, 0u64, |sfe|::word_rrr(3942645760u32, val, left, right), word_rr(2594119680u32, val, val)),
-                        realization == SAT_DIV_UNSIGNED -> push_w(out, 0u64, |sfe|::word_rrr(2596276224u32, val, left, right)),
-                        realization == SAT_REM_UNSIGNED || realization == SAT_REM_SIGNED ->
-                            match val != left && val != right {
-                                true -> {
-                                    let div_op: u32 = match realization == SAT_REM_SIGNED {
-                                        true -> 2596277248u32, // 0x9ac0_0c00
-                                        _ -> 2596276224u32 // 0x9ac0_0800
-                                    };
-                                    push_w2(out, 0u64, |sfe|::word_rrr(div_op, val, left, right), word_msub(val, val, right, left))
-                                },
-                                _ -> fail_at(0u64)
-                            },
-                        realization >= SAT_CLAMP_NARROW_ADD && realization <= SAT_CLAMP_NARROW_MUL ->
-                            match carrier_is_narrow(carrier) {
-                                true -> {
-                                    let op: u32 = clamp_narrow_op(realization);
-                                    let signed_c: bool = carrier_is_signed(carrier);
-                                    let upper_cond: u8 = match signed_c {
-                                        true -> |sfe|::COND_GT,
-                                        _ -> |sfe|::COND_HI
-                                    };
-                                    let r0: |io|::AppendBytesResult = push_w4(
-                                        out,
-                                        0u64,
-                                        |sfe|::word_rrr(op, val, left, right),
-                                        carrier_bound_word(carrier, false, scratch),
-                                        |sfe|::word_cmp_reg(val, scratch),
-                                        |sfe|::word_csel(val, scratch, val, upper_cond)
-                                    );
-                                    transition r0.ok && r0.next_len <= out.length {
-                                        true ->
-                                            match signed_c {
-                                                true ->
-                                                    push_w3(
-                                                        out,
-                                                        r0.next_len,
-                                                        carrier_bound_word(carrier, true, scratch),
-                                                        |sfe|::word_cmp_reg(val, scratch),
-                                                        |sfe|::word_csel(val, scratch, val, |sfe|::COND_LT)
-                                                    ),
-                                                _ -> r0
-                                            },
-                                        _ -> fail_at(0u64)
-                                    }
-                                },
-                                _ -> fail_at(0u64)
-                            },
-                        realization == SAT_MUL_I64 -> {
-                            let r0: |io|::AppendBytesResult = push_w3(
-                                out,
-                                0u64,
-                                |sfe|::word_rrr(2604694528u32, scratch, left, right),
-                                |sfe|::word_rrr(2600500224u32, val, left, right),
-                                3951098911u32 | ((val as u32) << 16u32) | ((scratch as u32) << 5u32)
-                            );
-                            transition r0.ok && r0.next_len <= out.length {
-                                true ->
-                                    push_w3(
-                                        out,
-                                        r0.next_len,
-                                        word_rr(2474638336u32, scratch, scratch),
-                                        word_rr(3527473152u32, scratch, scratch),
-                                        |sfe|::word_csel(val, scratch, val, |sfe|::COND_NE)
-                                    ),
-                                _ -> fail_at(0u64)
-                            }
-                        },
-                        realization == SAT_MUL_U64 ->
-                            push_w4(
-                                out,
-                                0u64,
-                                |sfe|::word_rrr(2613083136u32, scratch, left, right),
-                                |sfe|::word_rrr(2600500224u32, val, left, right),
-                                |sfe|::word_cmp_imm(true, scratch, 0u16),
-                                word_rr(3667853312u32, val, val)
-                            ),
-                        realization == SAT_OVERFLOW_I64_ADD || realization == SAT_OVERFLOW_I64_SUB -> {
-                            let op: u32 = match realization == SAT_OVERFLOW_I64_SUB {
-                                true -> 3942645760u32, // 0xeb00_0000
-                                _ -> 2868903936u32 // 0xab00_0000
-                            };
-                            push_w4(
-                                out,
-                                0u64,
-                                word_rr(2474638336u32, scratch, left),
-                                word_rr(3527473152u32, scratch, scratch),
-                                |sfe|::word_rrr(op, val, left, right),
-                                |sfe|::word_csel(val, scratch, val, |sfe|::COND_VS)
-                            )
-                        },
-                        realization == SAT_DIV_I64 -> {
-                            let r0: |io|::AppendBytesResult = push_w3(
-                                out,
-                                0u64,
-                                |sfe|::word_rrr(2596277248u32, val, left, right),
-                                carrier_bound_word(CARRIER_I64, true, scratch),
-                                |sfe|::word_cmp_reg(val, scratch)
-                            );
-                            transition r0.ok && r0.next_len <= out.length {
-                                true ->
-                                    push_w3(
-                                        out,
-                                        r0.next_len,
-                                        3124824064u32 | ((right as u32) << 5u32), // 0xba41_0800
-                                        carrier_bound_word(CARRIER_I64, false, scratch),
-                                        |sfe|::word_csel(val, scratch, val, |sfe|::COND_EQ)
-                                    ),
-                                _ -> fail_at(0u64)
-                            }
-                        },
-                        _ -> fail_at(0u64)
+    transition operation > |sat|::SAT_OP_MULTIPLY || carrier > |sat|::SAT_CARRIER_U64 || left > 30 || right > 30 || val > 30 || scratch > 30 {
+        true -> fail_at(0),
+        false -> {
+            let form: |sat|::SaturatingRealization = |sat|::realization_of(operation, carrier);
+            let size: u64 = |sat|::realization_byte_size(form) as u64;
+            let late: bool = |sat|::realization_operand_count(form) == 4;
+            let clash: bool = (late || form.kind == |sat|::SAT_REAL_REMAINDER) && (val == left || val == right);
+            transition size > out.length || clash || (late && (scratch == left || scratch == right || scratch == val)) {
+                true -> fail_at(0),
+                false -> {
+                    let result_bytes: |io|::AppendBytesResult = append_saturating(form, left, right, val, scratch, out);
+                    match result_bytes.ok && result_bytes.next_len == size {
+                        true -> result_bytes,
+                        false -> fail_at(0)
                     }
-                },
+                }
+            }
+        }
+    }
+}
+
+machine append_saturating(
+    form: |sat|::SaturatingRealization,
+    left: u8,
+    right: u8,
+    val: u8,
+    scratch: u8,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    requires left <= 30 && right <= 30 && val <= 30 && scratch <= 30
+    ensures result.next_len <= out.length
+{
+    transition form.kind {
+        |sat|::SAT_REAL_ADD_U64 -> push_w2(out, 0, |sfe|::word_rrr(2868903936u32, val, left, right), word_rr(3667865600u32, val, val)),
+        |sat|::SAT_REAL_SUBTRACT_UNSIGNED -> push_w2(out, 0, |sfe|::word_rrr(3942645760u32, val, left, right), word_rr(2594119680u32, val, val)),
+        |sat|::SAT_REAL_DIVIDE_UNSIGNED -> push_w(out, 0, |sfe|::word_rrr(2596276224u32, val, left, right)),
+        |sat|::SAT_REAL_REMAINDER -> {
+            let div_op: u32 = match form.flag {
+                true -> 2596277248,
+                false -> 2596276224
+            };
+            push_w2(out, 0, |sfe|::word_rrr(div_op, val, left, right), word_msub(val, val, right, left))
+        },
+        |sat|::SAT_REAL_CLAMP_NARROW -> {
+            let bounds: |sat|::ClampBounds = |sat|::realization_clamp_bounds(form);
+            let upper_cond: u8 = (|sat|::realization_upper_condition(form) & 15u32) as u8;
+            let first: |io|::AppendBytesResult = push_w4(
+                out,
+                0,
+                |sfe|::word_rrr(clamp_narrow_op(form.operation), val, left, right),
+                bound_word(bounds.bound0, scratch),
+                |sfe|::word_cmp_reg(val, scratch),
+                |sfe|::word_csel(val, scratch, val, upper_cond)
+            );
+            transition first.ok && first.next_len <= out.length && bounds.count == 2 {
+                true ->
+                    push_w3(
+                        out,
+                        first.next_len,
+                        bound_word(bounds.bound1, scratch),
+                        |sfe|::word_cmp_reg(val, scratch),
+                        |sfe|::word_csel(val, scratch, val, |sfe|::COND_LT)
+                    ),
+                false -> first
+            }
+        },
+        |sat|::SAT_REAL_MULTIPLY_I64 -> {
+            let r0: |io|::AppendBytesResult = push_w3(
+                out,
+                0u64,
+                |sfe|::word_rrr(2604694528u32, scratch, left, right),
+                |sfe|::word_rrr(2600500224u32, val, left, right),
+                3951098911u32 | ((val as u32) << 16u32) | ((scratch as u32) << 5u32)
+            );
+            transition r0.ok && r0.next_len <= out.length {
+                true ->
+                    push_w3(
+                        out,
+                        r0.next_len,
+                        word_rr(2474638336u32, scratch, scratch),
+                        word_rr(3527473152u32, scratch, scratch),
+                        |sfe|::word_csel(val, scratch, val, |sfe|::COND_NE)
+                    ),
                 _ -> fail_at(0u64)
             }
         },
-        _ -> fail_at(0u64)
+        |sat|::SAT_REAL_MULTIPLY_U64 ->
+            push_w4(
+                out,
+                0u64,
+                |sfe|::word_rrr(2613083136u32, scratch, left, right),
+                |sfe|::word_rrr(2600500224u32, val, left, right),
+                |sfe|::word_cmp_imm(true, scratch, 0u16),
+                word_rr(3667853312u32, val, val)
+            ),
+        |sat|::SAT_REAL_OVERFLOW_I64 -> {
+            let op: u32 = match form.flag {
+                true -> 3942645760u32, // 0xeb00_0000
+                _ -> 2868903936u32 // 0xab00_0000
+            };
+            push_w4(
+                out,
+                0u64,
+                word_rr(2474638336u32, scratch, left),
+                word_rr(3527473152u32, scratch, scratch),
+                |sfe|::word_rrr(op, val, left, right),
+                |sfe|::word_csel(val, scratch, val, |sfe|::COND_VS)
+            )
+        },
+        |sat|::SAT_REAL_DIVIDE_I64 -> {
+            let r0: |io|::AppendBytesResult = push_w3(
+                out,
+                0u64,
+                |sfe|::word_rrr(2596277248u32, val, left, right),
+                bound_word(|sat|::carrier_minimum_bits(form.carrier), scratch),
+                |sfe|::word_cmp_reg(val, scratch)
+            );
+            transition r0.ok && r0.next_len <= out.length {
+                true ->
+                    push_w3(
+                        out,
+                        r0.next_len,
+                        3124824064u32 | ((right as u32) << 5u32), // 0xba41_0800
+                        bound_word(|sat|::carrier_maximum_bits(form.carrier), scratch),
+                        |sfe|::word_csel(val, scratch, val, |sfe|::COND_EQ)
+                    ),
+                _ -> fail_at(0u64)
+            }
+        },
+        _ -> fail_at(0)
     }
 }
 

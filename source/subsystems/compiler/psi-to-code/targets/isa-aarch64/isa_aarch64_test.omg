@@ -2,6 +2,7 @@
 // emitted AArch64 instruction streams against `backend_target_aarch64` decoders.
 
 use {wire}/codec_bytes.omg as cb;
+use {backend_target_aarch64}/model/saturating_forms.omg as sat;
 use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
 use {backend_target}/target_profile.omg as tp;
@@ -521,7 +522,11 @@ machine test_selected_form_encoding_branches_plan_memory_and_calls(
             extra_store_words: 2u8
         }
     ];
-    let fc_res: |sfe|::ForeignCallResult = |sfe|::encode_normalized_foreign_call_bytes_and_fixups(@dests[..], @mutable bufs.buf_a[..], @mutable bufs.cb_fixups[..]);
+    let fc_res: |sfe|::ForeignCallResult = |sfe|::encode_normalized_foreign_call_bytes_and_fixups(
+        @dests[..],
+        @mutable bufs.buf_a[..],
+        @mutable bufs.cb_fixups[..]
+    );
     // Callback 0: adrp+add (8B at off 0); Callback 1: adrp+add+2*str (16B at off 8); trailing bl #0 (4B at off 24) => 28B total.
     assert_true(fc_res.ok && fc_res.next_len == 28u64 && fc_res.opcode_byte_offset == 24u16 && fc_res.callback_count == 2u64);
     assert_true(bufs.cb_fixups[0u64].byte_offset == 0u16 && bufs.cb_fixups[0u64].byte_count == 8u16);
@@ -686,31 +691,15 @@ machine test_saturating_forms(
     crashes? Trap
 {
     // Saturating integer forms: AddU64 (8B), ClampNarrow u8 (16B) vs i8 (28B), MulI64 (24B), DivI64 (24B).
-    let su: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sfs|::SAT_ADD_U64, |sfs|::CARRIER_U64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    let su: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_U64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(su.ok && su.next_len == 8u64);
-    let cu8: |io|::AppendBytesResult = |sfs|::encode_saturating_form(
-        |sfs|::SAT_CLAMP_NARROW_ADD,
-        |sfs|::CARRIER_U8,
-        0u8,
-        1u8,
-        2u8,
-        3u8,
-        @mutable bufs.buf_a[..]
-    );
+    let cu8: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_U8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(cu8.ok && cu8.next_len == 16u64);
-    let ci8: |io|::AppendBytesResult = |sfs|::encode_saturating_form(
-        |sfs|::SAT_CLAMP_NARROW_SUB,
-        |sfs|::CARRIER_I8,
-        0u8,
-        1u8,
-        2u8,
-        3u8,
-        @mutable bufs.buf_a[..]
-    );
+    let ci8: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sat|::SAT_OP_SUBTRACT, |sat|::SAT_CARRIER_I8, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(ci8.ok && ci8.next_len == 28u64 && word_at(@bufs.buf_a[0u64..28u64], 16u64) == 2994332643u32);
     let ci16: |io|::AppendBytesResult = |sfs|::encode_saturating_form(
-        |sfs|::SAT_CLAMP_NARROW_MUL,
-        |sfs|::CARRIER_I16,
+        |sat|::SAT_OP_MULTIPLY,
+        |sat|::SAT_CARRIER_I16,
         0u8,
         1u8,
         2u8,
@@ -718,24 +707,71 @@ machine test_saturating_forms(
         @mutable bufs.buf_a[..]
     );
     assert_true(ci16.ok && ci16.next_len == 28u64 && word_at(@bufs.buf_a[0u64..28u64], 0u64) == 2600565762u32 && word_at(@bufs.buf_a[0u64..28u64], 16u64) == 2993800163u32);
-    let ci32: |io|::AppendBytesResult = |sfs|::encode_saturating_form(
-        |sfs|::SAT_CLAMP_NARROW_ADD,
-        |sfs|::CARRIER_I32,
+    let ci32: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_I32, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(ci32.ok && ci32.next_len == 28u64 && word_at(@bufs.buf_a[0u64..28u64], 16u64) == 2992735203u32);
+    let smi: |io|::AppendBytesResult = |sfs|::encode_saturating_form(
+        |sat|::SAT_OP_MULTIPLY,
+        |sat|::SAT_CARRIER_I64,
         0u8,
         1u8,
         2u8,
         3u8,
         @mutable bufs.buf_a[..]
     );
-    assert_true(ci32.ok && ci32.next_len == 28u64 && word_at(@bufs.buf_a[0u64..28u64], 16u64) == 2992735203u32);
-    let smi: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sfs|::SAT_MUL_I64, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(smi.ok && smi.next_len == 24u64 && word_at(@bufs.buf_a[0u64..24u64], 0u64) == 2604760067u32 && word_at(@bufs.buf_a[0u64..24u64], 4u64) == 2600565762u32);
-    let smu: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sfs|::SAT_MUL_U64, |sfs|::CARRIER_U64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    let smu: |io|::AppendBytesResult = |sfs|::encode_saturating_form(
+        |sat|::SAT_OP_MULTIPLY,
+        |sat|::SAT_CARRIER_U64,
+        0u8,
+        1u8,
+        2u8,
+        3u8,
+        @mutable bufs.buf_a[..]
+    );
     assert_true(smu.ok && smu.next_len == 16u64 && word_at(@bufs.buf_a[0u64..16u64], 0u64) == 2613148675u32 && word_at(@bufs.buf_a[0u64..16u64], 4u64) == 2600565762u32);
-    let sdi: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sfs|::SAT_DIV_I64, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    let sdi: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sat|::SAT_OP_DIVIDE, |sat|::SAT_CARRIER_I64, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(sdi.ok && sdi.next_len == 24u64);
     // Late scratch aliasing left -> refused.
-    assert_true(!|sfs|::encode_saturating_form(|sfs|::SAT_MUL_I64, |sfs|::CARRIER_I64, 0u8, 1u8, 2u8, 0u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|sfs|::encode_saturating_form(|sat|::SAT_OP_MULTIPLY, |sat|::SAT_CARRIER_I64, 0u8, 1u8, 2u8, 0u8, @mutable bufs.buf_a[..]).ok);
+    let div: |io|::AppendBytesResult = |sfs|::encode_saturating_form(|sat|::SAT_OP_DIVIDE, |sat|::SAT_CARRIER_I16, 0, 1, 2, 3, @mutable bufs.buf_a[..16]);
+    assert_true(div.ok && div.next_len == 16 && word_at(@bufs.buf_a[..16], 4) == 2990554083);
+    assert_true(word_at(@bufs.buf_a[..16], 12) == |sfe|::word_csel(2, 3, 2, |sfe|::COND_GT));
+    assert_true(word_at(@bufs.buf_a[..16], 0) == 2596342786);
+    assert_true(!|sfs|::encode_saturating_form(|sat|::SAT_OP_REMAINDER, |sat|::SAT_CARRIER_U32, 0, 1, 1, 3, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|sfs|::encode_saturating_form(5, 0, 0, 1, 2, 3, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|sfs|::encode_saturating_form(0, 8, 0, 1, 2, 3, @mutable bufs.buf_a[..]).ok);
+    check_saturating_forms(0, @mutable bufs.buf_a[..]);
+}
+
+machine check_saturating_forms(
+    index: u64,
+    out: @mutable [u8]
+)
+    crashes? Trap
+    requires index <= 40 && out.length >= 28
+    terminates by 40 - index
+{
+    transition index >= 40 {
+        true -> {},
+        false -> {
+            let operation: u8 = (index >> 3u64) as u8;
+            let carrier: u8 = (index & 7u64) as u8;
+            let form: |sat|::SaturatingRealization = |sat|::realization_of(operation, carrier);
+            let size: u64 = |sat|::realization_byte_size(form) as u64;
+            assert_true(size > 0 && size <= 28);
+            transition size > 0 && size <= 28 {
+                true -> {
+                    out[0] = 204;
+                    let short: |io|::AppendBytesResult = |sfs|::encode_saturating_form(operation, carrier, 0, 1, 2, 3, @mutable out[..size - 1]);
+                    assert_true(!short.ok && short.next_len == 0 && out[0] == 204);
+                    let full: |io|::AppendBytesResult = |sfs|::encode_saturating_form(operation, carrier, 0, 1, 2, 3, @mutable out[..size]);
+                    assert_true(full.ok && full.next_len == size);
+                    check_saturating_forms(index + 1, out)
+                },
+                false -> {}
+            }
+        }
+    }
 }
 
 machine test_trapping_forms(
