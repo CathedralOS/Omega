@@ -3,6 +3,7 @@
 // unchanged storage. Only predecessors can contribute intervening effects.
 use proofs/bounds/branch_bounds.omg as bounds;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {checked_program}/checked_program_verdict.omg as checks;
 
 public data History {
@@ -67,6 +68,10 @@ machine unchanged(
             // A write to another ordinary field of the same record cannot
             // replace this descriptor. A possible alias or a call can.
             transition {
+                // Preparing an earlier shared argument only observes its
+                // source. The call itself remains an effect.
+                write.op == |ir|::OP_BORROW && write.arg_b == |types|::REF_ACCESS_SHARED ->
+                    unchanged(program, history, history.previous[id - 1], prior, local, field, remaining - 1),
                 field == 0 || write.op != |ir|::OP_FIELD_WRITE || write.imm_u64 == field - 1 -> false,
                 |bounds|::loaded_local(program, write.arg_a) != local -> false,
                 _ -> unchanged(program, history, history.previous[id - 1], prior, local, field, remaining - 1)
