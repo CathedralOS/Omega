@@ -131,11 +131,11 @@ public data SyncCallGraphResult [copy] {
 }
 
 machine validate_ops_loop(
-    ops: @[ModuleOperation; 16],
+    ops: @[ModuleOperation],
     n: u64,
     i: u64
 ) -> bool
-    requires n <= MAX_OPS && i <= n
+    requires n <= ops.length && i <= n
     terminates by n - i
 {
     transition i < n {
@@ -149,11 +149,11 @@ machine validate_ops_loop(
 }
 
 machine validate_callbacks_loop(
-    cbs: @[InterruptCallback; 8],
+    cbs: @[InterruptCallback],
     n: u64,
     i: u64
 ) -> bool
-    requires n <= MAX_CALLBACKS && i <= n
+    requires n <= cbs.length && i <= n
     terminates by n - i
 {
     transition i < n {
@@ -167,11 +167,11 @@ machine validate_callbacks_loop(
 }
 
 machine validate_helpers_loop(
-    helpers: @[CohortHelper; 8],
+    helpers: @[CohortHelper],
     n: u64,
     i: u64
 ) -> bool
-    requires n <= MAX_HELPERS && i <= n
+    requires n <= helpers.length && i <= n
     terminates by n - i
 {
     transition i < n {
@@ -216,9 +216,9 @@ machine site_le(
 // installed_interrupt_helpers.rs
 // =========================================================================
 
-// Returns unique index `< op_count`, or `MAX_OPS` if 0 or >= 2 matches.
+// Returns unique index `< op_count`, or `ops.length` if 0 or >= 2 matches.
 machine find_unique_operation(
-    ops: @[ModuleOperation; 16],
+    ops: @[ModuleOperation],
     op_count: u64,
     m_id: u64,
     o_id: u64,
@@ -226,8 +226,8 @@ machine find_unique_operation(
     found_idx: u64,
     match_count: u64
 ) -> u64
-    requires op_count <= MAX_OPS && idx <= op_count && found_idx <= MAX_OPS && match_count <= idx
-    ensures result <= MAX_OPS
+    requires op_count <= ops.length && idx <= op_count && found_idx <= ops.length && match_count <= idx
+    ensures result <= ops.length
     terminates by op_count - idx
 {
     transition idx < op_count {
@@ -236,20 +236,20 @@ machine find_unique_operation(
                 true ->
                     match match_count == 0 {
                         true -> find_unique_operation(ops, op_count, m_id, o_id, idx + 1, idx, 1),
-                        _ -> MAX_OPS
+                        _ -> ops.length
                     },
                 _ -> find_unique_operation(ops, op_count, m_id, o_id, idx + 1, found_idx, match_count)
             },
         _ ->
             match match_count == 1 {
                 true -> found_idx,
-                _ -> MAX_OPS
+                _ -> ops.length
             }
     }
 }
 
 machine find_unique_registration(
-    regs: @[InterruptRegistration; 8],
+    regs: @[InterruptRegistration],
     reg_count: u64,
     m_id: u64,
     o_id: u64,
@@ -257,8 +257,8 @@ machine find_unique_registration(
     found_idx: u64,
     match_count: u64
 ) -> u64
-    requires reg_count <= MAX_REGS && idx <= reg_count && found_idx <= MAX_REGS && match_count <= idx
-    ensures result <= MAX_REGS
+    requires reg_count <= regs.length && idx <= reg_count && found_idx <= regs.length && match_count <= idx
+    ensures result <= regs.length
     terminates by reg_count - idx
 {
     transition idx < reg_count {
@@ -267,20 +267,20 @@ machine find_unique_registration(
                 true ->
                     match match_count == 0 {
                         true -> find_unique_registration(regs, reg_count, m_id, o_id, idx + 1, idx, 1),
-                        _ -> MAX_REGS
+                        _ -> regs.length
                     },
                 _ -> find_unique_registration(regs, reg_count, m_id, o_id, idx + 1, found_idx, match_count)
             },
         _ ->
             match match_count == 1 {
                 true -> found_idx,
-                _ -> MAX_REGS
+                _ -> regs.length
             }
     }
 }
 
 machine find_unique_callback(
-    cbs: @[InterruptCallback; 8],
+    cbs: @[InterruptCallback],
     cb_count: u64,
     m_id: u64,
     o_id: u64,
@@ -289,8 +289,8 @@ machine find_unique_callback(
     found_idx: u64,
     match_count: u64
 ) -> u64
-    requires cb_count <= MAX_CALLBACKS && idx <= cb_count && found_idx <= MAX_CALLBACKS && match_count <= idx
-    ensures result <= MAX_CALLBACKS
+    requires cb_count <= cbs.length && idx <= cb_count && found_idx <= cbs.length && match_count <= idx
+    ensures result <= cbs.length
     terminates by cb_count - idx
 {
     transition idx < cb_count {
@@ -299,14 +299,14 @@ machine find_unique_callback(
                 true ->
                     match match_count == 0 {
                         true -> find_unique_callback(cbs, cb_count, m_id, o_id, app_idx, idx + 1, idx, 1),
-                        _ -> MAX_CALLBACKS
+                        _ -> cbs.length
                     },
                 _ -> find_unique_callback(cbs, cb_count, m_id, o_id, app_idx, idx + 1, found_idx, match_count)
             },
         _ ->
             match match_count == 1 {
                 true -> found_idx,
-                _ -> MAX_CALLBACKS
+                _ -> cbs.length
             }
     }
 }
@@ -314,16 +314,16 @@ machine find_unique_callback(
 machine verify_single_helper(
     psi: u64,
     h: CohortHelper,
-    ops: @[ModuleOperation; 16],
+    ops: @[ModuleOperation],
     op_count: u64,
-    regs: @[InterruptRegistration; 8],
+    regs: @[InterruptRegistration],
     reg_count: u64,
-    cbs: @[InterruptCallback; 8],
+    cbs: @[InterruptCallback],
     cb_count: u64
 ) -> u64
-    requires op_count <= MAX_OPS && reg_count <= MAX_REGS && cb_count <= MAX_CALLBACKS
+    requires op_count <= ops.length && reg_count <= regs.length && cb_count <= cbs.length
 {
-    let op_idx: u64 = find_unique_operation(ops, op_count, h.site_machine, h.site_op, 0, MAX_OPS, 0);
+    let op_idx: u64 = find_unique_operation(ops, op_count, h.site_machine, h.site_op, 0, ops.length, 0);
     match op_idx < op_count {
         true -> {
             let src: ModuleOperation = ops[op_idx];
@@ -333,11 +333,11 @@ machine verify_single_helper(
                     match src.boundary_interrupt_op != h.interrupt_kind {
                         true -> ERR_OPERATION_KIND_MISMATCH,
                         _ -> {
-                            let reg_idx: u64 = find_unique_registration(regs, reg_count, h.scope_machine, h.scope_op, 0, MAX_REGS, 0);
+                            let reg_idx: u64 = find_unique_registration(regs, reg_count, h.scope_machine, h.scope_op, 0, regs.length, 0);
                             match reg_idx < reg_count {
                                 true -> {
                                     let reg: InterruptRegistration = regs[reg_idx];
-                                    let scope_op_idx: u64 = find_unique_operation(ops, op_count, h.scope_machine, h.scope_op, 0, MAX_OPS, 0);
+                                    let scope_op_idx: u64 = find_unique_operation(ops, op_count, h.scope_machine, h.scope_op, 0, ops.length, 0);
                                     match scope_op_idx < op_count {
                                         true -> {
                                             let scope_op: ModuleOperation = ops[scope_op_idx];
@@ -352,7 +352,7 @@ machine verify_single_helper(
                                                         h.scope_op,
                                                         h.callback_application,
                                                         0,
-                                                        MAX_CALLBACKS,
+                                                        cbs.length,
                                                         0
                                                     );
                                                     match cb_idx < cb_count {
@@ -386,18 +386,23 @@ machine verify_single_helper(
 
 machine prepare_helpers_loop(
     psi: u64,
-    helpers: @[CohortHelper; 8],
+    helpers: @[CohortHelper],
     helper_count: u64,
-    ops: @[ModuleOperation; 16],
+    ops: @[ModuleOperation],
     op_count: u64,
-    regs: @[InterruptRegistration; 8],
+    regs: @[InterruptRegistration],
     reg_count: u64,
-    cbs: @[InterruptCallback; 8],
+    cbs: @[InterruptCallback],
     cb_count: u64,
     idx: u64,
     out: @mutable PreparedHelpers
 )
-    requires helper_count <= MAX_HELPERS && op_count <= MAX_OPS && reg_count <= MAX_REGS && cb_count <= MAX_CALLBACKS && idx <= helper_count
+    requires helper_count <= helpers.length
+        && helper_count <= MAX_HELPERS
+        && op_count <= ops.length
+        && reg_count <= regs.length
+        && cb_count <= cbs.length
+        && idx <= helper_count
     terminates by helper_count - idx
 {
     transition idx < helper_count {
@@ -420,19 +425,20 @@ machine prepare_helpers_loop(
 public machine prepare_installed_interrupt_helpers(
     psi: u64,
     cohort_psi: u64,
-    helpers: @[CohortHelper; 8],
+    helpers: @[CohortHelper],
     helper_count: u64,
-    ops: @[ModuleOperation; 16],
+    ops: @[ModuleOperation],
     op_count: u64,
-    regs: @[InterruptRegistration; 8],
+    regs: @[InterruptRegistration],
     reg_count: u64,
-    cbs: @[InterruptCallback; 8],
+    cbs: @[InterruptCallback],
     cb_count: u64
 ) -> PreparedHelpers {
     mutable out: PreparedHelpers;
     out.psi = psi;
     out.cohort_psi = cohort_psi;
-    match helper_count > MAX_HELPERS || op_count > MAX_OPS || reg_count > MAX_REGS || cb_count > MAX_CALLBACKS {
+    match helper_count > MAX_HELPERS || helper_count > helpers.length || op_count > MAX_OPS || op_count > ops.length || reg_count > MAX_REGS || reg_count > regs.length
+            || cb_count > MAX_CALLBACKS || cb_count > cbs.length {
         true -> {
             out.status = ERR_CAPACITY;
             out
@@ -465,14 +471,14 @@ public machine prepare_installed_interrupt_helpers(
 }
 
 machine lookup_answer_loop(
-    answers: @[HelperAnswer; 8],
+    answers: @[HelperAnswer],
     n: u64,
     m_id: u64,
     o_id: u64,
     kind: u64,
     idx: u64
 ) -> u64
-    requires n <= MAX_HELPERS && idx <= n
+    requires n <= answers.length && idx <= n
     terminates by n - idx
 {
     transition idx < n {
@@ -503,7 +509,7 @@ public machine verify_installed_interrupt_helper(
                 _ ->
                     match prepared.answer_count > MAX_HELPERS {
                         true -> ERR_CAPACITY,
-                        _ -> lookup_answer_loop(@prepared.answers, prepared.answer_count, machine_id, op_id, kind, 0)
+                        _ -> lookup_answer_loop(@prepared.answers[..], prepared.answer_count, machine_id, op_id, kind, 0)
                     }
             }
     }
@@ -514,12 +520,12 @@ public machine verify_installed_interrupt_helper(
 // =========================================================================
 
 machine copy_sites_loop(
-    src: @[OperationSite; 16],
-    dst: @mutable [OperationSite; 16],
+    src: @[OperationSite],
+    dst: @mutable [OperationSite],
     n: u64,
     i: u64
 )
-    requires n <= MAX_OPS && i <= n
+    requires n <= src.length && n <= dst.length && i <= n
     terminates by n - i
 {
     transition i < n {
@@ -532,14 +538,14 @@ machine copy_sites_loop(
 }
 
 machine is_sites_sorted(
-    sites: @[OperationSite; 16],
+    sites: @[OperationSite],
     n: u64,
     i: u64
 ) -> bool
-    requires n <= MAX_OPS && i <= n
+    requires n <= sites.length && i <= n
     terminates by n - i
 {
-    transition i + 1 < n {
+    transition i < n && i + 1 < n {
         true ->
             match site_le(sites[i], sites[i + 1]) {
                 true -> is_sites_sorted(sites, n, i + 1),
@@ -550,11 +556,11 @@ machine is_sites_sorted(
 }
 
 machine shift_site_down(
-    sites: @mutable [OperationSite; 16],
+    sites: @mutable [OperationSite],
     pos: u64,
     item: OperationSite
 )
-    requires pos < MAX_OPS
+    requires pos < sites.length
     terminates by pos
 {
     transition pos > 0 {
@@ -575,11 +581,11 @@ machine shift_site_down(
 }
 
 machine insertion_sort_sites(
-    sites: @mutable [OperationSite; 16],
+    sites: @mutable [OperationSite],
     n: u64,
     i: u64
 )
-    requires n <= MAX_OPS && i <= n
+    requires n <= sites.length && i <= n
     terminates by n - i
 {
     transition i < n {
@@ -593,12 +599,12 @@ machine insertion_sort_sites(
 }
 
 machine dedup_sites_loop(
-    sites: @mutable [OperationSite; 16],
+    sites: @mutable [OperationSite],
     n: u64,
     read_i: u64,
     write_i: u64
 ) -> u64
-    requires n <= MAX_OPS && read_i <= n && write_i <= read_i
+    requires n <= sites.length && read_i <= n && write_i <= read_i
     ensures result <= n
     terminates by n - read_i
 {
@@ -618,24 +624,24 @@ machine dedup_sites_loop(
 }
 
 public machine collect_reached_operations(
-    raw: @[OperationSite; 16],
+    raw: @[OperationSite],
     count: u64
 ) -> ReachedOperations {
     mutable out: ReachedOperations;
-    match count > MAX_OPS {
+    match count > MAX_OPS || count > raw.length {
         true -> {
             out.status = ERR_CAPACITY;
             out
         },
         _ -> {
-            copy_sites_loop(raw, @mutable out.sites, count, 0);
+            copy_sites_loop(raw, @mutable out.sites[..], count, 0);
             match count > 1 {
                 true -> {
-                    match !is_sites_sorted(@out.sites, count, 0) {
-                        true -> insertion_sort_sites(@mutable out.sites, count, 1),
+                    match !is_sites_sorted(@out.sites[..], count, 0) {
+                        true -> insertion_sort_sites(@mutable out.sites[..], count, 1),
                         _ -> {}
                     };
-                    out.count = dedup_sites_loop(@mutable out.sites, count, 0, 0);
+                    out.count = dedup_sites_loop(@mutable out.sites[..], count, 0, 0);
                 },
                 _ -> {
                     out.count = count;
@@ -672,12 +678,12 @@ public machine require_program_provider_context(
 }
 
 machine contains_u64(
-    arr: @[u64; 8],
+    arr: @[u64],
     n: u64,
     target: u64,
     idx: u64
 ) -> bool
-    requires n <= MAX_CALLS && idx <= n
+    requires n <= arr.length && idx <= n
     terminates by n - idx
 {
     transition idx < n {
@@ -691,18 +697,18 @@ machine contains_u64(
 }
 
 machine check_members_and_filter_loop(
-    installed: @[BoundaryCallPair; 8],
+    installed: @[BoundaryCallPair],
     inst_n: u64,
     has_target_members: u64,
-    target_machines: @[u64; 8],
+    target_machines: @[u64],
     tm_n: u64,
     has_bridge: u64,
     bridge_boundary: u64,
     idx: u64,
-    out_calls: @mutable [BoundaryCallPair; 8],
+    out_calls: @mutable [BoundaryCallPair],
     out_n: u64
 ) -> u64
-    requires inst_n <= MAX_CALLS && tm_n <= MAX_CALLS && idx <= inst_n && out_n <= idx
+    requires inst_n <= installed.length && inst_n <= out_calls.length && inst_n <= MAX_CALLS && tm_n <= target_machines.length && idx <= inst_n && out_n <= idx
     ensures result <= MAX_CALLS + 1
     terminates by inst_n - idx
 {
@@ -754,11 +760,11 @@ public machine build_synchronous_provider_calls(
     has_target_members: u64,
     target_members_psi: u64,
     target_members_profile: u64,
-    target_machines: @[u64; 8],
+    target_machines: @[u64],
     target_machine_count: u64,
     has_installation: u64,
     installation_psi: u64,
-    installed: @[BoundaryCallPair; 8],
+    installed: @[BoundaryCallPair],
     installed_count: u64,
     has_bridge: u64,
     bridge: BoundaryCallPair
@@ -770,7 +776,7 @@ public machine build_synchronous_provider_calls(
             out
         },
         _ ->
-            match target_machine_count > MAX_CALLS || installed_count > MAX_CALLS {
+            match target_machine_count > MAX_CALLS || target_machine_count > target_machines.length || installed_count > MAX_CALLS || installed_count > installed.length {
                 true -> {
                     out.status = ERR_GRAPH_CAPACITY;
                     out
@@ -814,7 +820,7 @@ public machine build_synchronous_provider_calls(
                                                 has_bridge,
                                                 bridge.boundary_id,
                                                 0,
-                                                @mutable out.calls,
+                                                @mutable out.calls[..],
                                                 0
                                             );
                                             match kept > MAX_CALLS {

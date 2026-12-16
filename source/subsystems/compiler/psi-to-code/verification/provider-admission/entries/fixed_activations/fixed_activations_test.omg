@@ -214,9 +214,9 @@ public machine test_fixed_activations_happy()
     require_true(r_ok.settled[2].boundary_id == 3 && r_ok.settled[2].mutable_access && r_ok.settled[2].worker_machine == 60);
 
     // 3. Signature carrier rules: borrowed byte carrier keeps 16B shape, borrowed non-byte becomes 8B pointer word
-    let sig1: |fa|::CallSignatureResult = |fa|::build_activation_signature(@valid.boundaries[0], @valid.types, 3, 8);
+    let sig1: |fa|::CallSignatureResult = |fa|::build_activation_signature(@valid.boundaries[0], @valid.types[..], 3, 8);
     require_true(sig1.status == |fa|::FA_OK && sig1.param_bytes[0] == 16 && sig1.param_bytes[1] == 8 && sig1.result_bytes == 32);
-    let sig2: |fa|::CallSignatureResult = |fa|::build_activation_signature(@valid.boundaries[1], @valid.types, 3, 8);
+    let sig2: |fa|::CallSignatureResult = |fa|::build_activation_signature(@valid.boundaries[1], @valid.types[..], 3, 8);
     require_true(sig2.status == |fa|::FA_OK && sig2.param_bytes[0] == 8 && sig2.result_bytes == 4);
 }
 
