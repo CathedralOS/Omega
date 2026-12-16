@@ -324,7 +324,7 @@ public machine fallthrough_redirect_blocks_chain(
                             true -> {
                                 let cursor_pos: u64 = cursor as u64;
                                 transition cursor_pos < fallthrough_next.length {
-                                    false -> false,
+                                    false -> true,
                                     true -> walk_chain(fallthrough_next, source_block_index, fallthrough_next[cursor_pos], remaining_steps - 1u64)
                                 }
                             }
@@ -1132,7 +1132,7 @@ public machine find_multiply_add_fusion_target(
                         }
                     },
                     false -> {
-                        let clobbers_input: bool = candidate.has_def && (candidate.def_reg == lhs_reg || candidate.def_reg == rhs_reg);
+                        let clobbers_input: bool = candidate.has_def && (candidate.def_reg == lhs_reg || candidate.def_reg == rhs_reg || candidate.def_reg == prod_reg);
                         let is_barrier: bool = match candidate.kind {
                             PeepholeInstKind::CallOrBarrier -> true,
                             _ -> false
@@ -1173,6 +1173,7 @@ public machine check_rotate_right_fusion(
     let shift_a: PeepholeInst = instructions[first_shift_index];
     let shift_b: PeepholeInst = instructions[second_shift_index];
     let combiner: PeepholeInst = instructions[combine_index];
+    let target_inst: PeepholeInst = instructions[target_index];
     let is_combiner_kind: bool = match combiner.kind {
         PeepholeInstKind::BitwiseOrXorOrWrapAdd -> true,
         _ -> false
@@ -1193,10 +1194,17 @@ public machine check_rotate_right_fusion(
         PeepholeInstKind::ShiftRightUnsignedImmediate -> true,
         _ -> false
     };
+    let target_is_mask_u32: bool = match target_inst.kind {
+        PeepholeInstKind::MaskToU32 -> true,
+        _ -> false
+    };
     let opposite_directions: bool = (a_is_left && b_is_right) || (a_is_right && b_is_left);
     let valid_shift_amounts: bool = shift_a.shift_amount >= 1u8 && shift_a.shift_amount <= 63u8 && shift_b.shift_amount >= 1u8 && shift_b.shift_amount <= 63u8;
     let same_source: bool = shift_a.use_reg_a == shift_b.use_reg_a;
-    match is_combiner_kind && opposite_directions && valid_shift_amounts && same_source {
+    let ordered_before_combine: bool = first_shift_index != second_shift_index && first_shift_index < combine_index && second_shift_index < combine_index;
+    let operands_linked: bool = shift_a.has_def && shift_b.has_def && shift_a.def_reg != shift_b.def_reg && ((combiner.use_reg_a == shift_a.def_reg
+        && combiner.use_reg_b == shift_b.def_reg) || (combiner.use_reg_a == shift_b.def_reg && combiner.use_reg_b == shift_a.def_reg));
+    match is_combiner_kind && opposite_directions && valid_shift_amounts && same_source && ordered_before_combine && operands_linked {
         false -> RotateFusionResult {
                 matched: false,
                 is_32bit: false,
@@ -1206,7 +1214,8 @@ public machine check_rotate_right_fusion(
         true -> {
             let sum_shift: u16 = (shift_a.shift_amount as u16) + (shift_b.shift_amount as u16);
             let is_64bit: bool = sum_shift == 64u16 && target_index == combine_index;
-            let is_32bit: bool = sum_shift == 32u16 && source_is_u32_clean && target_index > combine_index;
+            let is_32bit: bool = sum_shift == 32u16 && source_is_u32_clean && target_index > combine_index && combiner.has_def && target_is_mask_u32
+                && target_inst.use_reg_a == combiner.def_reg;
             match is_64bit || is_32bit {
                 false -> RotateFusionResult {
                         matched: false,
@@ -1237,10 +1246,13 @@ public machine check_rotate_right_fusion(
                                 target_index,
                                 shift_a.use_reg_a,
                                 first_shift_index,
+                                shift_a.def_reg,
                                 shift_a.has_work_or_obligation,
                                 second_shift_index,
+                                shift_b.def_reg,
                                 shift_b.has_work_or_obligation,
                                 combine_index,
+                                combiner.def_reg,
                                 combiner.has_work_or_obligation,
                                 is_32bit
                             );
@@ -1286,10 +1298,13 @@ public machine check_rotate_right_fusion(
         target_index: u64,
         src_reg: u32,
         first_shift_index: u64,
+        first_def_reg: u32,
         first_has_work: bool,
         second_shift_index: u64,
+        second_def_reg: u32,
         second_has_work: bool,
         combine_index: u64,
+        combine_def_reg: u32,
         combine_has_work: bool,
         is_32bit: bool
     ) -> bool
@@ -1301,13 +1316,16 @@ public machine check_rotate_right_fusion(
             true -> {
                 let mid: PeepholeInst = instructions[inst_index];
                 let writes_src: bool = mid.has_def && mid.def_reg == src_reg;
+                let writes_first_def: bool = inst_index > first_shift_index && inst_index < combine_index && mid.has_def && mid.def_reg == first_def_reg;
+                let writes_second_def: bool = inst_index > second_shift_index && inst_index < combine_index && mid.has_def && mid.def_reg == second_def_reg;
+                let writes_combine_def: bool = is_32bit && inst_index > combine_index && inst_index < target_index && mid.has_def && mid.def_reg == combine_def_reg;
                 let is_barrier: bool = match mid.kind {
                     PeepholeInstKind::CallOrBarrier -> true,
                     _ -> false
                 };
                 let barrier_blocks: bool = is_barrier && ((first_has_work && inst_index > first_shift_index) || (second_has_work && inst_index > second_shift_index)
                     || (is_32bit && combine_has_work && inst_index > combine_index));
-                match writes_src || barrier_blocks {
+                match writes_src || writes_first_def || writes_second_def || writes_combine_def || barrier_blocks {
                     true -> true,
                     false ->
                         check_intervening_blocked(
@@ -1316,10 +1334,13 @@ public machine check_rotate_right_fusion(
                             target_index,
                             src_reg,
                             first_shift_index,
+                            first_def_reg,
                             first_has_work,
                             second_shift_index,
+                            second_def_reg,
                             second_has_work,
                             combine_index,
+                            combine_def_reg,
                             combine_has_work,
                             is_32bit
                         )

@@ -666,3 +666,124 @@ public machine test_incremental_contraction_update_and_tail_return_gate()
     require_true(|jc|::block_in_sorted_dead_returns(@ret_positions[..], 3u64, 5u64));
     require_true(!|jc|::block_in_sorted_dead_returns(@ret_positions[..], 3u64, 4u64));
 }
+
+public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
+    satisfies JumpContractionTests::run
+    crashes? Trap
+{
+    // 1. Out-of-bounds fallthrough_next target in walk_chain must fail closed (true = blocked).
+    let ft_oob: [u32; 3] = [|jc|::NONE_BLOCK, 2u32, 99u32];
+    let ft_claimed: [bool; 3] = [false, false, true];
+    require_true(|jc|::fallthrough_redirect_blocks_chain(@ft_oob[..], @ft_claimed[..], 0u32, 0u32, 1u32));
+
+    // 2. Intervening redefinition of prod_reg (reg 3) must block multiply-add fusion.
+    let madd_redef: [|jc|::PeepholeInst; 3] = [
+        |jc|::PeepholeInst {
+            kind: |jc|::PeepholeInstKind::MultiplyI64,
+            use_reg_a: 1u32,
+            use_reg_b: 2u32,
+            def_reg: 3u32,
+            has_def: true,
+            shift_amount: 0u8,
+            has_work_or_obligation: false,
+            reads_flags: false,
+            clobbers_flags: false
+        },
+        |jc|::PeepholeInst {
+            kind: |jc|::PeepholeInstKind::Other,
+            use_reg_a: 8u32,
+            use_reg_b: 9u32,
+            def_reg: 3u32,
+            has_def: true,
+            shift_amount: 0u8,
+            has_work_or_obligation: false,
+            reads_flags: false,
+            clobbers_flags: false
+        },
+        |jc|::PeepholeInst {
+            kind: |jc|::PeepholeInstKind::AddOrAddressI64,
+            use_reg_a: 4u32,
+            use_reg_b: 3u32,
+            def_reg: 5u32,
+            has_def: true,
+            shift_amount: 0u8,
+            has_work_or_obligation: false,
+            reads_flags: false,
+            clobbers_flags: false
+        }
+    ];
+    let blocked_redef: |jc|::MultiplyAddMatch = |jc|::find_multiply_add_fusion_target(@madd_redef[..], 0u64, 1u32, 2u32, 3u32, false);
+    require_true(!blocked_redef.matched);
+
+    // 3. Rotate-right rejects unlinked combiner operands, non-MaskToU32 32-bit target, and clobbered intermediates.
+    mutable rot: [|jc|::PeepholeInst; 5] = [
+        |jc|::PeepholeInst {
+            kind: |jc|::PeepholeInstKind::ShiftLeftImmediate,
+            use_reg_a: 10u32,
+            use_reg_b: 0u32,
+            def_reg: 11u32,
+            has_def: true,
+            shift_amount: 13u8,
+            has_work_or_obligation: false,
+            reads_flags: false,
+            clobbers_flags: false
+        },
+        |jc|::PeepholeInst {
+            kind: |jc|::PeepholeInstKind::ShiftRightUnsignedImmediate,
+            use_reg_a: 10u32,
+            use_reg_b: 0u32,
+            def_reg: 12u32,
+            has_def: true,
+            shift_amount: 19u8,
+            has_work_or_obligation: false,
+            reads_flags: false,
+            clobbers_flags: false
+        },
+        |jc|::PeepholeInst {
+            kind: |jc|::PeepholeInstKind::BitwiseOrXorOrWrapAdd,
+            use_reg_a: 11u32,
+            use_reg_b: 12u32,
+            def_reg: 13u32,
+            has_def: true,
+            shift_amount: 0u8,
+            has_work_or_obligation: false,
+            reads_flags: false,
+            clobbers_flags: false
+        },
+        |jc|::PeepholeInst {
+            kind: |jc|::PeepholeInstKind::Other,
+            use_reg_a: 0u32,
+            use_reg_b: 0u32,
+            def_reg: 20u32,
+            has_def: true,
+            shift_amount: 0u8,
+            has_work_or_obligation: false,
+            reads_flags: false,
+            clobbers_flags: false
+        },
+        |jc|::PeepholeInst {
+            kind: |jc|::PeepholeInstKind::MaskToU32,
+            use_reg_a: 13u32,
+            use_reg_b: 0u32,
+            def_reg: 15u32,
+            has_def: true,
+            shift_amount: 0u8,
+            has_work_or_obligation: false,
+            reads_flags: false,
+            clobbers_flags: false
+        }
+    ];
+    // Positive twin.
+    require_true(|jc|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
+    // Negative 1: intervening clobber of combiner.def_reg (13) before MaskToU32.
+    rot[3u64].def_reg = 13u32;
+    require_true(!|jc|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
+    rot[3u64].def_reg = 20u32;
+    // Negative 2: target is Other instead of MaskToU32.
+    rot[4u64].kind = |jc|::PeepholeInstKind::Other;
+    require_true(!|jc|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
+    rot[4u64].kind = |jc|::PeepholeInstKind::MaskToU32;
+    // Negative 3: combiner uses unrelated register 99 instead of shift_b.def_reg (12).
+    rot[2u64].use_reg_b = 99u32;
+    require_true(!|jc|::check_rotate_right_fusion(@rot[..], 0u64, 1u64, 2u64, 4u64, true, false, true).matched);
+}
