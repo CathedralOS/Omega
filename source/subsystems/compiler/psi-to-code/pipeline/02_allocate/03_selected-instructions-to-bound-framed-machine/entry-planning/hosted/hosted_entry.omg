@@ -2612,7 +2612,10 @@ public machine plan_hosted_entry(
 ) -> HostedEntryPlanResult
     requires storage_count <= storage.length
 {
-    let bad_mode: bool = !supports_unit_entry(target) || (mode != MODE_RECEIVER && storage_count > 0u64) || (mode == MODE_RECEIVER && storage_count == 0u64);
+    // Reject unknown mode tags before dispatching so callers cannot fall
+    // through into owned-stack overhead paired with receiver op emission.
+    let bad_mode: bool = !supports_unit_entry(target) || mode > MODE_RECEIVER || (mode != MODE_RECEIVER && storage_count > 0u64) || (mode == MODE_RECEIVER
+        && storage_count == 0u64);
     match bad_mode {
         true -> fail_hosted(STATUS_UNSUPPORTED_TARGET_OR_MODE),
         false -> {
@@ -2710,18 +2713,22 @@ public machine plan_hosted_entry(
                     }
                 }
             };
-            match emitted.status == STATUS_OK && emitted.op_count <= ops_out.length {
+            match emitted.status == STATUS_OK {
                 false -> fail_hosted(emitted.status),
-                true -> {
-                    let eff: StateEffectsMask = compute_operation_effects(arch, ops_out, emitted.op_count);
-                    HostedEntryPlanResult {
-                        status: STATUS_OK,
-                        op_count: emitted.op_count,
-                        import_count: import_count,
-                        call_overhead: call_overhead,
-                        effects: eff
+                true ->
+                    match emitted.op_count <= ops_out.length {
+                        false -> fail_hosted(STATUS_CAPACITY_EXCEEDED),
+                        true -> {
+                            let eff: StateEffectsMask = compute_operation_effects(arch, ops_out, emitted.op_count);
+                            HostedEntryPlanResult {
+                                status: STATUS_OK,
+                                op_count: emitted.op_count,
+                                import_count: import_count,
+                                call_overhead: call_overhead,
+                                effects: eff
+                            }
+                        }
                     }
-                }
             }
         }
     }
