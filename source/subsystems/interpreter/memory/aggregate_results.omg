@@ -1,0 +1,183 @@
+// Materialize plain host records as ordinary interpreter storage. The wire
+// declaration identifies each field. The caller supplies its value, never
+// a root, field identity, memory location or lifetime.
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+use engine.omg;
+use instructions/values.omg;
+use memory/storage.omg;
+use record_requests.omg as requests;
+
+public data Value [copy] {
+    case Word(value: u64);
+    case Boolean(value: bool);
+    case Bytes(offset: u64, length: u64);
+}
+
+public data Field [copy] {
+    id: u64;
+    value: Value;
+}
+
+machine shape(
+    rows: @[|records|::StructuralRow],
+    type_id: u64
+) -> |storage|::IndexLookupResult {
+    let found: |storage|::IndexLookupResult = |engine|::find_structural_row_loop(rows, type_id, 0);
+    let absent: |storage|::IndexLookupResult = |storage|::IndexLookupResult { .. };
+    transition {
+        type_id == 0 || !found.found || found.index >= rows.length -> absent,
+        _ -> {
+            let row: |records|::StructuralRow = rows[found.index];
+            match row.header.multiplicity == |tags|::MULTIPLICITY_AFFINE && row.header.shape.shape_tag == |types|::TAG_RECORD_PACKED && !row.header.shape.declares_requires
+                    && !row.header.owns_linear_claim && row.header.no_code_affine_cleanup && row.header.descriptor_cleanup && row.header.cleanup_machine == 0
+                    && row.header.cleanup_declaration == 0 && row.header.quotient_carrier == 0 && row.field_count != 0 && row.clause_count == 0 {
+                true -> found,
+                false -> absent
+            }
+        }
+    }
+}
+
+// Only the authenticated, already consumed suspension reaches this point.
+// Stage a fresh root and publish its place last. Failure restores the
+// allocation cursors, including a failure on the final field or place.
+machine bind(
+    semantic: @[u8],
+    rows: @[|records|::StructuralRow],
+    call: |requests|::Pending,
+    cells: @[Field],
+    bytes: @[u8],
+    vm: @mutable |storage|::InterpreterState
+) -> bool {
+    let found: |storage|::IndexLookupResult = shape(rows, call.result_type);
+    transition {
+        !found.found || found.index >= rows.length || call.result_place == 0 || |storage|::frame_get_place(vm, call.result_place).found -> false,
+        call.structural_count != 0 || call.scalar_count != 0 || vm.next_root_id == 18446744073709551615 -> false,
+        _ -> {
+            let row: |records|::StructuralRow = rows[found.index];
+            let end: u64 = row.payload_end;
+            let root: u64 = vm.next_root_id + 1;
+            transition {
+                row.field_count != cells.length || end > semantic.length || row.header.shape.offset >= end -> false,
+                _ -> {
+                    let declarations: @[u8] = @semantic[..end];
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
+                    let count: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, declarations);
+                    let scalars: u64 = vm.cell_count;
+                    let views: u64 = vm.byte_field_count;
+                    let used: u64 = vm.byte_arena_used;
+                    let home: |storage|::PlaceBinding = |storage|::PlaceBinding {
+                        kind: |storage|::PLACE_HOME,
+                        root_id: root,
+                        type_id: call.result_type,
+                        access: |tags|::ACCESS_OWNED,
+                        path: |storage|::empty_path(),
+                        ..
+                    };
+                    transition {
+                        count.status != |codec|::CODEC_OK || (count.value as u64) != cells.length -> false,
+                        write_fields(declarations, reader.offset, cells, bytes, root, 0, vm) && |storage|::frame_set_place(vm, call.result_place, home) -> {
+                            vm.next_root_id = root;
+                            true
+                        },
+                        _ -> {
+                            vm.cell_count = scalars;
+                            vm.byte_field_count = views;
+                            vm.byte_arena_used = used;
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_fields(
+    declarations: @[u8],
+    offset: u64,
+    cells: @[Field],
+    bytes: @[u8],
+    root: u64,
+    index: u64,
+    vm: @mutable |storage|::InterpreterState
+) -> bool
+    requires index <= cells.length
+    terminates by cells.length - index
+{
+    mutable field: |fields|::FieldDeclaration;
+    transition {
+        index == cells.length -> offset == declarations.length,
+        |fields|::decode_field(declarations, offset, @mutable field) != |codec|::CODEC_OK -> false,
+        field.header.field_id != cells[index].id || field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
+        !write_field(@field, cells[index].value, bytes, root, vm) -> false,
+        _ -> write_fields(declarations, field.end, cells, bytes, root, index + 1, vm)
+    }
+}
+
+machine write_field(
+    field: @|fields|::FieldDeclaration,
+    supplied: Value,
+    bytes: @[u8],
+    root: u64,
+    vm: @mutable |storage|::InterpreterState
+) -> bool {
+    let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, field.header.identity as u64);
+    transition field.field_type {
+        |fields|::FieldType::Scalar { value as kind } -> {
+            match supplied {
+                Value::Word { value } ->
+                    kind.tag == |places|::SCALAR_INTEGER && kind.sub_tag == |places|::INT_WIRE_UNSIGNED && kind.width_bits == 64u16 && |storage|::cell_set(
+                        vm,
+                        root,
+                        path,
+                        |values|::u64_val(value)
+                    ),
+                Value::Boolean { value } -> kind.tag == |places|::SCALAR_BOOLEAN && |storage|::cell_set(vm, root, path, |values|::bool_val(value)),
+                _ -> false
+            }
+        },
+        |fields|::FieldType::ByteSequence { carrier } -> {
+            transition supplied {
+                Value::Bytes { offset, length } -> {
+                    transition {
+                        !field.header.has_inline_carrier || carrier.tag != |fields|::TAG_CARRIER_BORROWED_VIEW || carrier.access != |fields|::TAG_ACCESS_SHARED_BORROW ->
+                            false,
+                        offset > bytes.length || length > bytes.length - offset -> false,
+                        _ -> {
+                            let block: |storage|::ArenaAllocResult = |storage|::arena_alloc(vm, length);
+                            transition {
+                                !block.ok || block.offset > vm.byte_arena.length || length > vm.byte_arena.length - block.offset -> false,
+                                _ -> {
+                                    |storage|::copy_slice_to_out(@bytes[offset..offset + length], @mutable vm.byte_arena[..], block.offset, 0);
+                                    |storage|::byte_field_set(
+                                        vm,
+                                        root,
+                                        path,
+                                        |storage|::PlaceBinding {
+                                            kind: |storage|::PLACE_BYTES_ARENA,
+                                            access: |tags|::ACCESS_SHARED_BORROW,
+                                            type_id: field.header.inline_carrier,
+                                            offset: block.offset,
+                                            len: length,
+                                            cap: length,
+                                            ..
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
+}

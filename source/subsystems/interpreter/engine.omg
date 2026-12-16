@@ -5,6 +5,7 @@
 
 use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use record_requests.omg as requests;
+use memory/aggregate_results.omg as aggregates;
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {interpreter_atomics_and_call_args}/atomic_operations.omg as atomics;
 use {interpreter_byte_sequences}/field_store.omg as bs_fstore;
@@ -421,7 +422,8 @@ machine supported_request(
 ) -> bool {
     transition {
         site.tag != 35 || site.crossing -> false,
-        site.has_place -> !site.has_scalar && site.place_id != 0 && site.place_type != 0 && site.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED,
+        site.has_place ->
+            !site.has_scalar && site.place_id != 0 && site.place_type != 0 && (site.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED || site.multiplicity == |tags|::MULTIPLICITY_AFFINE),
         site.has_scalar -> site.scalar_id != 0 && site.scalar_qualifications == 0 && |requests|::is_unsigned_word(site.scalar_type),
         _ -> true
     }
@@ -6075,7 +6077,13 @@ machine stage_request(
                         site.has_scalar -> |tags|::CALL_RESULT_SCALAR,
                         _ -> |tags|::CALL_RESULT_UNIT
                     };
-                    transition !|requests|::accepts_result(semantic, row, tag, site.place_type) {
+                    let aggregate: bool = site.has_place && site.multiplicity == |tags|::MULTIPLICITY_AFFINE;
+                    let result_ok: bool = match aggregate {
+                        true ->
+                            |requests|::result_matches(semantic, row, tag, site.place_type, site.multiplicity) && |aggregates|::shape(stypes, site.place_type).found,
+                        false -> |requests|::accepts_result(semantic, row, tag, site.place_type)
+                    };
+                    transition !result_ok {
                         true -> refused,
                         false -> {
                             let charged: OpOutcome = charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.id, site.tag));
@@ -6096,6 +6104,7 @@ machine stage_request(
                                                 scalar_count: args.scalars,
                                                 structural_count: args.structural,
                                                 result_tag: tag,
+                                                aggregate: aggregate,
                                                 result_scalar: site.scalar_id,
                                                 result_place: site.place_id,
                                                 result_type: site.place_type,
@@ -7055,11 +7064,18 @@ public machine resume_record_with_requests(
 }
 
 machine supply_result(
+    semantic: @[u8],
+    fields: @[|aggregates|::Field],
+    bytes: @[u8],
+    count: u64,
+    tables: @|catalog|::ModuleCatalogTables,
     vm: @mutable |st|::InterpreterState,
     call: |requests|::Pending,
     response: |requests|::Response
 ) -> bool {
     match response {
+        |requests|::Response::Fields { serial as _, result_type as _ } ->
+            count <= tables.structural_types.length && |aggregates|::bind(semantic, @tables.structural_types[..count], call, fields, bytes, vm),
         |requests|::Response::Opaque { reply } -> |st|::bind_opaque_result(vm, call.result_place, call.result_type, reply.identity),
         |requests|::Response::Unsigned { serial as _, value } ->
             !|st|::frame_get_scalar(vm, call.result_scalar).found && |st|::frame_set_scalar(vm, call.result_scalar, |vals|::u64_val(value)),
@@ -7079,6 +7095,38 @@ public machine resume_record_response(
 ) -> RecordStart
     terminates?
 {
+    let empty: [|aggregates|::Field; 0] = [];
+    resume_reply(artifact, calls, response, @empty[..], "", tables, vm)
+}
+
+// Each byte view is copied into the activation before execution continues.
+public machine resume_record_with_fields(
+    artifact: @[u8],
+    calls: @[|requests|::Site],
+    serial: u64,
+    result_type: u64,
+    fields: @[|aggregates|::Field],
+    bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RecordStart
+    terminates?
+{
+    let response: |requests|::Response = |requests|::Response::Fields { serial: serial, result_type: result_type };
+    resume_reply(artifact, calls, response, fields, bytes, tables, vm)
+}
+
+machine resume_reply(
+    artifact: @[u8],
+    calls: @[|requests|::Site],
+    response: |requests|::Response,
+    fields: @[|aggregates|::Field],
+    bytes: @[u8],
+    tables: @|catalog|::ModuleCatalogTables,
+    vm: @mutable |st|::InterpreterState
+) -> RecordStart
+    terminates?
+{
     let call: |requests|::Pending = vm.waiting.call;
     vm.waiting.call.available = false;
     let depth: u64 = vm.frame_depth;
@@ -7087,7 +7135,7 @@ public machine resume_record_response(
     let length: u64 = summary.sections.semantic_len;
     let refused: RecordStart = finished(RunEvent::SynchronizationRefused, 0);
     transition {
-        !call.available || call.serial == 0 || !|requests|::answers(call, response) -> refused,
+        !call.available || call.serial == 0 || !|requests|::answers(call, response) || call.aggregate != (fields.length != 0) -> refused,
         depth == 0 || depth > |st|::MAX_CALL_DEPTH || depth != vm.waiting.depth || vm.work.usage.total_units != vm.waiting.used -> refused,
         vm.frames[depth - 1].machine_id != call.site.machine_id || vm.frames[depth - 1].op_offset != vm.waiting.offset -> refused,
         start > artifact.length || length > artifact.length - start -> refused,
@@ -7095,7 +7143,8 @@ public machine resume_record_response(
             let binding: [u8; 32] = |requests|::binding(artifact, calls);
             transition {
                 !same_fingerprint(@binding, @vm.waiting.binding, 0) -> refused,
-                !supply_result(vm, call, response) -> finished(RunEvent::Unavailable, 0),
+                !supply_result(@artifact[start..start + length], fields, bytes, summary.counts.structural_type_count, tables, vm, call, response) ->
+                    finished(RunEvent::Unavailable, 0),
                 _ -> {
                     mutable pending: |requests|::Pending;
                     let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, vm, calls, @mutable pending);
