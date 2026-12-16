@@ -1497,9 +1497,12 @@ machine finish_lower_expr(
                                         true -> typed.membership_domains[slot],
                                         false -> 0u32
                                     };
-                                    let unchecked_param_domain: bool = is_domain_add && (expression.semantic_domain.arguments.count > 0u32 || (dom_sym > 0u32
-                                        && (dom_sym as u64) <= typed.domain_predicates.length && typed.domain_predicates[(dom_sym - 1u32) as u64].facts.count > 0u32
-                                        && typed.domain_predicates[(dom_sym - 1u32) as u64].indices.count > 0u32));
+                                    let predicate: |tside|::DomainPredicate = match dom_sym > 0 && (dom_sym as u64) <= typed.domain_predicates.length {
+                                        true -> typed.domain_predicates[(dom_sym - 1) as u64],
+                                        false -> |tside|::DomainPredicate { .. }
+                                    };
+                                    let unchecked_param_domain: bool = is_domain_add && (expression.semantic_domain.arguments.count > 0 || (predicate.facts.count > 0
+                                        && predicate.indices.count > 0));
                                     match unchecked_param_domain {
                                         true -> {
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span_start, span_end, dom_sym);
@@ -1510,7 +1513,11 @@ machine finish_lower_expr(
                                                 true -> dom_sym as u64,
                                                 false -> 0
                                             };
-                                            |lpir|::append_inst(program, block_id, |lpir|::OP_CAST, expr_ty, src_val, 0u32, domain)
+                                            let obligation: u32 = match predicate.facts.count > 0 && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_INT {
+                                                true -> dom_sym,
+                                                false -> 0
+                                            };
+                                            |lpir|::append_inst(program, block_id, |lpir|::OP_CAST, expr_ty, src_val, obligation, domain)
                                         }
                                     }
                                 },

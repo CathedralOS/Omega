@@ -442,6 +442,29 @@ machine store_value_kb(
     }
 }
 
+// The cast must establish the declared predicate from the input range.
+// The qualified result cannot supply its own proof.
+machine establishes_domain(
+    program: @|lpir|::LoweredProgram,
+    inst: |lpir|::LoweredInst,
+    verdict: @|cverdict|::CheckedProgramVerdict
+) -> bool {
+    let domain: u64 = inst.arg_b as u64;
+    let source: u64 = inst.arg_a as u64;
+    transition {
+        domain == 0 || domain > program.domain_bounds.length || inst.imm_u64 != 0 || source == 0 || source > verdict.ranges.length -> false,
+        _ -> {
+            let predicate: |lpir|::DomainBounds = program.domain_bounds[domain - 1];
+            let actual: |cverdict|::Interval = verdict.ranges[source - 1];
+            predicate.complete && predicate.carrier == inst.type_id && match predicate.interval {
+                |lpir|::EntryRange::Unrestricted -> true,
+                |lpir|::EntryRange::Bounded { minimum, maximum } ->
+                    actual.known && minimum <= actual.minimum && actual.minimum <= actual.maximum && actual.maximum <= maximum
+            }
+        }
+    }
+}
+
 // IntegerWiden is total. IntegerExactCast needs a proof that both
 // mathematical endpoints fit before a user can rely on the same bounds.
 machine check_integer_cast(
@@ -3553,6 +3576,15 @@ machine check_instruction(
                     match {
                         op == |lpir|::OP_CAST -> {
                             match {
+                                inst.arg_b != 0 && !establishes_domain(program, inst, verdict) ->
+                                    |cverdict|::record_refusal(
+                                        verdict,
+                                        |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION,
+                                        machine_idx,
+                                        block_idx,
+                                        inst_id,
+                                        inst.arg_b
+                                    ),
                                 inst.imm_u64 == 0 -> check_integer_cast(program, typed, inst, machine_idx, block_idx, inst_slot, workspace, verdict),
                                 inst.imm_u64 <= 4294967295u64 && literal_qualification(program, typed, inst, inst_slot) -> {
                                     verdict.literal_domain[inst_slot] = inst.imm_u64 as u32;

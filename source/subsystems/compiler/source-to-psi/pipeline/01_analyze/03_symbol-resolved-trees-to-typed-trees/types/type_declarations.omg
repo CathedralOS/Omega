@@ -2013,6 +2013,32 @@ data ParameterDestination [copy] {
     case MachineArguments(first: u64);
 }
 
+public machine bind_scalar_domain(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    reference: |rel|::PageHandle,
+    symbol: u32,
+    carrier: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let index: u64 = reference.arena_index as u64;
+    let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+    match symbol > 0 && (symbol as u64) <= typed.binding_domains.length && (kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT)
+            && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length
+            && tables.type_references.nodes[index - 1] in |types|::TypeReferenceNode::Constrained {
+        true -> {
+            let selected: u32 = resolved.type_syms[index - 1];
+            match lookup_symbol_kind(resolved, selected) == |rside|::KIND_DOMAIN {
+                true -> {
+                    typed.binding_domains[(symbol - 1) as u64] = selected;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    }
+}
+
 machine lower_state_parameters(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -2066,7 +2092,10 @@ machine lower_state_parameters(
                             0,
                             0
                         ),
-                    false -> set_sym_type(typed, symbol, ty)
+                    false -> {
+                        set_sym_type(typed, symbol, ty);
+                        bind_scalar_domain(tables, resolved, parameter.type_reference, symbol, ty, typed);
+                    }
                 };
                 store_argument(destination, offset, ty, typed);
                 lower(tables, resolved, parameters, owner, base, offset + 1, count, destination, typed)

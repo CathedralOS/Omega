@@ -61,7 +61,8 @@ public const OP_BIT_NOT: u8 = 26u8;
 public const OP_BORROW: u8 = 27u8;
 public const OP_DEREF: u8 = 28u8;
 // A checked domain addition to a shared literal keeps its domain symbol
-// in imm_u64. Ordinary scalar conversions have no domain operand.
+// in imm_u64. On an integer entry cast arg_b holds the declaration
+// whose predicate must follow from arg_a. Neither is a runtime operand.
 public const OP_CAST: u8 = 29u8;
 // arg_b is local to the record or the selected payload. imm_u64
 // names the case owning that payload, or zero for an ordinary record.
@@ -338,7 +339,16 @@ public data ScalarGuarantee [copy] {
     case Relation(strict: bool, upper: bool, literal: u64);
 }
 
+// Indexed by the resolved domain symbol. A partially read predicate cannot
+// justify a cast even when all its supported conjuncts are satisfied.
+public data DomainBounds [copy] {
+    carrier: u32;
+    complete: bool;
+    interval: EntryRange;
+}
+
 public data LoweredProgram {
+    domain_bounds: [DomainBounds; MAX_RECORD_SYMBOLS];
     service_closures: [ServiceClosure; MAX_SERVICE_REACH];
     service_closure_count: u64;
     // Nonempty fixed ceilings are keyed by the resolved requirement,
@@ -464,6 +474,7 @@ public machine init_lowered_program(
     program.identity_count = 0;
     program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
     program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
+    program.domain_bounds = zero_value::<[DomainBounds; MAX_RECORD_SYMBOLS]>();
     program.result_ranges = zero_value::<[EntryRange; MAX_LOWERED_MACHINES]>();
     program.impossible_return = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.residual_ensures = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
