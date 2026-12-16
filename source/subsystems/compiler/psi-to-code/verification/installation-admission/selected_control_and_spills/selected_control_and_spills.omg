@@ -133,12 +133,12 @@ machine bit_for_block(
 // =========================================================================
 
 machine validate_blocks_succs(
-    succs: @[u64; 4],
+    succs: @[u64],
     succ_n: u64,
     block_count: u64,
     j: u64
 ) -> u64
-    requires succ_n <= 4 && j <= succ_n
+    requires succ_n <= succs.length && j <= succ_n
     terminates by succ_n - j
 {
     transition j < succ_n {
@@ -152,11 +152,12 @@ machine validate_blocks_succs(
 }
 
 machine validate_blocks_loop(
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     block_count: u64,
     i: u64
 ) -> u64
-    requires block_count <= MAX_BLOCKS && i <= block_count
+    requires block_count <=
+    blocks.length && i <= block_count
     terminates by block_count - i
 {
     transition i < block_count {
@@ -168,7 +169,7 @@ machine validate_blocks_loop(
                     match b.succ_count > 4 {
                         true -> ERR_CAPACITY,
                         _ -> {
-                            let rc: u64 = validate_blocks_succs(@b.succs, b.succ_count, block_count, 0);
+                            let rc: u64 = validate_blocks_succs(@b.succs[..], b.succ_count, block_count, 0);
                             match rc != SCS_OK {
                                 true -> rc,
                                 _ -> validate_blocks_loop(blocks, block_count, i + 1)
@@ -182,12 +183,12 @@ machine validate_blocks_loop(
 }
 
 machine copy_positions_loop(
-    src: @[InstrPos; 32],
-    dst: @mutable [InstrPos; 32],
+    src: @[InstrPos],
+    dst: @mutable [InstrPos],
     n: u64,
     i: u64
 )
-    requires n <= MAX_INSTRS && i <= n
+    requires n <= src.length && n <= dst.length && i <= n
     terminates by n - i
 {
     transition i < n {
@@ -200,14 +201,14 @@ machine copy_positions_loop(
 }
 
 machine is_positions_sorted(
-    pos: @[InstrPos; 32],
+    pos: @[InstrPos],
     n: u64,
     i: u64
 ) -> bool
-    requires n <= MAX_INSTRS && i <= n
+    requires n <= pos.length && i <= n
     terminates by n - i
 {
-    transition i + 1 < n {
+    transition n > 0 && i < n - 1 {
         true ->
             match pos[i].instr_id <= pos[i + 1].instr_id {
                 true -> is_positions_sorted(pos, n, i + 1),
@@ -218,25 +219,25 @@ machine is_positions_sorted(
 }
 
 machine sift_down_positions(
-    pos: @mutable [InstrPos; 32],
+    pos: @mutable [InstrPos],
     heap_len: u64,
     root_index: u64,
     steps_remaining: u64
 )
-    requires heap_len <= MAX_INSTRS && root_index < heap_len
+    requires heap_len <= MAX_INSTRS && heap_len <= pos.length && root_index < heap_len && root_index < pos.length
     terminates by steps_remaining
 {
     transition steps_remaining > 0u64 {
         true -> {
             let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < MAX_INSTRS {
+            match left_child < heap_len && left_child < pos.length {
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < MAX_INSTRS && pos[right_child].instr_id > pos[left_child].instr_id {
+                    let largest_child: u64 = match right_child < heap_len && right_child < pos.length && pos[right_child].instr_id > pos[left_child].instr_id {
                         true -> right_child,
                         false -> left_child
                     };
-                    match largest_child < heap_len && largest_child < MAX_INSTRS && pos[largest_child].instr_id > pos[root_index].instr_id {
+                    match largest_child < heap_len && largest_child < pos.length && pos[largest_child].instr_id > pos[root_index].instr_id {
                         true -> {
                             let tmp: InstrPos = pos[root_index];
                             pos[root_index] = pos[largest_child];
@@ -254,11 +255,11 @@ machine sift_down_positions(
 }
 
 machine build_positions_heap(
-    pos: @mutable [InstrPos; 32],
+    pos: @mutable [InstrPos],
     count: u64,
     remaining: u64
 )
-    requires count <= MAX_INSTRS && remaining <= count
+    requires count <= MAX_INSTRS && count <= pos.length && remaining <= count && remaining <= pos.length
     terminates by remaining
 {
     transition remaining > 0u64 {
@@ -272,10 +273,10 @@ machine build_positions_heap(
 }
 
 machine extract_positions_heap(
-    pos: @mutable [InstrPos; 32],
+    pos: @mutable [InstrPos],
     heap_len: u64
 )
-    requires heap_len <= MAX_INSTRS
+    requires heap_len <= MAX_INSTRS && heap_len <= pos.length
     terminates by heap_len
 {
     transition heap_len > 1u64 {
@@ -292,29 +293,33 @@ machine extract_positions_heap(
 }
 
 machine sort_positions_heapsort(
-    pos: @mutable [InstrPos; 32],
+    pos: @mutable [InstrPos],
     count: u64
 )
-    requires count <= MAX_INSTRS
+    requires count <= MAX_INSTRS && count <= pos.length
 {
     match count <= 1u64 {
         true -> {},
         false -> {
-            build_positions_heap(pos, count, count / 2u64);
+            let half: u64 = count / 2u64;
+            match half <= pos.length {
+                true -> build_positions_heap(pos, count, half),
+                false -> {}
+            };
             extract_positions_heap(pos, count)
         }
     }
 }
 
 machine has_dup_pos(
-    pos: @[InstrPos; 32],
+    pos: @[InstrPos],
     n: u64,
     i: u64
 ) -> bool
-    requires n <= MAX_INSTRS && i <= n
+    requires n <= pos.length && i <= n
     terminates by n - i
 {
-    transition i + 1 < n {
+    transition n > 0 && i < n - 1 {
         true ->
             match pos[i].instr_id == pos[i + 1].instr_id {
                 true -> true,
@@ -325,13 +330,13 @@ machine has_dup_pos(
 }
 
 machine add_block_succs_to_mask(
-    succs: @[u64; 4],
+    succs: @[u64],
     succ_n: u64,
     block_count: u64,
     j: u64,
     mask: u64
 ) -> u64
-    requires succ_n <= 4 && block_count <= MAX_BLOCKS && j <= succ_n
+    requires succ_n <= succs.length && block_count <= MAX_BLOCKS && j <= succ_n
     terminates by succ_n - j
 {
     transition j < succ_n {
@@ -348,12 +353,13 @@ machine add_block_succs_to_mask(
 }
 
 machine reach_step_blocks(
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     block_count: u64,
     i: u64,
     mask: u64
 ) -> u64
-    requires block_count <= MAX_BLOCKS && i <= block_count
+    requires block_count <= MAX_BLOCKS && block_count <=
+    blocks.length && i <= block_count
     terminates by block_count - i
 {
     transition i < block_count {
@@ -362,7 +368,7 @@ machine reach_step_blocks(
                 true -> {
                     let b: SelectedBlockInput = blocks[i];
                     match b.succ_count <= 4 {
-                        true -> add_block_succs_to_mask(@b.succs, b.succ_count, block_count, 0, mask),
+                        true -> add_block_succs_to_mask(@b.succs[..], b.succ_count, block_count, 0, mask),
                         _ -> mask
                     }
                 },
@@ -375,12 +381,13 @@ machine reach_step_blocks(
 }
 
 machine compute_reachable_mask(
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     block_count: u64,
     remaining_passes: u64,
     mask: u64
 ) -> u64
-    requires block_count <= MAX_BLOCKS && remaining_passes <= MAX_BLOCKS
+    requires block_count <= MAX_BLOCKS && block_count <=
+    blocks.length && remaining_passes <= MAX_BLOCKS
     terminates by remaining_passes
 {
     transition remaining_passes > 0 {
@@ -396,12 +403,12 @@ machine compute_reachable_mask(
 }
 
 machine block_has_succ(
-    succs: @[u64; 4],
+    succs: @[u64],
     succ_n: u64,
     target: u64,
     j: u64
 ) -> bool
-    requires succ_n <= 4 && j <= succ_n
+    requires succ_n <= succs.length && j <= succ_n
     terminates by succ_n - j
 {
     transition j < succ_n {
@@ -415,15 +422,16 @@ machine block_has_succ(
 }
 
 machine intersect_preds_for_block(
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     block_count: u64,
     target: u64,
     reachable_mask: u64,
-    doms: @[u64; 16],
+    doms: @[u64],
     p: u64,
     acc: u64
 ) -> u64
-    requires block_count <= MAX_BLOCKS && p <= block_count
+    requires block_count <= MAX_BLOCKS && block_count <=
+    blocks.length && block_count <= doms.length && p <= block_count
     terminates by block_count - p
 {
     transition p < block_count {
@@ -431,7 +439,7 @@ machine intersect_preds_for_block(
             let next_acc: u64 = match (reachable_mask & bit_for_block(p)) != 0 {
                 true -> {
                     let pb: SelectedBlockInput = blocks[p];
-                    match pb.succ_count <= 4 && block_has_succ(@pb.succs, pb.succ_count, target, 0) {
+                    match pb.succ_count <= 4 && block_has_succ(@pb.succs[..], pb.succ_count, target, 0) {
                         true -> acc & doms[p],
                         _ -> acc
                     }
@@ -445,13 +453,13 @@ machine intersect_preds_for_block(
 }
 
 machine init_dominators_loop(
-    doms: @mutable [u64; 16],
+    doms: @mutable [u64],
     block_count: u64,
     entry: u64,
     reachable_mask: u64,
     i: u64
 )
-    requires block_count <= MAX_BLOCKS && entry < block_count && i <= block_count
+    requires block_count <= MAX_BLOCKS && block_count <= doms.length && entry < block_count && i <= block_count
     terminates by block_count - i
 {
     transition i < block_count {
@@ -467,15 +475,16 @@ machine init_dominators_loop(
 }
 
 machine dom_pass_blocks(
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     block_count: u64,
     entry: u64,
     reachable_mask: u64,
-    doms: @mutable [u64; 16],
+    doms: @mutable [u64],
     i: u64,
     changed: bool
 ) -> bool
-    requires block_count <= MAX_BLOCKS && entry < block_count && i <= block_count
+    requires block_count <= MAX_BLOCKS && block_count <=
+    blocks.length && block_count <= doms.length && entry < block_count && i <= block_count
     terminates by block_count - i
 {
     transition i < block_count {
@@ -501,14 +510,15 @@ machine dom_pass_blocks(
 }
 
 machine compute_dominators_loop(
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     block_count: u64,
     entry: u64,
     reachable_mask: u64,
-    doms: @mutable [u64; 16],
+    doms: @mutable [u64],
     remaining_passes: u64
 )
-    requires block_count <= MAX_BLOCKS && entry < block_count && remaining_passes <= MAX_BLOCKS
+    requires block_count <= MAX_BLOCKS && block_count <=
+    blocks.length && block_count <= doms.length && entry < block_count && remaining_passes <= MAX_BLOCKS
     terminates by remaining_passes
 {
     transition remaining_passes > 0 {
@@ -522,14 +532,14 @@ machine compute_dominators_loop(
 }
 
 public machine build_control_graph(
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     block_count: u64,
     entry_block: u64,
-    raw_positions: @[InstrPos; 32],
+    raw_positions: @[InstrPos],
     pos_count: u64
 ) -> ControlGraph {
     mutable out: ControlGraph;
-    match block_count > MAX_BLOCKS || pos_count > MAX_INSTRS {
+    match block_count > MAX_BLOCKS || block_count > blocks.length || pos_count > MAX_INSTRS || pos_count > raw_positions.length {
         true -> {
             out.status = ERR_CAPACITY;
             out
@@ -548,24 +558,24 @@ public machine build_control_graph(
                             out
                         },
                         _ -> {
-                            copy_positions_loop(raw_positions, @mutable out.positions, pos_count, 0);
+                            copy_positions_loop(raw_positions, @mutable out.positions[..], pos_count, 0);
                             match pos_count > 1 {
                                 true ->
-                                    match !is_positions_sorted(@out.positions, pos_count, 0) {
-                                        true -> sort_positions_heapsort(@mutable out.positions, pos_count),
+                                    match !is_positions_sorted(@out.positions[..], pos_count, 0) {
+                                        true -> sort_positions_heapsort(@mutable out.positions[..], pos_count),
                                         _ -> {}
                                     },
                                 _ -> {}
                             };
-                            match pos_count > 1 && has_dup_pos(@out.positions, pos_count, 0) {
+                            match pos_count > 1 && has_dup_pos(@out.positions[..], pos_count, 0) {
                                 true -> {
                                     out.status = ERR_DUPLICATE_INSTR_ID;
                                     out
                                 },
                                 _ -> {
                                     let rmask: u64 = compute_reachable_mask(blocks, block_count, block_count, bit_for_block(entry_block));
-                                    init_dominators_loop(@mutable out.dominators, block_count, entry_block, rmask, 0);
-                                    compute_dominators_loop(blocks, block_count, entry_block, rmask, @mutable out.dominators, block_count);
+                                    init_dominators_loop(@mutable out.dominators[..], block_count, entry_block, rmask, 0);
+                                    compute_dominators_loop(blocks, block_count, entry_block, rmask, @mutable out.dominators[..], block_count);
                                     out.status = SCS_OK;
                                     out.block_count = block_count;
                                     out.pos_count = pos_count;
@@ -581,12 +591,12 @@ public machine build_control_graph(
 }
 
 machine binary_search_pos(
-    pos: @[InstrPos; 32],
+    pos: @[InstrPos],
     lo: u64,
     hi: u64,
     instr_id: u64
 ) -> u64
-    requires lo <= hi && hi <= MAX_INSTRS
+    requires lo <= hi && hi <= MAX_INSTRS && hi <= pos.length
     ensures result <= MAX_INSTRS
     terminates by hi - lo
 {
@@ -623,13 +633,13 @@ public machine graph_precedes(
             match graph.pos_count > MAX_INSTRS || graph.block_count > MAX_BLOCKS {
                 true -> PrecedesResult { status: ERR_CAPACITY, value: 0 },
                 _ ->
-                    match !is_positions_sorted(@graph.positions, graph.pos_count, 0) {
+                    match !is_positions_sorted(@graph.positions[..], graph.pos_count, 0) {
                         true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0 },
                         _ -> {
                             let p_n: u64 = graph.pos_count;
                             let b_n: u64 = graph.block_count;
-                            let ai: u64 = binary_search_pos(@graph.positions, 0, p_n, first_id);
-                            let bi: u64 = binary_search_pos(@graph.positions, 0, p_n, last_id);
+                            let ai: u64 = binary_search_pos(@graph.positions[..], 0, p_n, first_id);
+                            let bi: u64 = binary_search_pos(@graph.positions[..], 0, p_n, last_id);
                             match ai >= p_n || bi >= p_n {
                                 true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
                                 _ -> {
@@ -676,12 +686,12 @@ public machine graph_block_dominates(
             match graph.pos_count > MAX_INSTRS || graph.block_count > MAX_BLOCKS {
                 true -> PrecedesResult { status: ERR_CAPACITY, value: 0 },
                 _ ->
-                    match !is_positions_sorted(@graph.positions, graph.pos_count, 0) {
+                    match !is_positions_sorted(@graph.positions[..], graph.pos_count, 0) {
                         true -> PrecedesResult { status: ERR_INVALID_INPUT, value: 0 },
                         _ -> {
                             let p_n: u64 = graph.pos_count;
                             let b_n: u64 = graph.block_count;
-                            let idx: u64 = binary_search_pos(@graph.positions, 0, p_n, instr_id);
+                            let idx: u64 = binary_search_pos(@graph.positions[..], 0, p_n, instr_id);
                             match idx >= p_n {
                                 true -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
                                 _ -> {
@@ -735,21 +745,21 @@ public machine writer_merge(
 }
 
 machine propagate_to_succs(
-    succs: @[u64; 4],
+    succs: @[u64],
     succ_n: u64,
     block_count: u64,
     outgoing: SpillWriter,
-    entries: @mutable [SpillWriter; 16],
+    entries: @mutable [SpillWriter],
     j: u64,
     changed: bool
 ) -> bool
-    requires succ_n <= 4 && block_count <= MAX_BLOCKS && j <= succ_n
+    requires succ_n <= succs.length && block_count <= entries.length && j <= succ_n
     terminates by succ_n - j
 {
     transition j < succ_n {
         true -> {
             let nxt: u64 = succs[j];
-            let next_changed: bool = match nxt < block_count {
+            let next_changed: bool = match nxt < block_count && nxt < entries.length {
                 true -> {
                     let prev: SpillWriter = entries[nxt];
                     let merged: SpillWriter = writer_merge(prev, outgoing);
@@ -770,14 +780,15 @@ machine propagate_to_succs(
 }
 
 machine spill_flow_pass(
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     block_count: u64,
-    last_stores: @[u64; 16],
-    entries: @mutable [SpillWriter; 16],
+    last_stores: @[u64],
+    entries: @mutable [SpillWriter],
     i: u64,
     changed: bool
 ) -> bool
-    requires block_count <= MAX_BLOCKS && i <= block_count
+    requires block_count <=
+    blocks.length && block_count <= last_stores.length && block_count <= entries.length && i <= block_count
     terminates by block_count - i
 {
     transition i < block_count {
@@ -793,7 +804,7 @@ machine spill_flow_pass(
                     };
                     let b: SelectedBlockInput = blocks[i];
                     match b.succ_count <= 4 {
-                        true -> propagate_to_succs(@b.succs, b.succ_count, block_count, outgoing, entries, 0, changed),
+                        true -> propagate_to_succs(@b.succs[..], b.succ_count, block_count, outgoing, entries, 0, changed),
                         _ -> changed
                     }
                 }
@@ -805,13 +816,14 @@ machine spill_flow_pass(
 }
 
 machine spill_flow_fixpoint(
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     block_count: u64,
-    last_stores: @[u64; 16],
-    entries: @mutable [SpillWriter; 16],
+    last_stores: @[u64],
+    entries: @mutable [SpillWriter],
     remaining_passes: u64
 )
-    requires block_count <= MAX_BLOCKS && remaining_passes <= 48
+    requires block_count <=
+    blocks.length && block_count <= last_stores.length && block_count <= entries.length && remaining_passes <= 48
     terminates by remaining_passes
 {
     transition remaining_passes > 0 {
@@ -825,13 +837,13 @@ machine spill_flow_fixpoint(
 }
 
 public machine compute_spill_entries(
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     block_count: u64,
     entry: u64,
-    last_stores: @[u64; 16]
+    last_stores: @[u64]
 ) -> SpillFlowResult {
     mutable out: SpillFlowResult;
-    match block_count > MAX_BLOCKS {
+    match block_count > MAX_BLOCKS || block_count > blocks.length || block_count > last_stores.length {
         true -> {
             out.status = ERR_CAPACITY;
             out
@@ -851,7 +863,7 @@ public machine compute_spill_entries(
                         },
                         _ -> {
                             out.entries[entry] = SpillWriter { tag: WRITER_MISSING, store_id: 0 };
-                            spill_flow_fixpoint(blocks, block_count, last_stores, @mutable out.entries, 48);
+                            spill_flow_fixpoint(blocks, block_count, last_stores, @mutable out.entries[..], 48);
                             out.status = SCS_OK;
                             out
                         }
@@ -862,14 +874,14 @@ public machine compute_spill_entries(
 }
 
 machine stores_is_sorted(
-    stores: @[BlockStore; 16],
+    stores: @[BlockStore],
     n: u64,
     i: u64
 ) -> bool
-    requires n <= MAX_STORES && i <= n
+    requires n <= stores.length && i <= n
     terminates by n - i
 {
-    transition i + 1 < n {
+    transition n > 0 && i < n - 1 {
         true ->
             match stores[i].position <= stores[i + 1].position {
                 true -> stores_is_sorted(stores, n, i + 1),
@@ -880,13 +892,13 @@ machine stores_is_sorted(
 }
 
 machine find_last_store_before(
-    stores: @[BlockStore; 16],
+    stores: @[BlockStore],
     n: u64,
     load_pos: u64,
     idx: u64,
     best_id: u64
 ) -> u64
-    requires n <= MAX_STORES && idx <= n
+    requires n <= stores.length && idx <= n
     terminates by n - idx
 {
     transition idx < n {
@@ -902,14 +914,14 @@ machine find_last_store_before(
 public machine resolve_spill_writer(
     flow: @SpillFlowResult,
     block_idx: u64,
-    stores_in_block: @[BlockStore; 16],
+    stores_in_block: @[BlockStore],
     store_count: u64,
     load_pos: u64
 ) -> ResolvedWriter {
     match flow.status != SCS_OK {
         true -> ResolvedWriter { status: flow.status, store_id: 0 },
         _ ->
-            match store_count > MAX_STORES {
+            match store_count > MAX_STORES || store_count > stores_in_block.length {
                 true -> ResolvedWriter { status: ERR_CAPACITY, store_id: 0 },
                 _ ->
                     match !stores_is_sorted(stores_in_block, store_count, 0) {
@@ -949,11 +961,11 @@ public machine resolve_spill_writer(
 // =========================================================================
 
 machine validate_cpu_origin_instrs(
-    instrs: @[CpuOriginInstr; 16],
+    instrs: @[CpuOriginInstr],
     n: u64,
     i: u64
 ) -> bool
-    requires n <= MAX_BLOCKS && i <= n
+    requires n <= instrs.length && i <= n
     terminates by n - i
 {
     transition i < n {
@@ -967,7 +979,7 @@ machine validate_cpu_origin_instrs(
 }
 
 machine capture_cpu_origins_loop(
-    instrs: @[CpuOriginInstr; 16],
+    instrs: @[CpuOriginInstr],
     n: u64,
     idx: u64,
     out: @mutable FunctionCpuOrigins,
@@ -975,7 +987,7 @@ machine capture_cpu_origins_loop(
     c_n: u64,
     m_n: u64
 )
-    requires n <= MAX_BLOCKS && idx <= n && u_n <= idx && c_n <= idx && m_n <= idx
+    requires n <= MAX_BLOCKS && n <= instrs.length && idx <= n && u_n <= idx && c_n <= idx && m_n <= idx
     terminates by n - idx
 {
     transition idx < n {
@@ -1025,11 +1037,11 @@ machine capture_cpu_origins_loop(
 }
 
 public machine capture_function_cpu_origins(
-    instrs: @[CpuOriginInstr; 16],
+    instrs: @[CpuOriginInstr],
     count: u64
 ) -> FunctionCpuOrigins {
     mutable out: FunctionCpuOrigins;
-    match count > MAX_BLOCKS {
+    match count > MAX_BLOCKS || count > instrs.length {
         true -> {
             out.status = ERR_CAPACITY;
             out
@@ -1050,12 +1062,13 @@ public machine capture_function_cpu_origins(
 }
 
 machine verify_priv_term_blocks(
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     n: u64,
     expected_trap_kind: u64,
     idx: u64
 ) -> u64
-    requires n <= MAX_BLOCKS && idx <= n
+    requires n <=
+    blocks.length && idx <= n
     terminates by n - idx
 {
     transition idx < n {
@@ -1090,10 +1103,10 @@ public machine verify_privileged_termination(
     selected_psi: u64,
     selected_target: u64,
     selected_entry: u64,
-    blocks: @[SelectedBlockInput; 16],
+    blocks: @[SelectedBlockInput],
     block_count: u64
 ) -> u64 {
-    match block_count > MAX_BLOCKS {
+    match block_count > MAX_BLOCKS || block_count > blocks.length {
         true -> ERR_CAPACITY,
         _ ->
             match has_execution > 1 || has_bootstrap_assumption > 1 {
