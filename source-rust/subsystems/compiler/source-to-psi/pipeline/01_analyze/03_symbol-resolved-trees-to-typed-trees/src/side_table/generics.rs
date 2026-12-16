@@ -14,6 +14,8 @@ pub(super) struct GenericParamEntry {
     pub(super) param_name: String,
     pub(super) param_symbol: Option<SymbolId>,
     pub(super) is_const: bool,
+    pub(super) is_value_param: bool,
+    pub(super) is_existential: bool,
     pub(super) const_type: Option<TypeId>,
 }
 
