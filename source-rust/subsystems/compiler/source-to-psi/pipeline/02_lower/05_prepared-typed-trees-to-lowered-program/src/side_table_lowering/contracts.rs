@@ -4,20 +4,21 @@
 
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerSign, IntegerType, MachineId,
-    PlaceId, Proposition, ScalarTerm, ScalarType, StructuralFieldId, StructuralTypeId, ValueId,
+    PlaceId, Proposition, ScalarReadProjection, ScalarTerm, ScalarType, StructuralTypeId, ValueId,
 };
 use syntax_trees::expression::{BinaryOperator, ExpressionHandle, ExpressionNode, UnaryOperator};
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{
     CapabilityContract, CapabilityContractKind, DataDefinition, DomainDefinition, Machine,
-    ProofFact, ProofMembershipFact, State,
+    ProofFact, ProofMembershipFact, State, StateSignatureHandle,
 };
 use terminal_check_tables::{Checked, Construct};
+use terminal_psi::ArrayExtent;
 use typed_trees::side_table::TypeId;
 
 use super::context::SideTableContext;
 use super::declarations::substitute_generic_param_type;
-use crate::body::{Signature, StorageShape, ValueType};
+use crate::body::{Regions, Signature, StorageShape, ValueType};
 use crate::{Unserved, refuse};
 
 /// Read-only binding scope for lowering a `requires`, `ensures`, or `data ... requires` clause.
@@ -111,6 +112,35 @@ impl<'a> ClauseScope<'a> {
             self_structural: None,
             self_scalar: None,
         }
+    }
+
+    fn from_state_signature(
+        context: &SideTableContext<'_>,
+        machine_id: MachineId,
+        spec_type_args: &'a [u32],
+        state_signature: &syntax_trees::item::StateSignature,
+        signature: &Signature,
+        allow_result: bool,
+    ) -> Self {
+        let mut scope = Self::from_signature(
+            context,
+            machine_id,
+            spec_type_args,
+            None,
+            signature,
+            allow_result,
+        );
+        for &param_handle in context
+            .syntax
+            .items
+            .state_parameters(state_signature.parameters)
+        {
+            let param = context.syntax.items.state_parameter(param_handle);
+            scope
+                .formal_names
+                .push(param.name.as_str(context.syntax).to_owned());
+        }
+        scope
     }
 
     fn for_data_record(
@@ -254,6 +284,79 @@ pub(crate) fn lower_machine_contracts(
     Ok(())
 }
 
+/// Lowers `requires` and `ensures` clauses on a callable `StateSignature` into `signature`.
+pub(crate) fn lower_state_signature_contracts(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    spec_type_args: &[u32],
+    state_sig_handle: StateSignatureHandle,
+    signature: &mut Signature,
+) -> Checked<()> {
+    let state_sig = context.syntax.items.state_signature(state_sig_handle);
+    let contracts: Vec<CapabilityContract> = context
+        .syntax
+        .items
+        .capability_contracts(state_sig.contracts)
+        .to_vec();
+    if contracts.is_empty() {
+        return Ok(());
+    }
+    let requires_scope = ClauseScope::from_state_signature(
+        context,
+        machine_id,
+        spec_type_args,
+        state_sig,
+        signature,
+        false,
+    );
+    let ensures_scope = ClauseScope::from_state_signature(
+        context,
+        machine_id,
+        spec_type_args,
+        state_sig,
+        signature,
+        true,
+    );
+    let mut requires_clauses = Vec::new();
+    let mut ensures_clauses = Vec::new();
+    for contract in contracts {
+        let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
+        match contract.kind {
+            CapabilityContractKind::Requires => {
+                for fact in facts {
+                    lower_proof_fact(context, &requires_scope, fact, &mut requires_clauses)?;
+                }
+            }
+            CapabilityContractKind::Ensures => {
+                for fact in facts {
+                    lower_proof_fact(context, &ensures_scope, fact, &mut ensures_clauses)?;
+                }
+            }
+            CapabilityContractKind::Crashes { modality, .. } => {
+                if modality == language_core::OperationalModality::Must {
+                    signature.operational.must_crash = true;
+                }
+            }
+            CapabilityContractKind::EnsuresForResultCase { .. } => {}
+        }
+    }
+    if !requires_clauses.is_empty() {
+        signature.requires = crate::canonical::clauses(
+            requires_clauses,
+            crate::canonical::Repeated::Merge,
+            machine_id,
+        )?;
+    }
+    if !ensures_clauses.is_empty() {
+        signature.ensures = crate::canonical::clauses(
+            ensures_clauses,
+            crate::canonical::Repeated::Merge,
+            machine_id,
+        )?;
+    }
+    Ok(())
+}
+
 /// Lowers `data Name requires ...` standing invariants into `RecordType.requires`.
 pub(crate) fn lower_data_requires(
     context: &mut SideTableContext<'_>,
@@ -326,21 +429,10 @@ fn lower_membership_fact_into(
     if context.is_declared_domain_name(&domain_name) {
         return Ok(());
     }
-    if let Some((root_place, path, record_id)) =
-        resolve_structural_place(context, scope, membership.value)
-        && let Some(metadata) = context.record_metadata_for(record_id)
-        && let Some(case_index) = metadata
-            .case_names
-            .iter()
-            .position(|name| name == &domain_name)
-        && let Some(record) = context.records.get(record_id)
-        && let StorageShape::Sum(cases) = &record.shape
-        && let Some(case) = cases.get(case_index)
+    if let Some(prop) =
+        try_lower_structural_case_membership(context, scope, membership.value, &domain_name)
     {
-        out.push(Proposition::StructuralCaseMembership {
-            subject: semantic_vocabulary::StructuralCaseSubject::new(root_place, path),
-            case: case.id,
-        });
+        out.push(prop);
         return Ok(());
     }
     Err(refuse(
@@ -348,6 +440,29 @@ fn lower_membership_fact_into(
         Construct::Machine,
         Unserved::Expression("unknown domain in contract membership clause"),
     ))
+}
+
+fn try_lower_structural_case_membership(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    value_expr: ExpressionHandle,
+    case_name: &str,
+) -> Option<Proposition> {
+    let (root_place, path, record_id) = resolve_structural_place(context, scope, value_expr)?;
+    let metadata = context.record_metadata_for(record_id)?;
+    let case_index = metadata
+        .case_names
+        .iter()
+        .position(|name| name == case_name)?;
+    let record = context.records.get(record_id)?;
+    let StorageShape::Sum(cases) = &record.shape else {
+        return None;
+    };
+    let case = cases.get(case_index)?;
+    Some(Proposition::StructuralCaseMembership {
+        subject: semantic_vocabulary::StructuralCaseSubject::new(root_place, path),
+        case: case.id,
+    })
 }
 
 fn expand_domain_facts(
@@ -483,23 +598,28 @@ fn lower_proposition(
                 .last()
                 .map(|ident| ident.as_str(context.syntax).to_owned())
                 .unwrap_or_default();
-            let Some(domain_def) = context.domain_definition_by_name(&domain_name) else {
-                if context.is_declared_domain_name(&domain_name) {
-                    return Ok(Proposition::Truth);
-                }
-                return Err(refuse(
-                    scope.machine_id,
-                    Construct::Machine,
-                    Unserved::Expression("unknown domain in contract membership expression"),
-                ));
-            };
-            let mut parts = Vec::new();
-            expand_domain_facts(context, scope, membership.value, domain_def, &mut parts)?;
-            if parts.is_empty() {
-                Ok(Proposition::Truth)
-            } else {
-                crate::canonical::conjunction(parts, scope.machine_id)
+            if let Some(domain_def) = context.domain_definition_by_name(&domain_name) {
+                let mut parts = Vec::new();
+                expand_domain_facts(context, scope, membership.value, domain_def, &mut parts)?;
+                return if parts.is_empty() {
+                    Ok(Proposition::Truth)
+                } else {
+                    crate::canonical::conjunction(parts, scope.machine_id)
+                };
             }
+            if context.is_declared_domain_name(&domain_name) {
+                return Ok(Proposition::Truth);
+            }
+            if let Some(prop) =
+                try_lower_structural_case_membership(context, scope, membership.value, &domain_name)
+            {
+                return Ok(prop);
+            }
+            Err(refuse(
+                scope.machine_id,
+                Construct::Machine,
+                Unserved::Expression("unknown domain in contract membership expression"),
+            ))
         }
         _ => {
             let (term, scalar_ty) =
@@ -549,7 +669,8 @@ fn infer_operand_scalar_hint(
                     return Some(scalar);
                 }
                 if let Some((_, _, record_id)) = &scope.self_structural
-                    && let Some((_, field_ty)) = lookup_record_field(context, *record_id, name)
+                    && let Some((_, field_ty)) =
+                        lookup_record_or_sum_field(context, *record_id, name)
                 {
                     return field_ty.scalar();
                 }
@@ -560,9 +681,22 @@ fn infer_operand_scalar_hint(
             infer_operand_scalar_hint(context, scope, unary.operand)
         }
         ExpressionNode::Member(member) => {
+            let member_name = member.member.as_str(context.syntax);
+            if matches!(member_name, "length" | "len")
+                && resolve_structural_place(context, scope, member.receiver).is_some()
+            {
+                return Some(ScalarType::Integer(
+                    IntegerType::new(IntegerSign::Unsigned, 64).ok()?,
+                ));
+            }
             let (_, field_ty) =
                 resolve_member_place(context, scope, member.receiver, &member.member)?;
             field_ty.scalar()
+        }
+        ExpressionNode::Indexed(indexed) => {
+            let (_, elem_ty) =
+                resolve_indexed_place(context, scope, indexed.collection, indexed.index)?;
+            elem_ty.scalar()
         }
         ExpressionNode::Boolean(_) => Some(ScalarType::Boolean),
         _ => None,
@@ -600,22 +734,20 @@ fn lower_scalar_term(
                         })
                 })
                 .unwrap_or_else(|| IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"));
-            let raw_i64 = literal.value_i64().ok_or_else(|| {
+            let raw_bignum = literal.value_bignum().ok_or_else(|| {
                 refuse(
                     scope.machine_id,
                     Construct::Machine,
-                    Unserved::Expression("integer literal outside i64 range in contract"),
+                    Unserved::Expression("invalid integer literal in contract"),
                 )
             })?;
-            let term = ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(raw_i64)).map_err(
-                |_| {
-                    refuse(
-                        scope.machine_id,
-                        Construct::Machine,
-                        Unserved::Expression("invalid integer literal in contract"),
-                    )
-                },
-            )?;
+            let term = ScalarTerm::integer_literal(int_ty, raw_bignum).map_err(|_| {
+                refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("invalid integer literal in contract"),
+                )
+            })?;
             Ok((term, ScalarType::Integer(int_ty)))
         }
         ExpressionNode::Name { members, .. } => {
@@ -660,11 +792,12 @@ fn lower_scalar_term(
                 }
             }
             if let Some((self_place, ref self_path, record_id)) = scope.self_structural
-                && let Some((field_id, field_ty)) = lookup_record_field(context, record_id, name)
+                && let Some((extra_segments, field_ty)) =
+                    lookup_record_or_sum_field(context, record_id, name)
                 && let Some(scalar_type) = field_ty.scalar()
             {
                 let mut full_path = self_path.clone();
-                full_path.push(CanonicalStructuralPathSegment::Field(field_id));
+                full_path.extend(extra_segments);
                 return Ok((
                     scalar_field_term(
                         ContentPlaceVersion::Current,
@@ -719,6 +852,48 @@ fn lower_scalar_term(
             )),
         },
         ExpressionNode::Member(member) => {
+            let member_name = member.member.as_str(context.syntax);
+            if matches!(member_name, "length" | "len")
+                && let Some((root_place, path, owner_record)) =
+                    resolve_structural_place(context, scope, member.receiver)
+                && let Some(record) = context.records.get(owner_record)
+            {
+                let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
+                let u64_scalar = ScalarType::Integer(u64_int);
+                match record.shape {
+                    StorageShape::FixedArray {
+                        length: ArrayExtent::Literal(length),
+                        ..
+                    } => {
+                        let term =
+                            ScalarTerm::integer_literal(u64_int, bignum::BigInt::from(length))
+                                .map_err(|_| {
+                                    refuse(
+                                        scope.machine_id,
+                                        Construct::Machine,
+                                        Unserved::Expression(
+                                            "invalid fixed array length in contract clause",
+                                        ),
+                                    )
+                                })?;
+                        return Ok((term, u64_scalar));
+                    }
+                    StorageShape::ElementView { .. } | StorageShape::ByteSequence(_) => {
+                        let mut read_path: Vec<ScalarReadProjection> =
+                            path.into_iter().map(ScalarReadProjection::from).collect();
+                        read_path.push(ScalarReadProjection::Extent);
+                        return Ok((
+                            ScalarTerm::StructuralRead {
+                                root: root_place,
+                                path: read_path,
+                                scalar_type: u64_scalar,
+                            },
+                            u64_scalar,
+                        ));
+                    }
+                    _ => {}
+                }
+            }
             let ((root_place, path), field_ty) =
                 resolve_member_place(context, scope, member.receiver, &member.member).ok_or_else(
                     || {
@@ -734,6 +909,30 @@ fn lower_scalar_term(
                     scope.machine_id,
                     Construct::Machine,
                     Unserved::Expression("non-scalar member projection in contract clause"),
+                )
+            })?;
+            Ok((
+                scalar_field_term(ContentPlaceVersion::Current, root_place, path, scalar_type),
+                scalar_type,
+            ))
+        }
+        ExpressionNode::Indexed(indexed) => {
+            let ((root_place, path), elem_ty) =
+                resolve_indexed_place(context, scope, indexed.collection, indexed.index)
+                    .ok_or_else(|| {
+                        refuse(
+                            scope.machine_id,
+                            Construct::Machine,
+                            Unserved::Expression(
+                                "unresolved indexed projection in contract clause",
+                            ),
+                        )
+                    })?;
+            let scalar_type = elem_ty.scalar().ok_or_else(|| {
+                refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("non-scalar indexed projection in contract clause"),
                 )
             })?;
             Ok((
@@ -885,11 +1084,58 @@ fn resolve_structural_place(
             };
             Some((root_place, inner_path, record_id))
         }
+        ExpressionNode::Indexed(indexed) => {
+            let ((root_place, inner_path), inner_ty) =
+                resolve_indexed_place(context, scope, indexed.collection, indexed.index)?;
+            let ValueType::Record(record_id, _, _) = inner_ty else {
+                return None;
+            };
+            Some((root_place, inner_path, record_id))
+        }
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
             resolve_structural_place(context, scope, unary.operand)
         }
         _ => None,
     }
+}
+
+fn resolve_indexed_place(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    collection_expr: ExpressionHandle,
+    index_expr: ExpressionHandle,
+) -> Option<((PlaceId, Vec<CanonicalStructuralPathSegment>), ValueType)> {
+    let (root_place, mut path, owner_record) =
+        resolve_structural_place(context, scope, collection_expr)?;
+    let record = context.records.get(owner_record)?;
+    let StorageShape::FixedArray {
+        element,
+        qualification,
+        ..
+    } = record.shape
+    else {
+        return None;
+    };
+    let ExpressionNode::Integer(literal) = context.syntax.expressions.expression(index_expr) else {
+        return None;
+    };
+    let raw_index = literal.value_u64()?;
+    path.push(CanonicalStructuralPathSegment::FixedIndex(raw_index));
+    let elem_value_type = match context.records.get(element).map(|row| &row.shape) {
+        Some(StorageShape::PrimitiveScalar {
+            scalar_type,
+            qualification: elem_qual,
+        }) => ValueType::Scalar(
+            *scalar_type,
+            if qualification.is_none() {
+                *elem_qual
+            } else {
+                qualification
+            },
+        ),
+        _ => ValueType::Record(element, qualification, Regions::NONE),
+    };
+    Some(((root_place, path), elem_value_type))
 }
 
 fn resolve_member_place(
@@ -901,27 +1147,49 @@ fn resolve_member_place(
     let field_name = field_ident.as_str(context.syntax);
     let (root_place, mut path, owner_record) =
         resolve_structural_place(context, scope, object_expr)?;
-    let (field_id, field_ty) = lookup_record_field(context, owner_record, field_name)?;
-    path.push(CanonicalStructuralPathSegment::Field(field_id));
+    let (extra_segments, field_ty) = lookup_record_or_sum_field(context, owner_record, field_name)?;
+    path.extend(extra_segments);
     Some(((root_place, path), field_ty))
 }
 
-fn lookup_record_field(
+fn lookup_record_or_sum_field(
     context: &SideTableContext<'_>,
     record_id: StructuralTypeId,
     field_name: &str,
-) -> Option<(StructuralFieldId, ValueType)> {
+) -> Option<(Vec<CanonicalStructuralPathSegment>, ValueType)> {
     let metadata = context.record_metadata_for(record_id)?;
-    let field_index = metadata
-        .field_names
-        .iter()
-        .position(|name| name == field_name)?;
     let record = context.records.get(record_id)?;
-    let StorageShape::Record(fields) = &record.shape else {
-        return None;
-    };
-    let field = fields.get(field_index)?;
-    Some((field.id, field.value_type))
+    match &record.shape {
+        StorageShape::Record(fields) => {
+            let field_index = metadata
+                .field_names
+                .iter()
+                .position(|name| name == field_name)?;
+            let field = fields.get(field_index)?;
+            Some((
+                vec![CanonicalStructuralPathSegment::Field(field.id)],
+                field.value_type,
+            ))
+        }
+        StorageShape::Sum(cases) => {
+            for (case_index, case_fields) in metadata.case_field_names.iter().enumerate() {
+                if let Some(field_index) = case_fields.iter().position(|name| name == field_name)
+                    && let Some(case) = cases.get(case_index)
+                    && let Some(field) = case.fields.get(field_index)
+                {
+                    return Some((
+                        vec![
+                            CanonicalStructuralPathSegment::Case(case.id),
+                            CanonicalStructuralPathSegment::Field(field.id),
+                        ],
+                        field.value_type,
+                    ));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 fn scalar_type_from_type_id(context: &SideTableContext<'_>, type_id: TypeId) -> Option<ScalarType> {

@@ -228,6 +228,7 @@ struct BodyLowerer<'a, 'ctx> {
     saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
     collected_calls: &'a mut Vec<SideTableCallSite>,
     self_substitution: Option<Expression>,
+    borrowed_local_names: Vec<String>,
 }
 
 fn lower_single_machine(
@@ -297,6 +298,9 @@ fn lower_single_machine(
         .extend_from_slice(context.syntax.items.statements(state.statements));
     let assembly_target_requirement = state.assembly_target_requirement;
 
+    let borrowed_local_names =
+        collect_borrowed_local_names(context.syntax, &scratch.statement_handles);
+
     let mut lowerer = BodyLowerer {
         context,
         source: plan.source,
@@ -308,6 +312,7 @@ fn lower_single_machine(
         saved_subjects: &mut scratch.saved_subjects,
         collected_calls,
         self_substitution: None,
+        borrowed_local_names,
     };
 
     let ranking = if !scratch.ranking_subject_handles.is_empty() {
@@ -473,6 +478,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     .local_symbol(self.context.dense_index, statement_handle)
                     .map(|symbol| symbol.raw());
                 let local_name = local.name.as_str(self.context.syntax).to_owned();
+                let needs_home = self
+                    .borrowed_local_names
+                    .iter()
+                    .any(|name| name == &local_name);
                 let slot = self.scope.push_local(value_type, local_symbol, local_name);
 
                 if local.initial_value.is_valid() {
@@ -485,6 +494,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else if is_ref && let ExpressionKind::Slot(original) = init_expr.kind {
                         out.push(Statement::CaptureReference { slot, original });
                     } else if local.is_mutable
+                        && needs_home
                         && let ValueType::Scalar(scalar, _) = value_type
                     {
                         self.scope.mark_homed(slot);
@@ -1480,6 +1490,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let target_machine = symbol
                         .and_then(|sym| self.context.machine_for_symbol(sym.raw()))
                         .or_else(|| {
+                            if path.len() >= 2 {
+                                let qualifier = path[path.len() - 2].as_str(self.context.syntax);
+                                let member = path[path.len() - 1].as_str(self.context.syntax);
+                                self.context.machine_for_qualified_method(qualifier, member)
+                            } else {
+                                None
+                            }
+                        })
+                        .or_else(|| {
                             path.last().and_then(|ident| {
                                 self.context
                                     .machine_for_name(ident.as_str(self.context.syntax))
@@ -1765,8 +1784,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         ExpressionKind::Requalify(Box::new(operand)),
                         qualified_result,
                     )
-                } else if !cast.target_type.is_valid() {
-                    // Domain entry/exit cast (`as +Small`, `as -Small`) preserves the carrier value.
+                } else if !cast.target_type.is_valid()
+                    || !cast.semantic_domain.is_empty()
+                    || target_type == operand.result
+                {
+                    // Domain entry/exit cast (`as +Small`, `as -Small`) or identity carrier cast
+                    // preserves the carrier value.
                     return Ok(operand);
                 } else {
                     (ExpressionKind::Cast(Box::new(operand)), target_type)
@@ -2109,7 +2132,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Borrow(borrow) => {
-                let place = self.lower_expression(borrow.target)?;
+                let mut place = self.lower_expression(borrow.target)?;
+                if matches!(place.kind, ExpressionKind::CollectionSubslice { .. }) {
+                    if let Some(ty) = result_type {
+                        place.result = Some(ty);
+                    }
+                    return Ok(place);
+                }
                 let place_result = place.result;
                 let home = if matches!(place.kind, ExpressionKind::Slot(_))
                     && let Some(ValueType::Scalar(scalar, _)) = place_result
@@ -3078,15 +3107,170 @@ fn integer_value_from_literal(
     literal: &numeric_literals::IntegerLiteral,
     value_type: ValueType,
 ) -> Option<IntegerValue> {
-    let raw_i64 = literal.value_i64()?;
     let is_signed = value_type
         .scalar()
         .and_then(|scalar| scalar.as_integer())
         .is_some_and(|int_type| int_type.sign() == IntegerSign::Signed);
     if is_signed {
+        let raw_i64 = literal.value_i64()?;
         Some(IntegerValue::Signed(i128::from(raw_i64)))
     } else {
-        let unsigned = u128::try_from(raw_i64).ok()?;
-        Some(IntegerValue::Unsigned(unsigned))
+        let unsigned = literal.value_u64()?;
+        Some(IntegerValue::Unsigned(u128::from(unsigned)))
+    }
+}
+
+fn collect_borrowed_local_names(
+    syntax: &syntax_trees::SyntaxTrees,
+    statements: &[StatementHandle],
+) -> Vec<String> {
+    let mut borrowed = Vec::new();
+    for &statement_handle in statements {
+        collect_borrowed_names_in_statement(syntax, statement_handle, &mut borrowed);
+    }
+    borrowed
+}
+
+fn collect_borrowed_names_in_statement(
+    syntax: &syntax_trees::SyntaxTrees,
+    statement_handle: StatementHandle,
+    out: &mut Vec<String>,
+) {
+    if !statement_handle.is_valid() {
+        return;
+    }
+    match syntax.statements.statement(statement_handle) {
+        StatementNode::LocalData(local) => {
+            collect_borrowed_names_in_expr(syntax, local.initial_value, out);
+        }
+        StatementNode::Assignment(assignment) => {
+            collect_borrowed_names_in_expr(syntax, assignment.target, out);
+            collect_borrowed_names_in_expr(syntax, assignment.value, out);
+        }
+        StatementNode::Call(call) => {
+            collect_borrowed_names_in_expr(syntax, call.expression, out);
+        }
+        StatementNode::ProofOutputBindingStatement(proof_stmt) => {
+            collect_borrowed_names_in_expr(syntax, proof_stmt.call, out);
+        }
+        StatementNode::Expression(expr_handle) => {
+            collect_borrowed_names_in_expr(syntax, *expr_handle, out);
+        }
+        StatementNode::Transition(transition) => {
+            if let TransitionGuardNode::When(expr) = transition.guard {
+                collect_borrowed_names_in_expr(syntax, expr, out);
+            }
+            collect_borrowed_names_in_transition_target(syntax, transition.target, out);
+        }
+        StatementNode::Dispatch(dispatch_handle) => {
+            let dispatch = syntax.statements.dispatch(*dispatch_handle);
+            for &subject in syntax.statements.expression_handles(dispatch.subjects) {
+                collect_borrowed_names_in_expr(syntax, subject, out);
+            }
+            for arm in &dispatch.arms {
+                if let TransitionGuardNode::When(expr) = arm.guard {
+                    collect_borrowed_names_in_expr(syntax, expr, out);
+                }
+                collect_borrowed_names_in_transition_target(syntax, arm.target, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_borrowed_names_in_transition_target(
+    syntax: &syntax_trees::SyntaxTrees,
+    target_handle: Handle<TransitionTargetNode>,
+    out: &mut Vec<String>,
+) {
+    if !target_handle.is_valid() {
+        return;
+    }
+    let target = syntax.statements.transition_target(target_handle);
+    if let Some(expr) = target.expression() {
+        collect_borrowed_names_in_expr(syntax, expr, out);
+    }
+}
+
+fn collect_borrowed_names_in_expr(
+    syntax: &syntax_trees::SyntaxTrees,
+    expr_handle: ExpressionHandle,
+    out: &mut Vec<String>,
+) {
+    if !expr_handle.is_valid() {
+        return;
+    }
+    match syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Borrow(borrow) => {
+            if let ExpressionNode::Name { members, .. } =
+                syntax.expressions.expression(borrow.target)
+            {
+                let idents = syntax.expressions.identifier_path_members(*members);
+                if idents.len() == 1 {
+                    let name = idents[0].as_str(syntax).to_owned();
+                    if !out.contains(&name) {
+                        out.push(name);
+                    }
+                }
+            }
+            collect_borrowed_names_in_expr(syntax, borrow.target, out);
+        }
+        ExpressionNode::Binary(bin) => {
+            collect_borrowed_names_in_expr(syntax, bin.left, out);
+            collect_borrowed_names_in_expr(syntax, bin.right, out);
+        }
+        ExpressionNode::Unary(unary) => {
+            collect_borrowed_names_in_expr(syntax, unary.operand, out);
+        }
+        ExpressionNode::Cast(cast) => {
+            collect_borrowed_names_in_expr(syntax, cast.value, out);
+        }
+        ExpressionNode::Call(call) => {
+            collect_borrowed_names_in_expr(syntax, call.receiver, out);
+            collect_borrowed_names_in_expr(syntax, call.callee, out);
+            for &arg in syntax.expressions.expression_handles(call.arguments) {
+                collect_borrowed_names_in_expr(syntax, arg, out);
+            }
+        }
+        ExpressionNode::Member(member) => {
+            collect_borrowed_names_in_expr(syntax, member.receiver, out);
+        }
+        ExpressionNode::Indexed(indexed) => {
+            collect_borrowed_names_in_expr(syntax, indexed.collection, out);
+            collect_borrowed_names_in_expr(syntax, indexed.index, out);
+        }
+        ExpressionNode::ArrayLiteral(elements) => {
+            for &elem in syntax.expressions.expression_handles(*elements) {
+                collect_borrowed_names_in_expr(syntax, elem, out);
+            }
+        }
+        ExpressionNode::StructLiteral(lit) => {
+            for field in syntax.expressions.struct_fields(lit.fields) {
+                collect_borrowed_names_in_expr(syntax, field.value, out);
+            }
+        }
+        ExpressionNode::Block(block) => {
+            for &stmt in syntax.statements.block_statements(block.statements) {
+                collect_borrowed_names_in_statement(syntax, stmt, out);
+            }
+            collect_borrowed_names_in_expr(syntax, block.tail, out);
+        }
+        ExpressionNode::Match(match_expr) => {
+            for &capture_handle in syntax.expressions.match_captures(*match_expr) {
+                let capture = syntax.expressions.match_subject(capture_handle);
+                collect_borrowed_names_in_expr(syntax, capture.subject, out);
+            }
+            for arm in syntax.expressions.match_arms(match_expr.arms) {
+                collect_borrowed_names_in_expr(syntax, arm.value, out);
+            }
+        }
+        ExpressionNode::Membership(membership) => {
+            collect_borrowed_names_in_expr(syntax, membership.value, out);
+        }
+        ExpressionNode::Range(range) => {
+            collect_borrowed_names_in_expr(syntax, range.start, out);
+            collect_borrowed_names_in_expr(syntax, range.end, out);
+        }
+        _ => {}
     }
 }

@@ -179,6 +179,16 @@ fn index_item_tree(
             let domain_name = domain_def.name.as_str(context.syntax).to_owned();
             context.bind_domain(symbol_id, domain_name, item_handle);
         }
+        Item::TypeAlias(alias) => {
+            let expansion = alias.expansion;
+            if expansion.is_valid()
+                && let syntax_trees::types::TypeReferenceNode::Callable { signature } =
+                    context.syntax.type_references.type_reference(expansion)
+                && let Some(type_id) = context.type_reference_type(expansion)
+            {
+                context.bind_callable_signature(type_id, *signature);
+            }
+        }
         Item::Machine(machine_decl) => {
             if machine_decl.bodyless || machine_decl.boundary {
                 boundary_items.push((symbol_id, item_handle));
@@ -285,8 +295,23 @@ fn plan_machine_states(
                 context.bind_symbol_machine(declaration_symbol_id, machine_id);
             }
             context.bind_machine_name(machine_name.clone(), machine_id);
-            if matches!(source, MachineSource::ConformanceMember { .. }) {
+            if let MachineSource::ConformanceMember {
+                conformance_item, ..
+            } = source
+            {
                 context.bind_method_machine(machine_name.clone(), machine_id);
+                if let Item::Conformance(conformance) = context.syntax.items.item(conformance_item)
+                    && let Some(ref alias_ident) = conformance.alias
+                {
+                    let qualifier = alias_ident.as_str(context.syntax).to_owned();
+                    if !qualifier.is_empty() {
+                        context.bind_qualified_method_machine(
+                            qualifier,
+                            machine_name.clone(),
+                            machine_id,
+                        );
+                    }
+                }
             }
         }
         if let Some(state_node) = state {
@@ -438,6 +463,12 @@ fn lower_machine_signature(
         must_crash: false,
     };
 
+    let invokes = if !machine_decl.is_public || !machine_decl.invokes.is_empty() {
+        Ceiling::Inferred
+    } else {
+        Ceiling::Authored(Vec::new())
+    };
+
     let mut signature = Signature {
         operational,
         parameters,
@@ -452,7 +483,7 @@ fn lower_machine_signature(
         ensures: Vec::new(),
         crashes,
         reaches: Ceiling::Authored(Vec::new()),
-        invokes: Ceiling::Authored(Vec::new()),
+        invokes,
         termination,
         ranking: None,
     };
