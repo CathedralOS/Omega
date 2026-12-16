@@ -432,6 +432,47 @@ machine value_argument(
     }
 }
 
+// Use the data declaration's identity after substitution. Neither the
+// alias nor its provider becomes a new runtime representation.
+machine close_provider_alias(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    alias: u32,
+    arguments: |rel|::PageHandleSpan,
+    lifetimes: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let at: u64 = alias as u64;
+    let first: u64 = arguments.start.arena_index as u64;
+    transition {
+        lifetimes != 0 || arguments.count != 1 -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, 1, arguments.count);
+            |tside|::TYPE_NONE
+        },
+        !|implementation_values|::valid_alias(resolved, alias) || at == 0 || at > resolved.provider_aliases.length || arguments.start.generation != tables.text.sources[0].generation || first == 0 || first > tables.type_references.argument_count || first > tables.type_references.arguments.length -> {
+            |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, alias, 0);
+            |tside|::TYPE_NONE
+        },
+        _ -> {
+            let row: |rside|::ProviderAlias = resolved.provider_aliases[at - 1];
+            let subject: u32 = |implementation_values|::closed_subject(tables, resolved, tables.type_references.arguments[first - 1], typed);
+            transition subject == |tside|::TYPE_NONE {
+                true -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, alias, 0);
+                    |tside|::TYPE_NONE
+                },
+                false -> {
+                    let value: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_CONST_IMPLEMENTATION, row.provider, row.requirement, subject);
+                    let start: u32 = typed.pool.args_count;
+                    append_type_argument(subject, typed);
+                    append_type_argument(value, typed);
+                    finish_instance(row.owner, start, 2, typed)
+                }
+            }
+        }
+    }
+}
+
 machine instance_type(
     tables: @|trees|::SyntaxTreeTables,
     symbol: u32,
@@ -969,6 +1010,8 @@ public machine lower_type_or_application(
                                                                 );
                                                                 |tside|::TYPE_NONE
                                                             },
+                                                            base_kind == |rside|::KIND_TYPE_ALIAS && |implementation_values|::deferred(resolved, base_sym) ->
+                                                                close_provider_alias(tables, resolved, base_sym, arguments, lifetime_arguments.count, typed),
                                                             base_kind == |rside|::KIND_DATA && lifetime_arguments.count > 0 && arguments.count == 0 ->
                                                                 lifetime_instance(tables, resolved, base_sym, lifetime_arguments.count, arguments, stack, typed),
                                                             _ -> {
@@ -1036,9 +1079,18 @@ public machine type_type_alias(
     alias_sym: u32,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition !|tside|::is_ok(typed) || alias_sym == |rside|::SYMBOL_NONE {
-        true -> {},
-        false -> {
+    transition {
+        !|tside|::is_ok(typed) || alias_sym == |rside|::SYMBOL_NONE -> {},
+        |implementation_values|::deferred(resolved, alias_sym) -> {
+            let id: u64 = alias_sym as u64;
+            let at: u64 = definition.expansion.arena_index as u64;
+            match |implementation_values|::valid_alias(resolved, alias_sym) && id > 0 && id <= |rside|::MAX_SYMBOLS && resolved.symbol_parent[id - 1] == resolved.active_module
+                    && at > 0 && at <= resolved.type_syms.length && resolved.type_syms[at - 1] == resolved.provider_aliases[id - 1].owner {
+                true -> {},
+                false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, alias_sym, 0)
+            }
+        },
+        _ -> {
             let slot: u64 = definition.expansion.arena_index as u64;
             let target_slot_valid: bool = slot != 0 && slot <= tables.type_references.count && slot <= tables.type_references.nodes.length && slot <= |rside|::MAX_TYPE_SYMS;
             match target_slot_valid {

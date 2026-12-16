@@ -1,0 +1,212 @@
+// A toolchain dependency supplies an alias template to a checked use.
+// Capture the direct shape A<T> = D<T, P<T>> under the alias's module.
+// User aliases still take the ordinary eager declaration path.
+use implementation_arguments.omg as implementations;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/types/types.omg as refs;
+
+machine unary_parameter(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    kind: u8
+) -> u32 {
+    let id: u64 = symbol as u64;
+    transition {
+        id == 0 || id > |symbols|::MAX_SYMBOLS || symbol > table.symbol_count || table.symbol_kind[id - 1] != kind -> 0,
+        !table.generic_binders[id - 1].plain_types || table.generic_binders[id - 1].lifetimes != 0 -> 0,
+        _ -> {
+            let parameters: |spans|::PageHandleSpan = table.type_parameters[id - 1];
+            let first: u32 = parameters.start.arena_index;
+            transition first > 0 && parameters.count == 1 {
+                true -> |symbols|::find_child_by_decl_and_kind(table, symbol, first - 1, |symbols|::KIND_GENERIC_PARAM),
+                false -> 0
+            }
+        }
+    }
+}
+
+// Both D's const bound and P's trait application must name the same
+// trait with their own first parameter. No spelling from the user file
+// participates in either resolution.
+machine bound(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    declaration: u32,
+    parameter: u32
+) -> u32 {
+    let at: u64 = declaration as u64;
+    transition {
+        parameter == 0 || at == 0 || at > table.implementation_heads.length -> 0,
+        _ -> {
+            let name: u32 = table.implementation_heads[at - 1].subject_name;
+            transition name != 0 && |symbols|::lookup_lexical(table, declaration, name, |symbols|::NS_TYPE) == parameter {
+                true -> |implementations|::trait_symbol(table, declaration),
+                false -> 0
+            }
+        }
+    }
+}
+
+machine requirement(
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    owner: u32,
+    provider: u32
+) -> u32 {
+    let id: u64 = owner as u64;
+    let supplied: u64 = provider as u64;
+    transition {
+        id == 0 || id > |symbols|::MAX_SYMBOLS || owner > table.symbol_count || table.symbol_kind[id - 1] != |symbols|::KIND_DATA -> 0,
+        supplied == 0 || supplied > table.symbol_parent.length || table.symbol_parent[supplied - 1] != table.active_module -> 0,
+        table.generic_binders[id - 1].lifetimes != 0 || table.type_parameters[id - 1].count != 2 -> 0,
+        _ -> {
+            let first: u32 = table.type_parameters[id - 1].start.arena_index;
+            transition first == 0 {
+                true -> 0,
+                false -> {
+                    let parameter: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first - 1, |symbols|::KIND_GENERIC_PARAM);
+                    let binder: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, first, |symbols|::KIND_GENERIC_PARAM);
+                    let required: u32 = bound(table, binder, parameter);
+                    let supplied_type: u32 = unary_parameter(table, provider, |symbols|::KIND_CONFORMANCE);
+                    transition required != 0 && bound(table, provider, supplied_type) == required && unary_parameter(table, required, |symbols|::KIND_TRAIT) != 0 {
+                        true -> required,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+data Application [copy] {
+    declaration: u32;
+    first: |spans|::PageHandle;
+    second: |spans|::PageHandle;
+}
+
+machine application(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    alias: u32,
+    reference: |spans|::PageHandle,
+    provider: bool,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> Application {
+    let id: u64 = reference.arena_index as u64;
+    let generation: u32 = tables.text.sources[0].generation;
+    transition {
+        reference.generation != generation || id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length ->
+            Application { .. },
+        _ ->
+            match tables.type_references.nodes[id - 1] {
+                |refs|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
+                    let first: u64 = arguments.start.arena_index as u64;
+                    let slot: u64 = first -| 1;
+                    transition {
+                        lifetime_arguments.count != 0 || arguments.start.generation != generation || first == 0 -> Application { .. },
+                        first > tables.type_references.argument_count || slot >= tables.type_references.arguments.length -> Application { .. },
+                        provider && arguments.count != 1 -> Application { .. },
+                        !provider && (arguments.count != 2 || first >= tables.type_references.argument_count || first >= tables.type_references.arguments.length) ->
+                            Application { .. },
+                        _ -> {
+                            let subject: |spans|::PageHandle = tables.type_references.arguments[slot];
+                            let namespace: u32 = match provider {
+                                true -> |symbols|::NS_CONFORMANCE,
+                                false -> |symbols|::NS_TYPE
+                            };
+                            let name: |symbols|::ImplementationHead = |implementations|::head(source, tables, base_name, resolved);
+                            let declaration: u32 = |implementations|::resolve(resolved, alias, name, namespace);
+                            let other: |spans|::PageHandle = match !provider && first < tables.type_references.arguments.length {
+                                true -> tables.type_references.arguments[first],
+                                false -> |spans|::PageHandle { .. }
+                            };
+                            Application { declaration: declaration, first: subject, second: other }
+                        }
+                    }
+                },
+                _ -> Application { .. }
+            }
+    }
+}
+
+machine refers(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    alias: u32,
+    reference: |spans|::PageHandle,
+    parameter: u32,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> bool {
+    let id: u64 = reference.arena_index as u64;
+    transition {
+        reference.generation != tables.text.sources[0].generation || id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length ->
+            false,
+        _ ->
+            match tables.type_references.nodes[id - 1] {
+                |refs|::TypeReferenceNode::Named { name } -> {
+                    let item: |symbols|::ImplementationHead = |implementations|::head(source, tables, name, resolved);
+                    item.qualifier == 0 && |implementations|::resolve(resolved, alias, item, |symbols|::NS_TYPE) == parameter
+                },
+                _ -> false
+            }
+    }
+}
+
+public machine select(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    alias: u32,
+    expansion: |spans|::PageHandle,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> bool {
+    let id: u64 = alias as u64;
+    let scope: u64 = resolved.active_module as u64;
+    transition {
+        !resolved.has_file_selection || scope <= |symbols|::ROOT_SYMBOL as u64 || scope > resolved.module_is_toolchain.length || !resolved.module_is_toolchain[scope - 1] ->
+            false,
+        id == 0 || id > |symbols|::MAX_SYMBOLS || resolved.symbol_parent[id - 1] != resolved.active_module -> false,
+        _ -> {
+            let parameter: u32 = unary_parameter(resolved, alias, |symbols|::KIND_TYPE_ALIAS);
+            transition parameter == 0 {
+                true -> false,
+                false -> {
+                    let target: Application = application(source, tables, alias, expansion, false, resolved);
+                    let provider: Application = application(source, tables, alias, target.second, true, resolved);
+                    let required: u32 = requirement(resolved, target.declaration, provider.declaration);
+                    transition {
+                        required == 0 -> false,
+                        !refers(source, tables, alias, target.first, parameter, resolved) || !refers(source, tables, alias, provider.first, parameter, resolved) ->
+                            false,
+                        id == 0 || id > resolved.provider_aliases.length -> false,
+                        _ -> {
+                            resolved.provider_aliases[id -| 1] = |symbols|::ProviderAlias {
+                                owner: target.declaration,
+                                provider: provider.declaration,
+                                requirement: required
+                            };
+                            bind(resolved, expansion, target.declaration);
+                            bind(resolved, target.first, parameter);
+                            bind(resolved, target.second, provider.declaration);
+                            bind(resolved, provider.first, parameter);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bind(
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    handle: |spans|::PageHandle,
+    symbol: u32
+) {
+    let at: u64 = handle.arena_index as u64;
+    match at > 0 && at <= resolved.type_syms.length {
+        true -> {
+            resolved.type_syms[at - 1] = symbol;
+        },
+        false -> {}
+    }
+}

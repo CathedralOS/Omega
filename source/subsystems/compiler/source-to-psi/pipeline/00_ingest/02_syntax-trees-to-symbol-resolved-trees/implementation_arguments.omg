@@ -9,7 +9,7 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 
-machine head(
+public machine head(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
     name: |types|::StaticName,
@@ -142,7 +142,7 @@ public machine index(
     }
 }
 
-machine resolve(
+public machine resolve(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     scope: u32,
     name: |symbols|::ImplementationHead,
@@ -161,7 +161,7 @@ machine resolve(
     }
 }
 
-machine trait_symbol(
+public machine trait_symbol(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     declaration: u32
 ) -> u32 {

@@ -140,3 +140,59 @@ machine retain(
         }
     }
 }
+
+public machine deferred(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    alias: u32
+) -> bool {
+    let at: u64 = alias as u64;
+    at > 0 && at <= resolved.provider_aliases.length && resolved.provider_aliases[at - 1].owner != 0
+}
+
+public machine valid_alias(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    alias: u32
+) -> bool {
+    let id: u64 = alias as u64;
+    transition {
+        !resolved.has_file_selection || !has_kind(resolved, alias, |symbols|::KIND_TYPE_ALIAS) || id == 0 || id > |symbols|::MAX_SYMBOLS -> false,
+        _ -> {
+            let owner: u64 = resolved.symbol_parent[id - 1] as u64;
+            let slot: u64 = owner -| 1;
+            let row: |symbols|::ProviderAlias = resolved.provider_aliases[id - 1];
+            let provider: u64 = row.provider as u64;
+            transition {
+                owner <= |symbols|::ROOT_SYMBOL as u64 || slot >= resolved.module_is_toolchain.length || !resolved.module_is_toolchain[slot] -> false,
+                !has_kind(resolved, row.owner, |symbols|::KIND_DATA) || !has_kind(resolved, row.requirement, |symbols|::KIND_TRAIT) -> false,
+                !has_kind(resolved, row.provider, |symbols|::KIND_CONFORMANCE) || provider == 0 || provider > |symbols|::MAX_SYMBOLS -> false,
+                _ ->
+                    resolved.symbol_parent[provider - 1] as u64 == owner && resolved.type_parameters[provider - 1].count == 1 && resolved.type_parameters[id - 1].count == 1
+            }
+        }
+    }
+}
+
+// A bare generic data declaration has a seeded nominal type too. Require
+// a closed declaration and the exact retained type of the supplied name.
+public machine closed_subject(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    argument: |spans|::PageHandle,
+    typed: @|types|::TypedSyntaxSideTable
+) -> u32 {
+    let symbol: u32 = named_symbol(tables, resolved, argument);
+    let id: u64 = symbol as u64;
+    let at: u64 = argument.arena_index as u64;
+    transition {
+        !has_kind(resolved, symbol, |symbols|::KIND_DATA) || id == 0 || id > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
+        resolved.type_parameters[id - 1].count != 0 || resolved.data_lifetime_count[id - 1] != 0 -> |types|::TYPE_NONE,
+        at == 0 || at > typed.type_ref_types.length || id > typed.sym_types.length -> |types|::TYPE_NONE,
+        _ -> {
+            let ty: u32 = typed.type_ref_types[at - 1];
+            transition ty == typed.sym_types[id - 1] && |types|::type_kind(@typed.pool, ty) == |types|::TY_KIND_DATA && |types|::type_data_a(@typed.pool, ty) == symbol {
+                true -> ty,
+                false -> |types|::TYPE_NONE
+            }
+        }
+    }
+}
