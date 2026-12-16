@@ -430,31 +430,12 @@ machine report_check_failure(
                         refusal.kind == |verdict|::CHECK_REFUSAL_TERMINATION_CEILING -> report_call(workspace, refusal, fallback),
                         |diagnostics|::report_requires(workspace, refusal, path, package_name, position) -> false,
                         |diagnostics|::report_exit(workspace, refusal, path, package_name, position) -> false,
-                        refusal.kind == |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS ->
-                            match refusal.evidence {
-                                |verdict|::RefusalEvidence::ExactIndex { index, length } -> report_index(index, length),
-                                _ -> failure(fallback)
-                            },
-                        |diagnostics|::report_arithmetic(workspace, refusal, path, package_name, position) -> false,
+                        |diagnostics|::report_operation(workspace, refusal, path, package_name, position) -> false,
                         _ -> failure(fallback)
                     },
                 _ -> failure(fallback)
             },
         _ -> failure(fallback)
-    }
-
-    machine report_index(
-        index: u64,
-        length: u64
-    ) -> bool
-        reaches |process|::StandardError
-    {
-        mutable message: [u8; 128];
-        let a: u64 = |src|::append_bytes(@mutable message[..], 0, "omega: cannot prove index `");
-        let b: u64 = |src|::append_u64_decimal(@mutable message[..], a, index);
-        let c: u64 = |src|::append_bytes(@mutable message[..], b, "` is within length ");
-        let end: u64 = |src|::append_u64_decimal(@mutable message[..], c, length);
-        failure(@message[..end])
     }
 
     machine report_call(
