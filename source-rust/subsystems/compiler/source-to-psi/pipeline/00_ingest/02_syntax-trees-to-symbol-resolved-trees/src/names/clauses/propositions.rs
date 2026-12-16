@@ -2,7 +2,7 @@ use crate::source_resolved::data::TypeParameter;
 use crate::source_resolved::expression::{
     ExpressionHandle, ExpressionNode, ExpressionTable, MatchPattern,
 };
-use crate::source_resolved::types::TypeConstraint;
+use crate::source_resolved::types::DomainConstraint;
 use crate::source_symbols::SymbolTable;
 use arena::{HandleSpan, RetainedArena as Arena};
 use symbols::{SymbolHandle, SymbolKind};
@@ -20,7 +20,7 @@ use crate::names::targets::{
 fn assign_expression_span_symbols(
     expressions: &mut ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<TypeConstraint>,
+    type_constraints: &Arena<DomainConstraint>,
     symbols: &SymbolTable,
     owner_symbol: SymbolHandle,
     local_type_parameters: &[TypeParameter],
@@ -51,7 +51,7 @@ fn assign_expression_span_symbols(
 pub(in crate::names) fn assign_expression_symbols(
     expressions: &mut ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<TypeConstraint>,
+    type_constraints: &Arena<DomainConstraint>,
     symbols: &SymbolTable,
     owner_symbol: SymbolHandle,
     local_type_parameters: &[TypeParameter],
@@ -157,7 +157,7 @@ fn formula_arguments(
 fn assign_expression_symbols_in_role(
     expressions: &mut ExpressionTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<TypeConstraint>,
+    type_constraints: &Arena<DomainConstraint>,
     symbols: &SymbolTable,
     owner_symbol: SymbolHandle,
     local_type_parameters: &[TypeParameter],

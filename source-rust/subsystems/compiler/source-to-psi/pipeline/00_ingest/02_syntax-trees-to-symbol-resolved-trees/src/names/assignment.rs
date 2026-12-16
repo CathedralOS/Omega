@@ -565,7 +565,7 @@ pub(crate) fn assign_body_symbols(
 
 #[cfg(test)]
 mod tests {
-    use crate::source_resolved::types::{TypeConstraint, TypeReference};
+    use crate::source_resolved::types::TypeReference;
 
     #[test]
     fn deferred_machine_signatures_resolve_generic_carrier_domain_const_indices() {
@@ -597,7 +597,7 @@ public machine measure(left: i64 in Quantity<Units::METER>) -> i64 in Quantity<U
             let TypeReference::Constrained(constrained) = reference else {
                 panic!("expected constrained type, got {reference:?}");
             };
-            let [TypeConstraint::Domain(domain)] = trees
+            let [domain] = trees
                 .tables
                 .types
                 .constraints

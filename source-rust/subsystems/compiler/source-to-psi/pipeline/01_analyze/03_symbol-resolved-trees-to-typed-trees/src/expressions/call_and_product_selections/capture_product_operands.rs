@@ -586,17 +586,15 @@ impl Capture<'_> {
     }
     fn constraint(
         &mut self,
-        value: &source_types::TypeConstraint,
+        value: &source_types::DomainConstraint,
     ) -> Result<ProductOperandConstraint, Diagnostic> {
-        Ok(match value {
-            source_types::TypeConstraint::Domain(value) => ProductOperandConstraint::Domain {
-                name: self.type_name(
-                    &value.name,
-                    SymbolHandle::invalid(),
-                    crate::declaration_selection::AuthoredDeclarationSelectionKind::DomainMembership,
-                )?,
-                arguments: self.types(value.arguments)?,
-            },
+        Ok(ProductOperandConstraint::Domain {
+            name: self.type_name(
+                &value.name,
+                SymbolHandle::invalid(),
+                crate::declaration_selection::AuthoredDeclarationSelectionKind::DomainMembership,
+            )?,
+            arguments: self.types(value.arguments)?,
         })
     }
     fn expression_span(

@@ -42,7 +42,7 @@ pub struct SymbolResolvedDeclarationStorage {
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct SymbolResolvedTypeStorage {
     pub operand_lifetime_owners: Arena<types::OperandLifetimeOwner>,
-    pub constraints: Arena<types::TypeConstraint>,
+    pub constraints: Arena<types::DomainConstraint>,
     pub references: types::TypeReferenceTable,
     pub generic_application_origins: Arena<types::GenericApplicationOrigin>,
 }

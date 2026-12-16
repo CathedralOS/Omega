@@ -18,7 +18,7 @@ pub(in crate::names) struct BlockScopeRouting<'scope> {
     pub statements: &'scope mut Arena<statement::Statement>,
     pub expressions: &'scope mut expression::ExpressionTable,
     pub child_types: &'scope mut crate::source_resolved::types::TypeReferenceArena,
-    pub type_constraints: &'scope Arena<types::TypeConstraint>,
+    pub type_constraints: &'scope Arena<types::DomainConstraint>,
     pub path_members: &'scope mut Arena<name::DiagnosticName>,
     pub symbols: &'scope SymbolTable,
 }

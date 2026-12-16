@@ -1,7 +1,7 @@
 use super::{Diagnostic, resolved};
 use arena::{Handle, HandleSpan};
 use resolved::name::DiagnosticName;
-use resolved::types::{FixedArrayLength, TypeConstraint, TypeReference};
+use resolved::types::{DomainConstraint, FixedArrayLength, TypeReference};
 use symbols::{SymbolHandle, SymbolKind};
 
 pub(crate) fn validate_computed_arguments(
@@ -588,18 +588,14 @@ impl Equality<'_> {
 
     fn constraint(
         &mut self,
-        left: &TypeConstraint,
-        right: &TypeConstraint,
+        left: &DomainConstraint,
+        right: &DomainConstraint,
         left_carrier: Handle<TypeReference>,
         right_carrier: Handle<TypeReference>,
     ) -> bool {
-        match (left, right) {
-            (TypeConstraint::Domain(left), TypeConstraint::Domain(right)) => {
-                self.domain(&left.name, left_carrier)
-                    .is_some_and(|symbol| Some(symbol) == self.domain(&right.name, right_carrier))
-                    && self.arguments(left.arguments, right.arguments)
-            }
-        }
+        self.domain(&left.name, left_carrier)
+            .is_some_and(|symbol| Some(symbol) == self.domain(&right.name, right_carrier))
+            && self.arguments(left.arguments, right.arguments)
     }
 
     fn closed_materialized_value(

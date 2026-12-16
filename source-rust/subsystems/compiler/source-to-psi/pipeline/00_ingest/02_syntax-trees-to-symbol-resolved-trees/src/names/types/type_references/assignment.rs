@@ -16,8 +16,8 @@ use crate::source_resolved::expression::StaticMachineArgument;
 use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::proposition::PropositionBinderKind;
 use crate::source_resolved::trait_definition::ConformanceRowSource;
+use crate::source_resolved::types::DomainConstraint;
 use crate::source_resolved::types::FixedArrayLength;
-use crate::source_resolved::types::TypeConstraint;
 use crate::source_resolved::types::TypeReference;
 use crate::source_resolved::wire::WireMember;
 use std::borrow::Cow;
@@ -757,7 +757,7 @@ pub(in crate::names) fn assign_type_reference_symbols(
 pub(in crate::names) fn assign_type_reference_symbol_with_locals_and_constraints(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<TypeConstraint>,
+    type_constraints: &Arena<DomainConstraint>,
     local_type_parameters: &[TypeParameter],
     type_reference: &mut TypeReference,
 ) {
@@ -773,7 +773,7 @@ pub(in crate::names) fn assign_type_reference_symbol_with_locals_and_constraints
 fn assign_type_reference_symbol_with_context(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<TypeConstraint>,
+    type_constraints: &Arena<DomainConstraint>,
     local_type_parameters: &[TypeParameter],
     type_reference: &mut TypeReference,
 ) {
@@ -790,7 +790,7 @@ fn assign_type_reference_symbol_with_context(
 pub(in crate::names) fn assign_type_reference_with_definitions(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<crate::source_resolved::types::TypeConstraint>,
+    type_constraints: &Arena<crate::source_resolved::types::DomainConstraint>,
     local_type_parameters: &[crate::source_resolved::data::TypeParameter],
     type_reference: &mut crate::source_resolved::types::TypeReference,
     definition_references: &[source_text::SourceSpan],
@@ -816,7 +816,7 @@ pub(in crate::names) fn assign_type_reference_with_definitions(
                 definition_references,
             );
             for constraint in type_constraints.span_or_empty(constrained.constraints) {
-                let TypeConstraint::Domain(domain) = constraint;
+                let domain = constraint;
                 if domain.receiving_application.is_valid() {
                     let selected = crate::names::lookup::top_level_symbol_for_source(
                         symbols,
@@ -1036,7 +1036,7 @@ fn assign_fixed_array_length_symbol(
 fn assign_type_parameter_constraint_symbols(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<TypeConstraint>,
+    type_constraints: &Arena<DomainConstraint>,
     local_type_parameters: &[TypeParameter],
     type_parameters: &mut [TypeParameter],
 ) {
@@ -1059,7 +1059,7 @@ fn assign_type_parameter_constraint_symbols(
 fn assign_type_reference_handle_symbol_with_context(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<crate::source_resolved::types::TypeConstraint>,
+    type_constraints: &Arena<crate::source_resolved::types::DomainConstraint>,
     local_type_parameters: &[crate::source_resolved::data::TypeParameter],
     handle: Handle<crate::source_resolved::types::TypeReference>,
     definition_references: &[source_text::SourceSpan],
@@ -1079,7 +1079,7 @@ fn assign_type_reference_handle_symbol_with_context(
 fn assign_type_arguments_with_definitions(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<crate::source_resolved::types::TypeConstraint>,
+    type_constraints: &Arena<crate::source_resolved::types::DomainConstraint>,
     local_type_parameters: &[crate::source_resolved::data::TypeParameter],
     arguments: HandleSpan<crate::source_resolved::types::TypeReference>,
     definition_references: &[source_text::SourceSpan],
@@ -1099,7 +1099,7 @@ fn assign_type_arguments_with_definitions(
 pub(in crate::names) fn assign_type_reference_argument_symbols_with_constraints(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<TypeConstraint>,
+    type_constraints: &Arena<DomainConstraint>,
     local_type_parameters: &[TypeParameter],
     arguments: HandleSpan<TypeReference>,
 ) {
@@ -1313,7 +1313,7 @@ pub(in crate::names) fn introduces_value(kind: &TypeParameterKind) -> bool {
 fn assign_static_operand_types(
     symbols: &SymbolTable,
     types: &mut crate::source_resolved::types::TypeReferenceArena,
-    constraints: &Arena<TypeConstraint>,
+    constraints: &Arena<DomainConstraint>,
     parameters: &[TypeParameter],
     argument: &mut StaticMachineArgument,
 ) {

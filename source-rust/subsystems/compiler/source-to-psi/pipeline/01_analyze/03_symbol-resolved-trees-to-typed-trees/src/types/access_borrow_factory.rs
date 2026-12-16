@@ -226,7 +226,7 @@ fn resident_backing(
     placement: symbols::SymbolHandle,
     schema: symbols::SymbolHandle,
 ) -> Option<typed::expression::AccessBorrowBacking> {
-    use resolved::types::{TypeConstraint, TypeReference};
+    use resolved::types::TypeReference;
     let TypeReference::Constrained(qualified) = program.child_type_reference(source) else {
         return None;
     };
@@ -276,31 +276,23 @@ fn resident_backing(
     };
     let mut has_granted = false;
     let mut has_resident = false;
-    for constraint in constraints {
-        match constraint {
-            TypeConstraint::Domain(application)
-                if names(&application.name, granted)
-                    && application.arguments.is_empty()
-                    && !has_granted =>
+    for application in constraints {
+        if names(&application.name, granted) && application.arguments.is_empty() && !has_granted {
+            has_granted = true;
+        } else if names(&application.name, resident) && !has_resident {
+            let [actual_placement, actual_schema] =
+                program.child_type_references(application.arguments)
+            else {
+                return None;
+            };
+            if !matches!(actual_placement, TypeReference::Named { symbol, .. } if *symbol == placement)
+                || !matches!(actual_schema, TypeReference::Named { symbol, .. } if *symbol == schema)
             {
-                has_granted = true;
+                return None;
             }
-            TypeConstraint::Domain(application)
-                if names(&application.name, resident) && !has_resident =>
-            {
-                let [actual_placement, actual_schema] =
-                    program.child_type_references(application.arguments)
-                else {
-                    return None;
-                };
-                if !matches!(actual_placement, TypeReference::Named { symbol, .. } if *symbol == placement)
-                    || !matches!(actual_schema, TypeReference::Named { symbol, .. } if *symbol == schema)
-                {
-                    return None;
-                }
-                has_resident = true;
-            }
-            _ => return None,
+            has_resident = true;
+        } else {
+            return None;
         }
     }
     (has_granted && has_resident).then_some(typed::expression::AccessBorrowBacking::Resident {

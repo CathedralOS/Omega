@@ -32,7 +32,7 @@ use crate::source_resolved::expression::ExpressionNode;
 use crate::source_resolved::expression::ExpressionTable;
 use crate::source_resolved::expression::TableNamePath;
 use crate::source_resolved::name::DiagnosticName;
-use crate::source_resolved::types::TypeConstraint;
+use crate::source_resolved::types::DomainConstraint;
 use std::iter::once;
 
 mod case_members {
@@ -638,7 +638,7 @@ fn resolved_domain_byte_predicate(
 struct ProofExpressionContext<'visit> {
     symbols: &'visit SymbolTable,
     child_type_references: &'visit mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &'visit arena::RetainedArena<TypeConstraint>,
+    type_constraints: &'visit arena::RetainedArena<DomainConstraint>,
     local_type_parameters: Option<&'visit [TypeParameter]>,
     local_symbols: &'visit [(String, SymbolHandle)],
     logical_data_subject: bool,
@@ -649,7 +649,7 @@ struct ProofExpressionContext<'visit> {
 fn assign_proof_expression_symbols(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &arena::RetainedArena<TypeConstraint>,
+    type_constraints: &arena::RetainedArena<DomainConstraint>,
     local_type_parameters: Option<&[TypeParameter]>,
     local_symbols: &[(String, SymbolHandle)],
     logical_data_subject: bool,

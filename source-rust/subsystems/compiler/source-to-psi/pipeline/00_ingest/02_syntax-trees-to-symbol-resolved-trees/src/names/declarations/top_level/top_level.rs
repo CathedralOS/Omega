@@ -61,7 +61,7 @@ use crate::source_resolved::data::TypeParameterKind;
 use crate::source_resolved::machine::GenericConformanceBound;
 use crate::source_resolved::signature::StateParameter;
 use crate::source_resolved::signature::StateSignature;
-use crate::source_resolved::types::TypeConstraint;
+use crate::source_resolved::types::DomainConstraint;
 
 /*
     Trait-side tables both machine and trait assignment consult: which
@@ -176,7 +176,7 @@ pub(in crate::names) struct SignatureSymbolTables<'a> {
     pub data_type_parameters: &'a mut Arena<TypeParameter>,
     pub state_parameters: &'a mut Arena<StateParameter>,
     pub child_type_references: &'a mut crate::source_resolved::types::TypeReferenceArena,
-    pub type_constraints: &'a Arena<TypeConstraint>,
+    pub type_constraints: &'a Arena<DomainConstraint>,
     pub trait_slots: &'a TraitParameterSlots,
 }
 
@@ -391,7 +391,7 @@ pub(in crate::names) fn assign_proposition_parameter_signature_symbols(
     symbols: &SymbolTable,
     state_parameters: &mut Arena<StateParameter>,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<TypeConstraint>,
+    type_constraints: &Arena<DomainConstraint>,
     contract: &mut PropositionParameterSignature,
     owner_symbol: SymbolHandle,
     inherited_type_parameters: &[TypeParameter],
@@ -424,7 +424,7 @@ pub(in crate::names) fn assign_proposition_parameter_signature_symbols(
 pub(in crate::names) fn assign_conformance_bound_symbols(
     symbols: &SymbolTable,
     child_type_references: &mut crate::source_resolved::types::TypeReferenceArena,
-    type_constraints: &Arena<TypeConstraint>,
+    type_constraints: &Arena<DomainConstraint>,
     local_type_parameters: &[TypeParameter],
     bounds: &mut [GenericConformanceBound],
     trait_slots: &TraitParameterSlots,

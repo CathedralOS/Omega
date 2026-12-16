@@ -1184,7 +1184,7 @@ pub(in crate::names) struct MachineScope<'program> {
     pub(in crate::names) data_payload_fields:
         &'program Arena<crate::source_resolved::data::DataField>,
     pub(in crate::names) type_constraints:
-        &'program Arena<crate::source_resolved::types::TypeConstraint>,
+        &'program Arena<crate::source_resolved::types::DomainConstraint>,
 }
 
 /*
@@ -1208,7 +1208,7 @@ pub(in crate::names) struct ContractScopeContext<'program> {
     pub(in crate::names) data_payload_fields:
         &'program Arena<crate::source_resolved::data::DataField>,
     pub(in crate::names) type_constraints:
-        &'program Arena<crate::source_resolved::types::TypeConstraint>,
+        &'program Arena<crate::source_resolved::types::DomainConstraint>,
 }
 
 impl<'program> ContractScopeContext<'program> {

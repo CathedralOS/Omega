@@ -19,7 +19,7 @@ use crate::source_resolved::name::DiagnosticName;
 use crate::source_resolved::signature::StateSignature;
 use crate::source_resolved::state::State;
 use crate::source_resolved::trait_definition::{Conformance, ConformanceRow, ConformanceRowSource};
-use crate::source_resolved::types::{TypeConstraint, TypeReference};
+use crate::source_resolved::types::TypeReference;
 use crate::source_symbols::SymbolLookup;
 use diagnostics::Diagnostic;
 use std::sync::Arc;
@@ -1472,31 +1472,27 @@ fn collect_result_dispatch(
                 terms,
                 alias_stack,
             );
-            for constraint in program
+            for domain in program
                 .tables
                 .types
                 .constraints
                 .span_or_empty(constrained.constraints)
             {
-                match constraint {
-                    TypeConstraint::Domain(domain) => {
-                        let symbol = program
-                            .symbols
-                            .find_top_level_by_name_and_kinds_from_source(
-                                domain.name.as_str(),
-                                &[symbols::SymbolKind::Domain],
-                                domain.name.source_span(),
-                            )
-                            .unwrap_or_else(SymbolHandle::invalid);
-                        collect_declared_result_dispatch(
-                            program,
-                            symbol,
-                            domain.name.as_str(),
-                            terms,
-                            alias_stack,
-                        );
-                    }
-                }
+                let symbol = program
+                    .symbols
+                    .find_top_level_by_name_and_kinds_from_source(
+                        domain.name.as_str(),
+                        &[symbols::SymbolKind::Domain],
+                        domain.name.source_span(),
+                    )
+                    .unwrap_or_else(SymbolHandle::invalid);
+                collect_declared_result_dispatch(
+                    program,
+                    symbol,
+                    domain.name.as_str(),
+                    terms,
+                    alias_stack,
+                );
             }
         }
         super::leaf_carrier_type_reference_pattern!() => {}

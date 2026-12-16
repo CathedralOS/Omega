@@ -1,4 +1,4 @@
-use crate::source_resolved::types::{TypeConstraint, TypeReference};
+use crate::source_resolved::types::{DomainConstraint, TypeReference};
 
 impl TypeReference {
     pub fn display_name(&self) -> String {
@@ -31,13 +31,9 @@ impl TypeReference {
     }
 }
 
-impl TypeConstraint {
+impl DomainConstraint {
     pub fn display_name(&self) -> String {
-        match self {
-            TypeConstraint::Domain(domain) => {
-                let _ = domain.arguments;
-                format!("in {}", domain.name)
-            }
-        }
+        let _ = self.arguments;
+        format!("in {}", self.name)
     }
 }

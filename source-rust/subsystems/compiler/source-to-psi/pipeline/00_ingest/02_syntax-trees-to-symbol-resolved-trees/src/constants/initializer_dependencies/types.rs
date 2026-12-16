@@ -9,7 +9,7 @@ use crate::source_resolved::{
     data::{DataMember, MachineParameterContract, TypeParameter, TypeParameterKind},
     expression::StaticMachineArgument,
     signature::StateParameter,
-    types::{FixedArrayLength, TypeConstraint, TypeReference},
+    types::{FixedArrayLength, TypeReference},
 };
 use arena::{Handle, HandleSpan};
 use source_text::SourceSpan;
@@ -147,10 +147,8 @@ impl<'program> Collector<'program, '_> {
                 if constraints.len() != reference.constraints.len() {
                     return Err("constant dependency has stale type constraints".to_owned());
                 }
-                for constraint in constraints {
-                    match constraint {
-                        TypeConstraint::Domain(domain) => self.type_arguments(domain.arguments)?,
-                    }
+                for domain in constraints {
+                    self.type_arguments(domain.arguments)?;
                 }
             }
             TypeReference::Generic(application) => {

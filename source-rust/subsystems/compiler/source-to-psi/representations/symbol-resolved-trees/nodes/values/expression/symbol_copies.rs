@@ -6,7 +6,8 @@ use crate::source_resolved::expression::{
     ExpressionHandle, ExpressionNode, MatchPattern, StaticMachineArgument,
 };
 use crate::source_resolved::types::{
-    FixedArrayLength, GenericApplicationOrigin, OperandLifetimeOwner, TypeConstraint, TypeReference,
+    DomainConstraint, FixedArrayLength, GenericApplicationOrigin, OperandLifetimeOwner,
+    TypeReference,
 };
 use arena::{Handle, HandleSpan};
 use std::hash::BuildHasher;
@@ -1494,17 +1495,13 @@ impl SymbolCopy<'_, '_> {
         copied
     }
 
-    fn constraint(&mut self, mut constraint: TypeConstraint) -> TypeConstraint {
-        match &mut constraint {
-            TypeConstraint::Domain(domain) => {
-                domain.arguments = self.type_span(domain.arguments);
-                domain.receiving_application = self.receiving_application(
-                    domain.receiving_application,
-                    domain.arguments,
-                    None,
-                );
-            }
-        }
+    fn constraint(&mut self, mut constraint: DomainConstraint) -> DomainConstraint {
+        constraint.arguments = self.type_span(constraint.arguments);
+        constraint.receiving_application = self.receiving_application(
+            constraint.receiving_application,
+            constraint.arguments,
+            None,
+        );
         constraint
     }
 
