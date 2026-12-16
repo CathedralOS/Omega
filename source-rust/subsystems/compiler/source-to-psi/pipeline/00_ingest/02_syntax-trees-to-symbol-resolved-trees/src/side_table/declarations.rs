@@ -719,6 +719,31 @@ fn index_item(
                             &machine.lifetime_parameters,
                             machine.type_parameters,
                         );
+                        for &state_handle in program.ast.items.state_handles(machine.states) {
+                            let state = program.ast.items.state(state_handle);
+                            let state_name_id =
+                                symbols.intern_identifier(&program.ast, &state.name);
+                            if symbols
+                                .find_direct_child_by_name_and_kind(
+                                    member_sym,
+                                    state_name_id,
+                                    SideTableSymbolKind::State,
+                                )
+                                .is_none()
+                            {
+                                symbols.insert_symbol(
+                                    SideTableSymbolKind::State,
+                                    Some(member_sym),
+                                    state_name_id,
+                                    source_id,
+                                    false,
+                                    None,
+                                );
+                            }
+                        }
+                        for nested_handle in machine.nested_machines.handles() {
+                            index_item(program, symbols, member_sym, nested_handle, true);
+                        }
                     }
                     ConformanceMember::Selection { .. } => {}
                 }
@@ -903,13 +928,16 @@ fn index_attached_machine_item(
         module_scope,
         source_id,
         &owner_segments,
-        NS_TYPE,
+        NS_TYPE | NS_DOMAIN,
     ) {
         super::symbols::QualifiedNameLookup::Resolved { symbol, .. }
             if symbols.is_data_or_alias(symbol)
-                || symbols
-                    .record(symbol)
-                    .is_some_and(|record| record.kind == SideTableSymbolKind::Namespace) =>
+                || symbols.record(symbol).is_some_and(|record| {
+                    matches!(
+                        record.kind,
+                        SideTableSymbolKind::Namespace | SideTableSymbolKind::Domain
+                    )
+                }) =>
         {
             symbol
         }

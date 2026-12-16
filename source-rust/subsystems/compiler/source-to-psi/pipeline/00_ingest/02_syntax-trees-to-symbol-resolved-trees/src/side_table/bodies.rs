@@ -550,7 +550,9 @@ fn resolve_item_body(
                 .type_reference_handles(conformance.trait_arguments)
                 .to_vec();
             for arg in trait_args {
-                resolve_type_reference(program, symbols, item_scope, source_id, arg);
+                resolve_generic_argument_type_reference(
+                    program, symbols, item_scope, source_id, arg,
+                );
             }
             let members = program
                 .ast
@@ -1009,7 +1011,7 @@ fn resolve_conformance_bounds(
             .type_reference_handles(bound.arguments)
             .to_vec();
         for arg in arg_handles {
-            resolve_type_reference(program, symbols, scope, source_id, arg);
+            resolve_generic_argument_type_reference(program, symbols, scope, source_id, arg);
         }
     }
 }
@@ -1026,8 +1028,19 @@ fn resolve_type_parameter_types(
         match param.kind {
             TypeParameterKind::Const { type_reference }
             | TypeParameterKind::Value { type_reference } => {
-                if type_reference.is_valid() {
-                    resolve_type_reference(program, symbols, scope, source_id, type_reference);
+                if type_reference.is_valid()
+                    && let Some(target_symbol) =
+                        resolve_type_reference(program, symbols, scope, source_id, type_reference)
+                {
+                    let param_name_id = symbols.intern_identifier(&program.ast, &param.name);
+                    if let Some(param_sym) = symbols.find_direct_child_by_name_and_kind(
+                        scope,
+                        param_name_id,
+                        SideTableSymbolKind::GenericConstParam,
+                    ) && let Some(record) = symbols.record_mut(param_sym)
+                    {
+                        record.alias_target_symbol = Some(target_symbol);
+                    }
                 }
             }
             TypeParameterKind::Proof { contract } => {
@@ -1050,7 +1063,9 @@ fn resolve_type_parameter_types(
                     .type_reference_handles(trait_arguments)
                     .to_vec();
                 for arg in args {
-                    resolve_type_reference(program, symbols, scope, source_id, arg);
+                    resolve_generic_argument_type_reference(
+                        program, symbols, scope, source_id, arg,
+                    );
                 }
             }
             TypeParameterKind::Proposition {
@@ -1179,7 +1194,7 @@ fn resolve_proof_facts(
                             scope,
                             source_id,
                             &segments,
-                            NS_DOMAIN | NS_TYPE,
+                            NS_DOMAIN | NS_TYPE | NS_VALUE,
                         ),
                         QualifiedNameLookup::NotFound | QualifiedNameLookup::UnknownMember { .. }
                     ) {
@@ -1198,7 +1213,9 @@ fn resolve_proof_facts(
                     .type_reference_handles(membership.domain_arguments)
                     .to_vec();
                 for arg in args {
-                    resolve_type_reference(program, symbols, scope, source_id, arg);
+                    resolve_generic_argument_type_reference(
+                        program, symbols, scope, source_id, arg,
+                    );
                 }
             }
         }
@@ -1265,6 +1282,114 @@ fn resolve_mathematical_type(
     }
 }
 
+fn resolve_generic_argument_type_reference(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    source_id: SourceId,
+    handle: TypeReferenceHandle,
+) -> Option<SymbolId> {
+    if !handle.is_valid() {
+        return None;
+    }
+    if let Some(existing) = program.type_symbol(handle) {
+        return Some(existing);
+    }
+    match program.ast.type_references.type_reference(handle).clone() {
+        TypeReferenceNode::Named(identifier) => {
+            let text = identifier.as_str(&program.ast).to_owned();
+            if text.starts_with('\'') {
+                return None;
+            }
+            let segments: Vec<&str> = text.split("::").collect();
+            match symbols.resolve_qualified_path(
+                &program.side_table,
+                scope,
+                source_id,
+                &segments,
+                NS_TYPE | NS_VALUE | NS_CONFORMANCE,
+            ) {
+                QualifiedNameLookup::Resolved { symbol, .. } => {
+                    program.bind_type_symbol(handle, symbol);
+                    Some(symbol)
+                }
+                QualifiedNameLookup::UnknownMember { parent } => {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::UndeclaredType,
+                        identifier.source_span(),
+                        None,
+                        Some(parent),
+                    );
+                    None
+                }
+                QualifiedNameLookup::NotFound => {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::UndeclaredType,
+                        identifier.source_span(),
+                        None,
+                        None,
+                    );
+                    None
+                }
+            }
+        }
+        TypeReferenceNode::Generic {
+            base_name,
+            arguments,
+            ..
+        } => {
+            let text = base_name.as_str(&program.ast).to_owned();
+            let segments: Vec<&str> = text.split("::").collect();
+            let resolved_base = match symbols.resolve_qualified_path(
+                &program.side_table,
+                scope,
+                source_id,
+                &segments,
+                NS_TYPE | NS_VALUE | NS_CONFORMANCE,
+            ) {
+                QualifiedNameLookup::Resolved { symbol, .. } => {
+                    program.bind_type_symbol(handle, symbol);
+                    Some(symbol)
+                }
+                QualifiedNameLookup::UnknownMember { parent } => {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::UndeclaredType,
+                        base_name.source_span(),
+                        None,
+                        Some(parent),
+                    );
+                    None
+                }
+                QualifiedNameLookup::NotFound => {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::UndeclaredType,
+                        base_name.source_span(),
+                        None,
+                        None,
+                    );
+                    None
+                }
+            };
+            let arg_handles = program
+                .ast
+                .type_references
+                .type_reference_handles(arguments)
+                .to_vec();
+            for arg_handle in arg_handles {
+                resolve_generic_argument_type_reference(
+                    program, symbols, scope, source_id, arg_handle,
+                );
+            }
+            resolved_base
+        }
+        _ => resolve_type_reference(program, symbols, scope, source_id, handle),
+    }
+}
+
 pub(crate) fn resolve_type_reference(
     program: &mut ResolvedSyntaxProgram,
     symbols: &mut SideTableSymbolIndex,
@@ -1282,6 +1407,9 @@ pub(crate) fn resolve_type_reference(
     match program.ast.type_references.type_reference(handle).clone() {
         TypeReferenceNode::Named(identifier) => {
             let text = identifier.as_str(&program.ast).to_owned();
+            if text.starts_with('\'') {
+                return None;
+            }
             let segments: Vec<&str> = text.split("::").collect();
             match symbols.resolve_qualified_path(
                 &program.side_table,
@@ -1361,7 +1489,9 @@ pub(crate) fn resolve_type_reference(
                 .type_reference_handles(arguments)
                 .to_vec();
             for arg_handle in arg_handles {
-                resolve_type_reference(program, symbols, scope, source_id, arg_handle);
+                resolve_generic_argument_type_reference(
+                    program, symbols, scope, source_id, arg_handle,
+                );
             }
             resolved_base
         }
@@ -1412,7 +1542,9 @@ pub(crate) fn resolve_type_reference(
                     .type_reference_handles(domain_constraint.arguments)
                     .to_vec();
                 for arg in args {
-                    resolve_type_reference(program, symbols, scope, source_id, arg);
+                    resolve_generic_argument_type_reference(
+                        program, symbols, scope, source_id, arg,
+                    );
                 }
             }
             base_sym
@@ -1505,7 +1637,13 @@ fn resolve_static_machine_argument(
     namespace_mask: u32,
 ) -> Option<SymbolId> {
     if argument.type_reference.is_valid() {
-        return resolve_type_reference(program, symbols, scope, source_id, argument.type_reference);
+        return resolve_generic_argument_type_reference(
+            program,
+            symbols,
+            scope,
+            source_id,
+            argument.type_reference,
+        );
     }
     if let Some(application) = &argument.application {
         for sub_arg in &application.arguments {
@@ -1515,7 +1653,7 @@ fn resolve_static_machine_argument(
                 scope,
                 source_id,
                 sub_arg,
-                NS_TYPE | NS_VALUE,
+                NS_TYPE | NS_VALUE | NS_CONFORMANCE,
             );
         }
     }
@@ -1527,13 +1665,16 @@ fn resolve_static_machine_argument(
         .iter()
         .map(|ident| ident.as_str(&program.ast).to_owned())
         .collect();
+    if segments_owned.len() == 1 && segments_owned[0].starts_with('\'') {
+        return None;
+    }
     let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
     match symbols.resolve_qualified_path(
         &program.side_table,
         scope,
         source_id,
         &segments,
-        namespace_mask,
+        namespace_mask | NS_CONFORMANCE,
     ) {
         QualifiedNameLookup::Resolved { symbol, .. } => Some(symbol),
         QualifiedNameLookup::UnknownMember { parent } => {
@@ -1942,7 +2083,7 @@ fn resolve_expression(
                 scope,
                 source_id,
                 &segments,
-                NS_VALUE | NS_TYPE | NS_MATHEMATICAL,
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN,
             ) {
                 QualifiedNameLookup::Resolved { symbol, .. } => {
                     if !in_call_callee_position && symbols.is_overloaded_machine(symbol) {
@@ -2340,7 +2481,7 @@ fn resolve_call_expression(
                 scope,
                 source_id,
                 &segments,
-                NS_VALUE | NS_TYPE | NS_MATHEMATICAL,
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN,
             ) {
                 QualifiedNameLookup::Resolved {
                     symbol,
@@ -2400,7 +2541,7 @@ fn resolve_call_expression(
                 scope,
                 source_id,
                 &segments,
-                NS_VALUE | NS_TYPE | NS_MATHEMATICAL,
+                NS_VALUE | NS_TYPE | NS_MATHEMATICAL | NS_DOMAIN,
             ) {
                 QualifiedNameLookup::Resolved {
                     symbol,
