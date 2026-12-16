@@ -387,6 +387,9 @@ machine verify_scalar_program_bodies(
         true -> @target [..size],
         false -> ""
     };
+    // A named host entry can carry local storage into native emission.
+    // Generic and contained policies still require scalar closure.
+    let native_admission: bool = selected.length != 0 && policy.admission_mode in |refusals|::VerifyAdmissionMode::Host;
     match |scalar_inspection|::inspect_program(
             artifact_bytes,
             policy.limits,
@@ -394,7 +397,7 @@ machine verify_scalar_program_bodies(
             @mutable workspace.scalar_parameters[..],
             @mutable workspace.scalar_operations[..],
             @mutable workspace.scalar_arguments[..],
-            false,
+            native_admission,
             @mutable workspace.inspection
         ) {
         |scalar_inspection|::InspectionStatus::Program -> {
@@ -434,7 +437,7 @@ machine verify_scalar_program_bodies(
 machine operation_kind_is_admitted(
     operation_kind: u8
 ) -> bool {
-    match |scalar_body|::direct_call(operation_kind) {
+    match |scalar_body|::direct_call(operation_kind) || |scalar_body|::local_record_operation(operation_kind) {
         true -> true,
         false ->
             match |scalar_body|::leaf_operands(operation_kind) {

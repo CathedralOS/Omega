@@ -978,6 +978,23 @@ public machine test_selected_record_layout_and_projected_carrier()
     require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
     bytes[127] = 0;
 
+    // A selected catalog can also carry complete nominal identities.
+    // The owner, its declaration and every field must then agree.
+    layouts[0].data_identity = 2;
+    bytes[127] = 1; // Declaration at byte 44, distinct from field identity 4.
+    require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
+    rows[0].header.declaration_identity = 2;
+    require_true(|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
+    layouts[0].data_identity = 3;
+    require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
+    layouts[0].data_identity = 2;
+    bytes[127] = 0;
+    require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
+    bytes[127] = 4;
+    require_true(!|homes|::natural_inventory(@bytes[..], @rows[..], @layouts[..], true));
+    rows[0].header.declaration_identity = 3;
+    bytes[127] = 0;
+
     // One operation-result place of type 2.
     bytes[135] = 1;
     bytes[139] = 1;
