@@ -164,69 +164,18 @@ const POSITIVE: &[&str] = &[
     "aegraph::byte_replay::compare_production_traces",
     "aegraph::byte_replay::generated_scalar_matrix",
 ];
+const OPTIMIZER_TESTS: &str = include_str!("optimizer-tests.txt");
+// These measure the host or time a loop. The two correctness tests in
+// region_benchmarks and the exhaustive production cover test still run.
+const TIMING_TESTS: &[&str] = &[
+    "aegraph::cost_calibrator::tests::calibrate_and_print_host_cost_table",
+    "aegraph::cost_calibrator::tests::cost_calibrator_produces_valid_non_zero_table",
+    "aegraph::region_benchmarks::time_region_boundaries",
+];
 const CROSS_CALL_FOLD: &str =
     "tests::selected_lowering_handles_call_crossing_live_register_and_folds_x86_immediate";
-const NESTED_SHIFTS: &str =
-    "aegraph::rewrites::tests::nested_shift_rewrites_require_two_valid_counts";
-const SHIFTED_VALUES: &str =
-    "aegraph::rewrites::tests::shifted_alu_constants_preserve_operand_order_and_shift_width";
 const LITERAL_CATALOG: &str =
     "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::";
-const REQUIRED: &[&str] = &[
-    SHIFTED_VALUES,
-    NESTED_SHIFTS,
-    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::division_and_remainder_require_the_correct_fault_discharge",
-    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::byte_view_address_preserves_either_nonliteral_operand",
-    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::indexed_load_preserves_one_byte_read_and_faults",
-    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::compare_preserves_operand_order_for_live_flag_readers",
-    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::exact_add_preserves_both_literal_positions_and_proofs",
-    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::exact_subtract_preserves_right_literal_and_proofs",
-    CROSS_CALL_FOLD,
-    "aegraph::byte_matrix::qualification_covers_each_pair_of_matrix_settings",
-    "aegraph::byte_matrix::supplement_covers_all_triples_without_repeating_cases",
-    "aegraph::byte_matrix::misdirecting_only_the_duplicate_result_fails_validation - should panic",
-    "aegraph::byte_matrix::dropping_the_duplicate_result_fails_validation - should panic",
-    "aegraph::byte_matrix::adding_an_unrequested_result_fails_validation - should panic",
-    "aegraph::byte_matrix::aliasing_the_duplicate_result_fails_validation - should panic",
-    "aegraph::byte_replay::an_omitted_shared_dependency_is_fatal - should panic",
-    "aegraph::byte_replay::correspondence::tests::second_occurrence_of_same_graph_has_wrong_input - should panic",
-    "aegraph::byte_replay::missing_cutoffs_separator_is_rejected - should panic",
-    "aegraph::byte_replay::unattainable_relaxed_cost_cannot_certify_a_rewrite - should panic",
-    "aegraph::byte_site_replay::bindings::arguments::guarded::tests::omitted_callee_needs_a_group_at_every_visit - should panic",
-    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_argument_inventory_after_visit - should panic",
-    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_changed_receiver_type - should panic",
-    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_consistent_same_width_swap - should panic",
-    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_duplicate_in_place_of_second_argument - should panic",
-    "aegraph::byte_site_replay::bindings::arguments::tests::rejects_omitted_argument - should panic",
-    "aegraph::byte_site_replay::bindings::placement_tests::an_excluded_site_cannot_own_another_instruction - should panic",
-    "aegraph::byte_site_replay::origins::bodies::tests::losing_a_scalar_reference_is_not_a_structural_gap - should panic",
-    "aegraph::byte_site_replay::origins::tests::swapping_same_target_sibling_instructions_changes_order - should panic",
-    "aegraph::byte_site_replay::origins::tests::swapping_sibling_contract_indices_changes_occurrence - should panic",
-    "aegraph::byte_site_replay::tests::duplicating_one_visit_cannot_hide_another - should panic",
-    "aegraph::byte_site_replay::tests::empty_traces_cannot_pass_the_inventory_gate - should panic",
-    "aegraph::byte_site_replay::tests::excess_regions_for_one_visit_are_rejected - should panic",
-    "aegraph::byte_site_replay::tests::omission_of_a_barrier_is_visible_even_without_any_regions - should panic",
-    "aegraph::byte_site_replay::tests::omitting_a_whole_invocation_breaks_the_sequence - should panic",
-    "aegraph::byte_site_replay::visits::tests::a_bypass_has_no_operand_credit_and_still_needs_site_operations",
-    "aegraph::byte_site_replay::visits::tests::an_absent_contract_cannot_be_inferred_from_a_call - should panic",
-    "aegraph::byte_site_replay::visits::tests::binding_counts_follow_the_visit_architecture",
-    "aegraph::byte_site_replay::visits::tests::direct_arguments_use_the_recorded_arm64_destinations",
-    "aegraph::byte_site_replay::visits::tests::indirect_contract_projects_only_the_selected_target",
-    "aegraph::byte_site_replay::visits::tests::mixed_arguments_use_distinct_lanes_in_register_order",
-    "aegraph::byte_site_replay::visits::tests::require_visit_summary - should panic",
-    "aegraph::byte_site_replay::visits::tests::verify_visit_occurrence_before_binding_arguments",
-    "aegraph::byte_site_replay::visits::tests::x86_stack_positions_are_accounted_separately_after_the_six_registers",
-    "aegraph::byte_cost::catalog::hosted_catalog",
-    "aegraph::byte_cost::catalog::shifted::reject_omissions_same_length_mutations_and_wrong_prices",
-    "aegraph::byte_oracle::tests::a_partial_incumbent_is_not_a_certificate",
-    "aegraph::byte_placement::computed_outputs_still_need_their_producers_when_deferred",
-    "aegraph::byte_replay::correspondence::tests::exact_proofs_require_the_same_token_and_subjects",
-    "aegraph::byte_replay::correspondence::tests::inventory_rejects_a_wrong_operand_operation_use_or_scratch_destination",
-    "aegraph::byte_replay::correspondence::tests::semantically_equal_virtual_copies_can_destroy_a_live_physical_input",
-    "aegraph::byte_report::bounded_minima_refuse_missing_and_suboptimal_observations",
-    "aegraph::byte_site_replay::image::index::tests::byte_masked_array_excludes_overlapping_writes",
-    "aegraph::byte_site_replay::image::index::tests::byte_masked_update_requires_a_fresh_read_after_store",
-];
 
 fn passing<'a>(
     output: &'a str,
@@ -266,6 +215,17 @@ fn passing<'a>(
         .ok_or("incomplete optimizer test results")?;
     if names.is_empty() || (!filtered && !remainder.starts_with("0 filtered out")) {
         return Err("incomplete optimizer test results".into());
+    }
+    Ok(names)
+}
+
+fn optimizer_outcomes<'log>(
+    output: &'log str,
+    required: &[&str],
+) -> Result<BTreeSet<&'log str>, String> {
+    let names = passing(output, required, true)?;
+    if names.len() != required.len() {
+        return Err("optimizer roster changed, update qualification/optimizer-tests.txt".into());
     }
     Ok(names)
 }
@@ -527,6 +487,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
         Optimizer,
         Minima,
     }
+    let optimizer_tests: Vec<_> = OPTIMIZER_TESTS.lines().collect();
     let selector_tests: Vec<_> = SELECTOR_TESTS.lines().collect();
     let psi_tests: Vec<_> = PSI_TESTS.lines().collect();
     for suite in [
@@ -544,7 +505,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
             Suite::ShiftProofs => ("optimizer-shift-proofs", SHIFT_PROOFS),
             Suite::Published => ("optimizer-published-objects", PUBLISHED_OBJECTS),
             Suite::Selector => ("optimizer-rust-selector", selector_tests.as_slice()),
-            Suite::Optimizer => ("optimizer-tests", REQUIRED),
+            Suite::Optimizer => ("optimizer-tests", optimizer_tests.as_slice()),
             Suite::Minima => ("optimizer-minima", POSITIVE),
         };
         let strict = suite == Suite::Minima;
@@ -575,6 +536,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
         } else {
             command.args([
                 "selected-instructions-to-selected-instructions",
+                "--release",
                 "--lib",
                 "--features",
                 "dag-bytes",
@@ -601,13 +563,10 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
                     .args(POSITIVE)
                     .arg("--nocapture");
             } else {
-                command.args([
-                    "aegraph::byte_",
-                    LITERAL_CATALOG,
-                    CROSS_CALL_FOLD,
-                    SHIFTED_VALUES,
-                    NESTED_SHIFTS,
-                ]);
+                command.args(["aegraph::", LITERAL_CATALOG, CROSS_CALL_FOLD]);
+                for name in TIMING_TESTS {
+                    command.args(["--skip", name]);
+                }
             }
         }
         command.args([
@@ -627,8 +586,15 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
             String::from_utf8(bytes).map_err(|error| error.to_string())
         };
         let output = read("stdout")?;
-        let tests = passing(&output, required, filtered)?;
+        let tests = if suite == Suite::Optimizer {
+            optimizer_outcomes(&output, required)?
+        } else {
+            passing(&output, required, filtered)?
+        };
         let mut evidence = json!({"tests":tests,"strict":strict});
+        if suite == Suite::Optimizer {
+            evidence["excluded_timing_tests"] = json!(TIMING_TESTS);
+        }
         if suite == Suite::Psi {
             evidence["regressions_by_rule"] = psi_regressions(PSI_RULES, &tests)?;
         }
@@ -646,9 +612,23 @@ mod tests {
 
     #[test]
     fn qualification_requires_optimizer_outcomes() {
-        assert!(REQUIRED.contains(&SHIFTED_VALUES));
-        assert!(REQUIRED.contains(&NESTED_SHIFTS));
-        check_roster(REQUIRED, true);
+        let required: Vec<_> = OPTIMIZER_TESTS.lines().collect();
+        assert!(required.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(
+            required
+                .iter()
+                .all(|name| !TIMING_TESTS.iter().any(|skip| name.contains(skip)))
+        );
+        assert!(required.contains(&CROSS_CALL_FOLD));
+        assert!(required.contains(&"aegraph::noltis::cover::expanded_corpus"));
+        assert!(required.contains(
+            &"aegraph::placement::tests::a_private_shift_can_end_a_raw_read_before_the_first_output"
+        ));
+        assert!(POSITIVE.iter().all(|name| required.contains(name)));
+        let extra = "test known ... ok\ntest new ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out";
+        assert!(optimizer_outcomes(extra, &["known"]).is_err());
+        assert!(optimizer_outcomes(extra, &["known", "new"]).is_ok());
+        check_roster(&required, true);
         check_roster(POSITIVE, true);
     }
 
