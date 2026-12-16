@@ -14,9 +14,11 @@ mod magnitudes;
 mod tests;
 
 use magnitudes::{
-    add_magnitudes, cmp_magnitudes, cmp_shifted_magnitudes, div_rem_magnitudes,
-    divide_by_limb_in_place, mul_add_u64_in_place, mul_magnitudes, sub_magnitudes,
+    INLINE_LIMBS, Magnitude, ScratchLimbs, add_magnitudes, cmp_magnitudes, cmp_shifted_magnitudes,
+    div_rem_magnitudes, divide_by_limb_in_place, mul_add_u64_in_place, mul_magnitudes,
+    rem_magnitudes, sub_magnitudes,
 };
+use record_storage::{Record, RecordError, RecordReader, RecordWriter};
 use std::cmp::Ordering;
 use std::fmt;
 
@@ -28,10 +30,46 @@ pub enum IeeeRounding {
     TowardNegative,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, record_storage::Record)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct BigInt {
     negative: bool,
-    magnitude: Vec<u64>, // Little-endian limbs, no trailing zeros; empty is zero.
+    magnitude: Magnitude, // Little-endian limbs, no trailing zeros; empty is zero.
+}
+
+impl Record for BigInt {
+    fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
+        output.record(|output| {
+            self.negative.write(output)?;
+            output.record(|output| {
+                let words = self.magnitude.as_slice();
+                output.sequence(words.len())?;
+                u64::write_slice(words, output)
+            })
+        })
+    }
+
+    fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
+        input.record(|input| {
+            let negative = bool::read(input)?;
+            let magnitude = input.record(|input| {
+                let length = input.sequence::<u64>()?;
+                if length <= INLINE_LIMBS {
+                    let mut magnitude = Magnitude::ZERO;
+                    for _ in 0..length {
+                        magnitude.push(u64::read(input)?);
+                    }
+                    Ok(magnitude)
+                } else {
+                    Ok(Magnitude::from_vec(u64::read_vec(length, input)?))
+                }
+            })?;
+            Ok(Self {
+                negative,
+                magnitude,
+            }
+            .normalized())
+        })
+    }
 }
 
 impl BigInt {
@@ -57,7 +95,13 @@ impl BigInt {
 
     #[inline]
     pub fn magnitude_words(&self) -> &[u64] {
-        &self.magnitude
+        self.magnitude.as_slice()
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn is_inline(&self) -> bool {
+        self.magnitude.is_inline()
     }
 
     pub fn from_canonical_words(negative: bool, magnitude: Vec<u64>) -> Result<Self, &'static str> {
@@ -66,7 +110,7 @@ impl BigInt {
         }
         Ok(Self {
             negative,
-            magnitude,
+            magnitude: Magnitude::from_canonical_vec(magnitude),
         })
     }
 
@@ -92,7 +136,7 @@ impl BigInt {
     pub fn from_u64(value: u64) -> Self {
         Self {
             negative: false,
-            magnitude: if value == 0 { Vec::new() } else { vec![value] },
+            magnitude: Magnitude::from_u64(value),
         }
     }
 
@@ -102,26 +146,15 @@ impl BigInt {
         let magnitude = value.unsigned_abs();
         Self {
             negative: negative && magnitude != 0,
-            magnitude: if magnitude == 0 {
-                Vec::new()
-            } else {
-                vec![magnitude]
-            },
+            magnitude: Magnitude::from_u64(magnitude),
         }
     }
 
     #[inline]
     pub fn from_u128(value: u128) -> Self {
-        let low = value as u64;
-        let high = (value >> 64) as u64;
-        let magnitude = match (low, high) {
-            (0, 0) => Vec::new(),
-            (low, 0) => vec![low],
-            (low, high) => vec![low, high],
-        };
         Self {
             negative: false,
-            magnitude,
+            magnitude: Magnitude::from_u128(value),
         }
     }
 
@@ -199,9 +232,9 @@ impl BigInt {
             && (self.magnitude[..word_shift].iter().any(|word| *word != 0)
                 || (bit_shift != 0 && self.magnitude[word_shift] & ((1u64 << bit_shift) - 1) != 0));
         let magnitude = if bit_shift == 0 {
-            self.magnitude[word_shift..].to_vec()
+            Magnitude::from_slice(&self.magnitude[word_shift..])
         } else {
-            let mut magnitude = Vec::with_capacity(self.magnitude.len() - word_shift);
+            let mut magnitude = Magnitude::with_capacity(self.magnitude.len() - word_shift);
             for position in word_shift..self.magnitude.len() {
                 let low = self.magnitude[position] >> bit_shift;
                 let high =
@@ -242,7 +275,7 @@ impl BigInt {
         let word_count = self.magnitude.len().max(other.magnitude.len()) + 1;
         let mut left_carry = self.negative;
         let mut right_carry = other.negative;
-        let mut magnitude = Vec::with_capacity(word_count);
+        let mut magnitude = ScratchLimbs::with_capacity(word_count);
         for word_index in 0..word_count {
             let twos_complement_word = |value: &Self, carry: &mut bool| {
                 let magnitude_word = value.magnitude.get(word_index).copied().unwrap_or(0);
@@ -266,7 +299,7 @@ impl BigInt {
         let negative = magnitude.last().is_some_and(|word| word >> 63 != 0);
         if negative {
             let mut carry = true;
-            for word in &mut magnitude {
+            for word in magnitude.iter_mut() {
                 let (value, overflow) = (!*word).overflowing_add(u64::from(carry));
                 *word = value;
                 carry = overflow;
@@ -274,7 +307,7 @@ impl BigInt {
         }
         Self {
             negative,
-            magnitude,
+            magnitude: magnitude.into_magnitude(),
         }
         .normalized()
     }
@@ -432,22 +465,27 @@ impl BigInt {
         if let Some(bits) = self.power_of_two_exponent() {
             return Self::from_u64(1).shl_bits(bits.min(other.trailing_zero_bits()));
         }
-        let mut dividend = self.abs();
-        let mut divisor = other.abs();
-        while !divisor.is_zero() {
-            if dividend.magnitude.len() == 1 && divisor.magnitude.len() == 1 {
-                return Self::from_u64(gcd_u64(dividend.magnitude[0], divisor.magnitude[0]));
+        let mut dividend = self.magnitude.clone();
+        let mut divisor = other.magnitude.clone();
+        while !divisor.is_empty() {
+            if dividend.len() == 1 && divisor.len() == 1 {
+                return Self::from_u64(gcd_u64(dividend[0], divisor[0]));
             }
-            if let (Some(left), Some(right)) = (dividend.magnitude_u128(), divisor.magnitude_u128())
-            {
+            if dividend.len() <= 2 && divisor.len() <= 2 {
+                let left = u128::from(dividend.first().copied().unwrap_or(0))
+                    | (u128::from(dividend.get(1).copied().unwrap_or(0)) << 64);
+                let right = u128::from(divisor.first().copied().unwrap_or(0))
+                    | (u128::from(divisor.get(1).copied().unwrap_or(0)) << 64);
                 return Self::from_u128(gcd_u128(left, right));
             }
-            let (_, mut remainder) = dividend.div_rem(&divisor).expect("divisor is nonzero");
-            remainder.negative = false;
+            let remainder = rem_magnitudes(&dividend, &divisor);
             dividend = divisor;
             divisor = remainder;
         }
-        dividend
+        Self {
+            negative: false,
+            magnitude: dividend,
+        }
     }
 
     pub fn from_str_radix(text: &str, base: u32) -> Option<Self> {
@@ -472,7 +510,7 @@ impl BigInt {
         }
         let base_u64 = u64::from(base);
         let max_scale = u64::MAX / base_u64;
-        let mut magnitude: Vec<u64> = Vec::new();
+        let mut magnitude = Magnitude::ZERO;
         let mut chunk_value = 0u64;
         let mut chunk_scale = 1u64;
         for &byte in digits.as_bytes() {
@@ -492,7 +530,7 @@ impl BigInt {
             } else {
                 Self {
                     negative,
-                    magnitude: vec![chunk_value],
+                    magnitude: Magnitude::from_u64(chunk_value),
                 }
             });
         }
@@ -520,7 +558,7 @@ impl BigInt {
         }
         let digits_per_limb = (64 / bits_per_digit) as usize;
         let trimmed_bytes = trimmed.as_bytes();
-        let mut magnitude = Vec::with_capacity(trimmed_bytes.len().div_ceil(digits_per_limb));
+        let mut magnitude = Magnitude::with_capacity(trimmed_bytes.len().div_ceil(digits_per_limb));
         for chunk in trimmed_bytes.rchunks(digits_per_limb) {
             let mut limb = 0u64;
             for &byte in chunk {
@@ -564,11 +602,17 @@ impl BigInt {
             } else {
                 Self {
                     negative,
-                    magnitude: vec![value],
+                    magnitude: Magnitude::from_u64(value),
                 }
             });
         }
-        let mut magnitude: Vec<u64> = Vec::with_capacity((total_digits / 19) + 1);
+        // Up to 309 decimal digits can fit in 1024 bits (16 limbs); keep inline
+        // and let `mul_add_u64_in_place` spill to heap only if limb 17 is needed.
+        let mut magnitude = if total_digits <= 309 {
+            Magnitude::ZERO
+        } else {
+            Magnitude::with_capacity((total_digits / 19) + 1)
+        };
         for digits in [whole, fraction] {
             for chunk in DecimalChunks::new(digits) {
                 let (chunk_value, chunk_scale) = chunk?;
@@ -585,9 +629,7 @@ impl BigInt {
     }
 
     fn normalized(mut self) -> Self {
-        while self.magnitude.last() == Some(&0) {
-            self.magnitude.pop();
-        }
+        self.magnitude.normalize();
         if self.magnitude.is_empty() {
             self.negative = false;
         }
@@ -686,8 +728,25 @@ impl fmt::Display for BigInt {
             return write!(formatter, "{limb}");
         }
         const DECIMAL_CHUNK_BASE: u64 = 10_000_000_000_000_000_000;
-        let mut decimal_chunks: Vec<u64> = Vec::with_capacity(self.magnitude.len() + 1);
         let mut remaining_magnitude = self.magnitude.clone();
+        if self.magnitude.len() <= INLINE_LIMBS {
+            // 1024 bits <= 309 decimal digits <= 17 base-10^19 chunks.
+            let mut inline_chunks = [0u64; 18];
+            let mut chunk_count = 0usize;
+            while !remaining_magnitude.is_empty() {
+                inline_chunks[chunk_count] =
+                    divide_by_limb_in_place(&mut remaining_magnitude, DECIMAL_CHUNK_BASE);
+                chunk_count += 1;
+            }
+            if chunk_count > 0 {
+                write!(formatter, "{}", inline_chunks[chunk_count - 1])?;
+                for chunk_index in (0..chunk_count - 1).rev() {
+                    write!(formatter, "{:019}", inline_chunks[chunk_index])?;
+                }
+            }
+            return Ok(());
+        }
+        let mut decimal_chunks: Vec<u64> = Vec::with_capacity(self.magnitude.len() + 1);
         while !remaining_magnitude.is_empty() {
             let decimal_chunk =
                 divide_by_limb_in_place(&mut remaining_magnitude, DECIMAL_CHUNK_BASE);
@@ -1616,13 +1675,18 @@ pub(crate) fn pow10(exponent: usize) -> BigInt {
     result
 }
 
-fn shl_magnitude(limbs: &[u64], bits: usize) -> Vec<u64> {
+fn shl_magnitude(limbs: &[u64], bits: usize) -> Magnitude {
     if limbs.is_empty() || bits == 0 {
-        return limbs.to_vec();
+        return Magnitude::from_slice(limbs);
     }
     let word_shift = bits / 64;
     let bit_shift = bits % 64;
-    let mut shifted = Vec::with_capacity(word_shift + limbs.len() + usize::from(bit_shift != 0));
+    let base_len = word_shift + limbs.len();
+    let mut shifted = if base_len <= INLINE_LIMBS {
+        Magnitude::ZERO
+    } else {
+        Magnitude::with_capacity(base_len + usize::from(bit_shift != 0))
+    };
     shifted.resize(word_shift, 0);
     if bit_shift == 0 {
         shifted.extend_from_slice(limbs);
@@ -1636,9 +1700,7 @@ fn shl_magnitude(limbs: &[u64], bits: usize) -> Vec<u64> {
             shifted.push(carry);
         }
     }
-    while shifted.last() == Some(&0) {
-        shifted.pop();
-    }
+    shifted.normalize();
     shifted
 }
 
@@ -1648,15 +1710,15 @@ fn power_of_two_exponent_limbs(limbs: &[u64]) -> Option<usize> {
         .then(|| (limbs.len() - 1) * 64 + last.trailing_zeros() as usize)
 }
 
-fn div_rem_power_of_two_limbs(dividend: &[u64], divisor_exponent: usize) -> (Vec<u64>, Vec<u64>) {
+fn div_rem_power_of_two_limbs(dividend: &[u64], divisor_exponent: usize) -> (Magnitude, Magnitude) {
     let whole_limb_shift = divisor_exponent / 64;
     let intra_limb_shift = divisor_exponent % 64;
     let mut quotient = if whole_limb_shift >= dividend.len() {
-        Vec::new()
+        Magnitude::ZERO
     } else if intra_limb_shift == 0 {
-        dividend[whole_limb_shift..].to_vec()
+        Magnitude::from_slice(&dividend[whole_limb_shift..])
     } else {
-        let mut quotient = Vec::with_capacity(dividend.len() - whole_limb_shift);
+        let mut quotient = Magnitude::with_capacity(dividend.len() - whole_limb_shift);
         for dividend_limb_index in whole_limb_shift..dividend.len() {
             let lower_limb_bits = dividend[dividend_limb_index] >> intra_limb_shift;
             let upper_limb_bits = dividend.get(dividend_limb_index + 1).copied().unwrap_or(0)
@@ -1665,20 +1727,16 @@ fn div_rem_power_of_two_limbs(dividend: &[u64], divisor_exponent: usize) -> (Vec
         }
         quotient
     };
-    while quotient.last() == Some(&0) {
-        quotient.pop();
-    }
+    quotient.normalize();
     let remainder_limb_count = whole_limb_shift.min(dividend.len());
     let has_partial_remainder_limb = intra_limb_shift != 0 && whole_limb_shift < dividend.len();
     let mut remainder =
-        Vec::with_capacity(remainder_limb_count + usize::from(has_partial_remainder_limb));
+        Magnitude::with_capacity(remainder_limb_count + usize::from(has_partial_remainder_limb));
     remainder.extend_from_slice(&dividend[..remainder_limb_count]);
     if has_partial_remainder_limb {
         remainder.push(dividend[whole_limb_shift] & ((1u64 << intra_limb_shift) - 1));
     }
-    while remainder.last() == Some(&0) {
-        remainder.pop();
-    }
+    remainder.normalize();
     (quotient, remainder)
 }
 
