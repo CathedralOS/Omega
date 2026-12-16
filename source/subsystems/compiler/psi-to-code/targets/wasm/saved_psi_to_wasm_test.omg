@@ -2,6 +2,7 @@
 // to WebAssembly (`wasm32`) core binary module, Component Model binary, and
 // `.wit` interface compilation pipeline.
 
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -18,6 +19,8 @@ public data SavedPsiWasmTestBuffers {
     publish_input: |canonical_publish|::CanonicalPublishInput;
     publish_scratch: |canonical_publish|::CanonicalPublishScratch;
     artifact_bytes: [u8; 16384];
+    ids: [|semantic_prefix|::IdentitySlot; 8192];
+    inspection: |scalar_inspection|::InspectionWorkspace;
     compile_workspace: |wasm_compiler|::SavedPsiToWasmWorkspace;
     wasm_output: [u8; 8192];
     component_output: [u8; 16384];
@@ -841,6 +844,8 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
         @buffers.artifact_bytes[0u64..published.written],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -918,6 +923,8 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
         @buffers.artifact_bytes[0u64..published_calc.written],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -994,6 +1001,8 @@ public machine test_wrapping_integer_carriers(
             @buffers.artifact_bytes[..published.written],
             |closed_module|::default_load_limits(),
             |wasm_compiler|::CoreEntry::Function,
+            @mutable buffers.ids[..],
+            @mutable buffers.inspection,
             @mutable buffers.compile_workspace,
             @mutable buffers.wasm_output[..]
         );
@@ -1039,6 +1048,8 @@ public machine test_dispatch_uses_the_admitted_block_and_local_ranges(
         @buffers.artifact_bytes[..published.written],
         |closed_module|::default_load_limits(),
         |wasm_compiler|::CoreEntry::Freestanding,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1101,6 +1112,8 @@ public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(
         @buffers.artifact_bytes[0u64..published_diamond.written],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1128,6 +1141,8 @@ public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(
         @buffers.artifact_bytes[0u64..published_call.written],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1151,10 +1166,25 @@ public machine test_freestanding_entry_wraps_the_selected_function(
 {
     let published: |canonical_publish|::CanonicalPublishResult = build_multi_machine_call_psiart_v4(buffers);
     require_true(published.ok && published.written > 0 && published.written <= buffers.artifact_bytes.length);
+    // An undersized identity table must refuse before writing the module.
+    // Reuse the same inspection workspace immediately with the full table.
+    buffers.wasm_output[0] = 0xa5;
+    let short: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
+        @buffers.artifact_bytes[..published.written],
+        |closed_module|::default_load_limits(),
+        |wasm_compiler|::CoreEntry::Freestanding,
+        @mutable buffers.ids[..1],
+        @mutable buffers.inspection,
+        @mutable buffers.compile_workspace,
+        @mutable buffers.wasm_output[..]
+    );
+    require_true(short.status == |wasm_compiler|::WASM_COMPILE_ERR_INVALID_PSI_ARTIFACT && buffers.wasm_output[0] == 0xa5);
     let module_result: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
         @buffers.artifact_bytes[..published.written],
         |closed_module|::default_load_limits(),
         |wasm_compiler|::CoreEntry::Freestanding,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1180,6 +1210,8 @@ public machine test_freestanding_entry_wraps_the_selected_function(
         @buffers.artifact_bytes[..parameterized.written],
         |closed_module|::default_load_limits(),
         |wasm_compiler|::CoreEntry::Freestanding,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1204,6 +1236,8 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
         load_limits,
         @pkg_name[..],
         @raw_export_name[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.component_output[..],
         @mutable buffers.wit_output[..]
@@ -1242,6 +1276,8 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
         load_limits,
         @unit_pkg[..],
         @unit_export[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.component_output[..],
         @mutable buffers.wit_output[..]
@@ -1270,6 +1306,8 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
         @buffers.artifact_bytes[..blocked.written],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1280,6 +1318,8 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
         load_limits,
         @unit_pkg[..],
         @unit_export[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.component_output[..],
         @mutable buffers.wit_output[..]
@@ -1299,6 +1339,8 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
         load_limits,
         @pkg_name[..],
         @raw_export_name[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.component_output[..],
         @mutable buffers.wit_output[..]
@@ -1323,6 +1365,8 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
         @buffers.artifact_bytes[0u64..24u64],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1335,6 +1379,8 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
         @buffers.artifact_bytes[0u64..valid_len],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1346,6 +1392,8 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
         @buffers.artifact_bytes[0u64..valid_len],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[0u64..12u64]
     );
@@ -1359,6 +1407,8 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
         load_limits,
         @pkg_name[..],
         @exp_name[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.component_output[..],
         @mutable buffers.wit_output[0u64..16u64]
@@ -1369,6 +1419,8 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
         load_limits,
         @pkg_name[..],
         @exp_name[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.component_output[0u64..20u64],
         @mutable buffers.wit_output[..]
@@ -1380,6 +1432,8 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
         @buffers.artifact_bytes[0u64..valid_len],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1400,6 +1454,8 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
         load_limits,
         @pkg_name[..],
         @exp_name[..],
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.component_output[..],
         @mutable buffers.wit_output[..]
@@ -1422,6 +1478,8 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
         @buffers.artifact_bytes[0u64..no_entry.written],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
@@ -1440,6 +1498,8 @@ public machine test_saved_psi_to_wasm_negative_twins_fail_closed(
         @buffers.artifact_bytes[0u64..unsupported_op.written],
         load_limits,
         |wasm_compiler|::CoreEntry::Function,
+        @mutable buffers.ids[..],
+        @mutable buffers.inspection,
         @mutable buffers.compile_workspace,
         @mutable buffers.wasm_output[..]
     );
