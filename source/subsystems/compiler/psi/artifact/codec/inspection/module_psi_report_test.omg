@@ -2493,7 +2493,7 @@ machine verify_machine_bodies_report(
     expect_segment(
         actual,
         @mutable pos,
-        "psisync-v6.1 report rows=24 obligations=2 first_row=10 first_tag=38 layout=1:0:2,2:23 slots=10:0 map=000000000000000000268d00000000000000000000000000\n"
+        "psisync-v6.1 report rows=25 obligations=2 first_row=10 first_tag=38 layout=1:0:2,2:24 slots=10:0 map=000000000000000000268d0000000000000000000000000000\n"
     );
     expect_segment(actual, @mutable pos, "psi control-v1 1:1:0/1,l,l,l,l,l,l,l,c:2,s:1:2/2,b:10,?,l,l,l,l,l,l,l,l,l,l,l,l,u;2:1:0/1,r\n");
     expect_segment(actual, @mutable pos, "psi program_fingerprint=");
