@@ -2259,11 +2259,23 @@ machine finish_prep_expr(
                             folded
                         },
                         |exprs|::ExpressionNode::Cast { expression } -> {
-                            let cast_val: |pside|::ConstValue = get_expr_const(prepared, expression.value);
-                            // A record domain addition needs its establishment and custody
-                            // proofs. Do not prepare it as a transparent carrier cast.
+                            let has_entry: bool = |semantics|::cast_form_has_entry(expression.form);
+                            let adding: bool = has_entry && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD;
+                            let carrier: u8 = |tside|::type_kind(@typed.pool, typed.expr_types[expr_slot]);
+                            let domain: u64 = typed.membership_domains[expr_slot] as u64;
+                            // A parent expression must not fold through an undischarged
+                            // addition. Keep the operand constant for the range proof.
+                            let row: u64 = domain -| 1;
+                            let needs_proof: bool = match adding && carrier == |tside|::TY_KIND_INT && domain != 0 && row < typed.domain_predicates.length {
+                                true -> typed.domain_predicates[row].facts.count > 0,
+                                false -> false
+                            };
+                            let cast_val: |pside|::ConstValue = match needs_proof {
+                                true -> |pside|::const_none(),
+                                false -> get_expr_const(prepared, expression.value)
+                            };
                             match {
-                                |semantics|::cast_form_has_entry(expression.form) && (|tside|::type_kind(@typed.pool, typed.expr_types[expr_slot]) == |tside|::TY_KIND_DATA || (expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD && expression.semantic_domain.arguments.count > 0u32)) ->
+                                (has_entry && carrier == |tside|::TY_KIND_DATA) || (adding && expression.semantic_domain.arguments.count > 0) || (require_const && needs_proof) ->
                                     |pside|::record_refusal(
                                         prepared,
                                         |pside|::PREP_REFUSAL_DOMAIN_APPLICATION,

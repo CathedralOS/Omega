@@ -3272,6 +3272,35 @@ public machine test_application_publishes_mixed_integer_comparisons()
     require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
 }
 
+public machine test_closed_domain_cast_proof()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let valid: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let x: u64 in Small = 8u64 as +Small; }";
+    let edge: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let x: u64 in Small = 9u64 as +Small; }";
+    let unknown: @[u8] = "domain u64::Small requires self < 9u64; machine take(n: u64) { let x: u64 in Small = n as +Small; }";
+    let reversed: @[u8] = "domain u64::Band requires 2u64 <= self, self < 9u64; machine main() { let x: u64 in Band = 1u64 as +Band; }";
+    let nested: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let x: u64 = ((12u64 as +Small) as -Small) + 0u64; }";
+    let inferred: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let x: u64 in Small = 3 as +Small; }";
+    require_ok(|envelope|::parse_through_check_text(inferred, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    refuse(nested, @mutable workspace);
+    require_ok(|envelope|::parse_through_check_text(valid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    refuse(edge, @mutable workspace);
+    refuse(unknown, @mutable workspace);
+    refuse(reversed, @mutable workspace);
+
+    machine refuse(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+        require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_DOMAIN_RESTORATION);
+    }
+}
+
 public machine test_local_scalar_domain_identity()
     satisfies ResolvePipelineTests::run
     crashes? Trap

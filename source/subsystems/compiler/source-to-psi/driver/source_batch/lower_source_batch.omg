@@ -106,6 +106,34 @@ machine emit(
                         },
                         _ -> {}
                     },
+                (Pass::Records, |parser|::Root::Domain { declaration }) -> {
+                    let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DOMAIN);
+                    match symbol > 0 && (symbol as u64) <= program.domain_bounds.length && (symbol as u64) <= typed.domain_predicates.length && (symbol as u64) <= typed.sym_types.length {
+                        true -> {
+                            let slot: u64 = (symbol - 1) as u64;
+                            let carrier: u32 = typed.sym_types[slot];
+                            let predicate: |tside|::DomainPredicate = typed.domain_predicates[slot];
+                            match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && predicate.indices.count == 0 && declaration.requires_facts.count > 0
+                                    && predicate.subject != 0 {
+                                true -> {
+                                    program.domain_bounds[slot] = |lpir|::DomainBounds { carrier: carrier, complete: true, .. };
+                                    |parameter_bounds|::lower(
+                                        @roots.tables,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        @roots.clauses,
+                                        declaration.requires_facts,
+                                        |parameter_bounds|::Target::Domain { symbol: symbol, subject: predicate.subject },
+                                        program
+                                    );
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
                 (Pass::Records, |parser|::Root::Trait { declaration }) -> {
                     match declaration.is_boundary {
                         true -> {

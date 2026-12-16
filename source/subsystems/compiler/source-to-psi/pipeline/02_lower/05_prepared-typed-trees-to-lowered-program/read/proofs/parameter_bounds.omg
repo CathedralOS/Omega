@@ -17,6 +17,7 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 public data Target [copy] {
     case Machine(machine_index: u64, postcondition: bool);
     case Record(symbol: u32, subject: u32);
+    case Domain(symbol: u32, subject: u32);
 }
 
 public machine lower(
@@ -31,6 +32,7 @@ public machine lower(
 ) {
     let valid: bool = match owner {
         Target::Machine { machine_index,.. } -> machine_index < (program.machine_count as u64) && machine_index < program.machines.length,
+        Target::Domain { symbol, subject } -> symbol > 0 && (symbol as u64) <= program.domain_bounds.length && subject > 0 && subject <= resolved.symbol_count,
         Target::Record { symbol, subject } -> symbol != 0 && subject != 0 && subject <= resolved.symbol_count && symbol <= resolved.symbol_count
     };
     let first: u64 = facts.start.arena_index as u64;
@@ -116,6 +118,7 @@ machine visit(
                 },
                 |machines|::ProofFact::Membership { test } ->
                     match owner {
+                        Target::Domain { .. } -> false,
                         Target::Machine { .. } -> false,
                         Target::Record { symbol, subject } -> {
                             let value: |rel|::PageHandle = typed.fact_values[slot];
@@ -155,6 +158,14 @@ machine retain_residual(
                 },
                 false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
             }
+        },
+        Target::Domain { symbol,.. } -> {
+            match symbol > 0 && (symbol as u64) <= program.domain_bounds.length {
+                true -> {
+                    program.domain_bounds[(symbol - 1) as u64].complete = false;
+                },
+                false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
+            };
         },
         Target::Record { symbol,.. } -> {
             let residual: |ir|::FieldBound = |ir|::FieldBound { owner: symbol, .. };
@@ -452,6 +463,7 @@ machine collect(
                         false -> value
                     }
                 },
+                Target::Domain { .. } -> value,
                 Target::Record { symbol,.. } -> {
                     let owner: u64 = symbol as u64;
                     match !value && owner > 0 && owner <= program.empty_records.length {
@@ -654,6 +666,19 @@ machine compare(
                                 false -> false
                             }
                         },
+                        Target::Domain { symbol, subject } -> {
+                            transition symbol > 0 && (symbol as u64) <= program.domain_bounds.length && resolved.expr_syms[variable] == subject
+                                    && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name {
+                                false -> false,
+                                true -> {
+                                    let row: u64 = (symbol - 1) as u64;
+                                    let prior: |ir|::DomainBounds = program.domain_bounds[row];
+                                    let range: |ir|::EntryRange = intersect(typed, prior.carrier, prior.interval, lower, upper, strict, endpoint);
+                                    program.domain_bounds[row].interval = range;
+                                    range in |ir|::EntryRange::Bounded
+                                }
+                            }
+                        },
                         Target::Machine { machine_index, postcondition } -> {
                             transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name {
                                 true -> {
@@ -738,54 +763,78 @@ machine narrow(
             transition {
                 (!returned && !parameter.is_param) || |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_INT || width == 0 || width > 64 -> false,
                 _ -> {
-                    let mask: u64 = |bits|::bit_width_mask_u64(width);
-                    let signed: bool = |tside|::type_data_a(@typed.pool, ty) == 1;
                     let prior: |ir|::EntryRange = match returned && owner < program.result_ranges.length {
                         true -> program.result_ranges[owner],
                         false -> parameter.entry_range
                     };
-                    let low: i128 = match prior {
-                        |ir|::EntryRange::Bounded { minimum,.. } -> minimum,
-                        _ ->
-                            match signed {
-                                true -> -1i128 -% ((mask / 2) as i128),
-                                false -> 0
-                            }
-                    };
-                    let high: i128 = match prior {
-                        |ir|::EntryRange::Bounded { maximum,.. } -> maximum,
-                        _ ->
-                            match signed {
-                                true -> (mask / 2) as i128,
-                                false -> mask as i128
-                            }
-                    };
-                    // The endpoint is an i64 or u64 literal. Take the successor
-                    // or predecessor before intersecting with the carrier.
-                    let step: i128 = match strict {
-                        true -> 1,
-                        false -> 0
-                    };
-                    let minimum: i128 = match lower && endpoint +% step > low {
-                        true -> endpoint +% step,
-                        false -> low
-                    };
-                    let maximum: i128 = match upper && endpoint -% step < high {
-                        true -> endpoint -% step,
-                        false -> high
-                    };
+                    let range: |ir|::EntryRange = intersect(typed, ty, prior, lower, upper, strict, endpoint);
                     transition {
-                        minimum > maximum -> false,
+                        !(range in |ir|::EntryRange::Bounded) -> false,
                         returned -> {
-                            program.result_ranges[owner] = |ir|::EntryRange::Bounded { minimum: minimum, maximum: maximum };
+                            program.result_ranges[owner] = range;
                             true
                         },
                         _ -> {
-                            program.locals[id - 1].entry_range = |ir|::EntryRange::Bounded { minimum: minimum, maximum: maximum };
+                            program.locals[id - 1].entry_range = range;
                             true
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// The same strict endpoint and signed carrier rules apply to a declared
+// domain, a parameter precondition and a result guarantee.
+machine intersect(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32,
+    prior: |ir|::EntryRange,
+    lower: bool,
+    upper: bool,
+    strict: bool,
+    endpoint: i128
+) -> |ir|::EntryRange {
+    let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
+    transition |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT && width > 0 && width <= 64 {
+        false -> |ir|::EntryRange::Unrestricted,
+        true -> {
+            let mask: u64 = |bits|::bit_width_mask_u64(width);
+            let signed: bool = |tside|::type_data_a(@typed.pool, ty) == 1;
+            let low: i128 = match prior {
+                |ir|::EntryRange::Bounded { minimum,.. } -> minimum,
+                _ ->
+                    match signed {
+                        true -> -1i128 -% ((mask / 2) as i128),
+                        false -> 0
+                    }
+            };
+            let high: i128 = match prior {
+                |ir|::EntryRange::Bounded { maximum,.. } -> maximum,
+                _ ->
+                    match signed {
+                        true -> (mask / 2) as i128,
+                        false -> mask as i128
+                    }
+            };
+            // The endpoint is an i64 or u64 literal. Take the successor
+            // or predecessor before intersecting with the carrier.
+            let step: i128 = match strict {
+                true -> 1,
+                false -> 0
+            };
+            let minimum: i128 = match lower && endpoint +% step > low {
+                true -> endpoint +% step,
+                false -> low
+            };
+            let maximum: i128 = match upper && endpoint -% step < high {
+                true -> endpoint -% step,
+                false -> high
+            };
+            match minimum <= maximum {
+                true -> |ir|::EntryRange::Bounded { minimum: minimum, maximum: maximum },
+                false -> |ir|::EntryRange::Unrestricted
             }
         }
     }
