@@ -1972,7 +1972,7 @@ fn resolve_statement(
                 .statements
                 .expression_handles(dispatch.subjects)
                 .to_vec();
-            for subject in subjects {
+            for &subject in &subjects {
                 resolve_expression(program, symbols, scope, source_id, subject, false);
             }
             for arm in dispatch.arms {
@@ -1988,9 +1988,15 @@ fn resolve_statement(
                     match slot.pattern {
                         MatchPattern::Wildcard => {}
                         MatchPattern::Value(value_expr) => {
-                            resolve_expression(
-                                program, symbols, arm_scope, source_id, value_expr, false,
-                            );
+                            if subjects.is_empty() {
+                                resolve_expression(
+                                    program, symbols, arm_scope, source_id, value_expr, false,
+                                );
+                            } else {
+                                resolve_match_value_pattern(
+                                    program, symbols, arm_scope, source_id, value_expr,
+                                );
+                            }
                         }
                         MatchPattern::Destructure(pattern) => {
                             resolve_destructure_pattern(
@@ -2099,17 +2105,31 @@ fn resolve_destructure_pattern(
             .expressions
             .identifier_path_members(members)
             .first()
+            .cloned()
     {
-        let binding_name = symbols.intern_identifier(&program.ast, ident);
-        let sym = symbols.insert_symbol(
-            SideTableSymbolKind::PatternBinding,
-            Some(arm_scope),
-            binding_name,
-            source_id,
-            false,
-            None,
-        );
-        program.bind_expression_symbol(pattern.subject_binding, sym);
+        let binding_text = ident.as_str(&program.ast);
+        if binding_text != "_" {
+            let binding_name = symbols.intern_identifier(&program.ast, &ident);
+            if let Some(existing) = symbols.find_visible_runtime_binding(arm_scope, binding_name) {
+                SideTableSymbolIndex::record_refusal(
+                    &mut program.side_table,
+                    ResolveRefusalKind::BindingNameConflict,
+                    ident.source_span(),
+                    Some(existing),
+                    None,
+                );
+            } else {
+                let sym = symbols.insert_symbol(
+                    SideTableSymbolKind::PatternBinding,
+                    Some(arm_scope),
+                    binding_name,
+                    source_id,
+                    false,
+                    None,
+                );
+                program.bind_expression_symbol(pattern.subject_binding, sym);
+            }
+        }
     }
     let fields = program
         .ast
@@ -2119,15 +2139,29 @@ fn resolve_destructure_pattern(
     for field in fields {
         match field.action {
             MatchFieldAction::Bind(bound_ident) => {
+                let bound_text = bound_ident.as_str(&program.ast);
+                if bound_text == "_" {
+                    continue;
+                }
                 let name_id = symbols.intern_identifier(&program.ast, &bound_ident);
-                symbols.insert_symbol(
-                    SideTableSymbolKind::PatternBinding,
-                    Some(arm_scope),
-                    name_id,
-                    source_id,
-                    false,
-                    None,
-                );
+                if let Some(existing) = symbols.find_visible_runtime_binding(arm_scope, name_id) {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::BindingNameConflict,
+                        bound_ident.source_span(),
+                        Some(existing),
+                        None,
+                    );
+                } else {
+                    symbols.insert_symbol(
+                        SideTableSymbolKind::PatternBinding,
+                        Some(arm_scope),
+                        name_id,
+                        source_id,
+                        false,
+                        None,
+                    );
+                }
             }
             MatchFieldAction::Equal(equal_expr) => {
                 resolve_expression(program, symbols, arm_scope, source_id, equal_expr, false);
@@ -2138,6 +2172,66 @@ fn resolve_destructure_pattern(
     if pattern.guard.is_valid() {
         resolve_expression(program, symbols, arm_scope, source_id, pattern.guard, false);
     }
+}
+
+fn resolve_match_value_pattern(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    arm_scope: SymbolId,
+    source_id: SourceId,
+    value_expr: ExpressionHandle,
+) {
+    if value_expr.is_valid()
+        && let ExpressionNode::Name {
+            members,
+            application: None,
+        } = program.ast.expressions.expression(value_expr).clone()
+    {
+        let member_idents = program
+            .ast
+            .expressions
+            .identifier_path_members(members)
+            .to_vec();
+        if member_idents.len() == 1 {
+            let ident = &member_idents[0];
+            let text = ident.as_str(&program.ast).to_owned();
+            if !text.contains("::") && !matches!(text.as_str(), "_" | "true" | "false") {
+                let name_id = symbols.names.intern(&text);
+                if let Some(existing) = symbols.find_visible_runtime_binding(arm_scope, name_id) {
+                    SideTableSymbolIndex::record_refusal(
+                        &mut program.side_table,
+                        ResolveRefusalKind::BindingNameConflict,
+                        ident.source_span(),
+                        Some(existing),
+                        None,
+                    );
+                    return;
+                }
+                let is_variant_or_domain = symbols
+                    .lexical_candidate(arm_scope, &text, NS_VALUE | NS_DOMAIN)
+                    .and_then(|sym| symbols.record(sym))
+                    .is_some_and(|record| {
+                        matches!(
+                            record.kind,
+                            SideTableSymbolKind::Variant | SideTableSymbolKind::Domain
+                        )
+                    });
+                if !is_variant_or_domain {
+                    let sym = symbols.insert_symbol(
+                        SideTableSymbolKind::PatternBinding,
+                        Some(arm_scope),
+                        name_id,
+                        source_id,
+                        false,
+                        None,
+                    );
+                    program.bind_expression_symbol(value_expr, sym);
+                    return;
+                }
+            }
+        }
+    }
+    resolve_expression(program, symbols, arm_scope, source_id, value_expr, false);
 }
 
 fn resolve_expression(
@@ -2268,7 +2362,7 @@ fn resolve_expression(
                 .expressions
                 .match_subject_values(match_expr)
                 .collect();
-            for subject in subjects {
+            for &subject in &subjects {
                 resolve_expression(program, symbols, scope, source_id, subject, false);
             }
             let arms = program.ast.expressions.match_arms(match_expr.arms).to_vec();
@@ -2290,8 +2384,8 @@ fn resolve_expression(
                     match pattern {
                         MatchPattern::Wildcard => {}
                         MatchPattern::Value(value_expr) => {
-                            resolve_expression(
-                                program, symbols, arm_scope, source_id, value_expr, false,
+                            resolve_match_value_pattern(
+                                program, symbols, arm_scope, source_id, value_expr,
                             );
                         }
                         MatchPattern::Destructure(destructure) => {

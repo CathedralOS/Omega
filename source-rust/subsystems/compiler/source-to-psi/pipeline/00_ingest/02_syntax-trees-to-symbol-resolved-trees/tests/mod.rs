@@ -24,6 +24,44 @@ pub(super) fn source_request(text: &str) -> super::ResolutionRequest {
     }
 }
 
+pub(super) fn resolve_side_table(
+    text: &str,
+) -> symbol_resolved_trees::side_table::ResolvedSyntaxProgram {
+    crate::side_table::resolve_to_side_table(source_request(text))
+}
+
+pub(super) fn resolve_side_table_with_core(
+    source_text: &str,
+) -> symbol_resolved_trees::side_table::ResolvedSyntaxProgram {
+    use crate::frontend_fixture::Lexer;
+    let tokens = Lexer::new(source_text).tokenize().expect("tokens");
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let source_id = sources
+        .add("domain-lookup/main.omg".into(), source_text.to_owned())
+        .source_id;
+    let syntax =
+        crate::frontend_fixture::parse_syntax_trees_with_id(source_id, &tokens).expect("parse");
+    let core = std::path::Path::new("core");
+    sources.add_with_metadata(
+        core.join("proof/foundation.omg"),
+        std::str::from_utf8(bundled_declarations::bytes(
+            language_core::bundled_files::BundledFile::CoreFoundation,
+        ))
+        .unwrap()
+        .into(),
+        core.into(),
+        None,
+        source_admission::SourceOrigin::Toolchain,
+    );
+    let imports = crate::fixtures::fixture_local_and_core_imports(&syntax, &sources, core);
+    crate::side_table::resolve_to_side_table(super::ResolutionRequest {
+        syntax,
+        sources: Some(std::sync::Arc::new(sources)),
+        top_level_bindings: imports,
+        retained_base: None,
+    })
+}
+
 #[test]
 fn a_named_proof_condition_demands_the_helper_it_calls() {
     let source = "machine observed(x: u8) -> bool { x == 0u8 }
@@ -53,15 +91,31 @@ machine unused(x: u8) -> bool { x == 1u8 }";
 
 #[test]
 fn computed_measures_require_one_subject_and_a_result_type() {
+    use symbol_resolved_trees::side_table::ResolveRefusalKind;
     let owner = "data Counter { value: i32; }";
     for declaration in [
         "measure Counter::Rank(subject: Counter) -> i32 { 0 }",
         "measure Counter::Rank lexicographic { value }",
     ] {
         let source = format!("{owner} {declaration}");
-        let trees = crate::resolver::resolve_complete(source_request(&source))
-            .unwrap_or_else(|diagnostics| panic!("{declaration}: {diagnostics:?}"));
-        assert_eq!(trees.roots.measures.len(), 1);
+        let program = resolve_side_table(&source);
+        assert!(
+            program.is_ok(),
+            "{declaration}: {:?}",
+            program.side_table.refusals()
+        );
+        let measure_count = program
+            .ast
+            .root_item_handles()
+            .iter()
+            .filter(|&&handle| {
+                matches!(
+                    program.ast.root_item(handle),
+                    syntax_trees::item::Item::Measure(_)
+                ) && program.item_symbol(handle).is_some()
+            })
+            .count();
+        assert_eq!(measure_count, 1);
     }
 
     for declaration in [
@@ -70,22 +124,19 @@ fn computed_measures_require_one_subject_and_a_result_type() {
         "measure Counter::Rank(subject: Counter) { 0 }",
     ] {
         let source = format!("{owner} {declaration}");
-        let diagnostics = match crate::resolver::resolve_complete(source_request(&source)) {
-            Err(diagnostics) => diagnostics,
-            Ok(_) => panic!("resolver accepted {declaration}"),
-        };
-        let diagnostic = diagnostics
+        let program = resolve_side_table(&source);
+        let refusal = program
+            .side_table
+            .refusals()
             .iter()
-            .find(|diagnostic| {
-                diagnostic.refusal_kind
-                    == Some(diagnostics::RefusalKind::Resolution(
-                        diagnostics::ResolutionRefusalKind::InvalidComputedMeasure,
-                    ))
-            })
+            .find(|refusal| refusal.kind == ResolveRefusalKind::InvalidComputedMeasure)
             .unwrap_or_else(|| {
-                panic!("{declaration}: expected InvalidComputedMeasure, got {diagnostics:?}")
+                panic!(
+                    "{declaration}: expected InvalidComputedMeasure, got {:?}",
+                    program.side_table.refusals()
+                )
             });
-        let span = diagnostic.source_span.expect("measure name span").span;
+        let span = refusal.span.span;
         assert_eq!(&source[span.start..span.end], "Rank");
     }
 }

@@ -425,6 +425,43 @@ impl SideTableSymbolIndex {
         None
     }
 
+    pub(crate) fn find_visible_runtime_binding(
+        &self,
+        scope: SymbolId,
+        name_id: u32,
+    ) -> Option<SymbolId> {
+        if name_id == 0 {
+            return None;
+        }
+        let mut current_scope = Some(scope);
+        let mut depth = 0usize;
+        while let Some(scope_symbol) = current_scope {
+            if depth >= MAX_SCOPE_WALK_DEPTH {
+                break;
+            }
+            depth += 1;
+            for (slot, record) in self.records.iter().enumerate().rev() {
+                if record.parent == Some(scope_symbol)
+                    && record.name_id == name_id
+                    && record.kind.is_runtime_binding()
+                {
+                    return Some(SymbolId::from_zero_based(slot));
+                }
+            }
+            let Some(record) = self.record(scope_symbol) else {
+                break;
+            };
+            if matches!(
+                record.kind,
+                SideTableSymbolKind::Machine | SideTableSymbolKind::State
+            ) {
+                break;
+            }
+            current_scope = record.parent;
+        }
+        None
+    }
+
     pub(crate) fn find_lexical_child(
         &self,
         parent: SymbolId,
