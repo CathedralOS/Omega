@@ -180,6 +180,9 @@ pub(crate) fn admit<'source>(
     {
         return Err(RedundantExtensionError::ConstraintMismatch);
     }
+    if value_register.origin.is_entry_defined() || value_register.entry_fixed_view.is_some() {
+        return Err(RedundantExtensionError::UnsupportedProducer);
+    }
     let mut unique_producer: Option<(&SelectedInstruction, u16)> = None;
     for block in &function.blocks {
         for instruction in &block.instructions {
@@ -191,6 +194,38 @@ pub(crate) fn admit<'source>(
                     }
                     unique_producer = Some((instruction, operand.operand));
                 }
+            }
+        }
+        let terminator = selected_instructions::terminator_instruction(&block.terminator);
+        if terminator.operands.iter().any(|operand| {
+            operand.access != RegisterOperandAccess::Use && operand.virtual_register == value
+        }) {
+            return Err(RedundantExtensionError::UnsupportedProducer);
+        }
+        for successor in selected_instructions::terminator_successors(&block.terminator) {
+            if successor.bindings.iter().any(|binding| {
+                matches!(
+                    binding.transport,
+                    selected_instructions::SelectedValueTransport::Registers { parameter, .. }
+                        if parameter == value
+                )
+            }) {
+                return Err(RedundantExtensionError::UnsupportedProducer);
+            }
+            if let Some(case) = &successor.structural_case
+                && case.payloads.iter().any(|payload| {
+                    matches!(
+                        payload.transport,
+                        selected_instructions::SelectedCasePayloadTransport::Registers {
+                            parameter,
+                            ..
+                        } | selected_instructions::SelectedCasePayloadTransport::Unmaterialized {
+                            parameter,
+                        } if parameter == value
+                    )
+                })
+            {
+                return Err(RedundantExtensionError::UnsupportedProducer);
             }
         }
     }
@@ -241,4 +276,135 @@ pub(crate) fn rewritten(admitted: &Admission<'_>) -> SelectedInstruction {
         admitted.output,
         admitted.provenance.clone(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::selected_rewrites::SelectedProgramRef;
+    use crate::selected_rewrites::call_inlining::tests::caller_and_callee;
+    use register_environment::baseline_target_register_environment;
+    use selected_instruction_analyses::rewriting::instruction;
+    use selected_instructions::{
+        SelectedBlockId, SelectedProgram, SelectedSuccessor, SelectedSuccessorRole,
+        SelectedTerminator, SelectedValueBinding, SelectedValueTransport,
+    };
+    use semantic_vocabulary::{EdgeId, ValueId};
+    use std::sync::Arc;
+
+    fn run_admit(
+        function: &selected_instructions::SelectedFunction,
+        environment: &ValidatedTargetRegisterEnvironment,
+        extension_id: SelectedInstructionId,
+    ) -> Result<(), RedundantExtensionError> {
+        let mut plan = (*selected_instructions::test_support::placeholder_plan(1)).clone();
+        plan.target = environment.target();
+        plan.entry = function.machine;
+        plan.functions = vec![function.clone()].into();
+        let program = SelectedProgram {
+            work_schedule: plan.work_schedule,
+            plan: Arc::new(plan),
+            optimization_unit: optimization_core::OptimizationUnitIdentity::from_bytes([1; 32]),
+        };
+        let budget = OptimizationWorkBudget::new(1, 1, 1000, 1, 1).unwrap();
+        admit(
+            &SelectedProgramRef::new(&program),
+            0,
+            extension_id,
+            environment,
+            budget,
+        )
+        .map(|_| ())
+    }
+
+    #[test]
+    fn rejects_entry_defined_and_edge_defined_value_alongside_normalizing_producer() {
+        let environment =
+            baseline_target_register_environment(target::NativeTarget::linux_x64()).unwrap();
+        let keys = environment.selected_keys();
+        let mut base_fn = caller_and_callee(&environment).caller;
+        let addr = VirtualRegisterId(0);
+        let value = VirtualRegisterId(1);
+        let output = VirtualRegisterId(2);
+        let mut out_vreg = base_fn.virtual_register(addr).unwrap().clone();
+        out_vreg.id = output;
+        out_vreg.origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(1),
+            source_value: ValueId::new(9).unwrap(),
+        };
+        out_vreg.entry_fixed_view = None;
+        base_fn.virtual_registers.push(out_vreg);
+        base_fn.virtual_registers[1].origin = VirtualRegisterOrigin::InstructionResult {
+            instruction: SelectedInstructionId(0),
+            source_value: ValueId::new(8).unwrap(),
+        };
+        base_fn.virtual_registers[1].entry_fixed_view = None;
+
+        let load8 = instruction(
+            SelectedInstructionId(0),
+            SelectedInstructionKind::Load8 { byte_offset: 0 },
+            environment.constraint(keys.load8.unwrap()).unwrap(),
+            &[addr, value],
+        );
+        let zext8 = instruction(
+            SelectedInstructionId(1),
+            SelectedInstructionKind::ZeroExtendU8,
+            environment.constraint(keys.copy_i64).unwrap(),
+            &[value, output],
+        );
+        base_fn.blocks[0].instructions = vec![load8, zext8];
+
+        // Positive twin: `value` is uniquely defined by `Load8`.
+        assert_eq!(
+            run_admit(&base_fn, &environment, SelectedInstructionId(1)),
+            Ok(())
+        );
+
+        // Negative twin 1: `value` is also an `EntryParameter` (2 defs: entry + Load8).
+        let mut entry_fn = base_fn.clone();
+        entry_fn.virtual_registers[1].origin = VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(8).unwrap(),
+            parameter_index: 1,
+        };
+        assert_eq!(
+            run_admit(&entry_fn, &environment, SelectedInstructionId(1)),
+            Err(RedundantExtensionError::UnsupportedProducer)
+        );
+
+        // Negative twin 2: `value` is also defined on a CFG edge binding.
+        let mut edge_fn = base_fn.clone();
+        let jump_inst = instruction(
+            SelectedInstructionId(2),
+            SelectedInstructionKind::Jump,
+            environment.constraint(keys.jump).unwrap(),
+            &[],
+        );
+        edge_fn.blocks[0].terminator = SelectedTerminator::Jump {
+            instruction: jump_inst,
+            successor: SelectedSuccessor {
+                block: SelectedBlockId(0),
+                psi_edge: Some(EdgeId::new(1).unwrap()),
+                source_target: semantic_vocabulary::BlockId::new(1).unwrap(),
+                role: SelectedSuccessorRole::Semantic,
+                bindings: vec![SelectedValueBinding {
+                    semantic: operation_operands::values::ValueBinding {
+                        argument: ValueId::new(1).unwrap(),
+                        parameter: ValueId::new(8).unwrap(),
+                        scalar_type: base_fn.virtual_registers[1].scalar_type,
+                    },
+                    transport: SelectedValueTransport::Registers {
+                        argument: addr,
+                        parameter: value,
+                    },
+                }],
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+        };
+        assert_eq!(
+            run_admit(&edge_fn, &environment, SelectedInstructionId(1)),
+            Err(RedundantExtensionError::UnsupportedProducer)
+        );
+    }
 }
