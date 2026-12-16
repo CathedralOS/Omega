@@ -2137,6 +2137,43 @@ fn evaluate_const_expression_in_env(
             ) {
                 return Some(value_id);
             }
+            // Pure compile-time machine calls in top-level `const` initializers
+            // (e.g. `const PLUGIN_ENTRY: LayoutStorage<...> = make_plugin_entry()`) are
+            // evaluated by the compile-time Psi evaluator rather than Stage 04 scalar folding;
+            // unresolved, boundary, or effectful calls remain strictly refused fail-closed.
+            let callee_sym = typed
+                .call_target_for_expression(expression_slot)
+                .or_else(|| {
+                    resolved
+                        .expression_symbol(dense_index, expression)
+                        .map(|sym| sym.raw())
+                })
+                .or_else(|| {
+                    call.callee
+                        .is_valid()
+                        .then(|| resolved.expression_symbol(dense_index, call.callee))
+                        .flatten()
+                        .map(|sym| sym.raw())
+                });
+            let is_pure_declared_machine = callee_sym
+                .and_then(|sym| index.machine_by_symbol(sym))
+                .is_some_and(|record| {
+                    !record.is_bodyless
+                        && match record.body_source {
+                            MachineBodySource::RootItem(handle) => {
+                                matches!(
+                                    syntax.items.item(handle),
+                                    Item::Machine(machine)
+                                        if machine.service_reaches.is_empty()
+                                            && machine.invokes.is_empty()
+                                )
+                            }
+                            MachineBodySource::ConformanceMember { .. } => false,
+                        }
+                });
+            if is_pure_declared_machine {
+                return None;
+            }
             if require_const {
                 prepared.record_refusal(PrepareRefusal {
                     kind: PrepareRefusalKind::NonConstExpression,
@@ -3596,6 +3633,12 @@ fn close_specializations(
                         prepared.metrics.conformance_checks_count =
                             prepared.metrics.conformance_checks_count.saturating_add(1);
                     }
+                    let is_layout_private_field_slot_intrinsic =
+                        callee_template.generic_param_count == 0
+                            && explicit_static_args.len() == 1
+                            && callee_machine.is_some_and(|machine| {
+                                machine.name.as_str(syntax) == "layout_plan_place_private_field"
+                            });
                     if callee_template.is_bodyless {
                         prepared.record_closed_call(
                             caller_spec,
@@ -3604,6 +3647,27 @@ fn close_specializations(
                                 application_id: callee_symbol_id,
                             },
                         );
+                    } else if is_layout_private_field_slot_intrinsic {
+                        let before_count = prepared.specialization_count();
+                        if let Some(callee_spec_id) = prepared.register_specialization(
+                            callee_template.symbol_id,
+                            callee_template.declaration_index,
+                            callee_template.is_nested,
+                            &[],
+                            callee_template.body_expression_base,
+                            callee_template.body_expression_count,
+                        ) {
+                            if prepared.specialization_count() > before_count {
+                                worklist.push(callee_spec_id);
+                            }
+                            prepared.record_closed_call(
+                                caller_spec,
+                                local_index,
+                                PreparedCallTarget::Machine {
+                                    spec_id: callee_spec_id,
+                                },
+                            );
+                        }
                     } else if callee_template.generic_param_count != call_type_args.len() {
                         let arg_handles = syntax.expressions.expression_handles(call.arguments);
                         let can_infer_all =
