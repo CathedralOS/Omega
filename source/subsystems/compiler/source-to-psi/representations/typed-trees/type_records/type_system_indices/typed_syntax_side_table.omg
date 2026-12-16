@@ -366,6 +366,11 @@ public data TypedSyntaxSideTable {
     // Indexed by the alias symbol. A carrier alone cannot distinguish an
     // unqualified scalar alias from a constrained or applied declaration.
     scalar_alias_targets: [u32; MAX_TYPED_SYMBOLS];
+    // Only a direct, unconstrained application on the declaring page
+    // records a target. The first names the installed alias template,
+    // the second the installed data declaration with an explicit provider.
+    provider_alias_targets: [u32; MAX_TYPED_SYMBOLS];
+    direct_provider_targets: [u32; MAX_TYPED_SYMBOLS];
     // The byte view keeps its storage type. The selected field domain
     // belongs to the declaration, independent of the active source page.
     byte_field_domains: [u32; MAX_TYPED_SYMBOLS];
@@ -1736,6 +1741,8 @@ public machine init_typed_side_table(
     typed.selection_names.count = 0;
     typed.selection_names.byte_len = 0;
     typed.scalar_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.provider_alias_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.direct_provider_targets = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.byte_field_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.boundary_count = 0;
     bump_boundary_epoch(typed);

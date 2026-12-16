@@ -1182,7 +1182,16 @@ public machine type_type_alias(
                                     match alias_sym > 0 && (alias_sym as u64) <= |tside|::MAX_TYPED_SYMBOLS {
                                         true -> {
                                             let target: u32 = scalar_alias_target(tables, resolved, definition, target_ty, typed);
+                                            let providers: |implementation_values|::AliasTargets = |implementation_values|::alias_targets(
+                                                tables,
+                                                resolved,
+                                                definition,
+                                                target_ty,
+                                                typed
+                                            );
                                             typed.scalar_alias_targets[(alias_sym - 1) as u64] = target;
+                                            typed.provider_alias_targets[(alias_sym - 1) as u64] = providers.template;
+                                            typed.direct_provider_targets[(alias_sym - 1) as u64] = providers.direct;
                                         },
                                         false -> {}
                                     };
