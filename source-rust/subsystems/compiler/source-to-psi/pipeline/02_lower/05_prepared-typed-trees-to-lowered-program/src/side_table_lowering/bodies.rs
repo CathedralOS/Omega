@@ -844,6 +844,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Ok(())
             }
             StatementNode::Assignment(assignment) => {
+                if let ExpressionNode::Name { members, .. } = *self
+                    .context
+                    .syntax
+                    .expressions
+                    .expression(assignment.target)
+                    && let [ident] = self
+                        .context
+                        .syntax
+                        .expressions
+                        .identifier_path_members(members)
+                    && ident.as_str(self.context.syntax) == "_"
+                {
+                    let value = self.lower_expression(assignment.value)?;
+                    out.push(Statement::Evaluate {
+                        expression: value,
+                        discards_result: true,
+                    });
+                    return Ok(());
+                }
                 let target_expr = self.lower_expression(assignment.target)?;
                 let mut value = self.lower_expression(assignment.value)?;
                 if let Some(dest_ty) = target_expr.result
@@ -1089,6 +1108,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     // Scalar dispatch: lower each arm as a guarded Statement::Arm, simplifying
                     // boolean literal patterns (`true` / `false`) and closing the final arm.
                     let arm_count = dispatch.arms.len();
+                    let exhaustive_bool_pair = arm_count == 2
+                        && matches!(dispatch.arms[0].guard, TransitionGuardNode::Always)
+                        && matches!(dispatch.arms[1].guard, TransitionGuardNode::Always)
+                        && matches!(
+                            (
+                                dispatch.arms[0].patterns.first().map(|p| p.pattern),
+                                dispatch.arms[1].patterns.first().map(|p| p.pattern),
+                            ),
+                            (
+                                Some(MatchPattern::Value(first_expr)),
+                                Some(MatchPattern::Value(second_expr)),
+                            ) if matches!(
+                                (
+                                    self.context.syntax.expressions.expression(first_expr),
+                                    self.context.syntax.expressions.expression(second_expr),
+                                ),
+                                (ExpressionNode::Boolean(true), ExpressionNode::Boolean(false))
+                                    | (ExpressionNode::Boolean(false), ExpressionNode::Boolean(true))
+                            )
+                        );
                     for (arm_index, arm) in dispatch.arms.iter().enumerate() {
                         let is_last = arm_index + 1 == arm_count;
                         let saved_subjects_len = self.saved_subjects.len();
@@ -1100,60 +1139,68 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         }
                         let target = self.lower_transition_target(arm.target)?;
                         let arm_origin = SourceOrigin::of(arm.source_span);
-                        let guard = match arm.patterns.first().map(|pat| pat.pattern) {
-                            None | Some(MatchPattern::Wildcard) => match arm.guard {
-                                TransitionGuardNode::Always => ArmGuard::Always,
-                                TransitionGuardNode::When(condition) => {
-                                    let cond_expr = self.lower_expression(condition)?;
+                        let guard = if is_last && exhaustive_bool_pair {
+                            ArmGuard::Always
+                        } else {
+                            match arm.patterns.first().map(|pat| pat.pattern) {
+                                None | Some(MatchPattern::Wildcard) => match arm.guard {
+                                    TransitionGuardNode::Always => ArmGuard::Always,
+                                    TransitionGuardNode::When(condition) => {
+                                        let cond_expr = self.lower_expression(condition)?;
+                                        if is_last {
+                                            ArmGuard::Final(cond_expr)
+                                        } else {
+                                            ArmGuard::When(cond_expr)
+                                        }
+                                    }
+                                },
+                                Some(MatchPattern::Value(pattern_expr)) => {
+                                    let cond_expr = match self
+                                        .context
+                                        .syntax
+                                        .expressions
+                                        .expression(pattern_expr)
+                                    {
+                                        ExpressionNode::Boolean(true) => subject_expr.clone(),
+                                        ExpressionNode::Boolean(false) => Expression {
+                                            call_context: None,
+                                            kind: ExpressionKind::Not(Box::new(
+                                                subject_expr.clone(),
+                                            )),
+                                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                                            source: arm_origin,
+                                        },
+                                        _ => {
+                                            let rhs = self.lower_expression(pattern_expr)?;
+                                            Expression {
+                                                call_context: None,
+                                                kind: ExpressionKind::Strict {
+                                                    operation: Strict::Equal,
+                                                    policy: None,
+                                                    left: Box::new(subject_expr.clone()),
+                                                    right: Box::new(rhs),
+                                                },
+                                                result: Some(ValueType::plain(ScalarType::Boolean)),
+                                                source: arm_origin,
+                                            }
+                                        }
+                                    };
                                     if is_last {
                                         ArmGuard::Final(cond_expr)
                                     } else {
                                         ArmGuard::When(cond_expr)
                                     }
                                 }
-                            },
-                            Some(MatchPattern::Value(pattern_expr)) => {
-                                let cond_expr = match self
-                                    .context
-                                    .syntax
-                                    .expressions
-                                    .expression(pattern_expr)
-                                {
-                                    ExpressionNode::Boolean(true) => subject_expr.clone(),
-                                    ExpressionNode::Boolean(false) => Expression {
-                                        call_context: None,
-                                        kind: ExpressionKind::Not(Box::new(subject_expr.clone())),
-                                        result: Some(ValueType::plain(ScalarType::Boolean)),
-                                        source: arm_origin,
-                                    },
-                                    _ => {
-                                        let rhs = self.lower_expression(pattern_expr)?;
-                                        Expression {
-                                            call_context: None,
-                                            kind: ExpressionKind::Strict {
-                                                operation: Strict::Equal,
-                                                policy: None,
-                                                left: Box::new(subject_expr.clone()),
-                                                right: Box::new(rhs),
-                                            },
-                                            result: Some(ValueType::plain(ScalarType::Boolean)),
-                                            source: arm_origin,
-                                        }
-                                    }
-                                };
-                                if is_last {
-                                    ArmGuard::Final(cond_expr)
-                                } else {
-                                    ArmGuard::When(cond_expr)
+                                Some(MatchPattern::Destructure(_)) => {
+                                    self.saved_subjects.truncate(saved_subjects_len);
+                                    return Err(refuse(
+                                        self.machine_id,
+                                        Construct::Machine,
+                                        Unserved::Transition(
+                                            "destructure pattern on scalar dispatch",
+                                        ),
+                                    ));
                                 }
-                            }
-                            Some(MatchPattern::Destructure(_)) => {
-                                self.saved_subjects.truncate(saved_subjects_len);
-                                return Err(refuse(
-                                    self.machine_id,
-                                    Construct::Machine,
-                                    Unserved::Transition("destructure pattern on scalar dispatch"),
-                                ));
                             }
                         };
                         self.saved_subjects.truncate(saved_subjects_len);
@@ -1678,7 +1725,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Indexed(indexed) => {
-                let base = self.lower_expression(indexed.collection)?;
+                let raw_base = self.lower_expression(indexed.collection)?;
+                let base = match raw_base.kind {
+                    ExpressionKind::Borrow { place, .. } => *place,
+                    _ => raw_base,
+                };
                 let Some(ValueType::Record(base_record_id, _, _)) = base.result else {
                     return Err(refuse(
                         self.machine_id,
@@ -1723,7 +1774,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         } => Some(ValueType::record(base_record_id)),
                         _ => result_type.or(Some(ValueType::record(base_record_id))),
                     };
-                    let view_base = if let StorageShape::FixedArray { element, .. } = base_shape {
+                    let view_base = if let StorageShape::FixedArray {
+                        element,
+                        qualification,
+                        ..
+                    } = base_shape
+                    {
+                        let view_record = self.context.intern_collection_view_record(
+                            element,
+                            qualification,
+                            terminal_psi::StructuralAccess::SharedBorrow,
+                        );
+                        let view_ty = Some(ValueType::record(view_record));
                         let view_expr = Expression {
                             call_context: None,
                             kind: ExpressionKind::CollectionView {
@@ -1732,7 +1794,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 element,
                                 contract: None,
                             },
-                            result: slice_result,
+                            result: view_ty,
                             source,
                         };
                         if start.is_none() && end.is_none() {
@@ -1742,6 +1804,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     } else {
                         base
                     };
+                    let subslice_result = view_base.result.or(slice_result);
                     let contract = Box::new(default_range_contract());
                     return Ok(Expression {
                         call_context: None,
@@ -1751,7 +1814,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             end,
                             contract,
                         },
-                        result: slice_result,
+                        result: subslice_result,
                         source,
                     });
                 }
@@ -1802,9 +1865,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         qualification,
                         length,
                     } => {
-                        let elem_result = result_type.or_else(|| {
+                        let elem_result =
                             element_value_type_for_record(self.context, element, qualification)
-                        });
+                                .or(result_type);
                         let mut contract = default_index_contract(CollectionPrimitive::ReadArray);
                         if let terminal_psi::ArrayExtent::Literal(array_len) = length {
                             let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).expect("u64");
@@ -1831,9 +1894,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         qualification,
                         ..
                     } => {
-                        let elem_result = result_type.or_else(|| {
+                        let elem_result =
                             element_value_type_for_record(self.context, element, qualification)
-                        });
+                                .or(result_type);
                         let contract = Box::new(default_index_contract(CollectionPrimitive::Read));
                         Ok(Expression {
                             call_context: None,
@@ -1875,7 +1938,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if let Some(symbol_id) = symbol {
                     // 1. Local or formal slot bound by Stage 02 SymbolId.
                     if let Some(slot) = self.scope.lookup_symbol(symbol_id.raw()) {
-                        let slot_type = result_type.or_else(|| self.scope.slots.get(slot).copied());
+                        let slot_type = self.scope.slots.get(slot).copied().or(result_type);
                         return Ok(Expression {
                             call_context: None,
                             kind: ExpressionKind::Slot(slot),
@@ -1922,7 +1985,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         return Ok(substituted.clone());
                     }
                     if let Some(slot) = self.scope.lookup_name(ident_name) {
-                        let slot_type = result_type.or_else(|| self.scope.slots.get(slot).copied());
+                        let slot_type = self.scope.slots.get(slot).copied().or(result_type);
                         return Ok(Expression {
                             call_context: None,
                             kind: ExpressionKind::Slot(slot),
@@ -2252,6 +2315,59 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         source,
                     }),
                     other => {
+                        if let (
+                            Some(ValueType::Scalar(ScalarType::IeeeFloat(left_fmt), _)),
+                            Some(ValueType::Scalar(ScalarType::IeeeFloat(right_fmt), _)),
+                        ) = (left.result, right.result)
+                            && left_fmt == right_fmt
+                        {
+                            let float_op_name = match other {
+                                BinaryOperator::Add => Some(("Float::add", false)),
+                                BinaryOperator::Subtract => Some(("Float::subtract", false)),
+                                BinaryOperator::Multiply => Some(("Float::multiply", false)),
+                                BinaryOperator::Divide => Some(("Float::divide", false)),
+                                BinaryOperator::Equal => Some(("Float::equal", true)),
+                                BinaryOperator::NotEqual => Some(("Float::not_equal", true)),
+                                BinaryOperator::Less => Some(("Float::less", true)),
+                                BinaryOperator::LessOrEqual => Some(("Float::less_or_equal", true)),
+                                BinaryOperator::Greater => Some(("Float::greater", true)),
+                                BinaryOperator::GreaterOrEqual => {
+                                    Some(("Float::greater_or_equal", true))
+                                }
+                                _ => None,
+                            };
+                            if let Some((op_name, is_comparison)) = float_op_name {
+                                let float_ty = ValueType::plain(ScalarType::IeeeFloat(left_fmt));
+                                let boundary_id = self.context.intern_float_binary_boundary(
+                                    op_name,
+                                    left_fmt,
+                                    is_comparison,
+                                );
+                                let call_result = if is_comparison {
+                                    Some(ValueType::plain(ScalarType::Boolean))
+                                } else {
+                                    Some(float_ty)
+                                };
+                                return Ok(Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Call {
+                                        callee: CallTarget::Boundary {
+                                            boundary: boundary_id,
+                                            installed_interrupt: None,
+                                        },
+                                        required_contract: None,
+                                        static_reach_binding: None,
+                                        static_reach_arguments: Vec::new(),
+                                        forwarded_binders: Vec::new(),
+                                        proof_arguments: Vec::new(),
+                                        arguments: vec![left, right],
+                                        designated: None,
+                                    },
+                                    result: call_result,
+                                    source,
+                                });
+                            }
+                        }
                         let strict_op = lower_binary_operator(other);
                         let operand_policy = if strict_op.is_comparison() {
                             None
@@ -2440,7 +2556,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .last()
                             .map(|ident| ident.as_str(self.context.syntax))
                             .unwrap_or("");
-                        let semantic_policy = match domain_name {
+                        let leaf_domain = domain_name.rsplit("::").next().unwrap_or(domain_name);
+                        let semantic_policy = match leaf_domain {
                             "Wrapping" => Some(Policy::Wrapping),
                             "Saturating" => Some(Policy::Saturating),
                             "Trapping" => Some(Policy::Trapping),
@@ -2638,6 +2755,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Call(call) => {
+                if let Some(atomic_expr) = self.try_lower_atomic_call(&call, result_type, source)? {
+                    return Ok(atomic_expr);
+                }
                 let target_name = call.target.as_str(self.context.syntax).to_owned();
                 let call_path = extract_call_path(self.context, call.receiver, &target_name);
                 let call_span = self.context.syntax.expressions.source_span(handle);
@@ -2829,6 +2949,22 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 Unserved::Expression("unknown sum case in struct literal"),
                             )
                         })?;
+                    let case_field_types: Vec<Option<ValueType>> = self
+                        .context
+                        .records
+                        .get(record_id)
+                        .and_then(|rec| match &rec.shape {
+                            StorageShape::Sum(cases) => cases.get(case_index),
+                            _ => None,
+                        })
+                        .map(|case_ty| {
+                            case_ty
+                                .fields
+                                .iter()
+                                .map(|field| Some(field.value_type))
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     let payload_names = &metadata.case_field_names[case_index];
                     let mut fields = Vec::with_capacity(literal_fields.len());
                     for (ordinal, field) in literal_fields.iter().enumerate() {
@@ -2837,7 +2973,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .iter()
                             .position(|name| name == field_name)
                             .unwrap_or(ordinal);
-                        let value = self.lower_expression(field.value)?;
+                        let mut value = self.lower_expression(field.value)?;
+                        if let Some(Some(expected_ty)) = case_field_types.get(field_index) {
+                            if matches!(value.kind, ExpressionKind::Borrow { .. })
+                                && let ValueType::Record(ref_rec_id, _, _) = *expected_ty
+                                && self.context.records.get(ref_rec_id).is_some_and(|rec| {
+                                    matches!(rec.shape, StorageShape::Reference { .. })
+                                })
+                            {
+                                value.result = Some(*expected_ty);
+                            } else if value.result != Some(*expected_ty) {
+                                self.coerce_literal_expression(
+                                    field.value,
+                                    &mut value,
+                                    *expected_ty,
+                                );
+                            }
+                        }
                         fields.push((field_index, value));
                     }
                     Ok(Expression {
@@ -2853,6 +3005,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     })
                 } else {
                     // Record construction: `Point { x: 1, y: 2 }`
+                    let record_field_types: Vec<Option<ValueType>> = self
+                        .context
+                        .records
+                        .get(record_id)
+                        .map(|rec| {
+                            rec.fields()
+                                .iter()
+                                .map(|field| Some(field.value_type))
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     let mut fields = Vec::with_capacity(literal_fields.len());
                     for (ordinal, field) in literal_fields.iter().enumerate() {
                         let field_name = field.name.as_str(self.context.syntax);
@@ -2861,7 +3024,23 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             .iter()
                             .position(|name| name == field_name)
                             .unwrap_or(ordinal);
-                        let value = self.lower_expression(field.value)?;
+                        let mut value = self.lower_expression(field.value)?;
+                        if let Some(Some(expected_ty)) = record_field_types.get(field_index) {
+                            if matches!(value.kind, ExpressionKind::Borrow { .. })
+                                && let ValueType::Record(ref_rec_id, _, _) = *expected_ty
+                                && self.context.records.get(ref_rec_id).is_some_and(|rec| {
+                                    matches!(rec.shape, StorageShape::Reference { .. })
+                                })
+                            {
+                                value.result = Some(*expected_ty);
+                            } else if value.result != Some(*expected_ty) {
+                                self.coerce_literal_expression(
+                                    field.value,
+                                    &mut value,
+                                    *expected_ty,
+                                );
+                            }
+                        }
                         fields.push((field_index, value));
                     }
                     Ok(Expression {
@@ -2878,13 +3057,24 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 }
             }
             ExpressionNode::Member(member) => {
-                let base = self.lower_expression(member.receiver)?;
-                let Some(ValueType::Record(record_id, _, _)) = base.result else {
+                let raw_base = self.lower_expression(member.receiver)?;
+                let base = match raw_base.kind {
+                    ExpressionKind::Borrow { place, .. } => *place,
+                    _ => raw_base,
+                };
+                let Some(ValueType::Record(raw_record_id, _, _)) = base.result else {
                     return Err(refuse(
                         self.machine_id,
                         Construct::Machine,
                         Unserved::Expression("member access on non-record receiver"),
                     ));
+                };
+                let record_id = match self.context.records.get(raw_record_id) {
+                    Some(rec) => match rec.shape {
+                        StorageShape::Reference { referent, .. } => referent,
+                        _ => raw_record_id,
+                    },
+                    None => raw_record_id,
                 };
                 let member_name = member.member.as_str(self.context.syntax).to_owned();
                 if let Some(record_row) = self.context.records.get(record_id)
@@ -3022,13 +3212,13 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             )
                         })?
                 };
-                let effective_result = result_type.or_else(|| {
-                    self.context
-                        .records
-                        .get(record_id)
-                        .and_then(|record| record.fields().get(field_index))
-                        .map(|field| field.value_type)
-                });
+                let effective_result = self
+                    .context
+                    .records
+                    .get(record_id)
+                    .and_then(|record| record.fields().get(field_index))
+                    .map(|field| field.value_type)
+                    .or(result_type);
                 Ok(Expression {
                     call_context: None,
                     kind: ExpressionKind::Field {
@@ -3046,7 +3236,42 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     ExpressionKind::CollectionSubslice { .. }
                         | ExpressionKind::CollectionView { .. }
                 ) {
-                    if let Some(ty) = result_type {
+                    let structural_access = match borrow.access {
+                        language_core::ReferenceAccess::Shared => {
+                            terminal_psi::StructuralAccess::SharedBorrow
+                        }
+                        language_core::ReferenceAccess::Mutable => {
+                            terminal_psi::StructuralAccess::MutableBorrow
+                        }
+                        language_core::ReferenceAccess::WriteOnly => {
+                            terminal_psi::StructuralAccess::WriteOnlyBorrow
+                        }
+                    };
+                    if let ExpressionKind::CollectionView {
+                        access, element, ..
+                    } = &mut place.kind
+                    {
+                        *access = borrow.access;
+                        let view_rec = self.context.intern_collection_view_record(
+                            *element,
+                            crate::body::Qualification::NONE,
+                            structural_access,
+                        );
+                        place.result = Some(ValueType::record(view_rec));
+                    } else if let ExpressionKind::CollectionSubslice { base, .. } = &mut place.kind
+                        && let ExpressionKind::CollectionView {
+                            access, element, ..
+                        } = &mut base.kind
+                    {
+                        *access = borrow.access;
+                        let view_rec = self.context.intern_collection_view_record(
+                            *element,
+                            crate::body::Qualification::NONE,
+                            structural_access,
+                        );
+                        base.result = Some(ValueType::record(view_rec));
+                        place.result = Some(ValueType::record(view_rec));
+                    } else if let Some(ty) = result_type {
                         place.result = Some(ty);
                     }
                     return Ok(place);
@@ -3911,6 +4136,293 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             PreparedConstValue::NullaryCase { .. } | PreparedConstValue::EvaluatedRef { .. } => {
                 Ok(None)
             }
+        }
+    }
+
+    fn try_lower_atomic_call(
+        &mut self,
+        call: &syntax_trees::expression::TableCallExpression,
+        result_type: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        let arg_handles: Vec<ExpressionHandle> = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .to_vec();
+
+        // 1. `|atomic|::fence(FenceOrdering::...)`
+        let target_name = call.target.as_str(self.context.syntax);
+        let is_fence = target_name == "fence"
+            || target_name.ends_with("::fence")
+            || (call.callee.is_valid()
+                && matches!(
+                    self.context.syntax.expressions.expression(call.callee),
+                    ExpressionNode::Name { members, .. }
+                        if self
+                            .context
+                            .syntax
+                            .expressions
+                            .identifier_path_members(*members)
+                            .last()
+                            .is_some_and(|ident| ident.as_str(self.context.syntax) == "fence")
+                ));
+        if is_fence
+            && arg_handles.len() == 1
+            && let Some(ordering) = self.parse_fence_ordering(arg_handles[0])
+        {
+            return Ok(Some(Expression {
+                call_context: None,
+                kind: ExpressionKind::Atomic(AtomicOperation::Fence(ordering)),
+                result: None,
+                source,
+            }));
+        }
+
+        // 2. Method calls on an `AtomicCell` receiver (`cell.value.load(...)`, `store(...)`, etc.)
+        let (recv_handle, method_name): (ExpressionHandle, String) =
+            if call.receiver.is_valid() && !call.target_is_static {
+                (call.receiver, target_name.to_owned())
+            } else if call.callee.is_valid()
+                && let ExpressionNode::Member(member) =
+                    self.context.syntax.expressions.expression(call.callee)
+            {
+                (
+                    member.receiver,
+                    member.member.as_str(self.context.syntax).to_owned(),
+                )
+            } else {
+                return Ok(None);
+            };
+
+        let is_atomic_method = matches!(
+            method_name.as_str(),
+            "load"
+                | "store"
+                | "swap"
+                | "fetch_add"
+                | "fetch_sub"
+                | "fetch_and"
+                | "fetch_or"
+                | "fetch_xor"
+                | "compare_exchange"
+                | "compare_exchange_once"
+        );
+        if !is_atomic_method {
+            return Ok(None);
+        }
+
+        let place = self.lower_expression(recv_handle)?;
+        let Some(ValueType::Record(record_id, _, _)) = place.result else {
+            return Ok(None);
+        };
+        let Some((cell, resident_qual)) =
+            self.context
+                .records
+                .get(record_id)
+                .and_then(|rec| match rec.shape {
+                    StorageShape::AtomicCell(cell, qual) => Some((cell, qual)),
+                    _ => None,
+                })
+        else {
+            return Ok(None);
+        };
+        let resident_ty = ValueType::Scalar(cell.scalar_type(), resident_qual);
+
+        let (event, operands, custody, expr_result) = match method_name.as_str() {
+            "load" => {
+                if arg_handles.len() != 1 {
+                    return Ok(None);
+                }
+                let Some(ordering) = self.parse_memory_ordering(arg_handles[0]) else {
+                    return Ok(None);
+                };
+                (
+                    terminal_psi::AtomicAccessEvent::Load { ordering },
+                    Vec::new(),
+                    language_core::atomic::AtomicExpressionResultCustody::Scalar,
+                    result_type.or(Some(resident_ty)),
+                )
+            }
+            "store" => {
+                if arg_handles.len() != 2 {
+                    return Ok(None);
+                }
+                let Some(ordering) = self.parse_memory_ordering(arg_handles[1]) else {
+                    return Ok(None);
+                };
+                let mut val = self.lower_expression(arg_handles[0])?;
+                if val.result != Some(resident_ty) {
+                    self.coerce_literal_expression(arg_handles[0], &mut val, resident_ty);
+                }
+                (
+                    terminal_psi::AtomicAccessEvent::Store { value: 0, ordering },
+                    vec![val],
+                    language_core::atomic::AtomicExpressionResultCustody::Scalar,
+                    None,
+                )
+            }
+            "swap" => {
+                if arg_handles.len() != 2 {
+                    return Ok(None);
+                }
+                let Some(ordering) = self.parse_memory_ordering(arg_handles[1]) else {
+                    return Ok(None);
+                };
+                let mut val = self.lower_expression(arg_handles[0])?;
+                if val.result != Some(resident_ty) {
+                    self.coerce_literal_expression(arg_handles[0], &mut val, resident_ty);
+                }
+                (
+                    terminal_psi::AtomicAccessEvent::Swap { value: 0, ordering },
+                    vec![val],
+                    language_core::atomic::AtomicExpressionResultCustody::Scalar,
+                    result_type.or(Some(resident_ty)),
+                )
+            }
+            "fetch_add" | "fetch_sub" | "fetch_and" | "fetch_or" | "fetch_xor" => {
+                if arg_handles.len() != 2 {
+                    return Ok(None);
+                }
+                let Some(ordering) = self.parse_memory_ordering(arg_handles[1]) else {
+                    return Ok(None);
+                };
+                let mut val = self.lower_expression(arg_handles[0])?;
+                if val.result != Some(resident_ty) {
+                    self.coerce_literal_expression(arg_handles[0], &mut val, resident_ty);
+                }
+                let operation = match method_name.as_str() {
+                    "fetch_add" => terminal_psi::AtomicReadModifyWrite::FetchAdd,
+                    "fetch_sub" => terminal_psi::AtomicReadModifyWrite::FetchSub,
+                    "fetch_and" => terminal_psi::AtomicReadModifyWrite::FetchAnd,
+                    "fetch_or" => terminal_psi::AtomicReadModifyWrite::FetchOr,
+                    _ => terminal_psi::AtomicReadModifyWrite::FetchXor,
+                };
+                (
+                    terminal_psi::AtomicAccessEvent::ReadModifyWrite {
+                        operation,
+                        operand: 0,
+                        ordering,
+                    },
+                    vec![val],
+                    language_core::atomic::AtomicExpressionResultCustody::Scalar,
+                    result_type.or(Some(resident_ty)),
+                )
+            }
+            "compare_exchange" | "compare_exchange_once" => {
+                if arg_handles.len() != 4 {
+                    return Ok(None);
+                }
+                let Some(success) = self.parse_memory_ordering(arg_handles[2]) else {
+                    return Ok(None);
+                };
+                let Some(failure) = self.parse_memory_ordering(arg_handles[3]) else {
+                    return Ok(None);
+                };
+                let mut expected = self.lower_expression(arg_handles[0])?;
+                if expected.result != Some(resident_ty) {
+                    self.coerce_literal_expression(arg_handles[0], &mut expected, resident_ty);
+                }
+                let mut replacement = self.lower_expression(arg_handles[1])?;
+                if replacement.result != Some(resident_ty) {
+                    self.coerce_literal_expression(arg_handles[1], &mut replacement, resident_ty);
+                }
+                let (event, custody) = if method_name == "compare_exchange" {
+                    (
+                        terminal_psi::AtomicAccessEvent::CompareExchange {
+                            expected: 0,
+                            replacement: 1,
+                            success,
+                            failure,
+                        },
+                        language_core::atomic::AtomicExpressionResultCustody::Exchange(
+                            language_core::atomic::AtomicCompareExchangeOutcomeIdentity::AtomicCompareExchangeOutcome,
+                        ),
+                    )
+                } else {
+                    (
+                        terminal_psi::AtomicAccessEvent::CompareExchangeOnce {
+                            custody: language_core::atomic::AtomicCompareExchangeOnceResultCustody {
+                                attempt:
+                                    language_core::atomic::AtomicCompareExchangeAttemptAxis::SingleAttempt,
+                                observation:
+                                    language_core::atomic::AtomicCompareExchangeObservationAxis::NonObserving,
+                                outcome_identity:
+                                    language_core::atomic::AtomicCompareExchangeOutcomeIdentity::AtomicCompareExchangeOnceOutcome,
+                            },
+                            expected: 0,
+                            replacement: 1,
+                            success,
+                            failure,
+                        },
+                        language_core::atomic::AtomicExpressionResultCustody::Exchange(
+                            language_core::atomic::AtomicCompareExchangeOutcomeIdentity::AtomicCompareExchangeOnceOutcome,
+                        ),
+                    )
+                };
+                (event, vec![expected, replacement], custody, result_type)
+            }
+            _ => return Ok(None),
+        };
+
+        Ok(Some(Expression {
+            call_context: None,
+            kind: ExpressionKind::Atomic(AtomicOperation::Access(AtomicAccess {
+                place: Box::new(place),
+                event,
+                operands,
+                result: custody,
+                installs: None,
+            })),
+            result: expr_result,
+            source,
+        }))
+    }
+
+    fn parse_memory_ordering(
+        &self,
+        expr_handle: ExpressionHandle,
+    ) -> Option<language_core::atomic::MemoryOrdering> {
+        let leaf = match self.context.syntax.expressions.expression(expr_handle) {
+            ExpressionNode::Name { members, .. } => self
+                .context
+                .syntax
+                .expressions
+                .identifier_path_members(*members)
+                .last()
+                .map(|ident| ident.as_str(self.context.syntax)),
+            _ => None,
+        }?;
+        match leaf {
+            "NoOrdering" => Some(language_core::atomic::MemoryOrdering::NoOrdering),
+            "Receive" => Some(language_core::atomic::MemoryOrdering::Receive),
+            "Publish" => Some(language_core::atomic::MemoryOrdering::Publish),
+            "ReceivePublish" => Some(language_core::atomic::MemoryOrdering::ReceivePublish),
+            "GlobalOrder" => Some(language_core::atomic::MemoryOrdering::GlobalOrder),
+            _ => None,
+        }
+    }
+
+    fn parse_fence_ordering(
+        &self,
+        expr_handle: ExpressionHandle,
+    ) -> Option<terminal_psi::FenceOrdering> {
+        let leaf = match self.context.syntax.expressions.expression(expr_handle) {
+            ExpressionNode::Name { members, .. } => self
+                .context
+                .syntax
+                .expressions
+                .identifier_path_members(*members)
+                .last()
+                .map(|ident| ident.as_str(self.context.syntax)),
+            _ => None,
+        }?;
+        match leaf {
+            "Receive" => Some(terminal_psi::FenceOrdering::Receive),
+            "Publish" => Some(terminal_psi::FenceOrdering::Publish),
+            "ReceivePublish" => Some(terminal_psi::FenceOrdering::ReceivePublish),
+            _ => None,
         }
     }
 
