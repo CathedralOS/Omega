@@ -1,0 +1,348 @@
+// Zero-cap `u64` inline bitmask fast path (indices 0..64) with transparent
+// growable slice spill for indices >= 64, and O(1) `has_spill` dirty gating.
+//
+// Used by Stage 06 loan/tag/init tracking so <= 64 items run in a single CPU
+// register without touching spill memory, while > 64 items spill cleanly into
+// caller-owned `[u64]` slices with zero hard caps.
+
+public data InlineBitmaskSet [copy] {
+    inline_bits: u64;
+    has_spill: bool;
+    spill_word_count: u64;
+}
+
+public machine bitmask_empty(
+) -> InlineBitmaskSet {
+    InlineBitmaskSet { inline_bits: 0u64, has_spill: false, spill_word_count: 0u64 }
+}
+
+public machine bitmask_is_empty(
+    set: @InlineBitmaskSet,
+    spill: @[u64]
+) -> bool {
+    match set.inline_bits != 0u64 {
+        true -> false,
+        false ->
+            match !set.has_spill || set.spill_word_count == 0u64 {
+                true -> true,
+                false -> {
+                    let limit: u64 = match set.spill_word_count <= spill.length {
+                        true -> set.spill_word_count,
+                        false -> spill.length
+                    };
+                    all_zero_words(spill, 0u64, limit)
+                }
+            }
+    }
+
+    machine all_zero_words(
+        words: @[u64],
+        word_index: u64,
+        limit: u64
+    ) -> bool
+        requires word_index <= limit && limit <= words.length
+        terminates by limit - word_index
+    {
+        transition word_index >= limit {
+            true -> true,
+            false -> {
+                transition words[word_index] != 0u64 {
+                    true -> false,
+                    false -> all_zero_words(words, word_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+public machine bitmask_insert(
+    set: @mutable InlineBitmaskSet,
+    spill: @mutable [u64],
+    bit_index: u64
+) -> bool {
+    transition bit_index < 64u64 {
+        true -> {
+            set.inline_bits = set.inline_bits | (1u64 << bit_index);
+            true
+        },
+        false -> {
+            let spill_bit: u64 = bit_index - 64u64;
+            let word_index: u64 = spill_bit >> 6u64;
+            let bit_in_word: u64 = spill_bit & 63u64;
+            transition word_index < spill.length {
+                false -> false,
+                true -> {
+                    spill[word_index] = spill[word_index] | (1u64 << bit_in_word);
+                    set.has_spill = true;
+                    let needed: u64 = word_index + 1u64;
+                    match needed > set.spill_word_count {
+                        true -> {
+                            set.spill_word_count = needed;
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
+public machine bitmask_remove(
+    set: @mutable InlineBitmaskSet,
+    spill: @mutable [u64],
+    bit_index: u64
+) {
+    transition bit_index < 64u64 {
+        true -> {
+            let mask: u64 = 1u64 << bit_index;
+            set.inline_bits = set.inline_bits & (mask ^ 18446744073709551615u64);
+        },
+        false -> {
+            transition !set.has_spill {
+                true -> {},
+                false -> {
+                    let spill_bit: u64 = bit_index - 64u64;
+                    let word_index: u64 = spill_bit >> 6u64;
+                    let bit_in_word: u64 = spill_bit & 63u64;
+                    transition word_index < spill.length && word_index < set.spill_word_count {
+                        true -> {
+                            let mask: u64 = 1u64 << bit_in_word;
+                            spill[word_index] = spill[word_index] & (mask ^ 18446744073709551615u64);
+                        },
+                        false -> {}
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bitmask_contains(
+    set: @InlineBitmaskSet,
+    spill: @[u64],
+    bit_index: u64
+) -> bool {
+    match bit_index < 64u64 {
+        true -> (set.inline_bits & (1u64 << bit_index)) != 0u64,
+        false ->
+            match !set.has_spill {
+                true -> false,
+                false -> {
+                    let spill_bit: u64 = bit_index - 64u64;
+                    let word_index: u64 = spill_bit >> 6u64;
+                    let bit_in_word: u64 = spill_bit & 63u64;
+                    word_index < set.spill_word_count && word_index < spill.length && (spill[word_index] & (1u64 << bit_in_word)) != 0u64
+                }
+            }
+    }
+}
+
+public machine bitmask_overlaps(
+    left: @InlineBitmaskSet,
+    left_spill: @[u64],
+    right: @InlineBitmaskSet,
+    right_spill: @[u64]
+) -> bool {
+    match (left.inline_bits & right.inline_bits) != 0u64 {
+        true -> true,
+        false ->
+            match !left.has_spill || !right.has_spill {
+                true -> false,
+                false -> {
+                    let min_active: u64 = match left.spill_word_count <= right.spill_word_count {
+                        true -> left.spill_word_count,
+                        false -> right.spill_word_count
+                    };
+                    let min_left: u64 = match min_active <= left_spill.length {
+                        true -> min_active,
+                        false -> left_spill.length
+                    };
+                    let limit: u64 = match min_left <= right_spill.length {
+                        true -> min_left,
+                        false -> right_spill.length
+                    };
+                    scan_overlap(left_spill, right_spill, 0u64, limit)
+                }
+            }
+    }
+
+    machine scan_overlap(
+        left_words: @[u64],
+        right_words: @[u64],
+        word_index: u64,
+        limit: u64
+    ) -> bool
+        requires word_index <= limit && limit <= left_words.length && limit <= right_words.length
+        terminates by limit - word_index
+    {
+        transition word_index >= limit {
+            true -> false,
+            false -> {
+                transition (left_words[word_index] & right_words[word_index]) != 0u64 {
+                    true -> true,
+                    false -> scan_overlap(left_words, right_words, word_index + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+public machine bitmask_union(
+    dest: @mutable InlineBitmaskSet,
+    dest_spill: @mutable [u64],
+    src: @InlineBitmaskSet,
+    src_spill: @[u64]
+) -> bool {
+    dest.inline_bits = dest.inline_bits | src.inline_bits;
+    transition !src.has_spill || src.spill_word_count == 0u64 {
+        true -> true,
+        false -> {
+            let src_limit: u64 = match src.spill_word_count <= src_spill.length {
+                true -> src.spill_word_count,
+                false -> src_spill.length
+            };
+            transition src_limit > dest_spill.length {
+                true -> false,
+                false -> {
+                    or_words(dest_spill, src_spill, 0u64, src_limit);
+                    dest.has_spill = true;
+                    match src_limit > dest.spill_word_count {
+                        true -> {
+                            dest.spill_word_count = src_limit;
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+        }
+    }
+
+    machine or_words(
+        dest_words: @mutable [u64],
+        src_words: @[u64],
+        word_index: u64,
+        limit: u64
+    )
+        requires word_index <= limit && limit <= dest_words.length && limit <= src_words.length
+        terminates by limit - word_index
+    {
+        transition word_index < limit {
+            true -> {
+                dest_words[word_index] = dest_words[word_index] | src_words[word_index];
+                or_words(dest_words, src_words, word_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine bitmask_intersect(
+    dest: @mutable InlineBitmaskSet,
+    dest_spill: @mutable [u64],
+    other: @InlineBitmaskSet,
+    other_spill: @[u64]
+) {
+    dest.inline_bits = dest.inline_bits & other.inline_bits;
+    transition !dest.has_spill || dest.spill_word_count == 0u64 {
+        true -> {},
+        false -> {
+            let dest_limit: u64 = match dest.spill_word_count <= dest_spill.length {
+                true -> dest.spill_word_count,
+                false -> dest_spill.length
+            };
+            let other_limit: u64 = match other.has_spill {
+                true ->
+                    match other.spill_word_count <= other_spill.length {
+                        true -> other.spill_word_count,
+                        false -> other_spill.length
+                    },
+                false -> 0u64
+            };
+            let common_limit: u64 = match dest_limit <= other_limit {
+                true -> dest_limit,
+                false -> other_limit
+            };
+            and_words(dest_spill, other_spill, 0u64, common_limit);
+            zero_tail(dest_spill, common_limit, dest_limit);
+            dest.spill_word_count = common_limit;
+            dest.has_spill = common_limit > 0u64;
+        }
+    }
+
+    machine and_words(
+        dest_words: @mutable [u64],
+        other_words: @[u64],
+        word_index: u64,
+        limit: u64
+    )
+        requires word_index <= limit && limit <= dest_words.length && limit <= other_words.length
+        terminates by limit - word_index
+    {
+        transition word_index < limit {
+            true -> {
+                dest_words[word_index] = dest_words[word_index] & other_words[word_index];
+                and_words(dest_words, other_words, word_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine zero_tail(
+        words: @mutable [u64],
+        word_index: u64,
+        limit: u64
+    )
+        requires word_index <= limit && limit <= words.length
+        terminates by limit - word_index
+    {
+        transition word_index < limit {
+            true -> {
+                words[word_index] = 0u64;
+                zero_tail(words, word_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
+
+// O(1) dirty-gated clear: skips the spill slice completely when `!set.has_spill`.
+public machine bitmask_clear(
+    set: @mutable InlineBitmaskSet,
+    spill: @mutable [u64]
+) {
+    set.inline_bits = 0u64;
+    transition !set.has_spill || set.spill_word_count == 0u64 {
+        true -> {
+            set.has_spill = false;
+            set.spill_word_count = 0u64;
+        },
+        false -> {
+            let limit: u64 = match set.spill_word_count <= spill.length {
+                true -> set.spill_word_count,
+                false -> spill.length
+            };
+            clear_words(spill, 0u64, limit);
+            set.has_spill = false;
+            set.spill_word_count = 0u64;
+        }
+    }
+
+    machine clear_words(
+        words: @mutable [u64],
+        word_index: u64,
+        limit: u64
+    )
+        requires word_index <= limit && limit <= words.length
+        terminates by limit - word_index
+    {
+        transition word_index < limit {
+            true -> {
+                words[word_index] = 0u64;
+                clear_words(words, word_index + 1u64, limit)
+            },
+            false -> {}
+        }
+    }
+}
