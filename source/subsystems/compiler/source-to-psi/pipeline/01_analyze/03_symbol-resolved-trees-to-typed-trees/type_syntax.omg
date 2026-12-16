@@ -418,6 +418,46 @@ machine builtin_special_name_type(
     }
 }
 
+machine sole_trait_state_signature(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    trait_sym: u32
+) -> u32 {
+    let limit: u64 = resolved.symbol_count as u64;
+    transition trait_sym > 0u32 && limit <= |rside|::MAX_SYMBOLS {
+        false -> |tside|::TYPE_NONE,
+        true -> scan(resolved, typed, trait_sym, 0u64, limit, 0u32)
+    }
+
+    machine scan(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        trait_sym: u32,
+        index: u64,
+        limit: u64,
+        found: u32
+    ) -> u32
+        requires index <= limit && limit <= |rside|::MAX_SYMBOLS
+        terminates by limit - index
+    {
+        transition index < limit {
+            false ->
+                match found != 0u32 {
+                    true -> |type_declarations|::get_sym_type(typed, found),
+                    false -> |tside|::TYPE_NONE
+                },
+            true -> {
+                let is_state: bool = resolved.symbol_parent[index] == trait_sym && resolved.symbol_kind[index] == |rside|::KIND_STATE;
+                transition {
+                    !is_state -> scan(resolved, typed, trait_sym, index + 1u64, limit, found),
+                    found != 0u32 -> |tside|::TYPE_NONE,
+                    _ -> scan(resolved, typed, trait_sym, index + 1u64, limit, (index + 1u64) as u32)
+                }
+            }
+        }
+    }
+}
+
 machine resolve_callable_type(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable,
@@ -429,9 +469,16 @@ machine resolve_callable_type(
         kind == |tside|::TY_KIND_DATA -> {
             let sym: u32 = |tside|::type_data_a(@typed.pool, candidate);
             let target: u32 = |type_declarations|::get_sym_type(typed, sym);
-            match |tside|::type_kind(@typed.pool, target) == |tside|::TY_KIND_MACHINE {
-                true -> target,
-                false -> candidate
+            match {
+                |tside|::type_kind(@typed.pool, target) == |tside|::TY_KIND_MACHINE -> target,
+                |type_declarations|::lookup_symbol_kind(resolved, sym) == |rside|::KIND_TRAIT -> {
+                    let state_ty: u32 = sole_trait_state_signature(resolved, typed, sym);
+                    match |tside|::type_kind(@typed.pool, state_ty) == |tside|::TY_KIND_MACHINE {
+                        true -> state_ty,
+                        false -> candidate
+                    }
+                },
+                _ -> candidate
             }
         },
         kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
@@ -5050,6 +5097,7 @@ public machine type_measure_body(
         !|tside|::is_ok(typed) -> {},
         count > parameters.items.length || (!declaration.lexicographic && declaration.body.count != 1) || (declaration.lexicographic && declaration.body.count == 0) ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
+        declaration.lexicographic -> {},
         _ -> {
             // read/clauses/rankings.rs checks the scalar result against the
             // declared return type when the ranking is applied to a subject.
