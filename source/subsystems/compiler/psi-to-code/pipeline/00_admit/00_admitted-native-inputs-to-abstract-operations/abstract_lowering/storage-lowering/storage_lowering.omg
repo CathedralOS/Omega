@@ -144,7 +144,7 @@ public machine admit_borrowed_window_root(
                             }
                         },
                         _ -> {
-                            match place.place_kind == PLACE_KIND_OPERATION_RESULT && !place.has_content_entry_claim {
+                            match place.place_kind == PLACE_KIND_OPERATION_RESULT && place.access == ACCESS_OWNED && !place.has_content_entry_claim {
                                 true -> WINDOW_ROOT_OWNED_RESULT,
                                 _ -> WINDOW_ROOT_REJECTED
                             }
@@ -170,15 +170,22 @@ public machine admit_window_store_loan(
     valid_root && (has_loan || is_whole_owned_store)
 }
 
-// Mirrors single-lookup `structural_scalar_fields.rs::store_destination`.
+// Mirrors single-lookup `structural_scalar_fields.rs::store_destination` and writable-access rules.
 public machine resolve_store_destination_kind(
     place: StoragePlaceDescriptor
 ) -> u8 {
-    match place.has_unique_declaration {
+    let valid_tags: bool = place.access <= ACCESS_WRITE_ONLY_BORROW && place.multiplicity <= MULTIPLICITY_LINEAR;
+    match place.has_unique_declaration && valid_tags {
         false -> STORE_DESTINATION_REJECTED,
         _ -> {
             match place.place_kind == PLACE_KIND_ENTRY_PARAMETER {
-                true -> STORE_DESTINATION_PARAMETER,
+                true -> {
+                    let writable_entry: bool = place.access == ACCESS_OWNED || place.access == ACCESS_MUTABLE_BORROW || place.access == ACCESS_WRITE_ONLY_BORROW;
+                    match writable_entry {
+                        true -> STORE_DESTINATION_PARAMETER,
+                        _ -> STORE_DESTINATION_REJECTED
+                    }
+                },
                 _ -> {
                     match place.place_kind == PLACE_KIND_BLOCK_PARAMETER {
                         true -> {
@@ -199,7 +206,7 @@ public machine resolve_store_destination_kind(
                             }
                         },
                         _ -> {
-                            match place.place_kind == PLACE_KIND_OPERATION_RESULT && !place.has_content_entry_claim {
+                            match place.place_kind == PLACE_KIND_OPERATION_RESULT && place.access == ACCESS_OWNED && !place.has_content_entry_claim {
                                 true -> STORE_DESTINATION_OWNED_RESULT,
                                 _ -> STORE_DESTINATION_REJECTED
                             }

@@ -65,6 +65,30 @@ machine test_borrowed_window_root_and_store_loan()
     assert_true(!|storage_lowering|::admit_window_store_loan(4u8, 0u64, false, false));
     assert_true(!|storage_lowering|::admit_window_store_loan(4u8, 1u64, true, false));
     assert_true(|storage_lowering|::admit_borrowed_window_root(owned_entry_place, 4u8) == |storage_lowering|::WINDOW_ROOT_REJECTED);
+
+    // Operation-result window roots must carry owned access.
+    let owned_op_result: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_OPERATION_RESULT,
+        access: |storage_lowering|::ACCESS_OWNED,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: false,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::admit_borrowed_window_root(owned_op_result, |storage_lowering|::ACCESS_SHARED_BORROW) == |storage_lowering|::WINDOW_ROOT_OWNED_RESULT);
+    let shared_op_result: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_OPERATION_RESULT,
+        access: |storage_lowering|::ACCESS_SHARED_BORROW,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: false,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::admit_borrowed_window_root(shared_op_result, |storage_lowering|::ACCESS_SHARED_BORROW) == |storage_lowering|::WINDOW_ROOT_REJECTED);
 }
 
 machine test_scalar_store_destination_opened_contracts_and_readability()
@@ -94,6 +118,74 @@ machine test_scalar_store_destination_opened_contracts_and_readability()
         is_composite_shape: true
     };
     assert_true(|storage_lowering|::resolve_store_destination_kind(loop_block_write_only) == |storage_lowering|::STORE_DESTINATION_PARAMETER);
+
+    // Entry parameter stores must be writable, operation-result stores must be owned, and tags must be valid.
+    let shared_entry_store: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
+        access: |storage_lowering|::ACCESS_SHARED_BORROW,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: true,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::resolve_store_destination_kind(shared_entry_store) == |storage_lowering|::STORE_DESTINATION_REJECTED);
+    let mutable_entry_store: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
+        access: |storage_lowering|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: true,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::resolve_store_destination_kind(mutable_entry_store) == |storage_lowering|::STORE_DESTINATION_PARAMETER);
+    let bad_tag_entry_store: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
+        access: 9u8,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: true,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::resolve_store_destination_kind(bad_tag_entry_store) == |storage_lowering|::STORE_DESTINATION_REJECTED);
+    let bad_mult_entry_store: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_ENTRY_PARAMETER,
+        access: |storage_lowering|::ACCESS_OWNED,
+        multiplicity: 9u8,
+        is_entry_block: true,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::resolve_store_destination_kind(bad_mult_entry_store) == |storage_lowering|::STORE_DESTINATION_REJECTED);
+    let borrowed_result_store: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_OPERATION_RESULT,
+        access: |storage_lowering|::ACCESS_MUTABLE_BORROW,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: false,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::resolve_store_destination_kind(borrowed_result_store) == |storage_lowering|::STORE_DESTINATION_REJECTED);
+    let owned_result_store: |storage_lowering|::StoragePlaceDescriptor = |storage_lowering|::StoragePlaceDescriptor {
+        place_kind: |storage_lowering|::PLACE_KIND_OPERATION_RESULT,
+        access: |storage_lowering|::ACCESS_OWNED,
+        multiplicity: |storage_lowering|::MULTIPLICITY_UNRESTRICTED,
+        is_entry_block: false,
+        has_unique_declaration: true,
+        has_entry_claim: false,
+        has_content_entry_claim: false,
+        is_composite_shape: true
+    };
+    assert_true(|storage_lowering|::resolve_store_destination_kind(owned_result_store) == |storage_lowering|::STORE_DESTINATION_OWNED_RESULT);
 
     let plain_callback: |storage_lowering|::OpenedStoreContractInput = |storage_lowering|::OpenedStoreContractInput {
         declared_is_callable: true,
