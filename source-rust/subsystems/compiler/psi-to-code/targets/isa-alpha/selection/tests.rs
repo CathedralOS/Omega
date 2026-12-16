@@ -61,3 +61,47 @@ fn signed_word_remainder_by_minus_one_bypasses_the_alpha_overflow_trap() {
     ] if flag == compare && *input == divisor && input == operand
         && special == minus_one && result == zero && done == exit)));
 }
+
+#[test]
+fn allocation_sees_rewritten_successors_and_preserves_parallel_copies() {
+    let machine = selector().machine;
+    let id = |index| BlockId::new(index).unwrap();
+    let jump = |index| Instruction::Jump(Label::Block(machine, id(index)));
+    let block = |index, target| Block {
+        id: id(index),
+        parameters: vec![],
+        code: vec![
+            Instruction::Label(Label::Block(machine, id(index))),
+            jump(target),
+        ],
+    };
+    let arg = ValueId::new(1).unwrap();
+    let param = ValueId::new(2).unwrap();
+    let mut entry = block(1, 2);
+    entry.parameters.push(arg);
+    let mut transfer = block(4, 5);
+    transfer.code.splice(
+        1..1,
+        [
+            Instruction::Mov(Fixed(128), Value(arg)),
+            Instruction::Mov(Value(param), Fixed(128)),
+        ],
+    );
+    let mut receiver = block(5, 1);
+    receiver.parameters.push(param);
+    let mut function = SelectedFunction {
+        machine,
+        locals: 0,
+        entry: id(1),
+        prologue: vec![],
+        blocks: vec![entry, block(2, 3), block(3, 4), transfer, receiver],
+    };
+    function.optimize();
+    let (code, accesses) = function.into_allocation_input();
+    assert_eq!(code[1], jump(4));
+    assert_eq!(accesses[0].successors, [id(4)]);
+    assert_eq!(accesses[3].instructions[0].reads, [arg]);
+    assert_eq!(accesses[3].successors, [id(5)]);
+    assert_eq!(accesses[4].parameters, [param]);
+    assert_eq!(accesses[4].successors, [id(1)]);
+}

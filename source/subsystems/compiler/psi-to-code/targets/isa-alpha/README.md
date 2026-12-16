@@ -11,6 +11,7 @@ Each value already has a register or spill slot.
 | [Application entry](../../../../../application/project_build/source_to_native/application_image.omg) | Verify a saved Psi manifest or publish checked source, then select the same compiler driver. |
 | [Register driver](../../driver/canonical_native_pipeline/canonical_native_pipeline.omg) | Follow the shared stages from abstract operations to bound functions. |
 | [Tape layout](encoding.omg) | Start at `encode`. Resolve machine entries and local jumps in a sizing pass, then emit the program. |
+| [Calling convention](../target/alpha_abi.omg) | R0 carries results. R16 through R23 carry arguments. R24 through R31 survive calls. |
 | [Frames and calls](frame.omg) | Address spills, preserve live registers and stage simultaneous arguments. |
 | [Instruction forms](operations.omg) | Emit wrapping arithmetic, width conversions and flag-free Boolean comparisons. |
 | [Tape writer](tape.omg) | Encode little-endian operands and absolute offsets for the [Alpha VM](../../../../../../bootstrap/alpha/SEMANTICS.md). |

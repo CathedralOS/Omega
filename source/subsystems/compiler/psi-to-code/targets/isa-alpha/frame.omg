@@ -1,3 +1,4 @@
+use {backend_target}/alpha_abi.omg as alpha;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound;
 use tape.omg;
 
@@ -23,7 +24,7 @@ public machine read_home(
     dst: u8
 ) -> bool {
     transition {
-        spill == 0 && reg >= 16 && reg < 32 -> {
+        spill == 0 && reg >= |alpha|::ARGUMENT_FIRST && reg < |alpha|::CALLEE_SAVED_END -> {
             |tape|::pair(t, out, |tape|::MOV, dst, reg);
             true
         },
@@ -45,7 +46,7 @@ public machine write_home(
     src: u8
 ) -> bool {
     transition {
-        spill == 0 && reg >= 16 && reg < 32 -> {
+        spill == 0 && reg >= |alpha|::ARGUMENT_FIRST && reg < |alpha|::CALLEE_SAVED_END -> {
             |tape|::pair(t, out, |tape|::MOV, reg, src);
             true
         },
@@ -66,11 +67,11 @@ machine saved_registers(
     reg: u8,
     count: u64
 ) -> bool
-    requires reg <= 32
-    terminates by 32 - reg
+    requires reg <= |alpha|::CALLEE_SAVED_END
+    terminates by |alpha|::CALLEE_SAVED_END - reg
 {
     transition {
-        reg >= 32 -> count == func.callee_saved_count,
+        reg >= |alpha|::CALLEE_SAVED_END -> count == func.callee_saved_count,
         (func.callee_saved_mask & (1u32 <<% (reg as u32))) == 0 -> saved_registers(t, out, func, restore, reg + 1, count),
         _ -> {
             slot_address(t, out, func.spill_slot_count +% count +% 1);
@@ -90,7 +91,7 @@ public machine leave(
 ) {
     match func.frame_size_bytes != 0 {
         true -> {
-            _ = saved_registers(t, out, func, true, 24, 0);
+            _ = saved_registers(t, out, func, true, |alpha|::CALLEE_SAVED_FIRST, 0);
             |tape|::immediate(t, out, 3, func.frame_size_bytes);
             |tape|::pair(t, out, |tape|::SUB, 1, 3);
         },
@@ -108,7 +109,8 @@ public machine enter(
 {
     let func: |bound|::BoundFunctionEntry = program.functions[index];
     transition {
-        func.parameter_count > 8 || func.spill_slot_count > 1024 || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 -> false,
+        func.parameter_count > |alpha|::ARGUMENT_COUNT || func.spill_slot_count > 1024 || func.callee_saved_count > 8 || (func.callee_saved_mask & 16777215u32) != 0 ->
+            false,
         (func.spill_slot_count +% func.callee_saved_count) *% 8 > func.frame_size_bytes || (func.frame_size_bytes & 15u64) != 0 -> false,
         _ -> {
             match func.frame_size_bytes != 0 {
@@ -118,11 +120,11 @@ public machine enter(
                 },
                 false -> {}
             };
-            saved_registers(t, out, @func, false, 24, 0) && move_parameters(t, out, program, @func, index, 0)
+            saved_registers(t, out, @func, false, |alpha|::CALLEE_SAVED_FIRST, 0) && move_parameters(t, out, program, @func, index, 0)
         }
     }
 
-    // Only arguments crossing a call move, into nonvolatile homes.
+    // Only arguments crossing a call move, into preserved registers or spill slots.
     machine move_parameters(
         cursor: @mutable |tape|::Tape,
         bytes: @mutable [u8],
@@ -135,18 +137,12 @@ public machine enter(
         terminates by 8 - arg
     {
         transition {
-            arg >= 8 -> true,
+            arg >= |alpha|::ARGUMENT_COUNT -> true,
             (row.parameter_move_mask & (1u8 <<% (arg as u8))) == 0 -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
             _ -> {
                 let item: |bound|::ParameterMove = source.parameter_moves[fn_index * 8 + arg];
-                transition arg < row.parameter_count && item.source == 16u8 +% (arg as u8) && item.destination >= 24 && write_home(
-                        cursor,
-                        bytes,
-                        row,
-                        item.destination,
-                        item.spill_slot,
-                        item.source
-                    ) {
+                transition arg < row.parameter_count && item.source == |alpha|::ARGUMENT_FIRST +% (arg as u8) && item.destination >= |alpha|::CALLEE_SAVED_FIRST
+                        && write_home(cursor, bytes, row, item.destination, item.spill_slot, item.source) {
                     true -> move_parameters(cursor, bytes, source, row, fn_index, arg + 1),
                     false -> false
                 }
@@ -167,7 +163,7 @@ public machine marshal(
     terminates by 8 - index
 {
     transition {
-        op.call_arg_count > 8 -> false,
+        op.call_arg_count > |alpha|::ARGUMENT_COUNT -> false,
         index >= op.call_arg_count -> copy_arguments(t, out, op.call_arg_count),
         _ -> {
             let reg: u8 = match index {
@@ -204,10 +200,10 @@ public machine marshal(
     ) -> bool
         terminates by remaining
     {
-        transition remaining > 0 && remaining <= 8 {
+        transition remaining > 0 && remaining <= |alpha|::ARGUMENT_COUNT {
             true -> {
                 let i: u8 = (remaining - 1) as u8;
-                |tape|::pair(cursor, bytes, |tape|::MOV, 16u8 +% i, 128u8 +% i);
+                |tape|::pair(cursor, bytes, |tape|::MOV, |alpha|::ARGUMENT_FIRST +% i, 128u8 +% i);
                 copy_arguments(cursor, bytes, remaining - 1)
             },
             false -> true
