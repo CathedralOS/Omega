@@ -111,6 +111,16 @@ pub fn analyze_source_rewrites(
     writable_root: &Path,
     timings: &mut CompileTimings,
 ) -> Result<SourceRewriteAnalysis, Vec<Diagnostic>> {
+    if query.redundant_effect_clauses
+        && !query.redundant_call_markers
+        && !query.redundant_terminates
+        && !query.redundant_invokes
+        && crate::driver::side_table_pipeline::is_standalone_side_table_eligible(&source.product)
+        && let Ok(analysis) =
+            analyze_source_rewrites_from_side_tables(&source.parsed, query, writable_root, timings)
+    {
+        return Ok(analysis);
+    }
     let subject = source.product.subject;
     let files = Arc::clone(&source.parsed.files);
     let (product, resolved) = source.resolve(timings)?;
@@ -331,8 +341,218 @@ pub fn recheck_staged_source_rewrites(
         native_exports: &remapped_native_exports,
         exclusions: &remapped_exclusions,
     };
+    if crate::driver::side_table_pipeline::is_standalone_side_table_eligible(&staged.product)
+        && crate::driver::side_table_pipeline::publish_standalone_stage_via_side_tables(
+            &staged.parsed,
+            &staged.product,
+            None,
+            None,
+            timings,
+        )
+        .is_ok()
+    {
+        return Ok(());
+    }
     crate::check_with_declaration_usage(staged, None, timings)?;
     Ok(())
+}
+
+/// Zero-`TypedTrees` rewrite analysis over frozen `SyntaxTrees` + Stage 06
+/// checked `Elaboration` via the additive side-table pipeline.
+///
+/// Detects redundant `suspends?` / `blocks?` opt-out clauses on private user
+/// machines inside `writable_root` whose checked `TerminalMachine` body never
+/// suspends or blocks.
+pub fn analyze_source_rewrites_from_side_tables(
+    parsed: &crate::ParsedStageSources,
+    query: SourceRewriteQuery,
+    writable_root: &Path,
+    timings: &mut CompileTimings,
+) -> Result<SourceRewriteAnalysis, Vec<Diagnostic>> {
+    use syntax_trees::item::Item;
+
+    let mut syntax_copy = parsed.syntax.clone();
+    let mut source_items = syntax_copy.take_selected_items(&parsed.files)?;
+    syntax_copy.materialize_deferred(&parsed.files, &mut source_items, timings)?;
+    let syntax = Arc::unwrap_or_clone(syntax_copy.trees);
+
+    let mut request =
+        crate::driver::side_table_pipeline::SideTablePipelineRequest::from_syntax_trees(
+            syntax.clone(),
+        );
+    request.resolution.sources = Some(Arc::clone(&parsed.files));
+    request.resolution.top_level_bindings = parsed.imports.clone();
+
+    let checked = crate::driver::side_table_pipeline::check_syntax_via_side_tables(request)?;
+    let module = &checked.checked.program().elaboration().module;
+    let names = &checked.checked.program().elaboration().names;
+
+    let writable_root =
+        std::fs::canonicalize(writable_root).unwrap_or_else(|_| writable_root.to_path_buf());
+    let mut findings = Vec::new();
+    let mut snapshots = Vec::new();
+    let mut seen_snapshot_ids = Vec::new();
+
+    if query.redundant_effect_clauses {
+        for &handle in &syntax.roots.items {
+            let Item::Machine(machine) = syntax.root_item(handle) else {
+                continue;
+            };
+            if machine.is_public || machine.boundary || machine.bodyless {
+                continue;
+            }
+            let machine_name = machine.name.as_str(&syntax);
+            let source_span = machine.name.source_span();
+            let Some(file) = parsed.files.get(source_span.source_id) else {
+                continue;
+            };
+            if file.origin != SourceOrigin::User
+                || file.resolution_stratum != SourceResolutionStratum::Base
+            {
+                continue;
+            }
+            let file_canonical =
+                std::fs::canonicalize(&file.path).unwrap_or_else(|_| file.path.clone());
+            if !file_canonical.starts_with(&writable_root) && !file.path.starts_with(&writable_root)
+            {
+                continue;
+            }
+            let checked_machine = module.machines.iter().find(|term_machine| {
+                names
+                    .get(term_machine.id)
+                    .is_some_and(|row| row.machine.as_str() == machine_name)
+            });
+            let body_has_calls = match checked_machine {
+                Some(term_machine) => term_machine.blocks.iter().any(|block| {
+                    block
+                        .operations
+                        .iter()
+                        .any(|op| matches!(op.kind, OperationKind::Call { .. }))
+                }),
+                None => !syntax_machine_is_call_free_leaf(&syntax, machine),
+            };
+            if machine.suspends
+                && machine.suspend_modality == OperationalModality::May
+                && !body_has_calls
+                && let Some(kw_span) = machine.suspends_keyword_source_spans.first()
+            {
+                findings.push(SourceRewriteFinding {
+                    source_id: kw_span.source_id,
+                    path: file.path.clone(),
+                    kind: SourceRewriteFindingKind::MachineSuspendsOptOut {
+                        keyword_span: kw_span.span,
+                    },
+                    description: format!(
+                        "private machine `{machine_name}` declares `suspends?` but never suspends"
+                    ),
+                });
+            }
+            if machine.blocks
+                && machine.block_modality == OperationalModality::May
+                && !body_has_calls
+                && let Some(kw_span) = machine.blocks_keyword_source_spans.first()
+            {
+                findings.push(SourceRewriteFinding {
+                    source_id: kw_span.source_id,
+                    path: file.path.clone(),
+                    kind: SourceRewriteFindingKind::MachineBlocksOptOut {
+                        keyword_span: kw_span.span,
+                    },
+                    description: format!(
+                        "private machine `{machine_name}` declares `blocks?` but never blocks"
+                    ),
+                });
+            }
+            if !seen_snapshot_ids.contains(&file.source_id) {
+                seen_snapshot_ids.push(file.source_id);
+                snapshots.push(SourceRewriteSnapshot {
+                    source_id: file.source_id,
+                    path: file.path.clone(),
+                    source: Arc::clone(&file.source),
+                });
+            }
+        }
+    }
+
+    Ok(SourceRewriteAnalysis {
+        findings,
+        snapshots,
+    })
+}
+
+/// Fail-closed check over frozen `SyntaxTrees`: returns `true` only when every
+/// statement in every state of `machine` is a pure scalar/local expression with
+/// zero calls, transitions, or operational effects.
+fn syntax_machine_is_call_free_leaf(
+    syntax: &syntax_trees::SyntaxTrees,
+    machine: &syntax_trees::item::Machine,
+) -> bool {
+    use syntax_trees::expression::ExpressionNode;
+    use syntax_trees::statement::StatementNode;
+
+    fn expr_is_pure_leaf(
+        syntax: &syntax_trees::SyntaxTrees,
+        handle: syntax_trees::expression::ExpressionHandle,
+    ) -> bool {
+        if !handle.is_valid() {
+            return true;
+        }
+        match syntax.expressions.expression(handle) {
+            ExpressionNode::Integer(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Name { .. } => true,
+            ExpressionNode::Unary(unary) => expr_is_pure_leaf(syntax, unary.operand),
+            ExpressionNode::Binary(binary) => {
+                expr_is_pure_leaf(syntax, binary.left) && expr_is_pure_leaf(syntax, binary.right)
+            }
+            ExpressionNode::Cast(cast) => expr_is_pure_leaf(syntax, cast.value),
+            ExpressionNode::Member(member) => expr_is_pure_leaf(syntax, member.receiver),
+            _ => false,
+        }
+    }
+
+    if machine.nested_machines.count() != 0 {
+        return false;
+    }
+    let state_handles = syntax.items.state_handles(machine.states);
+    if state_handles.is_empty() {
+        return false;
+    }
+    for &state_handle in state_handles {
+        let state = syntax.items.state(state_handle);
+        for &stmt_handle in syntax.items.statements(state.statements) {
+            match syntax.statements.statement(stmt_handle) {
+                StatementNode::LocalData(local) => {
+                    if !expr_is_pure_leaf(syntax, local.initial_value) {
+                        return false;
+                    }
+                }
+                StatementNode::Expression(expr) => {
+                    if !expr_is_pure_leaf(syntax, *expr) {
+                        return false;
+                    }
+                }
+                StatementNode::Transition(transition) => {
+                    if transition.patterns.count() != 0 || transition.continuation.is_valid() {
+                        return false;
+                    }
+                    match syntax.statements.transition_target(transition.target) {
+                        syntax_trees::statement::TransitionTargetNode::Value(expr) => {
+                            if !expr_is_pure_leaf(syntax, *expr) {
+                                return false;
+                            }
+                        }
+                        syntax_trees::statement::TransitionTargetNode::Terminal => {}
+                        syntax_trees::statement::TransitionTargetNode::Named(_) => return false,
+                    }
+                }
+                _ => return false,
+            }
+        }
+    }
+    true
 }
 
 type WritableSources = Vec<(usize, SourceId, PathBuf, Arc<str>)>;
@@ -2020,5 +2240,55 @@ mod tests {
         assert!(merge_crash_causes_between(&mut causes, 0, 1));
         assert!(!merge_crash_causes_between(&mut causes, 0, 1));
         assert_eq!(causes[0], vec![CrashCause::Trap, CrashCause::Abort]);
+    }
+
+    #[test]
+    fn side_table_rewrite_analysis_detects_redundant_effect_clause_without_typed_trees() {
+        let source_text = "\
+machine pure_helper(value: u64) -> u64 blocks? {
+    value +% 1
+}
+
+machine main() -> u64 blocks? {
+    blocks? pure_helper(41)
+}
+";
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let source_id = sources
+            .add_checked_instance(
+                PathBuf::from("rewrite_side_table/main.omg"),
+                source_text,
+                PathBuf::from("rewrite_side_table"),
+                None,
+                SourceOrigin::User,
+                SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let parsed =
+            crate::ParsedStageSources::parse(Arc::new(sources), vec![source_id], Vec::new())
+                .expect("parse rewrite side-table fixture");
+
+        let analysis = analyze_source_rewrites_from_side_tables(
+            &parsed,
+            SourceRewriteQuery {
+                redundant_effect_clauses: true,
+                ..Default::default()
+            },
+            Path::new("rewrite_side_table"),
+            &mut CompileTimings::default(),
+        )
+        .expect("analyze rewrites via side tables");
+
+        assert!(
+            analysis.findings.iter().any(|finding| {
+                matches!(
+                    finding.kind,
+                    SourceRewriteFindingKind::MachineBlocksOptOut { .. }
+                ) && finding.description.contains("pure_helper")
+            }),
+            "must detect redundant blocks? on pure_helper: {:?}",
+            analysis.findings
+        );
     }
 }

@@ -177,6 +177,18 @@ pub fn package_handoff_declarations_with_timings(
                 .with_refusal_kind(DriverRefusalKind::MissingNamedPackage),
         ]
     })?;
+    if source.product.policy.declared.is_empty()
+        && source.product.policy.executed.is_empty()
+        && source.product.policy.native_bindings.is_empty()
+        && formations.is_empty()
+    {
+        return Ok(PackageHandoffDeclarations {
+            providers: Vec::new(),
+            native: Vec::new(),
+            intents: Vec::new(),
+            deferred_services: Vec::new(),
+        });
+    }
     let (product, declarations) = source.resolve_declarations(timings)?;
     // Dependency handoff uses only the package's typed declarations and Build requests.
     timings.record_result(
@@ -205,9 +217,70 @@ pub fn package_handoff_declarations_with_timings(
     )
 }
 
+/// Zero-`TypedTrees` package export summary extracted directly from frozen
+/// `SyntaxTrees` + Stage 02–03 additive side-tables (`ResolvedSideTable`,
+/// `TypedSideTable`).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SideTablePackageHandoffSummary {
+    pub public_machines: Vec<(String, u32)>,
+    pub public_data: Vec<(String, u32)>,
+    pub public_domains: Vec<(String, u32)>,
+    pub public_traits: Vec<(String, u32)>,
+    pub public_conformances: usize,
+}
+
+#[allow(dead_code)]
+impl SideTablePackageHandoffSummary {
+    pub fn from_side_tables(
+        syntax: &syntax_trees::SyntaxTrees,
+        dense_index: &syntax_trees::DenseSyntaxIndex,
+        resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+        typed: &typed_trees::side_table::TypedSideTable,
+    ) -> Self {
+        use syntax_trees::item::Item;
+
+        let mut summary = Self::default();
+        for &handle in &syntax.roots.items {
+            let Some(slot) = dense_index.items.slot_index(handle) else {
+                continue;
+            };
+            let symbol_id = resolved.item_syms.get_raw_slot(slot as usize).unwrap_or(0);
+            let _ = typed.item_types.as_slice().get(slot as usize);
+            match syntax.root_item(handle) {
+                Item::Machine(machine) if machine.is_public => {
+                    summary
+                        .public_machines
+                        .push((machine.name.as_str(syntax).to_owned(), symbol_id));
+                }
+                Item::Data(data) if data.is_public => {
+                    summary
+                        .public_data
+                        .push((data.name.as_str(syntax).to_owned(), symbol_id));
+                }
+                Item::Domain(domain) if domain.is_public => {
+                    summary
+                        .public_domains
+                        .push((domain.name.as_str(syntax).to_owned(), symbol_id));
+                }
+                Item::Trait(trait_def) if trait_def.is_public => {
+                    summary
+                        .public_traits
+                        .push((trait_def.name.as_str(syntax).to_owned(), symbol_id));
+                }
+                Item::Conformance(conformance) if conformance.is_public => {
+                    summary.public_conformances += 1;
+                }
+                _ => {}
+            }
+        }
+        summary
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::InterpretedProviderSelections;
+    use super::{InterpretedProviderSelections, SideTablePackageHandoffSummary};
 
     #[test]
     fn empty_interpreted_provider_selections_require_no_source_paths() {
@@ -220,5 +293,61 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn side_table_package_handoff_summary_extracts_public_exports_without_typed_trees() {
+        let source_text = "\
+public data Packet [copy] {
+    value: u64;
+}
+
+data PrivateHelper [copy] {
+    raw: u64;
+}
+
+public domain u64::Small requires self <= 10;
+
+public machine run(packet: Packet) -> u64 {
+    packet.value
+}
+
+machine internal() -> u64 {
+    0
+}
+";
+        let tokens = crate::test_support::frontend_fixture::Lexer::new(source_text)
+            .tokenize()
+            .expect("lex handoff fixture");
+        let mut syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId(0));
+        source_parser::parse_with_origin(
+            &mut syntax,
+            source_text::SourceId(0),
+            std::sync::Arc::from(source_text),
+            None,
+            &tokens,
+        )
+        .expect("parse handoff fixture");
+
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        );
+        assert!(resolved.is_ok());
+        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        assert!(typed.is_ok());
+
+        let summary = SideTablePackageHandoffSummary::from_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &typed.typed,
+        );
+        assert_eq!(summary.public_machines.len(), 1);
+        assert_eq!(summary.public_machines[0].0, "run");
+        assert_ne!(summary.public_machines[0].1, 0);
+        assert_eq!(summary.public_data.len(), 1);
+        assert_eq!(summary.public_data[0].0, "Packet");
+        assert_eq!(summary.public_domains.len(), 1);
+        assert_eq!(summary.public_domains[0].0, "u64::Small");
     }
 }
