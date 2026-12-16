@@ -2595,6 +2595,71 @@ machine main() crashes? Trap {
 }
 
 #[test]
+fn a_saved_assembly_output_keeps_the_guarantees_on_the_value_written() {
+    let source = r#"use {omega}/language/core/hardware/assembly.omg;
+machine main() -> u64
+    reaches |assembly|::MachineControl
+{
+    mutable value: u64 = 0;
+    read_root(@write value);
+    value
+}
+
+asm machine read_root(value: @write u64)
+    reaches |assembly|::MachineControl
+    ensures ($value & 4095u64) == 0u64 && $value <= 0xF_FFFF_FFFF_F000u64
+{
+    read_cr3 $value;
+    ret;
+}
+"#;
+    let typed = crate::tests::build_purpose::frontier_with_core(
+        source,
+        "machine build_entry() {}",
+        source_provenance::DependencyScope::Product,
+        &[(
+            "hardware/assembly.omg",
+            "assembly",
+            include_str!(
+                "../../../../../../../../../../../source/library/core/hardware/assembly.omg"
+            ),
+        )],
+    );
+    let verdicts = judge_observed(&typed);
+    let [Ok(crate::RouteVerdict::Accepted(accepted))] = verdicts.as_slice() else {
+        panic!("the CR3 read must establish alignment and range: {verdicts:?}");
+    };
+    let bytes = terminal_codec::encode_module(&accepted.elaboration.module).unwrap();
+    let mut module = terminal_codec::decode_module(&bytes).unwrap();
+    let contract = &mut module
+        .machines
+        .iter_mut()
+        .find(|machine| {
+            machine
+                .structural_parameters
+                .iter()
+                .any(|formal| formal.access == terminal_psi::StructuralAccess::WriteOnlyBorrow)
+        })
+        .unwrap()
+        .contract;
+    assert!(matches!(
+        contract.ensures[0].proposition,
+        semantic_vocabulary::Proposition::Conjunction(_)
+    ));
+    // The same postcondition cannot grant a read of the incoming value.
+    contract
+        .requires
+        .push(contract.ensures[0].proposition.clone());
+    let changed = terminal_codec::encode_module(&module).unwrap();
+    assert!(matches!(
+        terminal_codec::decode_module(&changed),
+        Err(terminal_codec::CodecError::MalformedStructuralFoundation(
+            "scalar field predicate has no readable declared root"
+        ))
+    ));
+}
+
+#[test]
 fn checked_inline_assembly_register_and_gdt_operations_publish_and_enforce_authority() {
     const ASSEMBLY_CORE: &str =
         include_str!("../../../../../../../../../../../source/library/core/hardware/assembly.omg");
