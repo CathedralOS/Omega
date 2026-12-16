@@ -191,6 +191,57 @@ public machine test_seal_index_capacity_and_work()
     );
 }
 
+public machine test_reused_seal_index_forgets_unoccupied_goals()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 232];
+    companion(@mutable data [..]);
+    mutable slots: [|prefix|::IdentitySlot; 4];
+    mutable goals: [|evidence|::GoalLink; 4];
+    let module: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: 100, .. };
+    // The preceding module occupied all four slots. Its sites and spans
+    // must never be checked against bytes of the next module.
+    mutable old: |evidence|::GoalLink;
+    old.start = 300;
+    old.site.operation = 23;
+    goals[0] = old;
+    goals[1] = old;
+    goals[2] = old;
+    goals[3] = old;
+    require_true(|evidence|::read(@data [..], module, @mutable slots[..], @mutable goals[..], @mutable work) in |evidence|::Receipt::Intact);
+    check(@slots[..], @goals[..], 0);
+
+    machine check(
+        keys: @[|prefix|::IdentitySlot],
+        links: @[|evidence|::GoalLink],
+        i: u64
+    )
+        requires keys.length == links.length && i <= keys.length
+        crashes? Trap
+        terminates by keys.length - i
+    {
+        transition i < keys.length {
+            false -> {},
+            true -> {
+                let link: |evidence|::GoalLink = links[i];
+                require_true(link.site.operation == 0);
+                let key: |prefix|::IdentitySlot = keys[i];
+                require_true(
+                    match {
+                        key.start == 0 -> link.start == 0 && link.fingerprint_start == 0,
+                        key.end == 2 -> link.start == 64 && link.fingerprint_start == 108,
+                        key.end == 4 -> link.start == 156 && link.fingerprint_start == 200,
+                        _ -> false
+                    }
+                );
+                check(keys, links, i + 1)
+            }
+        }
+    }
+}
+
 public machine test_every_seal_binds_parts_and_all_digest_bytes()
     satisfies OperationEvidenceTests::run
     crashes? Trap

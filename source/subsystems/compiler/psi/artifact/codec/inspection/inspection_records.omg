@@ -303,7 +303,8 @@ public machine valid_goals(
                         let offset: u64 = link.start;
                         let n: u64 = expected.cursor.next_pos;
                         transition {
-                            offset > section.length || n > section.length - offset || n > expected.bytes.length -> false,
+                            link.fingerprint_start > section.length || section.length - link.fingerprint_start < 32 -> false,
+                            offset > link.fingerprint_start || n > link.fingerprint_start - offset || n > expected.bytes.length -> false,
                             !same(@section[offset..offset + n], @expected.bytes[..n], 0) -> false,
                             _ -> verify(section, links, expected, index + 1)
                         }
