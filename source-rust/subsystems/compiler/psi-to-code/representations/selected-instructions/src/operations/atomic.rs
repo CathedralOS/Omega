@@ -187,6 +187,7 @@ impl AtomicForm {
         }
     }
 
+    #[cfg(test)]
     pub const fn from_machine_tag(tag: u8) -> Option<Self> {
         if tag == Self::WIDE_COMPARE_EXCHANGE_TAG {
             Some(Self::WIDE_COMPARE_EXCHANGE)
@@ -205,6 +206,7 @@ impl AtomicForm {
         }
     }
 
+    #[cfg(test)]
     pub const fn from_once_payload(payload: u8) -> Option<Self> {
         if (payload as usize) < AtomicWidth::ALL.len() {
             Some(Self {
@@ -257,6 +259,7 @@ impl AtomicForm {
         }
     }
 
+    #[cfg(test)]
     pub const fn observed_operand(self) -> Option<u16> {
         if self.operation.observes_resident() {
             Some(self.input_count())

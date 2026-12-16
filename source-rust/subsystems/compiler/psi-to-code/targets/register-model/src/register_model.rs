@@ -78,7 +78,7 @@ pub use preservation_storage::{
 pub use register_vocabulary::{
     RegisterClass, RegisterClassId, RegisterUnit, RegisterUnitId, RegisterUnitKind,
     RegisterUnitList, RegisterView, RegisterViewId, RegisterWriteSemantics, Sha256RegisterDigest,
-    sha256_length, sha256_register_units,
+    sha256_length,
 };
 pub(crate) use reservation_profiles::RegisterReservationOverlay;
 pub use reservation_profiles::{

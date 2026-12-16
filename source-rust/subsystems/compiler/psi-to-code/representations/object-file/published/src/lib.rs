@@ -42,7 +42,7 @@ pub use entries::{
 };
 pub use foreign_calls::{
     ForeignCallPlacementError, ObjectForeignCall, derive_normalized_foreign_call_custody,
-    fragment_instruction_span, place_foreign_call, resolve_instruction_sequence,
+    place_foreign_call,
 };
 pub use publication::{
     BodyPublication, ObjectPublication, PlacedFunctionText, PublishedFunctionObject,

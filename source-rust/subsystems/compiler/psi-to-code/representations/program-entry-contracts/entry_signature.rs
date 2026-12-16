@@ -174,6 +174,7 @@ pub struct SelectedProgramEntrySignature {
 }
 
 impl SelectedProgramEntrySignature {
+    #[cfg(test)]
     pub fn from_checked_declaration(
         target_slot: target::ProgramEntrySlotDeclaration,
         declaration: String,

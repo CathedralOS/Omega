@@ -85,30 +85,6 @@ pub struct SourceNativeTarget<'a> {
     pub installation_assumptions: Vec<installation_conditions::InstallationEnvironmentAssumption>,
 }
 
-/// Receive the ordinary source publisher's target-bound program and Build choices.
-pub fn prepare_source_program(
-    authorization: psi_authorization::AuthorizedTerminalArtifact,
-    publication: provider_demand::PublishedTargetProviders,
-    exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
-    publish: impl FnMut(
-        semantic_vocabulary::PackageKeyIdentity,
-        target::TargetProfile,
-    ) -> Result<super::components::ComponentSourcePublication, Vec<Diagnostic>>,
-    target: SourceNativeTarget<'_>,
-    receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
-) -> Result<crate::NativeProgram, Vec<Diagnostic>> {
-    prepare_source_program_with_timings(
-        authorization,
-        publication,
-        exclusions,
-        publish,
-        target,
-        &mut Default::default(),
-        receive,
-    )
-    .map_err(Into::into)
-}
-
 pub fn prepare_source_program_with_timings(
     authorization: psi_authorization::AuthorizedTerminalArtifact,
     publication: provider_demand::PublishedTargetProviders,

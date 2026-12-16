@@ -575,34 +575,6 @@ pub fn verify_saved_publication_exclusions(
     verify_behavior_exclusions(inputs, &resolved)
 }
 
-/// Checks a replacement candidate against an accepted installation's receipt,
-/// rejecting target changes, weaker policies, stale receipts, or violations.
-pub fn verify_replacement_under_envelope(
-    accepted_envelope: &BehaviorExclusionReceipt,
-    candidate: &BehaviorExclusionVerificationInputs<'_>,
-    candidate_claimed: Option<&BehaviorExclusionReceipt>,
-) -> Result<BehaviorExclusionReceipt, Vec<Diagnostic>> {
-    accepted_envelope.verify_integrity()?;
-    if candidate.profile.target_name() != accepted_envelope.target {
-        return Err(
-            vec![Diagnostic::error(
-            "replacement candidate targets a different deployment than the accepted installation",
-        ).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)],
-        );
-    }
-    if let Some(claimed) = candidate_claimed {
-        return verify_saved_publication_exclusions(
-            candidate,
-            claimed,
-            &accepted_envelope.exclusions,
-        );
-    }
-    let resolved = accepted_envelope
-        .exclusions
-        .resolve_in_module(candidate.artifact.semantic_module(), true)?;
-    verify_behavior_exclusions(candidate, &resolved)
-}
-
 fn canonical_scope(module: &TerminalModule, selected: Option<&[MachineId]>) -> Vec<MachineId> {
     let mut scope = match selected {
         Some(machines) => machines.to_vec(),
@@ -828,85 +800,6 @@ mod tests {
             verify_saved_publication_exclusions(&inputs, &receipt, &stricter).unwrap_err()[0]
                 .message
                 .contains("weaker policy")
-        );
-    }
-
-    #[test]
-    fn replacement_under_envelope_accepts_clean_candidate_and_refuses_violations_and_target_drift()
-    {
-        let entry = MachineId::new(1).unwrap();
-        let profile = target::TargetProfile::LinuxX64;
-        let providers = build_providers::selections::SelectedProviderPlanFacts::default();
-        let scope = [entry];
-        let trap_only =
-            BehaviorExclusions::from_selections([BehaviorExclusion::CrashCause(CrashCause::Trap)]);
-
-        let accepted_artifact = artifact_with_bodies(false, false);
-        let accepted_review = closure_review_for(&accepted_artifact, &providers, profile);
-        let accepted_inputs = BehaviorExclusionVerificationInputs {
-            artifact: &accepted_artifact,
-            entry,
-            selected_machines: Some(&scope),
-            providers: &providers,
-            closure_review: &accepted_review,
-            profile,
-            verified_components: &[],
-            realization_identity: Some([0x11; 32]),
-        };
-        let envelope = verify_behavior_exclusions(&accepted_inputs, &trap_only).unwrap();
-
-        // Clean replacement with a dormant trapping body still satisfies the envelope.
-        let clean_replacement = artifact_with_bodies(false, true);
-        let clean_review = closure_review_for(&clean_replacement, &providers, profile);
-        let clean_candidate = BehaviorExclusionVerificationInputs {
-            artifact: &clean_replacement,
-            entry,
-            selected_machines: Some(&scope),
-            providers: &providers,
-            closure_review: &clean_review,
-            profile,
-            verified_components: &[],
-            realization_identity: Some([0x22; 32]),
-        };
-        let replaced =
-            verify_replacement_under_envelope(&envelope, &clean_candidate, None).unwrap();
-        assert_eq!(
-            replaced.artifact_identity(),
-            clean_replacement.manifest().identity().as_bytes()
-        );
-        assert!(replaced.exclusions().covers(envelope.exclusions()));
-
-        // Replacement that introduces Trap in its entry is refused under the envelope.
-        let trapping_replacement = artifact_with_bodies(true, false);
-        let trapping_review = closure_review_for(&trapping_replacement, &providers, profile);
-        let trapping_candidate = BehaviorExclusionVerificationInputs {
-            artifact: &trapping_replacement,
-            entry,
-            selected_machines: Some(&scope),
-            providers: &providers,
-            closure_review: &trapping_review,
-            profile,
-            verified_components: &[],
-            realization_identity: Some([0x33; 32]),
-        };
-        assert!(
-            verify_replacement_under_envelope(&envelope, &trapping_candidate, None).unwrap_err()[0]
-                .message
-                .contains("behavior exclusion violated: crash cause Trap is reachable")
-        );
-
-        // Replacement targeting a different deployment is refused.
-        let arm64 = target::TargetProfile::LinuxArm64;
-        let arm64_review = closure_review_for(&clean_replacement, &providers, arm64);
-        let wrong_target = BehaviorExclusionVerificationInputs {
-            profile: arm64,
-            closure_review: &arm64_review,
-            ..clean_candidate
-        };
-        assert!(
-            verify_replacement_under_envelope(&envelope, &wrong_target, None).unwrap_err()[0]
-                .message
-                .contains("different deployment")
         );
     }
 }

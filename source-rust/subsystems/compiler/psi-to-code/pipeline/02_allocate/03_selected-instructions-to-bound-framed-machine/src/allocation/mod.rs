@@ -55,10 +55,11 @@ mod scalar;
 pub(crate) use home_assignment::compute::research;
 pub use scalar::{ScalarHome, assign_scalar_homes};
 pub mod invariants;
+#[cfg(test)]
+pub use invariants::verify_function_register_homes;
 pub use invariants::{
-    PostAllocationInvariantError, verify_frame_layout_disjointness, verify_function_register_homes,
+    PostAllocationInvariantError, verify_frame_layout_disjointness,
     verify_post_allocation_invariants, verify_spill_reload_not_clobbered,
-    verify_spill_slot_disjointness,
 };
 #[path = "output/output.rs"]
 mod output;

@@ -216,6 +216,7 @@ impl MemoryArena {
         }
     }
 
+    #[cfg(test)]
     pub fn static_data_len(&self) -> usize {
         self.static_bytes.len()
     }

@@ -1959,7 +1959,6 @@ dependencies = [
  "semantic-vocabulary",
  "symbols",
  "target",
- "target-provider-admission",
  "terminal-codec",
  "terminal-psi",
 ]

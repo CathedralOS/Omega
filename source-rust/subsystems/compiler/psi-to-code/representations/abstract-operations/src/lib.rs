@@ -107,7 +107,7 @@ pub mod atomic;
 pub use atomic::{
     AbstractAtomicEvent, AbstractAtomicFenceOrdering, AbstractAtomicReadModifyWrite,
     AtomicCoherenceViolation, AtomicResidencyEdge, AtomicResidencySource, PublicationTraceEvent,
-    happens_before_atomic_coherence_violation, publication_synchronizes_with,
+    happens_before_atomic_coherence_violation,
 };
 pub mod calls;
 pub use calls::{

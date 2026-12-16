@@ -840,6 +840,7 @@ impl TargetProfile {
             .filter(|slot| slot.boundary_schema == Some(boundary_schema))
     }
 
+    #[cfg(test)]
     pub fn required_root_slots(
         self,
     ) -> impl ExactSizeIterator<Item = TargetRequiredRootSlotDeclaration> {
@@ -1031,6 +1032,7 @@ impl NativeTarget {
         bytes
     }
 
+    #[cfg(test)]
     pub fn from_wire_identity_bytes(encoded: &[u8; 18]) -> Result<Self, TargetWireIdentityError> {
         let architecture = match encoded[0] {
             1 => Architecture::Aarch64,

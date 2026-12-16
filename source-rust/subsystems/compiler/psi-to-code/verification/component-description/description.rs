@@ -13,9 +13,11 @@ pub use verification::{
     AcceptedComponentAssumptions, ComponentVerificationRejection, ComponentVerificationRequest,
     VerifiedComponent, verify_component,
 };
+#[cfg(test)]
+pub use wire_format::decode_component_description;
 pub use wire_format::{
-    decode_component_description, decode_component_description_with_artifact, description_subject,
-    encode_component_description, encode_component_description_checked,
+    decode_component_description_with_artifact, encode_component_description,
+    encode_component_description_checked,
 };
 
 #[cfg(test)]

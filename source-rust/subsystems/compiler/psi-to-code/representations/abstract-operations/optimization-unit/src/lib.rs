@@ -49,8 +49,6 @@ mod dominance;
 mod graph;
 #[path = "identity/identity.rs"]
 mod identity;
-#[cfg(test)]
-mod machine_references_tests;
 mod proof;
 mod structural_places;
 mod unoptimized;
@@ -65,7 +63,7 @@ pub(crate) use graph::ValueUse;
 pub use graph::{
     EffectLink, OptimizationBlock, OptimizationEdge, OptimizationFact, OptimizationNode,
     OwnershipEvent, PsiOptimizationFunction, PsiProvenance, ValueDefinition, ValueDefinitionSite,
-    WorkSettlement, encode_value_definition_site_identity,
+    WorkSettlement,
 };
 pub(crate) use identity::recompute_psi_optimization_unit_identity;
 pub(crate) use proof::RuntimeEvidenceCatalog;
@@ -128,24 +126,6 @@ impl<'a> IntoIterator for &'a OptimizationFunctions {
     }
 }
 
-/// The machine a direct call transfers control to, whether or not the callee
-/// returns normally. Call-graph analysis and the pruning validator both read
-/// callees through `module_invocation`, so they cannot disagree about reachability.
-fn direct_call_machine(operation: &AbstractOperation) -> Option<MachineId> {
-    operation
-        .module_invocation()
-        .map(|invocation| invocation.callee)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CallMachineReference {
-    Declaration(MachineId),
-    Callable {
-        callee: semantic_vocabulary::ValueId,
-        contract: semantic_vocabulary::CallableContractId,
-    },
-}
-
 impl PsiOptimizationUnit {
     pub fn function(&self, machine: MachineId) -> Option<&PsiOptimizationFunction> {
         self.function_index(machine)
@@ -189,54 +169,6 @@ impl PsiOptimizationUnit {
         self.functions
             .iter()
             .flat_map(|function| function.block_nodes())
-    }
-
-    pub fn call_machine_references<'a>(
-        &'a self,
-        operation: &'a AbstractOperation,
-    ) -> impl Iterator<Item = CallMachineReference> + 'a {
-        let (machine, callable) = if let Some(callee) = direct_call_machine(operation) {
-            (Some(callee), None)
-        } else {
-            match operation {
-                AbstractOperation::CallStructural { callee, .. } => match callee {
-                    abstract_operations::AbstractCallTarget::Machine(_) => (None, None),
-                    abstract_operations::AbstractCallTarget::Callable { callee, contract } => (
-                        None,
-                        Some(CallMachineReference::Callable {
-                            callee: *callee,
-                            contract: *contract,
-                        }),
-                    ),
-                },
-                _ => (None, None),
-            }
-        };
-        machine
-            .into_iter()
-            .map(CallMachineReference::Declaration)
-            .chain(callable)
-    }
-
-    pub fn operation_machine_references<'a>(
-        &'a self,
-        operation: &'a AbstractOperation,
-    ) -> impl Iterator<Item = MachineId> + 'a {
-        let machine = if let Some(callee) = direct_call_machine(operation) {
-            Some(callee)
-        } else {
-            match operation {
-                AbstractOperation::EstablishNativeCodeLayout { machine, .. }
-                | AbstractOperation::MachineAddress { machine, .. } => Some(*machine),
-                AbstractOperation::CallStructural { .. } => None,
-                AbstractOperation::SelectMachine { descriptor, .. } => self
-                    .callables
-                    .descriptor(*descriptor)
-                    .map(|row| row.machine),
-                _ => None,
-            }
-        };
-        machine.into_iter()
     }
 }
 

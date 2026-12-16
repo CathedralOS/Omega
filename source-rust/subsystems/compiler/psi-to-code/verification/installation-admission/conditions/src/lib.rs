@@ -8,7 +8,9 @@ mod environment;
 mod interrupt_stack;
 mod review;
 
-pub use review::{decode_installation_assumptions, encode_installation_assumptions};
+pub use review::decode_installation_assumptions;
+#[cfg(test)]
+pub use review::encode_installation_assumptions;
 
 pub use environment::{
     BootstrapAssumptionInterval, BootstrapEnvironmentAssumption, InstallationEnvironmentAssumption,

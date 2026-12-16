@@ -1,7 +1,4 @@
-use super::{
-    ActivationDemandReport, ResidentExecutionChain, TaskStorage, check_plan,
-    validate_shared_execution_capacity,
-};
+use super::{ActivationDemandReport, TaskStorage, check_plan};
 use build_providers::plans::{ProviderBinding, ProviderPlan, ProviderPlanRow, ServiceMethod};
 use build_providers::selections::SelectedProviderPlanFacts;
 use target::TargetProfile;
@@ -323,27 +320,4 @@ fn fixed_and_split_plans_report_retained_and_execution_demand_separately() {
     )
     .unwrap_err();
     assert!(err[0].message.contains("non-suspending task stack frame"));
-}
-
-#[test]
-fn shared_execution_backing_rejects_worker_count_sizing_when_nested_resident_segments_exist() {
-    let workers = 2;
-    let chains = [
-        ResidentExecutionChain {
-            resident_segments: vec![4096],
-        },
-        // Child stepping or blocking native call keeps a nested resident segment live.
-        ResidentExecutionChain {
-            resident_segments: vec![4096, 2048],
-        },
-    ];
-    let worker_count_only = workers * 4096;
-    let err = validate_shared_execution_capacity(worker_count_only, workers, &chains).unwrap_err();
-    assert!(err.contains("nested resident segments"), "{err}");
-
-    let resident_sized = workers * (4096 + 2048);
-    assert_eq!(
-        validate_shared_execution_capacity(resident_sized, workers, &chains).unwrap(),
-        resident_sized
-    );
 }

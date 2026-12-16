@@ -49,6 +49,7 @@ impl CallSiteOwner {
         }
     }
 
+    #[cfg(test)]
     pub const fn cleanup_action_ordinal(self) -> Option<u32> {
         match self {
             Self::Operation(_)

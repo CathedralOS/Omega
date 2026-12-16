@@ -104,9 +104,8 @@ mod stack_demand;
 
 pub use allocation::{
     AllocationResult, PostAllocationInvariantError, RetainedAllocation,
-    verify_frame_layout_disjointness, verify_function_register_homes,
-    verify_post_allocation_invariants, verify_spill_reload_not_clobbered,
-    verify_spill_slot_disjointness,
+    verify_frame_layout_disjointness, verify_post_allocation_invariants,
+    verify_spill_reload_not_clobbered,
 };
 pub use allocation::{ScalarHome, assign_scalar_homes};
 pub use frame_layout::{ScalarFrame, plan_scalar_frame};

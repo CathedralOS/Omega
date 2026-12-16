@@ -13,8 +13,7 @@ pub use closure::VerifiedComponentBoundaryExclusion;
 use diagnostics::Diagnostic;
 pub use receipt::{
     BEHAVIOR_EXCLUSION_SCHEMA_V1, BehaviorExclusionReceipt, BehaviorExclusionVerificationInputs,
-    CanonicalBehaviorExclusionSet, verify_behavior_exclusions, verify_replacement_under_envelope,
-    verify_saved_publication_exclusions,
+    CanonicalBehaviorExclusionSet, verify_behavior_exclusions, verify_saved_publication_exclusions,
 };
 use semantic_vocabulary::{CrashCause, ServiceId, TerminalAuthorityClass};
 pub use terminal_authority_receipts::TerminalAuthorityClosureReviewReceipt;

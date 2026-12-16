@@ -64,6 +64,7 @@ impl BoundaryValueLayout {
 
     /// Compares one published value to its canonical layout, independent of
     /// its indices in the signature. Each field keeps its offset and carrier.
+    #[cfg(test)]
     pub fn matches_value(&self, expected: u16, actual: &BoundaryValueGraph<'_>, root: u16) -> bool {
         self.matches_value_internal(expected, actual, root, None)
     }

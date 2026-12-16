@@ -919,10 +919,12 @@ impl NativeFactTransportBuilder {
         self.entry_range_provenance.push(row);
     }
 
+    #[cfg(test)]
     pub fn push_entry_order_provenance(&mut self, row: EntryContractOrderProvenance) {
         self.entry_order_provenance.push(row);
     }
 
+    #[cfg(test)]
     pub fn push_sealed_site_fact(&mut self, fact: SealedSiteFact) {
         self.sealed_site_facts.push(fact);
     }
@@ -930,6 +932,7 @@ impl NativeFactTransportBuilder {
     /// Appends one or more semantic subjects and independent proof identities
     /// realized by `(machine, carrier)`. Multiple pushes for the same
     /// `(machine, carrier)` are merged deterministically on `build()` without maps.
+    #[cfg(test)]
     pub fn push_carrier_origin(
         &mut self,
         machine: MachineId,
@@ -948,6 +951,7 @@ impl NativeFactTransportBuilder {
         });
     }
 
+    #[cfg(test)]
     pub fn push_boundary_ledger(&mut self, ledger: FactBoundaryLedger) {
         self.boundary_ledgers.push(ledger);
     }

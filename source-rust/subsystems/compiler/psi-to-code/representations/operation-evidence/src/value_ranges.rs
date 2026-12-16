@@ -1088,6 +1088,7 @@ impl ProvedValueRanges {
         }
     }
 
+    #[cfg(test)]
     pub fn account_transport_boundary(
         &self,
         downstream: &Self,

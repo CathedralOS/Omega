@@ -354,16 +354,6 @@ pub fn sha256_length<H: Sha256RegisterDigest + ?Sized>(hasher: &mut H, value: us
     hasher.u64(value as u64);
 }
 
-pub fn sha256_register_units<H: Sha256RegisterDigest + ?Sized>(
-    hasher: &mut H,
-    values: &[RegisterUnitId],
-) {
-    sha256_length(hasher, values.len());
-    for value in values {
-        hasher.raw(&value.0.to_le_bytes());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{RegisterUnitId, RegisterUnitList};

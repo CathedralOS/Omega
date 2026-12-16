@@ -15,8 +15,7 @@ use super::{
     StructuralTypeId, TerminalAffineCleanupAction, ValueBinding, ValueId,
 };
 pub use operation_evidence::provenance::{
-    EffectLink, OwnershipEvent, PsiProvenance, ValueDefinition, ValueDefinitionSite,
-    WorkSettlement, encode_value_definition_site_identity,
+    EffectLink, OwnershipEvent, PsiProvenance, ValueDefinition, ValueDefinitionSite, WorkSettlement,
 };
 use semantic_vocabulary::StructuralPlaceKind;
 

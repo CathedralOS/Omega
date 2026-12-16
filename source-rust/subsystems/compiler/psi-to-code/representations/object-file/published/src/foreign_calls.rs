@@ -65,40 +65,6 @@ pub fn derive_normalized_foreign_call_custody(
     Ok(placed)
 }
 
-pub fn fragment_instruction_span(
-    fragment: &machine_code::PlacedFunctionFragment,
-    instruction: selected_instructions::SelectedInstructionId,
-) -> Option<(u64, u64)> {
-    let mut spans = fragment
-        .instructions()
-        .filter(|span| span.instruction == instruction);
-    let span = spans.next()?;
-    span.section_offset.checked_add(span.byte_count)?;
-    spans
-        .next()
-        .is_none()
-        .then_some((span.section_offset, span.byte_count))
-}
-
-/// Check each exact instruction, including empty encodings, before joining the
-/// first start and final end. A gap, overlap, missing span or overflow refuses.
-pub fn resolve_instruction_sequence(
-    fragment: &machine_code::PlacedFunctionFragment,
-    sequence: &InstructionSpanSequence,
-) -> Option<(u64, u64)> {
-    let (&first, rest) = sequence.0.split_first()?;
-    let (start, count) = fragment_instruction_span(fragment, first)?;
-    let mut end = start.checked_add(count)?;
-    for &instruction in rest {
-        let (next, count) = fragment_instruction_span(fragment, instruction)?;
-        if next != end {
-            return None;
-        }
-        end = next.checked_add(count)?;
-    }
-    Some((start, end.checked_sub(start)?))
-}
-
 #[derive(Clone, Copy)]
 enum IndexedSpan {
     Absent,
@@ -544,49 +510,6 @@ mod tests {
                 instructions,
             }],
         }
-    }
-
-    #[test]
-    fn physical_transport_uses_current_spans_after_relayout() {
-        let sequence = InstructionSpanSequence(vec![
-            SelectedInstructionId(0),
-            SelectedInstructionId(1),
-            SelectedInstructionId(2),
-        ]);
-        assert_eq!(
-            resolve_instruction_sequence(&fragment(32, &[7, 0, 3]), &sequence),
-            Some((32, 10))
-        );
-        assert_eq!(
-            resolve_instruction_sequence(&fragment(1024, &[2, 0, 3]), &sequence),
-            Some((1024, 5))
-        );
-    }
-
-    #[test]
-    fn malformed_transport_cannot_hide_gaps_overlaps_or_duplicate_instruction_spans() {
-        let sequence =
-            InstructionSpanSequence(vec![SelectedInstructionId(0), SelectedInstructionId(1)]);
-        for changed in [35, 37] {
-            let mut rows = fragment(32, &[4, 4]);
-            rows.blocks[0].instructions[1].section_offset = changed;
-            assert_eq!(resolve_instruction_sequence(&rows, &sequence), None);
-        }
-        let mut rows = fragment(32, &[4, 4]);
-        let duplicate = rows.blocks[0].instructions[0].clone();
-        rows.blocks[0].instructions.push(duplicate);
-        assert_eq!(resolve_instruction_sequence(&rows, &sequence), None);
-        let mut rows = fragment(32, &[4, 4]);
-        rows.blocks[0].instructions[0].section_offset = u64::MAX;
-        assert_eq!(resolve_instruction_sequence(&rows, &sequence), None);
-        assert_eq!(
-            resolve_instruction_sequence(&fragment(32, &[4]), &sequence),
-            None
-        );
-        assert_eq!(
-            resolve_instruction_sequence(&fragment(32, &[4]), &InstructionSpanSequence(Vec::new())),
-            None
-        );
     }
 
     #[test]
