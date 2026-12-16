@@ -6,6 +6,7 @@
 //! and where their names were declared. The receiver forms the application again
 //! and requires the same identity.
 
+use super::record::{SideTableProviderSelection, resolve_provider_operand_in_syntax};
 use super::{
     ProviderPlanningContext, ProviderSelection, ProviderSelectionIdentity,
     ProviderSelectionSubject, form, identity,
@@ -19,7 +20,88 @@ use retained_product_selections::{
     RetainedProviderSelection, RetainedProviderSubject,
 };
 use source_admission::RetainedDeclaration;
+use symbol_resolved_trees::side_table::ResolvedSideTable;
 use symbols::SymbolHandle;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+
+/// Side-table counterpart of [`rejoin_provider_defaults`]: rejoins retained
+/// dependency default provider selections directly over frozen `SyntaxTrees` +
+/// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.
+pub fn rejoin_provider_defaults_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    retained: &[RetainedProviderSelection],
+) -> Result<Vec<SideTableProviderSelection>, Vec<Diagnostic>> {
+    let mut rejoined = Vec::with_capacity(retained.len());
+    for entry in retained {
+        let subject_path = match &entry.subject {
+            RetainedProviderSubject::Declaration {
+                identity,
+                application,
+                ..
+            } => {
+                if let Some(application) = application {
+                    retained_application::rejoin_retained_application_graph_from_side_tables(
+                        application,
+                        sources,
+                        source_provenance::DependencyScope::Product,
+                    )
+                    .map_err(|diagnostic| vec![diagnostic])?;
+                }
+                identity.as_str()
+            }
+            RetainedProviderSubject::OperatorFamily(family) => family.canonical_path.as_str(),
+        };
+        if let Some(application) = &entry.provider_application {
+            retained_application::rejoin_retained_application_graph_from_side_tables(
+                application,
+                sources,
+                source_provenance::DependencyScope::Product,
+            )
+            .map_err(|diagnostic| vec![diagnostic])?;
+        }
+        let Some(subject) = resolve_provider_operand_in_syntax(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            subject_path,
+            true,
+        ) else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "retained default provider subject `{subject_path}` is absent from Product sources"
+                ))
+                .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing),
+            ]);
+        };
+        let Some(provider) = resolve_provider_operand_in_syntax(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            &entry.provider_identity,
+            false,
+        ) else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "retained default provider `{}` is absent from Product sources",
+                    entry.provider_identity
+                ))
+                .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing),
+            ]);
+        };
+        rejoined.push(SideTableProviderSelection {
+            subject,
+            provider,
+            target: entry.target,
+            source_span: source_text::SourceSpan::default(),
+        });
+    }
+    Ok(rejoined)
+}
 
 /// The closed application `identity` carries, as a consumer can form it
 /// again; `None` for a declaration that applies nothing.

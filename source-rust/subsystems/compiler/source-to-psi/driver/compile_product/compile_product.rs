@@ -37,6 +37,9 @@ pub use entries::entry_shapes::{
     bound_program_entry_shapes_from_side_tables,
 };
 pub use entries::source_targets;
+pub use judge_product_roster::{
+    SideTablePreparedProductRoster, prepare_roster_from_side_tables, program_roots_from_side_tables,
+};
 pub use policy::behavior_exclusions::{
     SideTableAuthoredBehaviorExclusion, SideTableBehaviorExclusionKind,
     admit_from_side_tables as admit_behavior_exclusions_from_side_tables,
@@ -59,8 +62,19 @@ pub use policy::product_policy::{
     admit_product_policy_from_side_tables,
 };
 pub use policy::retained_application::rejoin_retained_application_graph_from_side_tables;
-pub use providers::provider_choices;
-pub use providers::provider_declarations;
+pub use providers::provider_choices::{
+    self, SideTablePreparedProviderChoices, prepare_provider_choices_from_side_tables,
+};
+pub use providers::provider_declarations::{
+    self, SideTableProviderSelection, SideTableProviderSelectionIdentity,
+    collect_product_provider_selections_from_side_tables,
+    rejoin_provider_defaults_from_side_tables,
+};
+pub use providers::provider_requests::admit_product_provider_requests_from_side_tables;
+pub use providers::provider_settlement::{
+    SideTableChosenDefaultLayout, SideTableProviderWork, SideTableSupply,
+    selected_supply_from_side_tables, settle_provider_work_from_side_tables,
+};
 
 pub(super) use entries::entry_roots::{CohortTestBinding, ProductRoots};
 use entries::{entry_contracts, entry_roots, entry_shapes};
@@ -135,6 +149,108 @@ pub struct ProductSourceInputs<'a> {
     pub optimizations: optimization::PsiOptimizationSelections,
     pub proof_index_expansion_terms: u64,
     pub automatic_discharge: crate::AutomaticDischargeMode,
+}
+
+/// End-to-end Product front-end preparation result assembled entirely from
+/// frozen `SyntaxTrees` + Stage 02 `ResolvedSideTable` + `SourceMap`, with
+/// zero `TypedTrees` dependency.
+#[derive(Debug, Clone)]
+pub struct SideTablePreparedProduct {
+    pub policy: SideTableAdmittedProductPolicy,
+    pub native_supplies: Vec<SideTableNativeBuildSupply>,
+    pub providers: Vec<SideTableProviderSelection>,
+    pub default_providers: Vec<SideTableProviderSelection>,
+    pub root_bindings: Vec<SideTableRootBinding>,
+    pub callback_bindings: Vec<SideTablePrivateCallbackSlotBinding>,
+    pub roster: SideTablePreparedProductRoster,
+}
+
+/// End-to-end zero-`TypedTrees` Product preparation pipeline composing policy
+/// admission, provider selection & defaults rejoining, native supply resolution,
+/// root & callback binding partitioning, entry shape projection, and layout
+/// target scope planning directly over frozen `SyntaxTrees` + `ResolvedSideTable`.
+pub fn prepare_product_from_side_tables(
+    syntax: &syntax_trees::SyntaxTrees,
+    dense_index: &syntax_trees::DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    activation: Option<symbol_resolved_trees::side_table::SymbolId>,
+    inputs: &ProductSourceInputs<'_>,
+) -> Result<SideTablePreparedProduct, Vec<Diagnostic>> {
+    let policy = admit_product_policy_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        activation,
+        inputs.subject,
+        &inputs.policy,
+    )?;
+    let providers = admit_product_provider_requests_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        activation,
+        inputs.policy.declared,
+        inputs.policy.executed,
+    )?;
+    let default_providers = rejoin_provider_defaults_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        inputs.default_provider_selections,
+    )?;
+    let native_supplies = inputs.native_bindings.resolve_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        policy.native_bindings.clone(),
+    )?;
+    let allow_private_callback_slots = !inputs.policy.native_exports.is_empty();
+    let (program_entry_requests, callback_bindings) =
+        partition_root_and_callback_bindings_from_side_tables(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            inputs.root_binding_requests,
+            inputs.targets,
+            allow_private_callback_slots,
+        )?;
+    let root_bindings = collect_root_bindings_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        &program_entry_requests,
+    )?;
+    let primary_target = inputs.realization_targets.first().copied();
+    let roster = prepare_roster_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        &root_bindings,
+        &providers,
+        &default_providers,
+        &native_supplies,
+        inputs.subject,
+        inputs.targets,
+        inputs.calling_targets,
+        primary_target,
+    )?;
+    Ok(SideTablePreparedProduct {
+        policy,
+        native_supplies,
+        providers,
+        default_providers,
+        root_bindings,
+        callback_bindings,
+        roster,
+    })
 }
 
 pub(crate) struct CompletedProductSource {
@@ -1537,5 +1653,207 @@ mod tests {
             "app::log",
             "app::read"
         ]));
+    }
+
+    #[test]
+    fn prepare_product_from_side_tables_runs_end_to_end_without_typed_trees() {
+        use super::{
+            ProductPolicyInputs, ProductSourceInputs, SideTableProviderWork,
+            prepare_product_from_side_tables, settle_provider_work_from_side_tables,
+        };
+        use crate::compile_product::entries::source_targets::SourceTarget;
+        use crate::declaration_selection::{
+            BuildOperation, ExecutedProductSelection, ProductDeclarationOperand,
+            ProductDeclarationRequest, ProductEntryBinding, RootBindingSelection,
+        };
+        use semantic_vocabulary::source_selections::ProductTarget;
+        use semantic_vocabulary::{ProgramEntrySchema, ProgramEntrySourceContract};
+        use std::path::PathBuf;
+        use std::sync::Arc;
+        use symbol_resolved_trees::side_table::SymbolId;
+
+        let build_source = "machine build() { }\n";
+        let core_source =
+            "public boundary trait ProgramEntry {\n    machine run() reaches none;\n}\n";
+        let product_source = "\
+public boundary trait Logger {
+    machine log() reaches none;
+}
+data StdLogger { level: u32; }
+machine main() { }
+";
+        let mut build_sources = crate::source_inputs::SourceMap::from_files(Vec::new());
+        let mut build_file = build_sources
+            .add_with_metadata(
+                PathBuf::from("build.omg"),
+                build_source.to_owned(),
+                PathBuf::from("."),
+                None,
+                source_admission::SourceOrigin::User,
+            )
+            .clone();
+        build_file.dependency_scope = source_provenance::DependencyScope::Build;
+        let build_source_id = build_file.source_id;
+
+        let mut sources = crate::source_inputs::SourceMap::from_files(vec![build_file]);
+        let core_source_id = sources
+            .add_with_metadata(
+                PathBuf::from("core/entry.omg"),
+                core_source.to_owned(),
+                PathBuf::from("core"),
+                None,
+                source_admission::SourceOrigin::Toolchain,
+            )
+            .source_id;
+        let product_source_id = sources
+            .add_with_metadata(
+                PathBuf::from("src/main.omg"),
+                product_source.to_owned(),
+                PathBuf::from("src"),
+                None,
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
+
+        let mut syntax = syntax_trees::SyntaxTrees::default();
+        let mut scratch = tokens::TokenScratch::default();
+        for (source_id, text) in [
+            (build_source_id, build_source),
+            (core_source_id, core_source),
+            (product_source_id, product_source),
+        ] {
+            let lexed =
+                source_lexer::lex_unit_reusing(text, &mut scratch).expect("lex product source");
+            source_parser::parse_with_origin(
+                &mut syntax,
+                source_id,
+                Arc::from(text),
+                Some(true),
+                &lexed,
+            )
+            .expect("parse product source");
+        }
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        );
+        assert!(resolved.is_ok(), "unexpected Stage 02 refusals");
+
+        let build_span =
+            source_text::SourceSpan::new(build_source_id, source_text::Span::new(8, 13));
+        let provider_req = Arc::new(ProductDeclarationRequest {
+            source_span: source_text::SourceSpan::new(
+                build_source_id,
+                source_text::Span::new(0, 5),
+            ),
+            operation: BuildOperation::ProviderSelection,
+            operands: vec![
+                ProductDeclarationOperand {
+                    path: "Logger".to_owned(),
+                    source_span: build_span,
+                    application: None,
+                },
+                ProductDeclarationOperand {
+                    path: "StdLogger".to_owned(),
+                    source_span: build_span,
+                    application: None,
+                },
+            ]
+            .into_boxed_slice(),
+        });
+        let declared = vec![Arc::clone(&provider_req)];
+        let executed = vec![ExecutedProductSelection {
+            test_group: None,
+            static_environment: None,
+            target: Some(ProductTarget::LinuxX86_64),
+            request: provider_req,
+            selecting_machine: Some(build_span),
+            composition: None,
+        }];
+        let targets = vec![SourceTarget {
+            name: "linux_x86_64",
+            entry: ProgramEntrySourceContract {
+                owner: "linux_x86_64",
+                slot_name: "ProgramEntry",
+                schema: ProgramEntrySchema::HostedApplication,
+                semantic_arrival_requirement: "core::ProgramEntry::run",
+                visible_parameters: &[],
+            },
+            boundary_schema: None,
+            alternate_entries: Vec::new(),
+            entry_contract: None,
+            layout: None,
+            address_model: None,
+            cpu_feature_policies: None,
+            numeric_support: language_core::float_operations::NumericTargetCapabilities {
+                target: "linux_x86_64",
+                operations: Vec::new(),
+            },
+        }];
+        let root_binding_requests = vec![ProductEntryBinding {
+            slot: "linux_x86_64::ProgramEntry".to_owned(),
+            implementation: RootBindingSelection::AuthoredPath("main".to_owned()),
+            source_span: build_span,
+        }];
+        let inputs = ProductSourceInputs {
+            reach_policy: Arc::new(ExecutionReachPolicy::default()),
+            build_accounting: None,
+            declaration_scope: None,
+            build_host: ProductTarget::LinuxX86_64,
+            targets: &targets,
+            realization_targets: &["linux_x86_64"],
+            calling_targets: &["linux_x86_64"],
+            subject: None,
+            root_binding_requests: &root_binding_requests,
+            policy: ProductPolicyInputs {
+                declared: &declared,
+                executed: &executed,
+                ..ProductPolicyInputs::default()
+            },
+            default_provider_selections: &[],
+            native_bindings: Default::default(),
+            optimizations: Default::default(),
+            proof_index_expansion_terms: 0,
+            automatic_discharge: crate::AutomaticDischargeMode::Default,
+        };
+
+        let activation = SymbolId::new(1).expect("non-zero symbol id");
+        let prepared = prepare_product_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &sources,
+            Some(activation),
+            &inputs,
+        )
+        .expect("end-to-end side-table product preparation should succeed");
+
+        assert_eq!(prepared.providers.len(), 1);
+        assert_eq!(prepared.root_bindings.len(), 1);
+        assert_eq!(prepared.roster.external_roots.len(), 1);
+        assert_eq!(prepared.roster.entry_shapes.len(), 1);
+        assert_eq!(prepared.roster.entry_shapes[0].requirement_name, "run");
+        assert_eq!(prepared.roster.layout_scopes.len(), 1);
+        assert_eq!(prepared.roster.provider_choices.selections.len(), 1);
+
+        let slot_sym = prepared.providers[0].subject.symbol;
+        let provider_sym = prepared.providers[0].provider.symbol;
+        let work = settle_provider_work_from_side_tables(
+            &[slot_sym],
+            &[],
+            &prepared.providers,
+            &[],
+            &[],
+            "linux_x86_64",
+        );
+        assert!(matches!(work, SideTableProviderWork::JudgeProviders(ref s) if s.len() == 1));
+        let settled = settle_provider_work_from_side_tables(
+            &[slot_sym],
+            &[provider_sym],
+            &prepared.providers,
+            &[],
+            &[],
+            "linux_x86_64",
+        );
+        assert_eq!(settled, SideTableProviderWork::Complete);
     }
 }

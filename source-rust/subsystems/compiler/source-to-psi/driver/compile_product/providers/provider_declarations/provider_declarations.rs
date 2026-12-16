@@ -3,9 +3,11 @@
 mod record;
 mod requests;
 mod retained;
+pub use record::{SideTableProviderSelection, SideTableProviderSelectionIdentity};
 pub(crate) use record::{
     evaluate_computed_provider_constants, evaluate_provider_request_constants,
 };
+pub use retained::rejoin_provider_defaults_from_side_tables;
 pub(crate) use retained::{capture_provider_selection, rejoin_in_scope, rejoin_provider_defaults};
 #[cfg(test)]
 mod tests;
@@ -20,8 +22,10 @@ pub use provider_choice_inputs::{
     ProviderSelection, ProviderSelectionIdentity, ProviderSelectionSubject, TargetProviderDefaults,
     source_application,
 };
-pub use requests::collect_product_provider_selections;
 pub(crate) use requests::collect_provider_records;
+pub use requests::{
+    collect_product_provider_selections, collect_product_provider_selections_from_side_tables,
+};
 pub use semantic_vocabulary::source_selections::CompositionMode;
 use semantic_vocabulary::source_selections::ProductTarget;
 

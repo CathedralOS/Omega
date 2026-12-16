@@ -1,7 +1,19 @@
 //! Prepare the exact entries, target contracts and provider declarations that
 //! one Product judgment needs. The Product driver owns any subsequent work.
+use super::bindings::native_bindings::SideTableNativeBuildSupply;
+use super::entries::entry_roots::SideTableRootBinding;
+use super::entries::entry_shapes::{
+    SideTableBoundCallableShape, bound_program_entry_shapes_from_side_tables,
+};
 use super::entry_contracts::selected_program_entry;
-use super::layout_scopes::layout_target_scopes;
+use super::layout_scopes::{
+    SideTableClaimedNativeRoot, SideTableFixedLayoutTargetScope, layout_target_scopes,
+    layout_target_scopes_from_side_tables,
+};
+use super::providers::provider_choices::{
+    SideTablePreparedProviderChoices, prepare_provider_choices_from_side_tables,
+};
+use super::providers::provider_declarations::SideTableProviderSelection;
 use super::{PreparedProduct, ProductEntry, ProductSourcePass};
 use crate::driver::prepare_typed_source;
 use crate::source_state::service_declarations::provider_declarations::ProviderPlanningContext;
@@ -9,6 +21,97 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_source_publication::source_roster;
 use std::borrow::Cow;
 use std::sync::Arc;
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+
+/// Side-table counterpart of [`program_roots`]: returns deduplicated Stage 02
+/// [`SymbolId`]s for every direct root binding.
+pub fn program_roots_from_side_tables(bindings: &[SideTableRootBinding]) -> Vec<SymbolId> {
+    if bindings.len() <= 1 {
+        return bindings
+            .iter()
+            .map(|binding| binding.implementation_symbol)
+            .collect();
+    }
+    let mut roots: Vec<SymbolId> = bindings
+        .iter()
+        .map(|binding| binding.implementation_symbol)
+        .collect();
+    roots.sort_unstable();
+    roots.dedup();
+    roots
+}
+
+/// Prepared Product roster assembled entirely from frozen `SyntaxTrees` +
+/// Stage 02 `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+#[derive(Debug, Clone)]
+pub struct SideTablePreparedProductRoster {
+    pub layout_scopes: Vec<SideTableFixedLayoutTargetScope>,
+    pub external_roots: Vec<SymbolId>,
+    pub entry_shapes: Vec<SideTableBoundCallableShape>,
+    pub provider_choices: SideTablePreparedProviderChoices,
+}
+
+/// Side-table counterpart of [`prepare_roster`]: computes layout target scopes,
+/// entry callable shapes, external root symbols, and normalized provider choices
+/// directly from frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_roster_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    direct_bindings: &[SideTableRootBinding],
+    explicit_providers: &[SideTableProviderSelection],
+    default_providers: &[SideTableProviderSelection],
+    native_supplies: &[SideTableNativeBuildSupply],
+    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    targets: &[super::entries::source_targets::SourceTarget],
+    calling_targets: &[&str],
+    primary_target: Option<&str>,
+) -> Result<SideTablePreparedProductRoster, Vec<Diagnostic>> {
+    let claimed_roots: Vec<SideTableClaimedNativeRoot> = native_supplies
+        .iter()
+        .filter(|supply| subject.is_none_or(|root| supply.selection.supplier_package == Some(root)))
+        .map(|supply| SideTableClaimedNativeRoot {
+            target: supply.selection.target,
+            subject: supply.selection.subject,
+            requirement: supply.selection.subject,
+        })
+        .collect();
+    let layout_scopes = layout_target_scopes_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        direct_bindings,
+        &[],
+        &[],
+        &claimed_roots,
+        targets,
+        calling_targets,
+    )?;
+    let external_roots = program_roots_from_side_tables(direct_bindings);
+    let entry_shapes = bound_program_entry_shapes_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        direct_bindings,
+        targets,
+    )?;
+    let provider_choices = prepare_provider_choices_from_side_tables(
+        explicit_providers,
+        default_providers,
+        primary_target,
+    )?;
+    Ok(SideTablePreparedProductRoster {
+        layout_scopes,
+        external_roots,
+        entry_shapes,
+        provider_choices,
+    })
+}
 
 pub(super) fn program_roots(bindings: &[crate::RootBinding]) -> Vec<symbols::SymbolHandle> {
     if bindings.len() <= 1 {

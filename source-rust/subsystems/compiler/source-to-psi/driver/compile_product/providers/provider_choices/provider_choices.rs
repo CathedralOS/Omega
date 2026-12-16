@@ -8,6 +8,7 @@ mod tests;
 mod authored_defaults;
 pub use authored_defaults::retain_provider_defaults;
 
+use crate::compile_product::provider_declarations::SideTableProviderSelection;
 use crate::source_state::provider_declarations::ProviderPlanningContext;
 use crate::source_state::service_declarations::projection;
 use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationEnvironment};
@@ -18,7 +19,77 @@ use checked_program_to_psi::{
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use provider_choice_inputs::{ProviderSelection, ProviderSelectionSubject, TargetProviderDefaults};
 use std::sync::Arc;
+use symbol_resolved_trees::side_table::SymbolId;
 use symbols::SymbolHandle;
+
+/// Side-table counterpart of [`PreparedProviderChoices`] keyed by Stage 02 [`SymbolId`]s.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SideTablePreparedProviderChoices {
+    pub selections: Vec<SideTableProviderSelection>,
+    pub declaration_roots: Vec<SymbolId>,
+}
+
+/// Side-table provider-choice normalizer: selects target-matching explicit
+/// providers and non-conflicting fallback defaults with fail-closed duplicate
+/// slot refusal, completely decoupled from `TypedTrees`.
+pub fn prepare_provider_choices_from_side_tables(
+    explicit: &[SideTableProviderSelection],
+    defaults: &[SideTableProviderSelection],
+    target: Option<&str>,
+) -> Result<SideTablePreparedProviderChoices, Vec<Diagnostic>> {
+    let matches_target = |selection: &SideTableProviderSelection| {
+        selection.target.is_none_or(|choice_target| {
+            target.is_none_or(|name| choice_target.canonical_name() == name)
+        })
+    };
+    let mut selections: Vec<SideTableProviderSelection> = Vec::new();
+    let mut declaration_roots: Vec<SymbolId> = Vec::new();
+
+    for selection in explicit.iter().filter(|choice| matches_target(choice)) {
+        if let Some(existing) = selections
+            .iter()
+            .find(|existing| existing.subject.symbol == selection.subject.symbol)
+        {
+            if existing.provider.symbol != selection.provider.symbol {
+                return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
+                    format!(
+                        "provider slot `{}` has conflicting selections `{}` and `{}`",
+                        selection.subject.path, existing.provider.path, selection.provider.path
+                    ),
+                ));
+            }
+            continue;
+        }
+        selections.push(selection.clone());
+        for sym in [selection.subject.symbol, selection.provider.symbol] {
+            if !declaration_roots.contains(&sym) {
+                declaration_roots.push(sym);
+            }
+        }
+    }
+    for default_selection in defaults.iter().filter(|choice| matches_target(choice)) {
+        if selections
+            .iter()
+            .any(|existing| existing.subject.symbol == default_selection.subject.symbol)
+        {
+            continue;
+        }
+        selections.push(default_selection.clone());
+        for sym in [
+            default_selection.subject.symbol,
+            default_selection.provider.symbol,
+        ] {
+            if !declaration_roots.contains(&sym) {
+                declaration_roots.push(sym);
+            }
+        }
+    }
+    Ok(SideTablePreparedProviderChoices {
+        selections,
+        declaration_roots,
+    })
+}
 
 use lowered_source_publication::provider_selections::{
     ProviderSchemaInput, ProviderSelectionInput,

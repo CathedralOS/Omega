@@ -1,5 +1,6 @@
 use crate::compile_product::provider_declarations::{
-    ProviderPlanningContext, ProviderSelection, collect_product_provider_selections,
+    ProviderPlanningContext, ProviderSelection, SideTableProviderSelection,
+    collect_product_provider_selections, collect_product_provider_selections_from_side_tables,
 };
 use crate::declaration_selection::BuildOperation;
 use crate::declaration_selection::ExecutedProductSelection;
@@ -8,8 +9,34 @@ use crate::declaration_selection::product_operands::ProductStaticEnvironment;
 use crate::source_state::product_operand::ProductApplicationDemand;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::TypedTrees;
+
+/// Side-table counterpart of [`admit_product_provider_requests`]: admits
+/// `BuildOperation::ProviderSelection` requests directly over frozen
+/// `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+pub fn admit_product_provider_requests_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    activation: Option<SymbolId>,
+    declared: &[Arc<ProductDeclarationRequest>],
+    executed: &[ExecutedProductSelection],
+) -> Result<Vec<SideTableProviderSelection>, Vec<Diagnostic>> {
+    collect_product_provider_selections_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        activation,
+        declared,
+        executed,
+        BuildOperation::ProviderSelection,
+    )
+}
 
 pub(in super::super) fn admit_product_provider_requests(
     typed: &mut TypedTrees,
