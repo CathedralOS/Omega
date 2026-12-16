@@ -12,6 +12,7 @@
 //!   blocks, operations, obligations, storage plans, and affine cleanup are identical.
 //! - Fails closed if any prior stage recorded a refusal or if a construct cannot be lowered.
 
+mod authored_assembly;
 mod bodies;
 mod build_ops;
 mod context;
