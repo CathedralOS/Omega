@@ -1591,6 +1591,10 @@ public machine test_record_bounds_at_construction_and_publication()
     // Declaring unavailable storage is valid. Its first read needs proof.
     require_ok(|envelope|::parse_through_check_text(zero, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     require_ok(!workspace.lowered.locals[0].defaulted);
+    let unused: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(unused.ok && unused.written > 0 && publication.publication.input.struct_op_count == 0);
+    workspace.lowered.locals[0].defaulted = true;
+    require_ok(!|envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]).ok);
     let read: @[u8] = "data Row [copy] requires self.value > 10u64 { value: u64; } machine main() { let row: Row; let x: u64 = row.value; }";
     require_ok(|envelope|::parse_through_check_text(read, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 }
