@@ -1461,6 +1461,17 @@ machine try_fold_constant_or_self_cancel(
     inst: |selected_ir|::SelectedInstructionEntry,
     constants: @ConstantTrackTable
 ) -> ConstantFoldOutcome {
+    let none_res: ConstantFoldOutcome = ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 };
+    match inst.writes_flags {
+        true -> none_res,
+        false -> try_fold_constant_or_self_cancel_flag_free(inst, constants)
+    }
+}
+
+machine try_fold_constant_or_self_cancel_flag_free(
+    inst: |selected_ir|::SelectedInstructionEntry,
+    constants: @ConstantTrackTable
+) -> ConstantFoldOutcome {
     let op: u8 = inst.opcode;
     let lhs_known: bool = inst.source_left_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_left_vreg];
     let rhs_known: bool = inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_right_vreg];
@@ -1700,17 +1711,12 @@ machine try_fold_constant_or_self_cancel(
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_right_vreg },
         op == |selected_ir|::SEL_OP_AND_RR && ((rhs_known && rhs_val == 0u64) || (lhs_known && lhs_val == 0u64)) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
-        (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) && inst.immediate_value == 0u64 ->
-            ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
         op == |selected_ir|::SEL_OP_AND_RR && rhs_known && rhs_val == ALL_ONES_U64 ->
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         op == |selected_ir|::SEL_OP_AND_RR && lhs_known && lhs_val == ALL_ONES_U64 ->
             ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_right_vreg },
-        (op == |selected_ir|::SEL_OP_AND_RI || op == |selected_ir|::SEL_OP_AND_MASK) && inst.immediate_value == ALL_ONES_U64 ->
-            ConstantFoldOutcome { kind: 2u8, value: 0u64, copy_src: inst.source_left_vreg },
         op == |selected_ir|::SEL_OP_OR_RR && ((rhs_known && rhs_val == ALL_ONES_U64) || (lhs_known && lhs_val == ALL_ONES_U64)) ->
             ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
-        op == |selected_ir|::SEL_OP_OR_RI && inst.immediate_value == ALL_ONES_U64 -> ConstantFoldOutcome { kind: 1u8, value: ALL_ONES_U64, copy_src: 0u64 },
         // 4. Self-cancellation and bitwise-complement identities (`x - x == 0`, `x ^ x == 0`, `x & ~x == 0`, `x | ~x == !0`, `x ^ ~x == !0`).
         inst.source_left_vreg == inst.source_right_vreg && (op == |selected_ir|::SEL_OP_SUB_RR || op == |selected_ir|::SEL_OP_XOR_RR) ->
             ConstantFoldOutcome { kind: 1u8, value: 0u64, copy_src: 0u64 },
@@ -2520,7 +2526,7 @@ machine rewrite_block_instructions_loop(
                         _ -> {}
                     };
                     // 1. Strength-reduce wrapping constant multiplications (`decompose_mul_constant`).
-                    match !folded_in_step0 && inst.opcode == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING {
+                    match !folded_in_step0 && !inst.writes_flags && inst.opcode == |selected_ir|::SEL_OP_MUL_RR && inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING {
                         true -> {
                             mutable has_mul_const: bool = false;
                             mutable mul_const_val: u64 = 0u64;
@@ -2606,7 +2612,8 @@ machine rewrite_block_instructions_loop(
                         false -> {}
                     };
                     // 2. Fold bitwise-AND with constant mask into zero-extend / logical immediate (`fold_bitwise_and_with_constant`).
-                    match !folded_in_step0 && (inst.opcode == |selected_ir|::SEL_OP_AND_RR || inst.opcode == |selected_ir|::SEL_OP_AND_RI || inst.opcode == |selected_ir|::SEL_OP_AND_MASK) {
+                    match !folded_in_step0 && !inst.writes_flags && (inst.opcode == |selected_ir|::SEL_OP_AND_RR || inst.opcode == |selected_ir|::SEL_OP_AND_RI
+                            || inst.opcode == |selected_ir|::SEL_OP_AND_MASK) {
                         true -> {
                             let use_imm_field: bool = inst.opcode == |selected_ir|::SEL_OP_AND_RI || inst.opcode == |selected_ir|::SEL_OP_AND_MASK;
                             mutable has_mask_val: bool = use_imm_field;
@@ -2690,8 +2697,8 @@ machine rewrite_block_instructions_loop(
                         false -> {}
                     };
                     // 2b. Strength-reduce unsigned power-of-2 division and remainder (`auxiliary_kind == 0u8`).
-                    match !folded_in_step0 && (inst.opcode == |selected_ir|::SEL_OP_DIV_RR || inst.opcode == |selected_ir|::SEL_OP_REM_RR) && inst.auxiliary_kind == 0u8
-                            && inst.source_right_vreg < MAX_REWRITE_VREGS {
+                    match !folded_in_step0 && !inst.writes_flags && (inst.opcode == |selected_ir|::SEL_OP_DIV_RR || inst.opcode == |selected_ir|::SEL_OP_REM_RR)
+                            && inst.auxiliary_kind == 0u8 && inst.source_right_vreg < MAX_REWRITE_VREGS {
                         true ->
                             match constants.known[inst.source_right_vreg] {
                                 true -> {
@@ -2740,10 +2747,20 @@ machine rewrite_block_instructions_loop(
                                                             program.strength_reductions = saturating_inc_u64(program.strength_reductions);
                                                         },
                                                         _ -> {
-                                                            program.instructions[cursor].opcode = |selected_ir|::SEL_OP_AND_RI;
-                                                            program.instructions[cursor].source_right_vreg = 0u64;
-                                                            program.instructions[cursor].immediate_value = divisor_val - 1u64;
-                                                            program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                                            let rem_mask: u64 = divisor_val - 1u64;
+                                                            match imm_fits_for_ri_opcode(
+                                                                    |selected_ir|::SEL_OP_AND_RI,
+                                                                    rem_mask,
+                                                                    program.target_arch == |selected_ir|::SEL_ARCH_X86_64
+                                                                ) {
+                                                                true -> {
+                                                                    program.instructions[cursor].opcode = |selected_ir|::SEL_OP_AND_RI;
+                                                                    program.instructions[cursor].source_right_vreg = 0u64;
+                                                                    program.instructions[cursor].immediate_value = rem_mask;
+                                                                    program.strength_reductions = saturating_inc_u64(program.strength_reductions);
+                                                                },
+                                                                false -> {}
+                                                            };
                                                         }
                                                     }
                                             };
@@ -2756,8 +2773,8 @@ machine rewrite_block_instructions_loop(
                         false -> {}
                     };
                     // 2c. Fold variable shifts with known constant shift count `< 64`.
-                    match !folded_in_step0 && (inst.opcode == |selected_ir|::SEL_OP_SHL_RR || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RR || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RR)
-                            && inst.source_right_vreg < MAX_REWRITE_VREGS {
+                    match !folded_in_step0 && !inst.writes_flags && (inst.opcode == |selected_ir|::SEL_OP_SHL_RR || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RR
+                            || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RR) && inst.source_right_vreg < MAX_REWRITE_VREGS {
                         true ->
                             match constants.known[inst.source_right_vreg] {
                                 true -> {
@@ -2792,8 +2809,8 @@ machine rewrite_block_instructions_loop(
                         false -> {}
                     };
                     // 2d. Fold algebraic zero identities (`x + 0`, `x - 0`, `x | 0`, `x ^ 0`, `0 - x -> NEG`, `x * -1 -> NEG`, `a +/- NEG(b)`).
-                    match !folded_in_step0 && (inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR || inst.opcode == |selected_ir|::SEL_OP_OR_RR
-                            || inst.opcode == |selected_ir|::SEL_OP_XOR_RR) {
+                    match !folded_in_step0 && !inst.writes_flags && (inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR
+                            || inst.opcode == |selected_ir|::SEL_OP_OR_RR || inst.opcode == |selected_ir|::SEL_OP_XOR_RR) {
                         true -> {
                             let rhs_is_zero: bool = inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_right_vreg] && constants.values[inst.source_right_vreg] == 0u64;
                             let lhs_is_zero_raw: bool = inst.source_left_vreg < MAX_REWRITE_VREGS && constants.known[inst.source_left_vreg] && constants.values[inst.source_left_vreg] == 0u64;
@@ -2882,7 +2899,8 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    match !folded_in_step0 && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_MUL_RR && program.instructions[cursor].auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING {
+                    match !folded_in_step0 && !program.instructions[cursor].writes_flags && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_MUL_RR
+                            && program.instructions[cursor].auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING {
                         true -> {
                             let mul_lhs: u64 = program.instructions[cursor].source_left_vreg;
                             let mul_rhs: u64 = program.instructions[cursor].source_right_vreg;
@@ -2923,7 +2941,7 @@ machine rewrite_block_instructions_loop(
                         },
                         false -> {}
                     };
-                    match !folded_in_step0 && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_MNEG {
+                    match !folded_in_step0 && !program.instructions[cursor].writes_flags && program.instructions[cursor].opcode == |selected_ir|::SEL_OP_MNEG {
                         true -> {
                             let mneg_lhs: u64 = program.instructions[cursor].source_left_vreg;
                             let mneg_rhs: u64 = program.instructions[cursor].source_right_vreg;
@@ -3125,7 +3143,7 @@ machine rewrite_block_instructions_loop(
                         && cur_inst.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
                     let is_bitwise_rr: bool = cur_inst.opcode == |selected_ir|::SEL_OP_AND_RR || cur_inst.opcode == |selected_ir|::SEL_OP_OR_RR
                         || cur_inst.opcode == |selected_ir|::SEL_OP_XOR_RR;
-                    match !folded_in_step0 && (is_wrap_add_sub || is_bitwise_rr) {
+                    match !folded_in_step0 && !cur_inst.writes_flags && (is_wrap_add_sub || is_bitwise_rr) {
                         true -> {
                             let rhs_const: bool = cur_inst.source_right_vreg < MAX_REWRITE_VREGS && constants.known[cur_inst.source_right_vreg];
                             let lhs_const: bool = cur_inst.opcode != |selected_ir|::SEL_OP_SUB_RR && cur_inst.source_left_vreg < MAX_REWRITE_VREGS
@@ -3194,7 +3212,7 @@ machine rewrite_block_instructions_loop(
                     };
                     // 2e2. On x86-64, fold remaining wrapping MUL_RR with a signed imm32 constant into 3-operand SEL_OP_MUL_RI.
                     let mul_ri_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
-                    match !folded_in_step0 && is_x64_arch && mul_ri_cand.opcode == |selected_ir|::SEL_OP_MUL_RR && mul_ri_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING {
+                    match !folded_in_step0 && !mul_ri_cand.writes_flags && is_x64_arch && mul_ri_cand.opcode == |selected_ir|::SEL_OP_MUL_RR && mul_ri_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING {
                         true -> {
                             let mul_rhs_const: bool = mul_ri_cand.source_right_vreg < MAX_REWRITE_VREGS && constants.known[mul_ri_cand.source_right_vreg];
                             let mul_lhs_const: bool = mul_ri_cand.source_left_vreg < MAX_REWRITE_VREGS && constants.known[mul_ri_cand.source_left_vreg];
@@ -3313,15 +3331,24 @@ machine rewrite_block_instructions_loop(
                     match program.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
                         true -> {
                             let shift_alu_cand: |selected_ir|::SelectedInstructionEntry = program.instructions[cursor];
+                            let is_wrap_shift_alu: bool = shift_alu_cand.auxiliary_kind == |selected_ir|::SEL_ARITH_WRAPPING;
                             let alu_aux: u8 = match shift_alu_cand.opcode {
-                                |selected_ir|::SEL_OP_ADD_RR -> 1u8,
-                                |selected_ir|::SEL_OP_SUB_RR -> 2u8,
+                                |selected_ir|::SEL_OP_ADD_RR ->
+                                    match is_wrap_shift_alu {
+                                        true -> 1u8,
+                                        false -> 0u8
+                                    },
+                                |selected_ir|::SEL_OP_SUB_RR ->
+                                    match is_wrap_shift_alu {
+                                        true -> 2u8,
+                                        false -> 0u8
+                                    },
                                 |selected_ir|::SEL_OP_AND_RR -> 3u8,
                                 |selected_ir|::SEL_OP_OR_RR -> 4u8,
                                 |selected_ir|::SEL_OP_XOR_RR -> 5u8,
                                 _ -> 0u8
                             };
-                            match alu_aux != 0u8 {
+                            match alu_aux != 0u8 && !shift_alu_cand.writes_flags {
                                 true -> {
                                     let rhs_vreg: u64 = shift_alu_cand.source_right_vreg;
                                     let lhs_vreg: u64 = shift_alu_cand.source_left_vreg;
