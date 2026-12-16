@@ -122,11 +122,12 @@ machine compare(
 // For add, result < left detects unsigned overflow. For subtraction,
 // left < result detects unsigned underflow. For signed values the same
 // direction test must agree with right < 0 whenever the result fits.
-machine saturate(
+machine add_sub_64_checked(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     subtract: bool,
-    signed: bool
+    signed: bool,
+    trap_on_overflow: bool
 ) {
     let a: u8 = match subtract {
         true -> 5,
@@ -145,15 +146,20 @@ machine saturate(
                 true -> |tape|::pair(t, out, |tape|::JLT, 5, 6),
                 false -> |tape|::pair(t, out, |tape|::JLT, 6, 5)
             };
-            let clamp: u64 = |tape|::forward(t, out);
+            let overflow: u64 = |tape|::forward(t, out);
             |tape|::byte(t, out, |tape|::JMP);
             let done: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, clamp);
-            let limit: u64 = match subtract {
-                true -> 0,
-                false -> 18446744073709551615u64
+            |tape|::resolve(t, out, overflow);
+            match trap_on_overflow {
+                true -> |tape|::byte(t, out, |tape|::TRAP),
+                false -> {
+                    let limit: u64 = match subtract {
+                        true -> 0,
+                        false -> 18446744073709551615u64
+                    };
+                    |tape|::immediate(t, out, 7, limit);
+                }
             };
-            |tape|::immediate(t, out, 7, limit);
             |tape|::resolve(t, out, done);
         },
         true -> {
@@ -169,15 +175,29 @@ machine saturate(
             |tape|::byte(t, out, |tape|::JMP);
             let in_range: u64 = |tape|::forward(t, out);
             |tape|::resolve(t, out, clamp);
-            |tape|::immediate(t, out, 7, limit);
-            |tape|::byte(t, out, |tape|::JMP);
-            let clamped: u64 = |tape|::forward(t, out);
+            let clamped: u64 = match trap_on_overflow {
+                true -> {
+                    |tape|::byte(t, out, |tape|::TRAP);
+                    0u64
+                },
+                false -> {
+                    |tape|::immediate(t, out, 7, limit);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    |tape|::forward(t, out)
+                }
+            };
             |tape|::resolve(t, out, negative);
             |tape|::pair(t, out, |tape|::JLT, a, b);
             let fits: u64 = |tape|::forward(t, out);
-            |tape|::immediate(t, out, 7, 18446744073709551615u64 -% limit);
+            match trap_on_overflow {
+                true -> |tape|::byte(t, out, |tape|::TRAP),
+                false -> |tape|::immediate(t, out, 7, 18446744073709551615u64 -% limit)
+            };
             |tape|::resolve(t, out, fits);
-            |tape|::resolve(t, out, clamped);
+            match trap_on_overflow {
+                true -> {},
+                false -> |tape|::resolve(t, out, clamped)
+            };
             |tape|::resolve(t, out, in_range);
         }
     };
@@ -214,14 +234,15 @@ machine split_u64_halves(
     |tape|::resolve(t, out, done);
 }
 
-// Saturating 64-bit multiplication (`u64` and `i64`) from R5 and R6 into R7.
+// Checked 64-bit multiplication (`u64` and `i64`) from R5 and R6 into R7.
 // Reduces signed operands to exact 64-bit unsigned magnitudes (`|INT64_MIN| == 2^63`)
 // plus a sign flag in R8, checks exact 128-bit overflow via 32-bit half-word
-// splitting, and clamps without ever issuing a potentially trapping division.
-machine saturate_mul_64(
+// splitting, and either traps or clamps without issuing a potentially trapping division.
+machine mul_64_checked(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
-    signed: bool
+    signed: bool,
+    trap_on_overflow: bool
 ) {
     match signed {
         true -> {
@@ -295,7 +316,10 @@ machine saturate_mul_64(
             |tape|::resolve(t, out, ovf_cross_neg);
             |tape|::resolve(t, out, ovf_cross_big);
             |tape|::resolve(t, out, ovf_carry);
-            |tape|::immediate(t, out, 7, 18446744073709551615u64);
+            match trap_on_overflow {
+                true -> |tape|::byte(t, out, |tape|::TRAP),
+                false -> |tape|::immediate(t, out, 7, 18446744073709551615u64)
+            };
             |tape|::resolve(t, out, done_u);
         },
         true -> {
@@ -325,24 +349,33 @@ machine saturate_mul_64(
             |tape|::pair(t, out, |tape|::MOV, 7, 3);
             |tape|::byte(t, out, |tape|::JMP);
             let done_neg: u64 = |tape|::forward(t, out);
-            // Unsigned overflow path: clamp to `i64::MIN` if `neg != 0`, else `i64::MAX`.
             |tape|::resolve(t, out, ovf_hi);
             |tape|::resolve(t, out, ovf_cross_neg);
             |tape|::resolve(t, out, ovf_cross_big);
             |tape|::resolve(t, out, ovf_carry);
-            |tape|::byte(t, out, |tape|::JNZ);
-            |tape|::byte(t, out, 8);
-            let ovf_clamp_neg: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, ovf_pos);
-            |tape|::immediate(t, out, 7, 9223372036854775807u64);
-            |tape|::byte(t, out, |tape|::JMP);
-            let done_clamp_pos: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, ovf_neg);
-            |tape|::resolve(t, out, ovf_clamp_neg);
-            |tape|::immediate(t, out, 7, 9223372036854775808u64);
+            match trap_on_overflow {
+                true -> {
+                    |tape|::resolve(t, out, ovf_pos);
+                    |tape|::resolve(t, out, ovf_neg);
+                    |tape|::byte(t, out, |tape|::TRAP);
+                },
+                false -> {
+                    // Clamp to `i64::MIN` if `neg != 0`, else `i64::MAX`.
+                    |tape|::byte(t, out, |tape|::JNZ);
+                    |tape|::byte(t, out, 8);
+                    let ovf_clamp_neg: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, ovf_pos);
+                    |tape|::immediate(t, out, 7, 9223372036854775807u64);
+                    |tape|::byte(t, out, |tape|::JMP);
+                    let done_clamp_pos: u64 = |tape|::forward(t, out);
+                    |tape|::resolve(t, out, ovf_neg);
+                    |tape|::resolve(t, out, ovf_clamp_neg);
+                    |tape|::immediate(t, out, 7, 9223372036854775808u64);
+                    |tape|::resolve(t, out, done_clamp_pos);
+                }
+            };
             |tape|::resolve(t, out, done_pos);
             |tape|::resolve(t, out, done_neg);
-            |tape|::resolve(t, out, done_clamp_pos);
         }
     };
 }
@@ -366,12 +399,12 @@ machine saturating_integer(
     transition {
         form.carrier >= |arithmetic|::SAT_CARRIER_COUNT || opcode == 0 -> false,
         width == 64 && opcode == |tape|::MUL -> {
-            saturate_mul_64(t, out, signed);
+            mul_64_checked(t, out, signed, false);
             true
         },
         width == 64 -> {
             |tape|::pair(t, out, opcode, 7, 6);
-            saturate(t, out, subtract, signed);
+            add_sub_64_checked(t, out, subtract, signed, false);
             true
         },
         !reduce(t, out, 7, width, signed) || !reduce(t, out, 6, width, signed) -> false,
@@ -621,6 +654,202 @@ machine shift_64(
     |tape|::resolve(t, out, done_zero);
 }
 
+// Trap unless signed 64-bit `reg` lies in `[min_val, max_val]`. Clobbers R3.
+machine check_signed_range_or_trap(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    reg: u8,
+    min_val: u64,
+    max_val: u64
+) {
+    |tape|::immediate(t, out, 3, min_val);
+    |tape|::pair(t, out, |tape|::JLT, reg, 3);
+    let trap_lo: u64 = |tape|::forward(t, out);
+    |tape|::immediate(t, out, 3, max_val);
+    |tape|::pair(t, out, |tape|::JLT, 3, reg);
+    let trap_hi: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JMP);
+    let ok: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, trap_lo);
+    |tape|::resolve(t, out, trap_hi);
+    |tape|::byte(t, out, |tape|::TRAP);
+    |tape|::resolve(t, out, ok);
+}
+
+// Trapping integer arithmetic, shifts, and conversions on all standard carriers
+// (`i8..i64`, `u8..u64`). R5 (copied in R7) holds the left/source operand and R6
+// holds the right/count operand for binary forms. Traps via Alpha TRAP whenever
+// the exact mathematical result is undefined or unrepresentable in the target carrier.
+machine trapping_integer(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    site: |bound|::TrappingInteger
+) -> bool {
+    let form: |arithmetic|::TrappingForm = site.form;
+    let op_kind: u8 = form.operation;
+    let carrier: u8 = form.carrier;
+    let operand: u8 = site.operand_carrier;
+    let unary: bool = op_kind == |arithmetic|::TRAP_OP_CONVERT_SIGNED || op_kind == |arithmetic|::TRAP_OP_CONVERT_UNSIGNED;
+    let width: u16 = |arithmetic|::saturating_carrier_bits(carrier);
+    let signed: bool = |arithmetic|::saturating_carrier_is_signed(carrier);
+    let operand_width: u16 = |arithmetic|::saturating_carrier_bits(operand);
+    let operand_signed: bool = |arithmetic|::saturating_carrier_is_signed(operand);
+    transition {
+        site.psi_operation == 0 || op_kind >= |arithmetic|::TRAP_OP_COUNT || carrier >= |arithmetic|::SAT_CARRIER_COUNT || operand >= |arithmetic|::SAT_CARRIER_COUNT ->
+            false,
+        op_kind < |arithmetic|::TRAP_OP_SHIFT_LEFT && carrier != operand -> false,
+        unary && ((op_kind == |arithmetic|::TRAP_OP_CONVERT_SIGNED) != operand_signed) -> false,
+        unary -> {
+            transition reduce(t, out, 7, operand_width, operand_signed) {
+                false -> false,
+                true -> {
+                    match {
+                        width == 64 && operand_signed == signed -> {},
+                        width == 64 -> {
+                            |tape|::immediate(t, out, 3, 0);
+                            |tape|::pair(t, out, |tape|::JLT, 7, 3);
+                            let trap_sign: u64 = |tape|::forward(t, out);
+                            |tape|::byte(t, out, |tape|::JMP);
+                            let ok_sign: u64 = |tape|::forward(t, out);
+                            |tape|::resolve(t, out, trap_sign);
+                            |tape|::byte(t, out, |tape|::TRAP);
+                            |tape|::resolve(t, out, ok_sign);
+                        },
+                        _ -> {
+                            let min_bound: u64 = match operand_signed && signed {
+                                true -> |arithmetic|::saturating_carrier_minimum_bits(carrier),
+                                false -> 0u64
+                            };
+                            let max_bound: u64 = |arithmetic|::saturating_carrier_maximum_bits(carrier);
+                            check_signed_range_or_trap(t, out, 7, min_bound, max_bound);
+                        }
+                    };
+                    true
+                }
+            }
+        },
+        op_kind == |arithmetic|::TRAP_OP_ADD || op_kind == |arithmetic|::TRAP_OP_SUBTRACT || op_kind == |arithmetic|::TRAP_OP_MULTIPLY -> {
+            let opcode: u8 = match op_kind {
+                |arithmetic|::TRAP_OP_ADD -> |tape|::ADD,
+                |arithmetic|::TRAP_OP_SUBTRACT -> |tape|::SUB,
+                _ -> |tape|::MUL
+            };
+            transition {
+                width == 64 && opcode == |tape|::MUL -> {
+                    mul_64_checked(t, out, signed, true);
+                    true
+                },
+                width == 64 -> {
+                    |tape|::pair(t, out, opcode, 7, 6);
+                    add_sub_64_checked(t, out, opcode == |tape|::SUB, signed, true);
+                    true
+                },
+                !reduce(t, out, 7, width, signed) || !reduce(t, out, 6, width, signed) -> false,
+                _ -> {
+                    |tape|::pair(t, out, opcode, 7, 6);
+                    check_signed_range_or_trap(
+                        t,
+                        out,
+                        7,
+                        |arithmetic|::saturating_carrier_minimum_bits(carrier),
+                        |arithmetic|::saturating_carrier_maximum_bits(carrier)
+                    );
+                    true
+                }
+            }
+        },
+        op_kind == |arithmetic|::TRAP_OP_DIVIDE || op_kind == |arithmetic|::TRAP_OP_REMAINDER -> {
+            let is_rem: bool = op_kind == |arithmetic|::TRAP_OP_REMAINDER;
+            transition {
+                width == 64 ->
+                    div_rem(
+                        t,
+                        out,
+                        is_rem,
+                        match signed {
+                            true -> |selected|::SEL_DIV_SIGNED,
+                            false -> |selected|::SEL_DIV_UNSIGNED
+                        }
+                    ),
+                !reduce(t, out, 7, width, signed) || !reduce(t, out, 6, width, signed) -> false,
+                _ -> {
+                    match signed {
+                        true -> {
+                            |tape|::immediate(t, out, 3, |arithmetic|::saturating_carrier_minimum_bits(carrier));
+                            |tape|::pair(t, out, |tape|::JEQ, 7, 3);
+                            let check_neg1: u64 = |tape|::forward(t, out);
+                            |tape|::byte(t, out, |tape|::JMP);
+                            let do_div: u64 = |tape|::forward(t, out);
+                            |tape|::resolve(t, out, check_neg1);
+                            |tape|::immediate(t, out, 4, 18446744073709551615u64);
+                            |tape|::pair(t, out, |tape|::JEQ, 6, 4);
+                            let trap_min: u64 = |tape|::forward(t, out);
+                            |tape|::byte(t, out, |tape|::JMP);
+                            let ok_min: u64 = |tape|::forward(t, out);
+                            |tape|::resolve(t, out, trap_min);
+                            |tape|::byte(t, out, |tape|::TRAP);
+                            |tape|::resolve(t, out, do_div);
+                            |tape|::resolve(t, out, ok_min);
+                        },
+                        false -> {}
+                    };
+                    let div_op: u8 = match is_rem {
+                        true -> |tape|::MOD,
+                        false -> |tape|::DIV
+                    };
+                    |tape|::pair(t, out, div_op, 7, 6);
+                    true
+                }
+            }
+        },
+        _ -> {
+            transition !reduce(t, out, 7, width, signed) || !reduce(t, out, 6, operand_width, operand_signed) {
+                true -> false,
+                false -> {
+                    let max_shift: u64 = match width {
+                        8u16 -> 7u64,
+                        16u16 -> 15u64,
+                        32u16 -> 31u64,
+                        _ -> 63u64
+                    };
+                    check_signed_range_or_trap(t, out, 6, 0u64, max_shift);
+                    let shr_kind: u8 = match signed {
+                        true -> 2u8,
+                        false -> 1u8
+                    };
+                    match op_kind == |arithmetic|::TRAP_OP_SHIFT_RIGHT {
+                        true -> shift_64(t, out, shr_kind),
+                        false -> {
+                            |tape|::pair(t, out, |tape|::MOV, 5, 7);
+                            shift_64(t, out, 0u8);
+                            match width < 64 {
+                                true ->
+                                    check_signed_range_or_trap(
+                                        t,
+                                        out,
+                                        7,
+                                        |arithmetic|::saturating_carrier_minimum_bits(carrier),
+                                        |arithmetic|::saturating_carrier_maximum_bits(carrier)
+                                    ),
+                                false -> {
+                                    |tape|::pair(t, out, |tape|::MOV, 10, 7);
+                                    shift_64(t, out, shr_kind);
+                                    |tape|::pair(t, out, |tape|::JEQ, 7, 5);
+                                    let shift_ok: u64 = |tape|::forward(t, out);
+                                    |tape|::byte(t, out, |tape|::TRAP);
+                                    |tape|::resolve(t, out, shift_ok);
+                                    |tape|::pair(t, out, |tape|::MOV, 7, 10);
+                                }
+                            };
+                        }
+                    };
+                    true
+                }
+            }
+        }
+    }
+}
+
 machine calculate(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -653,10 +882,13 @@ machine calculate(
                     form.bits < 64 && reduce(t, out, 7, form.bits as u16, form.signed)
                 },
                 _ -> {
+                    let trap_unary: bool = code == |selected|::SEL_OP_TRAPPING_INTEGER && (op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED
+                        || op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_UNSIGNED);
                     let shift_imm: bool = code == |selected|::SEL_OP_SHL_RI || code == |selected|::SEL_OP_SHR_U_RI || code == |selected|::SEL_OP_SHR_S_RI;
                     let immediate: bool = code == |selected|::SEL_OP_ALPHA_COMPARE_RI || code == |selected|::SEL_OP_ADD_RI || code == |selected|::SEL_OP_SUB_RI
                         || code == |selected|::SEL_OP_MUL_RI;
                     let ready: bool = match {
+                        trap_unary -> op.source_right_preg == |bound|::PHYS_REG_NONE && op.source_right_spill_slot == |bound|::SPILL_SLOT_NONE,
                         shift_imm ->
                             match op.shift_amount < 64 {
                                 false -> false,
@@ -676,6 +908,7 @@ machine calculate(
                         code == |selected|::SEL_OP_ALPHA_MIN_MAX -> min_max(t, out, op.auxiliary_kind),
                         code == |selected|::SEL_OP_ALPHA_COMPARE_RR || code == |selected|::SEL_OP_ALPHA_COMPARE_RI -> compare(t, out, op.auxiliary_kind),
                         code == |selected|::SEL_OP_SATURATING_INTEGER -> saturating_integer(t, out, op.saturating),
+                        code == |selected|::SEL_OP_TRAPPING_INTEGER -> trapping_integer(t, out, op.trapping),
                         code == |selected|::SEL_OP_DIV_RR || code == |selected|::SEL_OP_REM_RR ->
                             div_rem(t, out, code == |selected|::SEL_OP_REM_RR, op.auxiliary_kind),
                         code == |selected|::SEL_OP_SHL_RR || code == |selected|::SEL_OP_SHL_RI -> {
