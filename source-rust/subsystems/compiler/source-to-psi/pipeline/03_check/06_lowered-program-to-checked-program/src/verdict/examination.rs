@@ -632,49 +632,82 @@ pub(super) fn conclude(
             exceeded,
         });
     }
-    let synchronization_failure = if let JudgmentSubject::SelectedClosure(purpose, providers) =
-        subject
-    {
-        let boundary = |slot| {
-            use terminal_semantics::synchronization::SelectedCall;
-            let first = providers.partition_point(|(boundary, _)| *boundary < slot);
-            if let Some((boundary, candidate)) = providers.get(first)
-                && *boundary == slot
-                && providers
-                    .get(first + 1)
-                    .is_none_or(|(next, _)| *next != slot)
-            {
-                return Some(SelectedCall::Local(*candidate));
+    let synchronization_failure =
+        if let JudgmentSubject::SelectedClosure(purpose, providers) = subject {
+            let module = &elaboration.module;
+            let has_interrupts = !module
+                .interfaces
+                .installed_interrupt_registrations
+                .is_empty();
+            if let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = module.entry {
+                let has_sync_ops = has_interrupts
+                    || !module.interfaces.boundary_machines.is_empty()
+                    || module.types.structural_types.iter().any(|ty| {
+                        matches!(ty.shape, terminal_psi::StructuralTypeShape::AtomicCell(_))
+                            || ty
+                                .shape
+                                .fields()
+                                .any(|field| field.field_type.atomic_cell_type().is_some())
+                    });
+                if !has_sync_ops {
+                    None
+                } else {
+                    let boundary = |slot| {
+                        use terminal_semantics::synchronization::SelectedCall;
+                        let first = providers.partition_point(|(boundary, _)| *boundary < slot);
+                        if let Some((boundary, candidate)) = providers.get(first)
+                            && *boundary == slot
+                            && providers
+                                .get(first + 1)
+                                .is_none_or(|(next, _)| *next != slot)
+                        {
+                            return Some(SelectedCall::Local(*candidate));
+                        }
+                        module
+                            .boundary_machine(slot)
+                            .and_then(|row| row.declaration.as_ref())
+                            .is_some_and(|decl| {
+                                decl.execution == terminal_psi::CheckedBoundaryExecution::Provider
+                            })
+                            .then_some(SelectedCall::PendingProvider)
+                    };
+                    terminal_semantics::synchronization::private_wait_failure(
+                        module,
+                        entry,
+                        match purpose {
+                            RootPurpose::Execution => ProgressScope::Executable,
+                            RootPurpose::Inspection => ProgressScope::OpenInterface,
+                        },
+                        boundary,
+                    )
+                }
+            } else if !has_interrupts {
+                None
+            } else {
+                let boundary = |slot| {
+                    use terminal_semantics::synchronization::SelectedCall;
+                    let first = providers.partition_point(|(boundary, _)| *boundary < slot);
+                    if let Some((boundary, candidate)) = providers.get(first)
+                        && *boundary == slot
+                        && providers
+                            .get(first + 1)
+                            .is_none_or(|(next, _)| *next != slot)
+                    {
+                        return Some(SelectedCall::Local(*candidate));
+                    }
+                    module
+                        .boundary_machine(slot)
+                        .and_then(|row| row.declaration.as_ref())
+                        .is_some_and(|decl| {
+                            decl.execution == terminal_psi::CheckedBoundaryExecution::Provider
+                        })
+                        .then_some(SelectedCall::PendingProvider)
+                };
+                terminal_semantics::synchronization::check_installed_interrupts(module, boundary)
             }
-            elaboration
-                .module
-                .boundary_machine(slot)
-                .and_then(|row| row.declaration.as_ref())
-                .is_some_and(|decl| {
-                    decl.execution == terminal_psi::CheckedBoundaryExecution::Provider
-                })
-                .then_some(SelectedCall::PendingProvider)
-        };
-        if let Some(terminal_psi::TargetMachineCallable::Machine(entry)) = elaboration.module.entry
-        {
-            terminal_semantics::synchronization::private_wait_failure(
-                &elaboration.module,
-                entry,
-                match purpose {
-                    RootPurpose::Execution => ProgressScope::Executable,
-                    RootPurpose::Inspection => ProgressScope::OpenInterface,
-                },
-                boundary,
-            )
         } else {
-            terminal_semantics::synchronization::check_installed_interrupts(
-                &elaboration.module,
-                boundary,
-            )
-        }
-    } else {
-        None
-    };
+            None
+        };
     if let Some(failure) = synchronization_failure {
         use terminal_semantics::synchronization::ProgressFailure;
         let machine = failure.machine;

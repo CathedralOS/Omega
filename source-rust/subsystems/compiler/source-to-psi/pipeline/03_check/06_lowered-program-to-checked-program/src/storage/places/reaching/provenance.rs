@@ -27,26 +27,7 @@ impl<'a> Storage<'a> {
     }
 
     pub(in crate::storage::places) fn budget(&self) -> Reaching {
-        Reaching {
-            keys: super::ReachingKeyTable::default(),
-            equations: Vec::new(),
-            fallbacks: Vec::new(),
-            boundary: BoundaryDepth::Cycle,
-            initialization: Initialization::NotAsked,
-            observations: Observations::None,
-            selected_payload_case: None,
-            use_case_edges: true,
-            remaining: self.boundaries.reaching_budget,
-            partial_write_depth: 0,
-            crossed_entries: vec![false; self.graph.block_count()],
-            selector_entries: Vec::new(),
-            used: None,
-            origin_point: None,
-            checking_vacancy_closure: false,
-            preserve_cross_carrier_scalar_view: false,
-            #[cfg(test)]
-            scanned_rows: 0,
-        }
+        Reaching::new(self.graph.block_count(), self.boundaries.reaching_budget)
     }
 
     pub(in crate::storage::places) fn with_index_relations<R>(
@@ -87,41 +68,34 @@ impl<'a> Storage<'a> {
             return false;
         }
         self.with_index_relations(|relations| {
-            for segment in &left.segments {
-                if let Segment::RuntimeIndex { selector } = segment
-                    && !relations.same_evaluation(
-                        *selector,
-                        row.block,
-                        use_block,
-                        &budget.crossed_entries,
-                    )
-                {
-                    return false;
-                }
-            }
-            for segment in &right.segments {
-                if let Segment::RuntimeIndex { selector } = segment
-                    && !relations.same_evaluation(
-                        *selector,
-                        use_block,
-                        use_block,
-                        &budget.crossed_entries,
-                    )
-                {
-                    return false;
-                }
-            }
-            for (a, b) in left.segments.iter().zip(&right.segments) {
-                if let (Some(s1), Some(s2)) = (backing_index_selector(a), backing_index_selector(b))
-                {
-                    if relations.relation(use_block, s1, s2) == IndexRelation::NotEqual {
-                        return true;
+            budget.crossed_entries.with_bool_slice(|crossed| {
+                for segment in &left.segments {
+                    if let Segment::RuntimeIndex { selector } = segment
+                        && !relations.same_evaluation(*selector, row.block, use_block, crossed)
+                    {
+                        return false;
                     }
-                } else if a != b {
-                    return false;
                 }
-            }
-            false
+                for segment in &right.segments {
+                    if let Segment::RuntimeIndex { selector } = segment
+                        && !relations.same_evaluation(*selector, use_block, use_block, crossed)
+                    {
+                        return false;
+                    }
+                }
+                for (a, b) in left.segments.iter().zip(&right.segments) {
+                    if let (Some(s1), Some(s2)) =
+                        (backing_index_selector(a), backing_index_selector(b))
+                    {
+                        if relations.relation(use_block, s1, s2) == IndexRelation::NotEqual {
+                            return true;
+                        }
+                    } else if a != b {
+                        return false;
+                    }
+                }
+                false
+            })
         })
     }
 
@@ -148,43 +122,36 @@ impl<'a> Storage<'a> {
             return None;
         }
         let matched = self.with_index_relations(|relations| {
-            for segment in &written.segments {
-                if let Segment::RuntimeIndex { selector } = segment
-                    && !relations.same_evaluation(
-                        *selector,
-                        row.block,
-                        use_block,
-                        &budget.crossed_entries,
-                    )
-                {
-                    return false;
+            budget.crossed_entries.with_bool_slice(|crossed| {
+                for segment in &written.segments {
+                    if let Segment::RuntimeIndex { selector } = segment
+                        && !relations.same_evaluation(*selector, row.block, use_block, crossed)
+                    {
+                        return false;
+                    }
                 }
-            }
-            for segment in goal_prefix {
-                if let Segment::RuntimeIndex { selector } = segment
-                    && !relations.same_evaluation(
-                        *selector,
-                        use_block,
-                        use_block,
-                        &budget.crossed_entries,
-                    )
-                {
-                    return false;
+                for segment in goal_prefix {
+                    if let Segment::RuntimeIndex { selector } = segment
+                        && !relations.same_evaluation(*selector, use_block, use_block, crossed)
+                    {
+                        return false;
+                    }
                 }
-            }
-            for (a, b) in written.segments.iter().zip(goal_prefix) {
-                if a == b {
-                    continue;
+                for (a, b) in written.segments.iter().zip(goal_prefix) {
+                    if a == b {
+                        continue;
+                    }
+                    let (Some(s1), Some(s2)) =
+                        (backing_index_selector(a), backing_index_selector(b))
+                    else {
+                        return false;
+                    };
+                    if relations.relation(use_block, s1, s2) != IndexRelation::Equal {
+                        return false;
+                    }
                 }
-                let (Some(s1), Some(s2)) = (backing_index_selector(a), backing_index_selector(b))
-                else {
-                    return false;
-                };
-                if relations.relation(use_block, s1, s2) != IndexRelation::Equal {
-                    return false;
-                }
-            }
-            true
+                true
+            })
         });
         matched.then(|| &goal.segments[written.segments.len()..])
     }
@@ -194,7 +161,7 @@ impl<'a> Storage<'a> {
         row: &Logged,
         target: &Backing,
         by: OperationId,
-        crossed: &[bool],
+        crossed: &CrossedEntries,
     ) -> bool {
         use terminal_semantics::plain_affine::IndexRelation;
         let Ok((target_block, _)) = self.graph.locate(ProgramPoint::AfterOperation(by)) else {
@@ -216,33 +183,36 @@ impl<'a> Storage<'a> {
             return false;
         }
         self.with_index_relations(|relations| {
-            for segment in goal_prefix {
-                if let Segment::RuntimeIndex { selector } = segment
-                    && !relations.same_evaluation(*selector, target_block, row.block, crossed)
-                {
-                    return false;
+            crossed.with_bool_slice(|crossed| {
+                for segment in goal_prefix {
+                    if let Segment::RuntimeIndex { selector } = segment
+                        && !relations.same_evaluation(*selector, target_block, row.block, crossed)
+                    {
+                        return false;
+                    }
                 }
-            }
-            for segment in &written.segments {
-                if let Segment::RuntimeIndex { selector } = segment
-                    && !relations.same_evaluation(*selector, row.block, row.block, crossed)
-                {
-                    return false;
+                for segment in &written.segments {
+                    if let Segment::RuntimeIndex { selector } = segment
+                        && !relations.same_evaluation(*selector, row.block, row.block, crossed)
+                    {
+                        return false;
+                    }
                 }
-            }
-            for (a, b) in written.segments.iter().zip(goal_prefix) {
-                if a == b {
-                    continue;
+                for (a, b) in written.segments.iter().zip(goal_prefix) {
+                    if a == b {
+                        continue;
+                    }
+                    let (Some(s1), Some(s2)) =
+                        (backing_index_selector(a), backing_index_selector(b))
+                    else {
+                        return false;
+                    };
+                    if relations.relation(row.block, s1, s2) != IndexRelation::Equal {
+                        return false;
+                    }
                 }
-                let (Some(s1), Some(s2)) = (backing_index_selector(a), backing_index_selector(b))
-                else {
-                    return false;
-                };
-                if relations.relation(row.block, s1, s2) != IndexRelation::Equal {
-                    return false;
-                }
-            }
-            true
+                true
+            })
         })
     }
 
@@ -283,26 +253,23 @@ impl<'a> Storage<'a> {
     }
 
     pub(in crate::storage::places) fn provenance_budget(&self) -> Reaching {
-        Reaching {
-            observations: Observations::Boundary,
-            ..self.budget()
-        }
+        let mut reaching = self.budget();
+        reaching.observations = Observations::Boundary;
+        reaching
     }
 
     pub(crate) fn snapshot_budget(&self) -> Reaching {
-        Reaching {
-            observations: Observations::All,
-            ..self.budget()
-        }
+        let mut reaching = self.budget();
+        reaching.observations = Observations::All;
+        reaching
     }
 
     pub(in crate::storage::places) fn initialization_budget(&self) -> Reaching {
         // Reads supply snapshots rather than initialize storage. Suppress
         // their observations and project away identity from the same solver.
-        Reaching {
-            initialization: Initialization::Leaf,
-            ..self.budget()
-        }
+        let mut reaching = self.budget();
+        reaching.initialization = Initialization::Leaf;
+        reaching
     }
 
     pub(in crate::storage::places) fn current_extent(
@@ -311,6 +278,6 @@ impl<'a> Storage<'a> {
         trace: &Reaching,
     ) -> Checked<bool> {
         let (owner, _) = self.graph.locate(ProgramPoint::AfterOperation(producer))?;
-        Ok(!trace.crossed_entries[index(owner.get())])
+        Ok(!trace.crossed_entries.is_crossed(index(owner.get())))
     }
 }

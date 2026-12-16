@@ -1,6 +1,7 @@
 //! Reaching-definition equations, supply lattice, and query descriptors for
 //! storage place observation walks.
 
+use super::bitset::{CrossedEntries, InlineBitset};
 use super::{Backing, Lineage, Logged, Storage, Stored, reads};
 use semantic_vocabulary::{
     BlockId, OperationId, PlaceId, ScalarTerm, ScalarType, StructuralCaseId, StructuralTypeId,
@@ -442,9 +443,20 @@ fn reaching_key_hash(
 pub(super) struct ReachingKeyTable {
     entries: Vec<(u64, ReachingKey, usize)>,
     slots: Vec<Option<usize>>,
+    dirty_slots: Vec<usize>,
 }
 
 impl ReachingKeyTable {
+    pub(super) fn clear_dirty(&mut self) {
+        if self.entries.is_empty() {
+            return;
+        }
+        for slot_index in self.dirty_slots.drain(..) {
+            self.slots[slot_index] = None;
+        }
+        self.entries.clear();
+    }
+
     pub(super) fn lookup(
         &self,
         point: (BlockId, usize),
@@ -491,11 +503,13 @@ impl ReachingKeyTable {
             slot_index = (slot_index + 1) & mask;
         }
         self.slots[slot_index] = Some(entry_index);
+        self.dirty_slots.push(slot_index);
     }
 
     fn rehash(&mut self, new_slot_count: usize) {
         let mut next_slots = vec![None; new_slot_count];
         let mask = new_slot_count - 1;
+        self.dirty_slots.clear();
         for entry_index in self.slots.drain(..).flatten() {
             let key_hash = self.entries[entry_index].0;
             let mut slot_index = (key_hash as usize) & mask;
@@ -503,6 +517,7 @@ impl ReachingKeyTable {
                 slot_index = (slot_index + 1) & mask;
             }
             next_slots[slot_index] = Some(entry_index);
+            self.dirty_slots.push(slot_index);
         }
         self.slots = next_slots;
     }
@@ -523,7 +538,7 @@ pub(crate) struct Reaching {
     pub(super) use_case_edges: bool,
     pub(super) remaining: usize,
     pub(super) partial_write_depth: u8,
-    pub(super) crossed_entries: Vec<bool>,
+    pub(super) crossed_entries: CrossedEntries,
     // Entries whose current selector evaluations justify a reaching store.
     // A later-discovered backedge retires this correspondence too.
     pub(super) selector_entries: Vec<BlockId>,
@@ -534,19 +549,115 @@ pub(crate) struct Reaching {
     /// `recast_bounds`) may retain cross-carrier scalar values written through
     /// a `RepresentationView`, because they emit the canonical range guard.
     pub(super) preserve_cross_carrier_scalar_view: bool,
+    pub(super) solve_pending: Vec<usize>,
+    pub(super) solve_queued: InlineBitset,
+    pub(super) free_transfers: Vec<Vec<Transfer>>,
     #[cfg(test)]
     pub(super) scanned_rows: usize,
 }
 
+/// Explicit dynamic pool of reusable [`Reaching`] states with O(dirty) resets.
+/// Callers pass the pool explicitly rather than using hidden interior mutable
+/// or thread-local state.
+#[derive(Default)]
+pub(crate) struct ReachingPool {
+    idle: Vec<Reaching>,
+}
+
+impl ReachingPool {
+    pub(crate) fn checkout(&mut self, block_count: usize, reaching_budget: usize) -> Reaching {
+        self.idle
+            .pop()
+            .map(|mut reused| {
+                reused.reset_dirty(block_count, reaching_budget);
+                reused
+            })
+            .unwrap_or_else(|| Reaching::new(block_count, reaching_budget))
+    }
+
+    pub(crate) fn recycle(&mut self, reaching: Reaching) {
+        if self.idle.len() < 16 {
+            self.idle.push(reaching);
+        }
+    }
+}
+
 impl Reaching {
+    pub(super) fn new(block_count: usize, reaching_budget: usize) -> Self {
+        Self {
+            keys: ReachingKeyTable::default(),
+            equations: Vec::new(),
+            fallbacks: Vec::new(),
+            boundary: BoundaryDepth::Cycle,
+            initialization: Initialization::NotAsked,
+            observations: Observations::None,
+            selected_payload_case: None,
+            use_case_edges: true,
+            remaining: reaching_budget,
+            partial_write_depth: 0,
+            crossed_entries: CrossedEntries::new(block_count),
+            selector_entries: Vec::new(),
+            used: None,
+            origin_point: None,
+            checking_vacancy_closure: false,
+            preserve_cross_carrier_scalar_view: false,
+            solve_pending: Vec::new(),
+            solve_queued: InlineBitset::new(),
+            free_transfers: Vec::new(),
+            #[cfg(test)]
+            scanned_rows: 0,
+        }
+    }
+
+    pub(in crate::storage::places) fn reset_dirty(
+        &mut self,
+        block_count: usize,
+        reaching_budget: usize,
+    ) {
+        self.keys.clear_dirty();
+        for mut equation in self.equations.drain(..) {
+            if equation.transfers.capacity() > 0 && self.free_transfers.len() < 64 {
+                equation.transfers.clear();
+                self.free_transfers.push(equation.transfers);
+            }
+        }
+        if !self.fallbacks.is_empty() {
+            self.fallbacks.clear();
+        }
+        self.boundary = BoundaryDepth::Cycle;
+        self.initialization = Initialization::NotAsked;
+        self.observations = Observations::None;
+        self.selected_payload_case = None;
+        self.use_case_edges = true;
+        self.remaining = reaching_budget;
+        self.partial_write_depth = 0;
+        self.crossed_entries.reset(block_count);
+        if !self.selector_entries.is_empty() {
+            self.selector_entries.clear();
+        }
+        self.used = None;
+        self.origin_point = None;
+        self.checking_vacancy_closure = false;
+        self.preserve_cross_carrier_scalar_view = false;
+        if !self.solve_pending.is_empty() {
+            self.solve_pending.clear();
+        }
+        self.solve_queued.clear_dirty();
+        #[cfg(test)]
+        {
+            self.scanned_rows = 0;
+        }
+    }
+
     pub(super) fn add_equation(&mut self) -> usize {
         let address = self.equations.len();
+        let transfers = self.free_transfers.pop().unwrap_or_default();
         self.equations.push(ReachingEquation {
             seed: Reached::Cycle,
             seed_boundary: BoundaryDepth::Cycle,
             direct: Reached::Cycle,
             boundary: BoundaryDepth::Cycle,
-            transfers: Vec::new(),
+            transfers,
         });
         address
     }
@@ -601,21 +712,21 @@ impl Reaching {
     }
 
     pub(super) fn solve(&mut self, root: usize) -> Reached {
-        let mut pending = Vec::new();
-        let mut queued = vec![false; self.equations.len()];
+        self.solve_pending.clear();
+        self.solve_queued.clear_dirty();
         for (address, row) in self.equations.iter_mut().enumerate() {
             row.direct = row.seed;
             row.boundary = row.seed_boundary;
             if row.direct != Reached::Cycle || row.boundary != BoundaryDepth::Cycle {
-                queued[address] = true;
-                pending.push(address);
+                self.solve_queued.insert(address);
+                self.solve_pending.push(address);
             }
         }
         // Copies have no independent contents. Propagate real arrivals until
         // every equation agrees with its predecessors. A cycle with no real
         // supply remains empty, including one with projected copies.
-        while let Some(source) = pending.pop() {
-            queued[source] = false;
+        while let Some(source) = self.solve_pending.pop() {
+            self.solve_queued.remove(source);
             let previous = self.equations[source].direct;
             let previous_boundary = self.equations[source].boundary;
             for position in 0..self.equations[source].transfers.len() {
@@ -634,8 +745,8 @@ impl Reaching {
                 if merged != destination.direct || merged_boundary != destination.boundary {
                     destination.direct = merged;
                     destination.boundary = merged_boundary;
-                    if !std::mem::replace(&mut queued[transfer.destination], true) {
-                        pending.push(transfer.destination);
+                    if self.solve_queued.insert(transfer.destination) {
+                        self.solve_pending.push(transfer.destination);
                     }
                 }
             }
@@ -745,7 +856,7 @@ impl<'q> Asked<'q> {
         storage: &Storage,
         watched: &Backing,
         row: &Logged,
-        crossed: &[bool],
+        crossed: &CrossedEntries,
     ) -> bool {
         if matches!(row.stored, Stored::ViewPayload) {
             let view = &row.backing.place;

@@ -554,7 +554,7 @@ plan.placements[selected].count
 
     // Retire the entry after discovery as a different equation branch can
     // do. Reusing the completed query must not preserve the earlier seed.
-    trace.crossed_entries[index(owner.get())] = true;
+    trace.crossed_entries.mark_crossed(index(owner.get()));
     let stale = storage
         .reaching(
             &mut references,
@@ -671,7 +671,7 @@ fn a_recaptured_index_cannot_identify_a_previous_iterations_cell() {
                         overlap(&Default::default(), &old, fresh),
                         "both captures can still reach the array"
                     );
-                    let crossed = vec![false; graph.block_count()];
+                    let crossed = CrossedEntries::new(graph.block_count());
                     assert_eq!(old.relative_suffix(fresh, &crossed), None);
                     assert_eq!(fresh.relative_suffix(fresh, &crossed), Some(&[][..]));
                 }
