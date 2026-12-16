@@ -6,6 +6,11 @@ use measured_index_evidence_test.omg as measured;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/wire.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use publication/declaration_tags.omg as access;
+use {psi_wire_block_wire}/block_wire.omg as blocks;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
 
 public trait SuffixEvidenceTests {
     machine run(
@@ -102,4 +107,91 @@ public machine test_suffix_needs_a_distinct_measurement_and_consistent_facts(
     extent.lo_mag = 14;
     |fixtures|::require_ok(!|suffix|::push_suffix(@mutable buffers.input, 5, 11, 4, 5, literal, extent));
     |fixtures|::require_ok(buffers.input.evidence_seal_count == 0 && buffers.input.evidence_payload_len == 0);
+}
+
+public machine test_suffix_keeps_the_measured_descriptor(
+    buffers: @mutable |fixtures|::PublishTestBufs
+)
+    satisfies SuffixEvidenceTests::run
+    crashes? Trap
+{
+    |publish|::reset_publish_input(@mutable buffers.input);
+    let shared: u8 = |access|::ACCESS_SHARED_BORROW;
+    buffers.input.structural_types[0] = |publish|::PublishedStructuralTypeSpec {
+        id: 1,
+        shape_tag: |types|::TAG_RECORD_PACKED,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    buffers.input.structural_types[1] = |publish|::PublishedStructuralTypeSpec {
+        id: 2,
+        shape_tag: |types|::TAG_ELEMENT_VIEW,
+        target_type: 1,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    buffers.input.structural_types[2] = |publish|::PublishedStructuralTypeSpec {
+        id: 3,
+        shape_tag: |types|::TAG_ELEMENT_VIEW,
+        target_type: 1,
+        multiplicity: |access|::MULTIPLICITY_UNRESTRICTED,
+        has_target_access: true,
+        target_access: shared,
+        ..
+    };
+    buffers.input.structural_type_count = 3;
+    |fixtures|::require_ok(|publish|::push_parameter_place(@mutable buffers.input, 0, 2, shared, false) == 1);
+    |fixtures|::require_ok(|publish|::push_parameter_place(@mutable buffers.input, 0, 2, shared, false) == 2);
+    buffers.input.struct_args[0] = |publish|::PublishedStructArg { place_id: 1, access: shared, .. };
+    buffers.input.struct_arg_count = 1;
+    buffers.input.struct_ops[0] = |publish|::PublishedStructOp {
+        op_tag: |operations|::OP_ELEMENT_VIEW_LENGTH,
+        result_kind: |blocks|::TAG_OP_RESULT_SCALAR,
+        first_a: 0,
+        count_a: 1,
+        ..
+    };
+    buffers.input.struct_op_count = 1;
+    buffers.input.ops[0] = |scalar|::ScalarOperation {
+        id: 8,
+        kind: |publish|::OP_STRUCTURAL_DISPATCH,
+        result: |scalar|::ScalarValue { id: 4294967302, scalar_type: |scalar|::unsigned_type(64) },
+        ..
+    };
+    buffers.input.op_count = 1;
+    |fixtures|::require_ok(append(@mutable buffers.input, 2, 4294967302) == 0);
+    |fixtures|::require_ok(append(@mutable buffers.input, 1, 4294967303) == 0);
+    buffers.input.structural_params[0].structural_type = 1;
+    |fixtures|::require_ok(append(@mutable buffers.input, 1, 4294967302) == 0);
+    buffers.input.structural_params[0].structural_type = 2;
+    buffers.input.structural_types[2].target_type = 2;
+    |fixtures|::require_ok(append(@mutable buffers.input, 1, 4294967302) == 0);
+    buffers.input.structural_types[2].target_type = 1;
+    buffers.input.structural_types[2].target_access = |access|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::require_ok(append(@mutable buffers.input, 1, 4294967302) == 0);
+    buffers.input.structural_types[2].target_access = shared;
+    buffers.input.struct_op_result_count = buffers.input.struct_op_results.length;
+    |fixtures|::require_ok(append(@mutable buffers.input, 1, 4294967302) == 0);
+    |fixtures|::require_ok(buffers.input.op_count == 1 && buffers.input.struct_op_count == 1 && buffers.input.structural_place_count == 2);
+    |fixtures|::require_ok(buffers.input.evidence_seal_count == 0 && buffers.input.evidence_payload_len == 0);
+    buffers.input.struct_op_result_count = 0;
+    |fixtures|::require_ok(append(@mutable buffers.input, 1, 4294967302) == 3);
+    let row: |publish|::PublishedStructOp = buffers.input.struct_ops[1];
+    |fixtures|::require_ok(row.op_tag == |operations|::OP_ELEMENT_VIEW_SUBSLICE && row.first_a == 0 && row.count_a == 1);
+    |fixtures|::require_ok(row.id_a == 4294967301 && row.id_b == 4294967302 && row.id_c == row.id_b && row.id_d == 11);
+    |fixtures|::require_ok(buffers.input.struct_op_results[0].place_id == 3 && buffers.input.struct_op_results[0].structural_type == 3);
+    |fixtures|::require_ok(buffers.input.ops[1].id == 9 && buffers.input.ops[1].constant == 1);
+    read_proof(@buffers.input, 1, 1);
+    // The length no longer immediately precedes another suffix.
+    |fixtures|::require_ok(append(@mutable buffers.input, 1, 4294967302) == 0);
+
+    machine append(
+        input: @mutable |publish|::CanonicalPublishInput,
+        source: u64,
+        length: u64
+    ) -> u64 {
+        let literal: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
+        let extent: |integer|::OperandFact = |integer|::OperandFact { has_bounds: true, lo_mag: 1, hi_mag: 18446744073709551615, .. };
+        |suffix|::element_suffix(input, 5, 9, source, 2, 3, 11, 4294967301, length, literal, extent)
+    }
 }
