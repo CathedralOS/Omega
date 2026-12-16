@@ -26,7 +26,12 @@ public machine progress(
     first_local: u32
 ) -> |lpir|::MachineProgress {
     transition {
-        !declaration.terminates_guarantee -> |lpir|::MachineProgress { may_diverge: true, .. },
+        !declaration.terminates_guarantee ->
+            |lpir|::MachineProgress {
+                may_diverge: true,
+                derive_termination: !declaration.is_public && declaration.native_callback_parameters.count == 0,
+                ..
+            },
         declaration.ranking_subjects.count != 1 || declaration.ranking_range.arena_index != 0 -> |lpir|::MachineProgress { .. },
         _ -> {
             let subject: Operand = operand(tables, typed, declaration.ranking_subjects.start.arena_index as u64);

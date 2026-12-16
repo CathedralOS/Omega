@@ -1,0 +1,132 @@
+// read/supply/services/envelopes.rs. A private opt-out can recover a
+// guarantee only when neither an unranked cycle nor an open public
+// contract is reachable. Stage 06 still checks every authored promise.
+use {stage05_supply_services}/envelopes.omg;
+use {stage05_publication}/reach.omg;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+const LIMIT: u64 = |ir|::MAX_LOWERED_MACHINES;
+
+public machine needed(
+    progress: @[|ir|::MachineProgress],
+    n: u64
+) -> bool
+    terminates by n
+{
+    transition {
+        n == 0 || n > progress.length -> false,
+        progress[n - 1].derive_termination -> true,
+        _ -> needed(progress, n - 1)
+    }
+}
+
+data Inputs {
+    unranked: [u8; LIMIT];
+    recursive: [u8; LIMIT];
+    offsets: [u64; LIMIT + 1];
+    open: [u8; LIMIT];
+}
+
+public machine settle(
+    progress: @mutable [|ir|::MachineProgress],
+    machines: @[|reach|::MachineReachInput],
+    targets: @[u64],
+    n: u64
+) -> bool {
+    mutable rows: Inputs;
+    transition {
+        n > LIMIT || n > progress.length || n > machines.length || targets.length > |ir|::MAX_LOWERED_INSTS -> false,
+        !prepare(progress, machines, targets, @mutable rows, n) -> false,
+        _ -> {
+            mutable discovery: [u64; LIMIT];
+            mutable lowlink: [u64; LIMIT];
+            mutable stack: [u64; LIMIT];
+            mutable nodes: [u64; LIMIT];
+            mutable edges: [u64; LIMIT];
+            rows.offsets[n] = targets.length;
+            |envelopes|::settle_open_progress(
+                n,
+                @rows.unranked[..],
+                @rows.recursive[..],
+                @rows.offsets[..],
+                targets,
+                @mutable discovery[..],
+                @mutable lowlink[..],
+                @mutable stack[..],
+                @mutable nodes[..],
+                @mutable edges[..],
+                @mutable rows.open[..]
+            );
+            publish(progress, @rows, n);
+            true
+        }
+    }
+}
+
+machine prepare(
+    progress: @[|ir|::MachineProgress],
+    machines: @[|reach|::MachineReachInput],
+    targets: @[u64],
+    rows: @mutable Inputs,
+    n: u64
+) -> bool
+    requires n <= LIMIT && n <= progress.length && n <= machines.length
+    terminates by n
+{
+    transition n == 0 {
+        true -> true,
+        false -> {
+            let slot: u64 = n - 1;
+            let start: u64 = machines[slot].direct_start;
+            let count: u64 = machines[slot].direct_count;
+            let row: |ir|::MachineProgress = progress[slot];
+            transition start > targets.length || count > targets.length - start {
+                true -> false,
+                false -> {
+                    rows.offsets[slot] = start;
+                    rows.unranked[slot] = (row.rank_local == 0) as u8;
+                    rows.recursive[slot] = self_call(targets, slot, start, count) as u8;
+                    rows.open[slot] = (row.may_diverge && !row.derive_termination) as u8;
+                    prepare(progress, machines, targets, rows, slot)
+                }
+            }
+        }
+    }
+}
+
+machine self_call(
+    targets: @[u64],
+    slot: u64,
+    first: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 || first >= targets.length -> false,
+        targets[first] == slot -> true,
+        _ -> self_call(targets, slot, first + 1, count - 1)
+    }
+}
+
+machine publish(
+    progress: @mutable [|ir|::MachineProgress],
+    rows: @Inputs,
+    n: u64
+)
+    requires n <= LIMIT && n <= progress.length
+    terminates by n
+{
+    match n != 0 {
+        true -> {
+            match progress[n - 1].derive_termination {
+                true -> {
+                    progress[n - 1].may_diverge = rows.open[n - 1] != 0;
+                },
+                false -> {}
+            };
+            publish(progress, rows, n - 1)
+        },
+        false -> {}
+    }
+}

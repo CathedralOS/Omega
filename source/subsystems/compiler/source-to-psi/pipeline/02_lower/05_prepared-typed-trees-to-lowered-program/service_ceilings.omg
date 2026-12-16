@@ -1,3 +1,4 @@
+use private_progress.omg;
 use service_parents.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 // publication/reach.rs publishes authored rows per specialization.
@@ -151,14 +152,17 @@ public machine finish(
     program: @mutable |ir|::LoweredProgram
 ) {
     let n: u64 = program.machine_count as u64;
+    let derive: bool = |private_progress|::needed(@program.progress[..], n);
     mutable calls: Calls;
     calls.used = 0;
     calls.boundary_used = 0;
     transition {
         !|ir|::is_ok(program) -> {},
         !|service_parents|::close(resolved, typed, program) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        program.requirement_count == 0 && !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
+        !derive && program.requirement_count == 0 && !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
         !index_requirements(@program.requirement_reach, @mutable calls, program.requirement_count) || n > calls.machines.length || !index_calls(program, typed, @mutable calls, n, 0) ->
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
+        derive && (calls.used > calls.targets.length || !|private_progress|::settle(@mutable program.progress[..], @calls.machines[..], @calls.targets[..calls.used], n)) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
         !propagate(@mutable calls, n, @mutable program.reach, @program.requirement_reach.symbols[..], program.requirement_count) || !propagate(@mutable calls, n, @mutable program.entries, @program.requirement_reach.symbols[..], 0) ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),

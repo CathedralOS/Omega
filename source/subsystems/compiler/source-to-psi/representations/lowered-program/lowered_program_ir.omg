@@ -123,6 +123,7 @@ public data LoweredMachine [copy] {
 // the immutable parameter local of this particular specialization.
 public data MachineProgress [copy] {
     may_diverge: bool;
+    derive_termination: bool;
     rank_local: u32;
 }
 
