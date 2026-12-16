@@ -1210,7 +1210,7 @@ public machine has_checked_application_entry(
     workspace: @Stage06Workspace,
     entry_name: @[u8]
 ) -> bool {
-    entry_name.length > 0 && |stage07_canonical|::select_entry(@workspace.resolved, @workspace.lowered, entry_name) != 0
+    |stage07_canonical|::select_application_entry(@workspace.resolved, @workspace.typed, @workspace.lowered, entry_name) != 0
 }
 
 public machine publish_checked_application(
