@@ -1647,7 +1647,7 @@ machine init_with_requests(
                                         && input.contents.sequence_field_id == 0 && spans.length == 0 && bytes.length == 0,
                                 false -> {
                                     let count: u64 = summary.counts.boundary_machine_count;
-                                    transition count <= tables.boundary_machines.length {
+                                    match count <= tables.boundary_machines.length {
                                         true -> accepts_record_entry(semantic, stypes, entry_m, input.record_type, @tables.boundary_machines[..count], calls),
                                         false -> false
                                     }
