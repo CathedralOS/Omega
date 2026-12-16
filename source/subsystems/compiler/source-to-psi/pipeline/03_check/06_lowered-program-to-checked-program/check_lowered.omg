@@ -726,13 +726,23 @@ machine init_local_states(
                     let is_slice: bool = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, ty)) == |tside|::TY_KIND_SLICE;
                     let is_bool: bool = |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_BOOL;
                     let float_carrier: |cverdict|::Interval = float_carrier_interval(ty);
+                    let ref_access: u32 = |tside|::type_data_b(@typed.pool, ty);
+                    let ref_inner: u32 = |tside|::reference_carrier(@typed.pool, ty);
+                    let ref_width: u32 = int_type_bit_width(typed, ref_inner);
+                    let ref_int_carrier: |cverdict|::Interval = |branch_bounds|::carrier(ref_width, int_type_is_signed(typed, ref_inner));
+                    let is_scalar_ref_ok: bool = |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE && (ref_access == |tside|::REF_ACCESS_SHARED
+                        || ref_access == |tside|::REF_ACCESS_MUTABLE) && ((|tside|::type_kind(@typed.pool, ref_inner) == |tside|::TY_KIND_INT
+                        && ref_int_carrier.known && |integer_bounds|::within(range, ref_int_carrier.minimum, ref_int_carrier.maximum)) || (|tside|::type_kind(
+                        @typed.pool,
+                        ref_inner
+                    ) == |tside|::TY_KIND_BOOL && |integer_bounds|::within(range, 0i128, 1i128)));
                     let valid_entry_range: bool = program.locals[slot].is_param && ((|tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT
                         && carrier.known && |integer_bounds|::within(range, carrier.minimum, carrier.maximum)) || (is_bool && |integer_bounds|::within(
                         range,
                         0i128,
                         1i128
-                    )) || (float_carrier.known && |integer_bounds|::within(range, float_carrier.minimum, float_carrier.maximum)) || (is_slice
-                        && |integer_bounds|::within(range, 0i128, 18446744073709551615i128)));
+                    )) || (float_carrier.known && |integer_bounds|::within(range, float_carrier.minimum, float_carrier.maximum)) || is_scalar_ref_ok
+                        || (is_slice && |integer_bounds|::within(range, 0i128, 18446744073709551615i128)));
                     match valid_entry_range {
                         true -> {
                             states.ranges[slot] = range;
@@ -5541,6 +5551,7 @@ machine check_instruction(
                                                 true -> |cverdict|::set_value_range(verdict, inst_id, combined),
                                                 false -> {}
                                             };
+                                            apply_call_deref_ensures(program, callee, callee_slot, inst.arg_b, states);
                                         },
                                         false -> {}
                                     };
@@ -5835,6 +5846,98 @@ machine scan_for_cyclic_block(
     }
 }
 
+machine proves_deref_ensures(
+    program: @|lpir|::LoweredProgram,
+    machine_id: u32,
+    states: @LocalStateTable
+) -> bool {
+    let owner: u64 = machine_id as u64;
+    transition {
+        owner == 0u64 || owner > program.deref_ensures.length || owner > program.machines.length -> false,
+        _ -> {
+            let post: |lpir|::DerefPostcondition = program.deref_ensures[owner - 1u64];
+            transition post.param_local == 0u32 {
+                true -> true,
+                false -> {
+                    let row: |lpir|::LoweredMachine = program.machines[owner - 1u64];
+                    let param: u64 = post.param_local as u64;
+                    let first: u64 = row.param_start as u64;
+                    transition param <= first || param > first + (row.param_count as u64) || param > states.ranges.length {
+                        true -> false,
+                        false ->
+                            match post.range {
+                                |lpir|::EntryRange::Unrestricted -> true,
+                                |lpir|::EntryRange::Bounded { minimum, maximum } -> |integer_bounds|::within(states.ranges[param - 1u64], minimum, maximum)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_call_deref_ensures(
+    program: @|lpir|::LoweredProgram,
+    callee: |lpir|::LoweredMachine,
+    callee_slot: u64,
+    arg_base: u32,
+    states: @mutable LocalStateTable
+) {
+    transition callee_slot >= program.deref_ensures.length {
+        true -> {},
+        false -> {
+            let post: |lpir|::DerefPostcondition = program.deref_ensures[callee_slot];
+            let param: u64 = post.param_local as u64;
+            let first: u64 = callee.param_start as u64;
+            match post.range {
+                |lpir|::EntryRange::Bounded { minimum, maximum } -> {
+                    match param > first && param <= first + (callee.param_count as u64) {
+                        true -> {
+                            let arg_idx: u64 = (arg_base as u64) +| ((param - 1u64) - first);
+                            match arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                                true -> {
+                                    let actual_id: u64 = program.args[arg_idx] as u64;
+                                    let actual_slot: u64 = actual_id -| 1u64;
+                                    match actual_id > 0u64 && actual_slot < |lpir|::MAX_LOWERED_INSTS {
+                                        true -> {
+                                            let borrow_inst: |lpir|::LoweredInst = program.insts[actual_slot];
+                                            let src_id: u64 = borrow_inst.arg_a as u64;
+                                            let src_slot: u64 = src_id -| 1u64;
+                                            match borrow_inst.op == |lpir|::OP_BORROW && src_id > 0u64 && src_slot < |lpir|::MAX_LOWERED_INSTS {
+                                                true -> {
+                                                    let src_inst: |lpir|::LoweredInst = program.insts[src_slot];
+                                                    let target_local: u64 = src_inst.arg_a as u64;
+                                                    let target_slot: u64 = target_local -| 1u64;
+                                                    match src_inst.op == |lpir|::OP_LOAD_LOCAL && target_local > 0u64 && target_slot < |lpir|::MAX_LOWERED_LOCALS {
+                                                        true -> {
+                                                            states.ranges[target_slot] = |cverdict|::Interval {
+                                                                known: true,
+                                                                minimum: minimum,
+                                                                maximum: maximum
+                                                            };
+                                                            states.kb_mask[target_slot] = 0u64;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                },
+                                                false -> {}
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {}
+            };
+        }
+    }
+}
+
 // Every normal exit must establish the entire declared interval. A residual
 // fact is an obligation for which this checker has no proof.
 machine proves_result(
@@ -5972,12 +6075,11 @@ machine check_block(
                 },
                 blk.terminator_kind == |lpir|::TERM_RETURN -> {
                     let routes: CrashContract = contract_for(workspace, machine_idx);
-                    match workspace.normal_path && (!proves_result(program, typed, machine_idx, blk.term_val_a, verdict) || machine_idx == 0 || !|result_fields|::proves(
+                    match workspace.normal_path && (!proves_result(program, typed, machine_idx, blk.term_val_a, verdict) || !proves_deref_ensures(
                             program,
-                            typed,
-                            (machine_idx as u64) - 1,
-                            blk
-                        )) {
+                            machine_idx,
+                            states
+                        ) || machine_idx == 0 || !|result_fields|::proves(program, typed, (machine_idx as u64) - 1, blk)) {
                         true -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_POSTCONDITION, machine_idx, block_id, 0, 0),
                         false -> {}
                     };

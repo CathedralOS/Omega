@@ -4619,3 +4619,84 @@ public machine test_mutable_window_borrowed_case_test_and_nested_zero_structural
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
+
+public machine test_deref_scalar_precondition_and_postcondition_fail_closed()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let mut_u64_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0u32);
+
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+
+    // Machine 0: overwrite(slot: @mutable u64) -> u64 requires $slot == 7 ensures $slot == 9 { $slot = 9; 0 }
+    let p_slot: u32 = |lpir|::append_local(@mutable program, 10u32, mut_u64_ty, true, false);
+    program.locals[0].entry_range = |lpir|::EntryRange::Bounded { minimum: 7i128, maximum: 7i128 };
+    let b0: u32 = |lpir|::append_block(@mutable program);
+    let c9: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 9u64);
+    _ = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, p_slot, c9, 0u64);
+    let c0: u32 = |lpir|::append_inst(@mutable program, b0, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b0, |lpir|::TERM_RETURN, c0, 0u32, 0u32, 0u32);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1u32,
+        spec_id: 1u32,
+        param_start: 0u32,
+        param_count: 1u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b0,
+        block_start: 0u32,
+        block_count: 1u32,
+        local_start: 0u32,
+        local_count: 1u32
+    };
+    program.deref_ensures[0] = |lpir|::DerefPostcondition {
+        param_local: p_slot,
+        range: |lpir|::EntryRange::Bounded { minimum: 9i128, maximum: 9i128 }
+    };
+
+    // Machine 1: caller() -> u64 ensures result == 9 { mutable x = 7; overwrite(@mutable x); x }
+    let l_x: u32 = |lpir|::append_local(@mutable program, 11u32, |tside|::TYPE_U64, false, true);
+    let b1: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::begin_block_insts(@mutable program, b1);
+    let c7: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0u32, 0u32, 7u64);
+    _ = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_STORE_LOCAL, |tside|::TYPE_U64, l_x, c7, 0u64);
+    let ld_x1: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, l_x, 0u32, 0u64);
+    let bor_x: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_BORROW, mut_u64_ty, ld_x1, |tside|::REF_ACCESS_MUTABLE, 0u64);
+    require_ok(|lpir|::append_arg(@mutable program, bor_x));
+    _ = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_CALL, |tside|::TYPE_U64, 1u32, 0u32, 1u64);
+    let ld_x2: u32 = |lpir|::append_inst(@mutable program, b1, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, l_x, 0u32, 0u64);
+    |lpir|::set_block_terminator(@mutable program, b1, |lpir|::TERM_RETURN, ld_x2, 0u32, 0u32, 0u32);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2u32,
+        spec_id: 2u32,
+        param_start: 1u32,
+        param_count: 0u32,
+        return_type: |tside|::TYPE_U64,
+        entry_block: b1,
+        block_start: 1u32,
+        block_count: 1u32,
+        local_start: 1u32,
+        local_count: 1u32
+    };
+    program.result_ranges[1] = |lpir|::EntryRange::Bounded { minimum: 9i128, maximum: 9i128 };
+    program.machine_count = 2u32;
+
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+
+    // Negative twin 1: callee writes 8 instead of 9 -> refused at CHECK_REFUSAL_POSTCONDITION.
+    require_ok(c9 == 1u32);
+    program.insts[0].imm_u64 = 8u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_POSTCONDITION);
+
+    // Negative twin 2: caller initializes x = 6 (violates requires $slot == 7) -> refused at CHECK_REFUSAL_PRECONDITION.
+    program.insts[0].imm_u64 = 9u64;
+    require_ok(c7 == 4u32);
+    program.insts[3].imm_u64 = 6u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_PRECONDITION);
+}
