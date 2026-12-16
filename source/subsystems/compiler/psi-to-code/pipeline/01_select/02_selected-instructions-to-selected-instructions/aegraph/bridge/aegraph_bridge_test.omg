@@ -3636,6 +3636,131 @@ public machine test_packed_isolated_replay_banks_pricing_and_disjointness(
         5u16,
         @mutable bufs.mix_ws
     ) == |pir|::MIX_STATUS_OK);
+    require_true(|pir|::verify_packed_minimum(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        20u64,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_OK);
+    require_true(|pir|::verify_packed_minimum(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        19u64,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNPROVEN_MINIMUM);
+    require_true(|pir|::verify_packed_minimum(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @x86_roots[..],
+        5u16,
+        21u64,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNPROVEN_MINIMUM);
+    require_true(|pir|::verify_packed_minimum(
+        @x86_orig[..],
+        @x86_orig[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @shift_pick[..],
+        @x86_roots[..],
+        5u16,
+        23u64,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNPROVEN_MINIMUM);
+    require_true(|pir|::verify_packed_minimum(
+        @x86_orig[..],
+        @x86_ret[..],
+        @x86_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @shift_pick[..],
+        @x86_roots[..],
+        5u16,
+        20u64,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_SELECTION_MISMATCH);
+    require_true(|pir|::verify_packed_minimum(
+        @arm_orig[..],
+        @arm_ret[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        12u64,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_OK);
+    require_true(|pir|::verify_packed_minimum(
+        @arm_orig[..],
+        @arm_ret[..],
+        @arm_demands[..],
+        @arm_classes[..],
+        @arm_forms[..],
+        @arm_picks[..],
+        @arm_roots[..],
+        2u16,
+        4u64,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNPROVEN_MINIMUM);
+
+    // The product is both an output and the operand of a second output.
+    mutable shared_original: [|pir|::MixedInstRow; 4] = x86_orig;
+    shared_original[0u64].uses = 2u32;
+    mutable shared_retained: [|pir|::MixedInstRow; 4] = x86_ret;
+    shared_retained[0u64].destination = 6u32;
+    shared_retained[1u64].read0 = 6u32;
+    let shared_demands: [u32; 4] = [6u32, 7u32, 8u32, 10u32];
+    let shared_roots: [u32; 4] = [3u32, 0u32, 1u32, 2u32];
+    require_true(|pir|::verify_packed_minimum(
+        @shared_original[..],
+        @shared_retained[..],
+        @shared_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @shared_roots[..],
+        5u16,
+        20u64,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_OK);
+    let recomputed: [|pir|::MixedInstRow; 5] = [
+        shared_retained[0u64],
+        x86_ret[0u64],
+        x86_ret[1u64],
+        x86_ret[2u64],
+        x86_ret[3u64]
+    ];
+    require_true(|pir|::verify_packed_minimum(
+        @shared_original[..],
+        @recomputed[..],
+        @shared_demands[..],
+        @x86_classes[..],
+        @x86_forms[..],
+        @x86_picks[..],
+        @shared_roots[..],
+        5u16,
+        27u64,
+        @mutable bufs.mix_ws
+    ) == |pir|::MIX_STATUS_UNPROVEN_MINIMUM);
+
     mutable dead_product: [|pir|::MixedInstRow; 5] = [
         x86_ret[0u64],
         x86_ret[1u64],

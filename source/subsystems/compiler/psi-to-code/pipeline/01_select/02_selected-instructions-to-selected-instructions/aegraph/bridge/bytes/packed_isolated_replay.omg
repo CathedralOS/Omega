@@ -66,6 +66,7 @@ public const MIX_STATUS_UNPROVEN_EQUIVALENCE: u8 = 23u8;
 public const MIX_STATUS_UNBOUND_EXPRESSION: u8 = 24u8;
 public const MIX_STATUS_SELECTION_MISMATCH: u8 = 25u8;
 public const MIX_STATUS_EXACT_MISMATCH: u8 = 26u8;
+public const MIX_STATUS_UNPROVEN_MINIMUM: u8 = 27u8;
 
 public data MixedCostResult [copy] {
     supported: bool;
@@ -2140,6 +2141,178 @@ public machine verify_packed_isolated(
                         false -> MIX_STATUS_SELECTION_MISMATCH
                     },
                 false -> MIX_STATUS_UNBOUND_EXPRESSION
+            }
+    }
+}
+
+// A class contributes to a lower bound only if every extraction needs it.
+// A root is compulsory. Otherwise require a retained parent whose every
+// alternative uses this class. Strictly increasing parent ranks force these
+// chains to end at roots, even when several parents share one producer.
+machine every_form_requires(
+    forms: @[MixedGraphForm],
+    child: u32,
+    cursor: u64,
+    end: u64
+) -> bool
+    requires cursor <= end
+    terminates by end - cursor
+{
+    transition cursor >= end {
+        true -> true,
+        false ->
+            match cursor < forms.length {
+                false -> false,
+                true -> {
+                    let form: MixedGraphForm = forms[cursor];
+                    let needed: bool = (form.child_count >= 1u8 && form.child0 == child) || (form.child_count >= 2u8 && form.child1 == child)
+                        || (form.child_count >= 3u8 && form.child2 == child);
+                    match needed {
+                        false -> false,
+                        true -> every_form_requires(forms, child, cursor + 1u64, end)
+                    }
+                }
+            }
+    }
+}
+
+machine required_by_parent(
+    rows: @[MixedInstRow],
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    child: u32,
+    cursor: u64
+) -> bool
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> false,
+        false -> {
+            let index: u64 = rows[cursor].result_class as u64;
+            match index < classes.length {
+                false -> false,
+                true -> {
+                    let parent: MixedGraphClass = classes[index];
+                    let start: u64 = parent.forms_start as u64;
+                    let end: u64 = start + (parent.forms_len as u64);
+                    match start < end && every_form_requires(forms, child, start, end) {
+                        true -> true,
+                        false -> required_by_parent(rows, classes, forms, child, cursor + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine first_production(
+    rows: @[MixedInstRow],
+    target: u32,
+    remaining: u64
+) -> bool
+    requires remaining <= rows.length
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> true,
+        false ->
+            match rows[remaining - 1u64].result_class == target {
+                true -> false,
+                false -> first_production(rows, target, remaining - 1u64)
+            }
+    }
+}
+
+machine attains_class_bound(
+    forms: @[MixedGraphForm],
+    bytes: u32,
+    cursor: u64,
+    end: u64
+) -> bool
+    requires cursor <= end
+    terminates by end - cursor
+{
+    transition cursor >= end {
+        true -> true,
+        false ->
+            match cursor < forms.length && forms[cursor].encoded_bytes >= bytes {
+                false -> false,
+                true -> attains_class_bound(forms, bytes, cursor + 1u64, end)
+            }
+    }
+}
+
+machine meets_byte_bound(
+    rows: @[MixedInstRow],
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    roots: @[u32],
+    cursor: u64,
+    remaining: u64
+) -> bool
+    requires cursor <= rows.length
+    terminates by rows.length - cursor
+{
+    transition cursor >= rows.length {
+        true -> remaining == 0u64,
+        false -> {
+            let row: MixedInstRow = rows[cursor];
+            let index: u64 = row.result_class as u64;
+            let bytes: u64 = row.encoded_bytes as u64;
+            match index < classes.length && bytes <= remaining {
+                false -> false,
+                true -> {
+                    let group: MixedGraphClass = classes[index];
+                    let start: u64 = group.forms_start as u64;
+                    let end: u64 = start + (group.forms_len as u64);
+                    // Packed copies are mandatory transfers checked by identity.
+                    // Their graph leaves are free, but each transfer costs four bytes.
+                    let fixed: bool = row.op_kind == MIX_OP_PACKED_COPY;
+                    let mandatory: bool = slice_contains_u32_loop(roots, roots.length, row.result_class, 0u64) || required_by_parent(
+                        rows,
+                        classes,
+                        forms,
+                        row.result_class,
+                        0u64
+                    );
+                    match fixed || (mandatory && first_production(rows, row.result_class, cursor) && start < end && attains_class_bound(
+                            forms,
+                            row.encoded_bytes,
+                            start,
+                            end
+                        )) {
+                        false -> false,
+                        true -> meets_byte_bound(rows, classes, forms, roots, cursor + 1u64, remaining - bytes)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Certify a minimum for the supplied ranked graph, including fixed copies.
+// A loose lower bound leaves the claim unproved. It does not disprove
+// semantic correspondence or establish that a cheaper plan exists.
+public machine verify_packed_minimum(
+    original: @[MixedInstRow],
+    retained: @[MixedInstRow],
+    demand_regs: @[u32],
+    classes: @[MixedGraphClass],
+    forms: @[MixedGraphForm],
+    picks: @[u32],
+    roots: @[u32],
+    vector_bank: u16,
+    claimed_bytes: u64,
+    ws: @mutable MixedWorkspace
+) -> u8 {
+    let status: u8 = verify_packed_isolated(original, retained, demand_regs, classes, forms, picks, roots, vector_bank, ws);
+    match status != MIX_STATUS_OK {
+        true -> status,
+        false ->
+            match meets_byte_bound(retained, classes, forms, roots, 0u64, claimed_bytes) {
+                true -> MIX_STATUS_OK,
+                false -> MIX_STATUS_UNPROVEN_MINIMUM
             }
     }
 }
