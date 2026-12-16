@@ -16,6 +16,7 @@
 // - Sets `verdict.admitted = true` ONLY when every check passes with zero refusals
 //   and canonical `conclude_verdict` returns `VERDICT_ACCEPTED`.
 
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use proofs/bounds/branch_bounds.omg;
 use result_fields.omg;
 use call_progress.omg;
@@ -3822,6 +3823,23 @@ public machine check_lowered_program(
                             }
                         };
                     }
+                };
+                // effects/operational.rs::compute_machine_must starts with
+                // no guarantee when there is no contributing call. Boundary
+                // and selected calls contribute neither waiting guarantee.
+                let owner: u64 = lowered_machine.sym_id as u64;
+                match |cverdict|::is_ok(verdict) && slot < workspace.calls.head.length && workspace.calls.head[slot] == 0 && owner > 0 && owner <= typed.waiting.length {
+                    true -> {
+                        let waiting: |tside|::WaitingContract = typed.waiting[owner - 1];
+                        match {
+                            waiting.suspend_modality == |semantics|::MODALITY_MUST ->
+                                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_MUST_SUSPEND, machine_id, 0, 0, 0),
+                            waiting.block_modality == |semantics|::MODALITY_MUST ->
+                                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_MUST_BLOCK, machine_id, 0, 0, 0),
+                            _ -> {}
+                        }
+                    },
+                    false -> {}
                 };
                 match |cverdict|::is_ok(verdict) && verdict.checked_machine_count < 4294967295u32 {
                     true -> {

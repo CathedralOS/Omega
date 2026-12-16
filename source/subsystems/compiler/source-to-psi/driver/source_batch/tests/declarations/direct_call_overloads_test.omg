@@ -1,4 +1,5 @@
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
+use {checked_program}/checked_program_verdict.omg as checked;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared;
 use source_to_psi_envelope.omg as envelope;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -860,6 +861,59 @@ public machine test_boundary_waiting_contracts()
         "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { blocks Device::read(index) }",
         @mutable workspace
     ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+}
+
+public machine test_unproved_waiting_guarantees()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    // Each call is acknowledged and within the caller's ceiling. The
+    // called machine still needs to establish its own guarantee.
+    let blocking: @[u8] = "machine read() -> u64 blocks { 42u64 } machine main() blocks? { let y: u64 = blocks? read(); }";
+    check(|envelope|::parse_through_check_text(blocking, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(!workspace.verdict.admitted && workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK && workspace.verdict.refusal.machine_index == 1);
+    let suspension: @[u8] = "machine read() -> u64 suspends { 42u64 } machine main() suspends? { let y: u64 = suspends? read(); }";
+    check(|envelope|::parse_through_check_text(suspension, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(!workspace.verdict.admitted && workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_SUSPEND && workspace.verdict.refusal.machine_index == 1);
+}
+
+public machine test_direct_waiting_contracts()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    // A conservative acknowledgement of a nonblocking call needs no ceiling.
+    check(|envelope|::parse_through_check_text("machine read(x: u64) -> u64 { x } machine relay(x: u64) -> u64 { blocks? read(x) }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    // A declared possibility applies even when the body itself never waits.
+    check(|envelope|::parse_through_check_text(
+        "machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 blocks? { blocks? read(x) }",
+        @mutable workspace
+    ) in |envelope|::ParseThroughCheckResult::Complete);
+    reject("machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 blocks? { read(x) }", @mutable workspace);
+    reject("machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 { blocks? read(x) }", @mutable workspace);
+    reject("machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 blocks? { blocks read(x) }", @mutable workspace);
+    reject("machine read(x: u64) -> u64 { x } machine relay(x: u64) -> u64 { blocks read(x) }", @mutable workspace);
+
+    // Two calls to the same specialization owe separate acknowledgements.
+    reject("machine step() blocks? {} machine main() blocks? { blocks? step(); step(); }", @mutable workspace);
+    // Acknowledging the requirement inside fetch does not cover callers of fetch.
+    reject(
+        "boundary trait Device { machine read(x: u64) -> u64 reaches none blocks?; } machine fetch(x: u64) -> u64 reaches Device invokes Device blocks? { blocks? Device::read(x) } machine relay(x: u64) -> u64 reaches Device invokes Device blocks? { fetch(x) }",
+        @mutable workspace
+    );
+    // A blocking acknowledgement cannot cover the suspension axis.
+    reject("machine read(x: u64) -> u64 suspends? blocks? { x } machine relay(x: u64) -> u64 suspends? blocks? { blocks? read(x) }", @mutable workspace);
+
+    machine reject(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+        check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_BINDER_CONTRACT && !workspace.verdict.admitted);
+    }
 }
 
 public machine test_qualified_direct_overload_selection()

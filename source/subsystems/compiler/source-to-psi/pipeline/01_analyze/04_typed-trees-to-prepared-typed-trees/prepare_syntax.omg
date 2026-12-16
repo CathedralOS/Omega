@@ -1712,9 +1712,9 @@ machine extract_call_static_type_args(
 // Prepares and binds a direct or generic call site using `call_sites`,
 // `specialization_applications`, `specialization_index`, and `template_copy_validation`.
 // Check acknowledgements at each call site, before uses of the same
-// boundary application share a lowered target. A conservative marker does
+// application share a lowered target. A conservative marker does
 // not itself introduce a waiting effect into the enclosing machine.
-machine permits_boundary_wait(
+machine permits_call_wait(
     typed: @|tside|::TypedSyntaxSideTable,
     caller: u32,
     callee: u32,
@@ -1785,7 +1785,7 @@ machine prepare_call_expression(
             transition {
                 boundary == |tside|::TYPE_NONE || !call_value.target_is_static || call_value.machine_arguments.count != 0 || call_value.evidence_arguments.count != 0 ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, span_start, span_end, callee_sym),
-                !permits_boundary_wait(typed, caller, callee_sym, call_value.operational_acknowledgement) ->
+                !permits_call_wait(typed, caller, callee_sym, call_value.operational_acknowledgement) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, callee_sym),
                 call_value.arguments.count != |tside|::type_data_b(@typed.pool, boundary) ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, callee_sym),
@@ -1886,6 +1886,8 @@ machine prepare_call_expression(
                 route_kind == |spec_app|::ROUTE_REFUSE_MISSING_CONTRACT_ARGS || route_kind == |spec_app|::ROUTE_REFUSE_MISSING_PROOF_ARG ->
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_STATIC_ARITY_MISMATCH, span_start, span_end, target_sym),
                 runtime_arity_mismatch -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, body_sym),
+                !permits_call_wait(typed, caller, body_sym, call_value.operational_acknowledgement) ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, span_start, span_end, body_sym),
                 expected_generic_count > 0u32 || supplied_static_count > 0u32 -> {
                     match supplied_static_count != expected_generic_count || (inferred != 0 && (|tside|::type_kind(@typed.pool, inferred) != |tside|::TY_KIND_GENERIC_INSTANCE
                             || |tside|::type_data_a(@typed.pool, inferred) != target_sym)) {
@@ -2577,7 +2579,7 @@ machine drain_with_initializers(
                                                                     };
                                                                     match current && commit > 0 && commit <= typed.boundary_count && commit <= typed.boundary_applications.length
                                                                             && typed.boundary_applications[commit - 1].symbol == target && target != 0
-                                                                            && permits_boundary_wait(typed, caller, target, value.operational_acknowledgement) {
+                                                                            && permits_call_wait(typed, caller, target, value.operational_acknowledgement) {
                                                                         false ->
                                                                             |pside|::record_refusal(
                                                                                 prepared,
