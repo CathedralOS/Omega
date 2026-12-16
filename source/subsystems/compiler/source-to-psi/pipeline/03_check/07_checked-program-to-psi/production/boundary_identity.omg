@@ -1,0 +1,141 @@
+// typed_trees_methods.rs::trait_requirement_callable_identity_parts.
+// Applied Build requirements have one type argument. The declaration
+// protocol checks their scalar activation, optional target and final
+// owned parameter before recording a request. Use the published type
+// coordinate, never the type-pool slot or declaration order.
+use {psi_application_identity}/encoding.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+
+data Text {
+    bytes: [u8; 2048];
+    writer: |encoding|::Writer;
+}
+
+machine text(
+    value: @Text
+) -> @[u8] {
+    transition value.writer.ok && value.writer.length <= value.bytes.length {
+        true -> @value.bytes[..value.writer.length],
+        false -> ""
+    }
+}
+
+machine append(
+    value: @mutable Text,
+    part: @[u8]
+) {
+    |encoding|::append(@mutable value.bytes[..], @mutable value.writer, part)
+}
+
+machine atom(
+    value: @mutable Text,
+    tag: @[u8],
+    part: @[u8]
+) {
+    |encoding|::atom(@mutable value.bytes[..], @mutable value.writer, tag, part)
+}
+
+machine nominal(
+    value: @mutable Text,
+    path: @[u8]
+) {
+    value.writer = |encoding|::start();
+    append(value, "nominal(toolchain-owner,");
+    atom(value, "path", path);
+    append(value, ")")
+}
+
+machine parameters(
+    value: @mutable Text,
+    targeted: bool,
+    operand: @[u8]
+) {
+    value.writer = |encoding|::start();
+    append(value, "parameter(mutable(no),const(no),named(name(u64))),");
+    match targeted {
+        true -> append(value, "parameter(mutable(no),const(no),named(name(u64))),"),
+        false -> {}
+    };
+    append(value, "parameter(mutable(no),const(no),");
+    append(value, operand);
+    append(value, ")")
+}
+
+machine encode(
+    owner: @[u8],
+    path: @[u8],
+    targeted: bool,
+    argument: @[u8],
+    result: @mutable Text
+) -> bool {
+    mutable declaration: Text;
+    nominal(@mutable declaration, owner);
+    mutable application: Text;
+    application.writer = |encoding|::start();
+    append(@mutable application, "trait-application(");
+    atom(@mutable application, "declaration", text(@declaration));
+    append(@mutable application, ",arguments(),lifetimes())");
+    mutable member: Text;
+    nominal(@mutable member, path);
+    mutable formal: Text;
+    parameters(@mutable formal, targeted, "named(name($T0))");
+    mutable template: Text;
+    template.writer = |encoding|::start();
+    |encoding|::named_callable(@mutable template.bytes[..], @mutable template.writer, text(@member), text(@formal), "");
+    mutable actual: Text;
+    parameters(@mutable actual, targeted, argument);
+    mutable closed: Text;
+    closed.writer = |encoding|::start();
+    append(@mutable closed, "closed-requirement(");
+    atom(@mutable closed, "template", text(@template));
+    append(@mutable closed, ",");
+    atom(@mutable closed, "trait-application", text(@application));
+    append(@mutable closed, ",local-arguments(");
+    append(@mutable closed, argument);
+    append(@mutable closed, "),");
+    atom(@mutable closed, "parameters", text(@actual));
+    append(@mutable closed, ")");
+    result.writer = |encoding|::start();
+    |encoding|::named_callable(@mutable result.bytes[..], @mutable result.writer, text(@member), text(@closed), "");
+    declaration.writer.ok && application.writer.ok && member.writer.ok && formal.writer.ok && template.writer.ok && actual.writer.ok && closed.writer.ok
+        && result.writer.ok
+}
+
+// The simple owner and member names have just been appended. The root
+// prefix is a publication path, outside the authenticated nominal name.
+public machine append_application(
+    input: @mutable |codec|::CanonicalPublishInput,
+    owner_start: u64,
+    owner_end: u64,
+    first_scalar: u64,
+    structural: u64
+) -> u64 {
+    let end: u64 = input.name_len;
+    let scalars: u64 = input.boundary_scalar_param_count -| first_scalar;
+    let invalid: u64 = |codec|::CANONICAL_MAX_NAMES;
+    transition {
+        owner_start >= owner_end || owner_end >= end || end > input.name_pool.length -> invalid,
+        scalars != 1 && scalars != 2 -> invalid,
+        structural >= input.boundary_struct_params.length || structural +| 1 != input.boundary_struct_param_count -> invalid,
+        input.boundary_struct_params[structural].access != |tags|::ACCESS_OWNED -> invalid,
+        _ -> {
+            let id: u64 = input.boundary_struct_params[structural].structural_type;
+            transition {
+                id == 0 || id > input.structural_type_count || id > input.structural_types.length -> invalid,
+                _ -> {
+                    let record: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
+                    let first: u64 = record.name_start;
+                    let limit: u64 = first +| record.name_len;
+                    mutable encoded: Text;
+                    transition {
+                        record.id != id || !record.has_type_coordinate || first >= limit || limit > owner_start || limit > input.name_pool.length -> invalid,
+                        !encode(@input.name_pool[owner_start..owner_end], @input.name_pool[owner_start..end], scalars == 2, @input.name_pool[first..limit], @mutable encoded) ->
+                            invalid,
+                        _ -> |codec|::push_name_bytes(input, text(@encoded))
+                    }
+                }
+            }
+        }
+    }
+}
