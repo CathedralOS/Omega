@@ -19768,6 +19768,246 @@ machine bad(x: i32, d: i32) -> i32 {
     )
 
 
+def conditional_result_field_and_machine_shadowing_cases():
+    from compiler_cases import application_packet
+
+    def neg_case(name, src_bytes, expected_status, needle):
+        pkt = application_packet(src_bytes.decode())
+        return (name, pkt, (expected_status, 7 + src_bytes.index(needle)))
+
+    pos_src = b"""data Lookup [copy] {
+    found: bool;
+    position: u64;
+}
+
+machine find_in_prefix(items: @[u64], count: u64, target: u64) -> Lookup
+    requires count <= items.length
+    ensures !result.found || result.position < count
+{
+    scan(items, count, target, 0u64)
+
+    machine scan(items: @[u64], count: u64, target: u64, idx: u64) -> Lookup
+        requires count <= items.length && idx <= count
+        ensures !result.found || result.position < count
+        terminates by count - idx
+    {
+        transition idx < count {
+            true -> match items[idx] == target {
+                true -> Lookup { found: true, position: idx },
+                false -> scan(items, count, target, idx + 1u64)
+            },
+            false -> Lookup { found: false, position: 0u64 }
+        }
+    }
+}
+
+machine find_in_slice(items: @[u64], target: u64) -> Lookup
+    ensures !result.found || result.position < items.length
+{
+    scan(items, target, 0u64)
+
+    machine scan(items: @[u64], target: u64, idx: u64) -> Lookup
+        requires idx <= items.length
+        ensures !result.found || result.position < items.length
+        terminates by items.length - idx
+    {
+        transition idx < items.length {
+            true -> match items[idx] == target {
+                true -> Lookup { found: true, position: idx },
+                false -> scan(items, target, idx + 1u64)
+            },
+            false -> Lookup { found: false, position: 0u64 }
+        }
+    }
+}
+
+machine read_pair(items: @[u64], count: u64, k1: u64, k2: u64) -> u64
+    requires count <= items.length
+{
+    let lk1: Lookup = find_in_prefix(items, count, k1);
+    let lk2: Lookup = find_in_slice(items, k2);
+    match lk1.found && lk2.found {
+        true -> {
+            let a: u64 = items[lk1.position];
+            let b: u64 = items[lk2.position];
+            let rem: u64 = count - lk1.position;
+            a +% b +% rem
+        },
+        false -> 0u64
+    }
+}
+
+machine shifted(v: u64) -> u64 {
+    v >> 1u64
+}
+
+machine use_shadowing(v: u64) -> u64 {
+    let shifted: u64 = shifted(v);
+    shifted +% 3u64
+}
+
+machine use_param_shadow(shifted: u64) -> u64 {
+    shifted +% 2u64
+}
+
+machine main() -> u8 {
+    let arr: [u64; 4] = [5u64, 10u64, 15u64, 20u64];
+    let r1: u64 = read_pair(@arr[..], 3u64, 10u64, 15u64);
+    let r2: u64 = use_shadowing(14u64);
+    let r3: u64 = use_param_shadow(3u64);
+    // r1 = 10 + 15 + (3 - 1) = 27; r2 = 7 + 3 = 10; r3 = 3 + 2 = 5 => 42
+    transition r1 +% r2 +% r3 == 42u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "cond-result-field-unguarded-index-refused",
+            b"""data Lookup [copy] { found: bool; position: u64; }
+machine main() -> u8 { 42u8 }
+machine find(items: @[u64], count: u64) -> Lookup
+    requires count <= items.length
+    ensures !result.found || result.position < count
+{
+    Lookup { found: false, position: 0u64 }
+}
+machine bad(items: @[u64], count: u64) -> u64
+    requires count <= items.length
+{
+    let lk: Lookup = find(items, count);
+    items[lk.position]
+}
+""",
+            2,
+            b"items[lk.position]",
+        ),
+        neg_case(
+            "cond-result-field-wrong-flag-polarity-refused",
+            b"""data Lookup [copy] { found: bool; position: u64; }
+machine main() -> u8 { 42u8 }
+machine find(items: @[u64], count: u64) -> Lookup
+    requires count <= items.length
+    ensures !result.found || result.position < count
+{
+    Lookup { found: false, position: 0u64 }
+}
+machine bad(items: @[u64], count: u64) -> u64
+    requires count <= items.length
+{
+    let lk: Lookup = find(items, count);
+    match !lk.found {
+        true -> items[lk.position],
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"items[lk.position]",
+        ),
+        neg_case(
+            "cond-result-field-non-strict-index-refused",
+            b"""data Lookup [copy] { found: bool; position: u64; }
+machine main() -> u8 { 42u8 }
+machine find(items: @[u64], count: u64) -> Lookup
+    requires count <= items.length
+    ensures !result.found || result.position <= count
+{
+    Lookup { found: false, position: 0u64 }
+}
+machine bad(items: @[u64], count: u64) -> u64
+    requires count <= items.length
+{
+    let lk: Lookup = find(items, count);
+    match lk.found {
+        true -> items[lk.position],
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"items[lk.position]",
+        ),
+        neg_case(
+            "cond-result-field-mutable-local-refused",
+            b"""data Lookup [copy] { found: bool; position: u64; }
+machine main() -> u8 { 42u8 }
+machine find(items: @[u64], count: u64) -> Lookup
+    requires count <= items.length
+    ensures !result.found || result.position < count
+{
+    Lookup { found: false, position: 0u64 }
+}
+machine bad(items: @[u64], count: u64) -> u64
+    requires count <= items.length
+{
+    mutable lk: Lookup = find(items, count);
+    match lk.found {
+        true -> items[lk.position],
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"items[lk.position]",
+        ),
+        neg_case(
+            "cond-result-field-scalar-order-unguarded-refused",
+            b"""data Lookup [copy] { found: bool; position: u64; }
+machine main() -> u8 { 42u8 }
+machine find(items: @[u64], count: u64) -> Lookup
+    requires count <= items.length
+    ensures !result.found || result.position < count
+{
+    Lookup { found: false, position: 0u64 }
+}
+machine bad(items: @[u64], count: u64) -> u64
+    requires count <= items.length
+{
+    let lk: Lookup = find(items, count);
+    count - lk.position
+}
+""",
+            2,
+            b"- lk.position",
+        ),
+        neg_case(
+            "local-shadows-machine-call-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine shifted(x: u64) -> u64 { x }
+machine bad() -> u64 {
+    let shifted: u64 = 1u64;
+    shifted(2u64)
+}
+""",
+            1,
+            b"shifted(2u64)",
+        ),
+        neg_case(
+            "param-shadows-machine-stmt-call-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bump() {}
+machine bad(bump: u64) -> u64 {
+    bump();
+    bump
+}
+""",
+            1,
+            b"bump();",
+        ),
+    ]
+
+    return (
+        [
+            ("conditional-result-field-and-machine-shadowing",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -20095,6 +20335,9 @@ if __name__ == "__main__":
     ts_pr108_pos, ts_pr108_neg = transitive_signed_range_and_signed_div_mod_cases()
     programs.extend(ts_pr108_pos)
     refusals.extend(ts_pr108_neg)
+    cf_pr109_pos, cf_pr109_neg = conditional_result_field_and_machine_shadowing_cases()
+    programs.extend(cf_pr109_pos)
+    refusals.extend(cf_pr109_neg)
     run_cases(__doc__, programs, refusals)
 
 

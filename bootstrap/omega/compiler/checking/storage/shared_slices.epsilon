@@ -2190,7 +2190,7 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine result_field_scalar_upper() {
         transition self.value_kinds[left] {
             OmegaCheckedValueKind::Place -> rf_place(self.place_roots[left], self.place_fields[left])
-            OmegaCheckedValueKind::Call -> rf_call(-1, self.value_payloads[left],
+            OmegaCheckedValueKind::Call -> rf_call(-1, -1, self.value_payloads[left],
                 self.parser.call_expressions[self.parser.expressions[left].payload0])
             _ -> rf_right_entry()
         }
@@ -2198,61 +2198,85 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine rf_place(root: i32, fld: i32) {
         transition ((fld >= 0) || ((fld < 0) && (self.place_offsets[left] == 0))) &&
             (self.place_indirect[left] == 0) && (root >= 65536) && (root < 81920) {
-            true -> rf_local(fld, self.parser.local_data_statements[root - 65536])
+            true -> rf_local(root, fld, self.parser.local_data_statements[root - 65536])
             _ -> rf_right_entry()
         }
     }
-    machine rf_local(fld: i32, decl: OmegaLocalDataStatementSyntax) {
+    machine rf_local(lroot: i32, fld: i32, decl: OmegaLocalDataStatementSyntax) {
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
-            true -> rf_init_kind(fld, decl.initial_value)
+            true -> rf_init_kind(lroot, fld, decl.initial_value)
             _ -> rf_right_entry()
         }
     }
-    machine rf_init_kind(fld: i32, init_expr: i32) {
+    machine rf_init_kind(lroot: i32, fld: i32, init_expr: i32) {
         transition self.value_kinds[init_expr] {
-            OmegaCheckedValueKind::Call -> rf_call(fld, self.value_payloads[init_expr],
+            OmegaCheckedValueKind::Call -> rf_call(lroot, fld, self.value_payloads[init_expr],
                 self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
             _ -> rf_right_entry()
         }
     }
-    machine rf_call(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+    machine rf_call(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < self.program_state_count()) {
-            true -> rf_scan(fld, callee, crow, 0)
+            true -> rf_scan(lroot, fld, callee, crow, 0)
             _ -> rf_right_entry()
         }
     }
-    machine rf_scan(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
+    machine rf_scan(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
         transition offset < self.result_field_bound_count[callee] {
-            true -> rf_bound(fld, callee, crow, offset,
+            true -> rf_bound(lroot, fld, callee, crow, offset,
                 self.result_field_bounds[self.result_field_bound_first[callee] + offset])
             _ -> rf_right_entry()
         }
     }
-    machine rf_bound(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+    machine rf_bound(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 0) && (b.param_offset < crow.argument_count) {
-            true -> rf_check(fld, callee, crow, offset, b, self.parser.call_arguments[crow.first_argument + b.param_offset])
-            _ -> rf_bound_slice(fld, callee, crow, offset, b)
+            true -> rf_check(lroot, fld, callee, crow, offset, b, self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> rf_bound_slice(lroot, fld, callee, crow, offset, b)
         }
     }
-    machine rf_bound_slice(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+    machine rf_bound_slice(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 1) && (b.param_offset < crow.argument_count) {
-            true -> rf_slice_arg(fld, callee, crow, offset, b, self.parser.call_arguments[crow.first_argument + b.param_offset])
-            _ -> rf_scan(fld, callee, crow, offset + 1)
+            true -> rf_slice_arg(lroot, fld, callee, crow, offset, b, self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> rf_bound_cond(lroot, fld, callee, crow, offset, b)
         }
     }
-    machine rf_slice_arg(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
+    machine rf_bound_cond(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (lroot >= 65536) && (lroot < 81920) && (fld >= 0) &&
+            (self.place_offsets[left] == self.field_offsets[fld]) && (b.outer_field >= 0) &&
+            (b.field == fld) && ((b.is_slice_len == 5) || (b.is_slice_len == 6)) && (b.param_offset < crow.argument_count) {
+            true -> rf_bound_cond_flag(lroot, fld, callee, crow, offset, b, b.outer_field / 2, b.outer_field % 2)
+            _ -> rf_scan(lroot, fld, callee, crow, offset + 1)
+        }
+    }
+    machine rf_bound_cond_flag(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, flag_field: i32, flag_want: i32) {
+        let foff: i32 = self.field_offsets[flag_field];
+        transition ((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want), guard, truth) == 1)) ||
+            (self.statement_arm_goal(state_index, before, lroot, foff, flag_field, 1,
+                OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want)) == 1) {
+            true -> rf_bound_cond_dispatch(lroot, fld, callee, crow, offset, b)
+            _ -> rf_scan(lroot, fld, callee, crow, offset + 1)
+        }
+    }
+    machine rf_bound_cond_dispatch(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition b.is_slice_len {
+            6 -> rf_slice_arg(lroot, fld, callee, crow, offset, b, self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> rf_check(lroot, fld, callee, crow, offset, b, self.parser.call_arguments[crow.first_argument + b.param_offset])
+        }
+    }
+    machine rf_slice_arg(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
         transition self.value_kinds[arg] {
-            OmegaCheckedValueKind::SliceSubrange -> rf_check(fld, callee, crow, offset, b, self.slice_subranges[arg].end)
-            _ -> rf_scan(fld, callee, crow, offset + 1)
+            OmegaCheckedValueKind::SliceSubrange -> rf_check(lroot, fld, callee, crow, offset, b, self.slice_subranges[arg].end)
+            _ -> rf_scan(lroot, fld, callee, crow, offset + 1)
         }
     }
-    machine rf_check(fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
+    machine rf_check(lroot: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
         let need_strict: i32 = (strict == 1) && (b.strict == 0);
         transition ((self.immutable_integer_place(state_index, arg) == 1) || (self.interval_literal(arg) >= 0)) &&
             (((need_strict == 0) && (self.same_unsigned_value(arg, right) == 1)) ||
              (self.prove_actual_scalar_order(source, state_index, before, arg, right, guard, truth, need_strict) == 1)) {
             true -> return 1
-            _ -> rf_scan(fld, callee, crow, offset + 1)
+            _ -> rf_scan(lroot, fld, callee, crow, offset + 1)
         }
     }
     machine rf_right_entry() {
@@ -3751,7 +3775,7 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine rf_len_kind() {
         transition self.value_kinds[index] {
-            OmegaCheckedValueKind::Call -> rf_len_call(index, -1, self.value_payloads[index],
+            OmegaCheckedValueKind::Call -> rf_len_call(-1, index, -1, self.value_payloads[index],
                 self.parser.call_expressions[self.parser.expressions[index].payload0])
             OmegaCheckedValueKind::Place -> rf_len_place(self.place_roots[index], self.place_fields[index])
             _ -> equal_peer()
@@ -3759,63 +3783,95 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
     }
     machine rf_len_place(root: i32, fld: i32) {
         transition (fld < 0) && (self.place_offsets[index] == 0) && (self.place_indirect[index] == 0) {
-            true -> rf_len_init(-1, self.immutable_value_source(index))
+            true -> rf_len_init(-1, -1, self.immutable_value_source(index))
             _ -> rf_len_field_place(root, fld)
         }
     }
     machine rf_len_field_place(root: i32, fld: i32) {
         transition (fld >= 0) && (self.place_indirect[index] == 0) && (root >= 65536) && (root < 81920) {
-            true -> rf_len_local(fld, self.parser.local_data_statements[root - 65536])
+            true -> rf_len_local(root, fld, self.parser.local_data_statements[root - 65536])
             _ -> equal_peer()
         }
     }
-    machine rf_len_local(fld: i32, decl: OmegaLocalDataStatementSyntax) {
+    machine rf_len_local(lroot: i32, fld: i32, decl: OmegaLocalDataStatementSyntax) {
         transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
-            true -> rf_len_init(fld, decl.initial_value)
+            true -> rf_len_init(lroot, fld, decl.initial_value)
             _ -> equal_peer()
         }
     }
-    machine rf_len_init(fld: i32, init_expr: i32) {
+    machine rf_len_init(lroot: i32, fld: i32, init_expr: i32) {
         transition self.value_kinds[init_expr] {
-            OmegaCheckedValueKind::Call -> rf_len_call(init_expr, fld, self.value_payloads[init_expr],
+            OmegaCheckedValueKind::Call -> rf_len_call(lroot, init_expr, fld, self.value_payloads[init_expr],
                 self.parser.call_expressions[self.parser.expressions[init_expr].payload0])
             _ -> equal_peer()
         }
     }
-    machine rf_len_call(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
+    machine rf_len_call(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {
         transition (callee >= 0) && (callee < self.program_state_count()) {
-            true -> rf_len_scan(origin, fld, callee, crow, 0)
+            true -> rf_len_scan(lroot, origin, fld, callee, crow, 0)
             _ -> equal_peer()
         }
     }
-    machine rf_len_scan(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
+    machine rf_len_scan(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32) {
         transition offset < self.result_field_bound_count[callee] {
-            true -> rf_len_bound(origin, fld, callee, crow, offset,
+            true -> rf_len_bound(lroot, origin, fld, callee, crow, offset,
                 self.result_field_bounds[self.result_field_bound_first[callee] + offset])
             _ -> rf_len_param_upper(origin, fld, callee, crow)
         }
     }
-    machine rf_len_bound(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+    machine rf_len_bound(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 1) && (b.strict >= strict) &&
             (b.param_offset < crow.argument_count) &&
             (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], slot) == 1) {
             true -> return 1
-            _ -> rf_len_param_bound(origin, fld, callee, crow, offset, b)
+            _ -> rf_len_param_bound(lroot, origin, fld, callee, crow, offset, b)
         }
     }
-    machine rf_len_param_bound(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+    machine rf_len_param_bound(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
         transition (b.outer_field < 0) && (b.field == fld) && (b.is_slice_len == 0) && (b.param_offset < crow.argument_count) {
-            true -> rf_len_param_bound_arg(origin, fld, callee, crow, offset, b,
+            true -> rf_len_param_bound_arg(lroot, origin, fld, callee, crow, offset, b,
                 self.parser.call_arguments[crow.first_argument + b.param_offset])
-            _ -> rf_len_scan(origin, fld, callee, crow, offset + 1)
+            _ -> rf_len_cond(lroot, origin, fld, callee, crow, offset, b)
         }
     }
-    machine rf_len_param_bound_arg(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
+    machine rf_len_cond(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (lroot >= 65536) && (lroot < 81920) && (fld >= 0) &&
+            (self.place_offsets[index] == self.field_offsets[fld]) && (b.outer_field >= 0) &&
+            (b.field == fld) && ((b.is_slice_len == 5) || (b.is_slice_len == 6)) && (b.param_offset < crow.argument_count) {
+            true -> rf_len_cond_flag(lroot, origin, fld, callee, crow, offset, b, b.outer_field / 2, b.outer_field % 2)
+            _ -> rf_len_scan(lroot, origin, fld, callee, crow, offset + 1)
+        }
+    }
+    machine rf_len_cond_flag(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, flag_field: i32, flag_want: i32) {
+        let foff: i32 = self.field_offsets[flag_field];
+        transition ((guard >= 0) &&
+                (self.guard_implies(OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want), guard, truth) == 1)) ||
+            (self.statement_arm_goal(state_index, before, lroot, foff, flag_field, 1,
+                OmegaGuardGoal::PlaceBool(lroot, foff, 1 - flag_want)) == 1) {
+            true -> rf_len_cond_dispatch(lroot, origin, fld, callee, crow, offset, b)
+            _ -> rf_len_scan(lroot, origin, fld, callee, crow, offset + 1)
+        }
+    }
+    machine rf_len_cond_dispatch(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition b.is_slice_len {
+            6 -> rf_len_cond_slice(lroot, origin, fld, callee, crow, offset, b)
+            _ -> rf_len_param_bound_arg(lroot, origin, fld, callee, crow, offset, b,
+                self.parser.call_arguments[crow.first_argument + b.param_offset])
+        }
+    }
+    machine rf_len_cond_slice(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        transition (b.strict >= strict) &&
+            (self.arg_forwards_slice(self.parser.call_arguments[crow.first_argument + b.param_offset], slot) == 1) {
+            true -> return 1
+            _ -> rf_len_scan(lroot, origin, fld, callee, crow, offset + 1)
+        }
+    }
+    machine rf_len_param_bound_arg(lroot: i32, origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound, arg: i32) {
         let need_strict: i32 = (strict == 1) && (b.strict == 0);
         transition ((origin == index) || (self.stable_predicate(state_index, arg) == 1)) &&
             (self.prove_index_at_length(source, state_index, before, arg, slot, guard, truth, need_strict) == 1) {
             true -> return 1
-            _ -> rf_len_scan(origin, fld, callee, crow, offset + 1)
+            _ -> rf_len_scan(lroot, origin, fld, callee, crow, offset + 1)
         }
     }
     machine rf_len_param_upper(origin: i32, fld: i32, callee: i32, crow: OmegaCallExpressionSyntax) {

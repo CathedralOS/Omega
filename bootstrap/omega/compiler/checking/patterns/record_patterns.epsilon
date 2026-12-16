@@ -82,14 +82,8 @@ machine OmegaScalarCompiler::check_pattern_local(
     transition field >= 0 { true -> check_name(local.name, field) _ -> return 0 }
     machine check_name(name: OmegaRelativeSpan, field: i32) {
         transition self.value_cell(source, state, before, name.start, name.end) < 0 {
-            true -> check_machine(name, field)
-            _ -> duplicate(name.start)
-        }
-    }
-    machine check_machine(name: OmegaRelativeSpan, field: i32) {
-        transition self.resolve_machine(source, name.start, name.end) < 0 {
             true -> retain(field)
-            _ -> unsupported(name.start)
+            _ -> duplicate(name.start)
         }
     }
     machine retain(field: i32) {
@@ -98,5 +92,4 @@ machine OmegaScalarCompiler::check_pattern_local(
         return self.require_cell(source, state, 65536 + slot, self.field_types[field]);
     }
     machine duplicate(at: i32) { self.record_reject(10, 4, at); return 0; }
-    machine unsupported(at: i32) { self.record_incomplete(4, at); return 0; }
 }
