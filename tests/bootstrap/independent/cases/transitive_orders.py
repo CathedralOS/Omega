@@ -22245,6 +22245,189 @@ machine bad(p: @mutable Prop, i: u64) -> u8
     )
 
 
+def wide_signed_requires_and_mul_cases():
+    def neg_case(name, src, status, needle):
+        wire, _, _, rows = encode(
+            [("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"]
+        )
+        off = rows[0][1] + src.index(needle)
+        return (name, wire, (status, off))
+
+    pos_src = rb"""
+machine need_wide_window(cmin: i64, cmax: i64) -> i64
+    requires cmin >= -2147483648i64 && cmin <= 4294967295i64 && cmax >= -2147483648i64 && cmax <= 4294967295i64
+{
+    cmax - cmin
+}
+
+machine transitive_wide_caller(cmin: i64, cmax: i64) -> i64 {
+    match cmin > cmax || cmin < -2147483648i64 || cmax > 4294967295i64 {
+        true -> 0i64,
+        _ -> need_wide_window(cmin, cmax)
+    }
+}
+
+machine pow2_loop(k: u64, acc: i64) -> i64
+    requires k <= 62u64 && acc >= 1i64 && acc <= 4611686018427387904i64
+    terminates by k
+{
+    transition k == 0u64 {
+        true -> acc,
+        false -> {
+            transition acc <= 2305843009213693952i64 {
+                true -> pow2_loop(k - 1u64, acc * 2i64),
+                false -> acc
+            }
+        }
+    }
+}
+
+machine asym_mul(mapped: i64, scale: i64) -> i64 {
+    match mapped < -2147483648i64 || mapped > 4294967295i64 || scale < -2147483647i64 || scale > 2147483647i64 {
+        true -> 0i64,
+        _ -> mapped * scale
+    }
+}
+
+machine shl_floor_div(mapped: i64, shift: i64) -> i64
+    requires mapped >= -1000000000000i64 && mapped <= 1000000000000i64
+{
+    match shift < 0i64 || shift >= 32i64 {
+        true -> 0i64,
+        _ -> {
+            let div: i64 = (1u64 << (shift as u32)) as i64;
+            match mapped < 0i64 && (mapped % div) != 0i64 {
+                true -> (mapped / div) - 1i64,
+                _ -> mapped / div
+            }
+        }
+    }
+}
+
+machine half_minus_one(v: i64) -> i64 {
+    (v / 2i64) - 1i64
+}
+
+machine main() -> u8 {
+    let a: i64 = transitive_wide_caller(-10i64, 32i64);
+    let b: i64 = pow2_loop(5u64, 1i64);
+    let c: i64 = asym_mul(21i64, 2i64);
+    let d: i64 = shl_floor_div(-5i64, 1i64);
+    let e: i64 = half_minus_one(86i64);
+    match a == 42i64 && b == 32i64 && c == 42i64 && d == -3i64 && e == 42i64 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "wide-signed-requires-off-by-one-upper-refused",
+            b"""machine need(x: i64) -> i64 requires x <= 4294967295i64 { x }
+machine bad(x: i64) -> i64 {
+    match x <= 4294967296i64 {
+        true -> need(x),
+        _ -> 0i64
+    }
+}
+machine main() -> u8 { let _v: i64 = bad(1i64); 0u8 }
+""",
+            2,
+            b"need(x)",
+        ),
+        neg_case(
+            "wide-signed-requires-off-by-one-lower-refused",
+            b"""machine need(x: i64) -> i64 requires x >= -2147483648i64 { x }
+machine bad(x: i64) -> i64 {
+    match x >= -2147483649i64 {
+        true -> need(x),
+        _ -> 0i64
+    }
+}
+machine main() -> u8 { let _v: i64 = bad(1i64); 0u8 }
+""",
+            2,
+            b"need(x)",
+        ),
+        neg_case(
+            "wide-signed-transitive-wrong-direction-refused",
+            b"""machine need(cmin: i64, cmax: i64) -> i64
+    requires cmin <= 4294967295i64 && cmax <= 4294967295i64
+{ cmax }
+machine bad(cmin: i64, cmax: i64) -> i64 {
+    match cmin < cmax || cmax > 4294967295i64 {
+        true -> 0i64,
+        _ -> need(cmin, cmax)
+    }
+}
+machine main() -> u8 { let _v: i64 = bad(2i64, 1i64); 0u8 }
+""",
+            2,
+            b"need(cmin, cmax)",
+        ),
+        neg_case(
+            "wide-signed-mul-two-overflow-refused",
+            b"""machine bad(acc: i64) -> i64
+    requires acc >= 1i64 && acc <= 4611686018427387904i64
+{
+    acc * 2i64
+}
+machine main() -> u8 { let _v: i64 = bad(1i64); 0u8 }
+""",
+            2,
+            b"* 2i64",
+        ),
+        neg_case(
+            "wide-signed-mul-asymmetric-overflow-refused",
+            b"""machine bad(mapped: i64, scale: i64) -> i64 {
+    match mapped < -2147483648i64 || mapped > 4294967296i64 || scale < -2147483647i64 || scale > 2147483647i64 {
+        true -> 0i64,
+        _ -> mapped * scale
+    }
+}
+machine main() -> u8 { let _v: i64 = bad(1i64, 2i64); 0u8 }
+""",
+            2,
+            b"* scale",
+        ),
+        neg_case(
+            "wide-signed-shl-zero-base-div-refused",
+            b"""machine bad(mapped: i64, shift: i64) -> i64 {
+    match shift < 0i64 || shift >= 32i64 {
+        true -> 0i64,
+        _ -> {
+            let div: i64 = (0u64 << (shift as u32)) as i64;
+            mapped / div
+        }
+    }
+}
+machine main() -> u8 { let _v: i64 = bad(1i64, 1i64); 0u8 }
+""",
+            2,
+            b"/ div",
+        ),
+        neg_case(
+            "wide-signed-div-by-one-sub-one-refused",
+            b"""machine bad(v: i64) -> i64 {
+    (v / 1i64) - 1i64
+}
+machine main() -> u8 { let _v: i64 = bad(4i64); 0u8 }
+""",
+            2,
+            b"- 1i64",
+        ),
+    ]
+
+    return (
+        [
+            ("wide-signed-requires-and-mul",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -22602,6 +22785,9 @@ if __name__ == "__main__":
     pf_pr116_pos, pf_pr116_neg = predicate_fallthrough_and_immutable_array_guard_cases()
     programs.extend(pf_pr116_pos)
     refusals.extend(pf_pr116_neg)
+    ws_pr117_pos, ws_pr117_neg = wide_signed_requires_and_mul_cases()
+    programs.extend(ws_pr117_pos)
+    refusals.extend(ws_pr117_neg)
     run_cases(__doc__, programs, refusals)
 
 

@@ -661,9 +661,13 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
             OmegaGuardGoal::SignedI64Bound{root, offset, is_upper, low, high} ->
                 return (self.cell_types[98304 + subject] == 65) && (self.cell_types[98304 + other] == 65) &&
                     (((is_upper == 1) && (self.guard_place(subject, root, offset) == 1) &&
-                        (self.signed_i64_lit_at_most(other, low, high, strict) == 1)) ||
+                        ((self.signed_i64_lit_at_most(other, low, high, strict) == 1) ||
+                         ((depth > 0) && (self.transitive_signed_i64_bound(other, 1, low, high, strict,
+                             scope, scope_truth, use_active, stable_only) == 1)))) ||
                      ((is_upper == 0) && (self.guard_place(other, root, offset) == 1) &&
-                        (self.signed_i64_lit_at_least(subject, low, high, strict) == 1)))
+                        ((self.signed_i64_lit_at_least(subject, low, high, strict) == 1) ||
+                         ((depth > 0) && (self.transitive_signed_i64_bound(subject, 0, low, high, strict,
+                             scope, scope_truth, use_active, stable_only) == 1)))))
             OmegaGuardGoal::SignedI64FitsBinary{op, left, right} ->
                 return self.guard_signed_i64_fits_binary(op, left, right, subject, other)
             OmegaGuardGoal::SumBelowCell{state, a, b, limit_slot, limit_offset, strength} ->
@@ -1222,7 +1226,18 @@ machine OmegaScalarCompiler::transitive_signed_guard_range(
     machine check_bound(u: i32, state: i32, next_min: i32, next_max: i32, index: i32, row: OmegaEntryBound) {
         transition row.kind {
             OmegaEntryBoundKind::SignedRange{b_min, b_max} -> check_signed(u, state, next_min, next_max, index, row, b_min, b_max)
+            OmegaEntryBoundKind::WideSignedBound{is_upper} -> check_wide_signed(u, state, next_min, next_max, index, row, is_upper)
             OmegaEntryBoundKind::Interval -> check_interval(u, state, next_min, next_max, index, row)
+            _ -> next_bound(u, state, next_min, next_max, index + 1)
+        }
+    }
+    machine check_wide_signed(u: i32, state: i32, next_min: i32, next_max: i32, index: i32, row: OmegaEntryBound, is_upper: i32) {
+        transition (row.root == self.place_roots[u]) && (row.offset == self.place_offsets[u]) &&
+            (((has_min == 1) && (has_max == 0) && (is_upper == 0) &&
+                (omega_i64_at_most(next_min, omega_i32_sign_high(next_min), row.maximum, row.ceiling_high) == 1)) ||
+             ((has_max == 1) && (has_min == 0) && (is_upper == 1) &&
+                (omega_i64_at_most(row.maximum, row.ceiling_high, next_max, omega_i32_sign_high(next_max)) == 1))) {
+            true -> return 1
             _ -> next_bound(u, state, next_min, next_max, index + 1)
         }
     }
@@ -1240,6 +1255,111 @@ machine OmegaScalarCompiler::transitive_signed_guard_range(
             ((has_max == 0) || ((row.maximum >= 0) && (row.maximum <= next_max))) {
             true -> return 1
             _ -> next_bound(u, state, next_min, next_max, index + 1)
+        }
+    }
+}
+
+// One-hop transitive signed i64 bound: from `a <=/< b` in `scope` and an
+// active/scoped/entry bound on `b` (for upper) or `a` (for lower), discharge
+// `SignedI64Bound` on the peer place without recursion (depth = 0).
+machine OmegaScalarCompiler::transitive_signed_i64_bound(
+    @mutable self, other: i32, is_upper: i32, low: i32, high: i32, strict: i32,
+    scope: i32, scope_truth: i32, use_active: i32, stable_only: i32
+) -> i32 {
+    let u: i32 = self.immutable_value_source(other);
+    transition self.cell_types[98304 + u] == 65 {
+        true -> check_kind(u)
+        _ -> return 0
+    }
+    machine check_kind(u: i32) {
+        transition self.value_kinds[u] {
+            OmegaCheckedValueKind::Place -> step(u)
+            _ -> return 0
+        }
+    }
+    machine step(u: i32) {
+        transition strict {
+            1 -> adjust_strict(u)
+            _ -> query(u, low, high)
+        }
+    }
+    machine adjust_strict(u: i32) {
+        transition (is_upper == 1) && ((low != -1) || (high != 2147483647)) {
+            true -> query(u, omega_next_limb(low), omega_next_high(low, high))
+            _ -> adjust_strict_lower(u)
+        }
+    }
+    machine adjust_strict_lower(u: i32) {
+        transition (is_upper == 0) && ((low != 0) || (high != -2147483648)) {
+            true -> query(u, omega_previous_limb(low), omega_previous_high(low, high))
+            _ -> query(u, low, high)
+        }
+    }
+    machine query(u: i32, nlow: i32, nhigh: i32) {
+        let sub: OmegaGuardGoal = OmegaGuardGoal::SignedI64Bound(
+            self.place_roots[u], self.place_offsets[u], is_upper, nlow, nhigh);
+        transition self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0, stable_only) {
+            1 -> return 1
+            _ -> active(u, sub, nlow, nhigh)
+        }
+    }
+    machine active(u: i32, sub: OmegaGuardGoal, nlow: i32, nhigh: i32) {
+        transition (self.value_states[u] >= 0) && (self.stable_predicate(self.value_states[u], u) == 1) {
+            true -> active_guards(u, sub, nlow, nhigh)
+            _ -> return 0
+        }
+    }
+    machine active_guards(u: i32, sub: OmegaGuardGoal, nlow: i32, nhigh: i32) {
+        transition ((use_active == 1) && (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
+            (self.statement_arm_direct_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1) {
+            true -> return 1
+            _ -> entry_check(u, self.value_states[u], self.value_befores[u], nlow, nhigh)
+        }
+    }
+    machine entry_check(u: i32, state: i32, before: i32, nlow: i32, nhigh: i32) {
+        transition self.preserve_entry_place(state, before, self.place_roots[u], self.place_offsets[u]) {
+            1 -> next_bound(u, state, nlow, nhigh, 0)
+            _ -> return 0
+        }
+    }
+    machine next_bound(u: i32, state: i32, nlow: i32, nhigh: i32, index: i32) {
+        transition index < self.bound_count[state] {
+            true -> check_bound(u, state, nlow, nhigh, index, self.entry_bounds[self.bound_first[state] + index])
+            _ -> return 0
+        }
+    }
+    machine check_bound(u: i32, state: i32, nlow: i32, nhigh: i32, index: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::WideSignedBound{b_upper} -> check_wide(u, state, nlow, nhigh, index, row, b_upper)
+            OmegaEntryBoundKind::SignedRange{b_min, b_max} -> check_signed(u, state, nlow, nhigh, index, row, b_min, b_max)
+            OmegaEntryBoundKind::Interval -> check_interval(u, state, nlow, nhigh, index, row)
+            _ -> next_bound(u, state, nlow, nhigh, index + 1)
+        }
+    }
+    machine check_wide(u: i32, state: i32, nlow: i32, nhigh: i32, index: i32, row: OmegaEntryBound, b_upper: i32) {
+        transition (row.root == self.place_roots[u]) && (row.offset == self.place_offsets[u]) && (b_upper == is_upper) &&
+            (((is_upper == 1) && (omega_i64_at_most(row.maximum, row.ceiling_high, nlow, nhigh) == 1)) ||
+             ((is_upper == 0) && (omega_i64_at_most(nlow, nhigh, row.maximum, row.ceiling_high) == 1))) {
+            true -> return 1
+            _ -> next_bound(u, state, nlow, nhigh, index + 1)
+        }
+    }
+    machine check_signed(u: i32, state: i32, nlow: i32, nhigh: i32, index: i32, row: OmegaEntryBound, b_min: i32, b_max: i32) {
+        transition (row.root == self.place_roots[u]) && (row.offset == self.place_offsets[u]) &&
+            (((is_upper == 1) && (b_max == 1) &&
+                (omega_i64_at_most(row.maximum, omega_i32_sign_high(row.maximum), nlow, nhigh) == 1)) ||
+             ((is_upper == 0) && (b_min == 1) &&
+                (omega_i64_at_most(nlow, nhigh, row.minimum, omega_i32_sign_high(row.minimum)) == 1))) {
+            true -> return 1
+            _ -> next_bound(u, state, nlow, nhigh, index + 1)
+        }
+    }
+    machine check_interval(u: i32, state: i32, nlow: i32, nhigh: i32, index: i32, row: OmegaEntryBound) {
+        transition (row.root == self.place_roots[u]) && (row.offset == self.place_offsets[u]) &&
+            (((is_upper == 1) && (row.maximum >= 0) && (omega_i64_at_most(row.maximum, 0, nlow, nhigh) == 1)) ||
+             ((is_upper == 0) && (row.minimum >= 0) && (omega_i64_at_most(nlow, nhigh, row.minimum, 0) == 1))) {
+            true -> return 1
+            _ -> next_bound(u, state, nlow, nhigh, index + 1)
         }
     }
 }
