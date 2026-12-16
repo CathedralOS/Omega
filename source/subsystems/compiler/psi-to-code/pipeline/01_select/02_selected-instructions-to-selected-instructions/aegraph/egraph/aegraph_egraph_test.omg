@@ -1707,3 +1707,62 @@ public machine test_known_bits_contradictions_fail_closed(
     bufs.parent[0u64] = facts[0u64].known_ones;
     require_true(!cr.identity.union_operand && !cr.identity.offer_or && !cr.offer_constant);
 }
+
+machine check_projection_facts(
+    kind: u8,
+    width: u64,
+    admitted: bool
+)
+    crashes? Trap
+{
+    let node: |en|::ENode = |en|::enode_unary(kind, 7u64, width);
+    let unknown: |kb|::KnownBits = |kb|::unknown();
+    let one: |kb|::KnownBits = |kb|::constant(1u64);
+    let facts: |kb|::KnownBits = |kb|::transfer(node, one, unknown);
+    let identity: |kb|::Rewrite = |kb|::rewrite(node, one, unknown);
+    require_true(!identity.offer_or);
+    transition admitted {
+        true -> {
+            require_true(facts.known_ones == one.known_ones && facts.known_zeros == one.known_zeros);
+            require_true(identity.union_operand == (width < 64u64));
+            require_true(!identity.union_operand || identity.operand == 7u64);
+        },
+        false -> {
+            require_true(facts.known_ones == 0u64 && facts.known_zeros == 0u64);
+            require_true(!identity.union_operand);
+        }
+    }
+}
+
+machine check_projection_widths(
+    index: u64
+)
+    requires index <= 260
+    terminates by 260 - index
+    crashes? Trap
+{
+    transition index < 260 {
+        true -> {
+            let width: u64 = match index {
+                256 -> 264,
+                257 -> 272,
+                258 -> 288,
+                259 -> 0xFFFFFFFFFFFFFFFFu64,
+                _ -> index
+            };
+            check_projection_facts(|en|::ENODE_ZEXT, width, width == 8 || width == 16 || width == 32);
+            check_projection_facts(|en|::ENODE_AND_MASK, width, width > 0 && width <= 64);
+            check_projection_widths(index + 1)
+        },
+        false -> {}
+    }
+}
+
+public machine test_projection_widths_require_valid_known_bits(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+{
+    check_projection_widths(0)
+}

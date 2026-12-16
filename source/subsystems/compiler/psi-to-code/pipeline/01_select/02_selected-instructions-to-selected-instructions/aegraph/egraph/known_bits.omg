@@ -130,6 +130,13 @@ machine binary_op(
     }
 }
 
+machine is_low_projection(
+    kind: u8,
+    width: u64
+) -> bool {
+    kind == |en|::ENODE_AND_MASK || (kind == |en|::ENODE_ZEXT && (width == 8u64 || width == 16u64 || width == 32u64))
+}
+
 public machine transfer(
     node: |en|::ENode,
     a: KnownBits,
@@ -159,7 +166,7 @@ public machine transfer(
                 known_ones: (sa.known_ones >> shift_u64) & mask
             }
         },
-        (node.kind == |en|::ENODE_AND_MASK || node.kind == |en|::ENODE_ZEXT) && node.imm > 0u64 && node.imm <= 64u64 -> {
+        is_low_projection(node.kind, node.imm) && node.imm > 0u64 && node.imm <= 64u64 -> {
             let mask: u64 = ALL_BITS >>(64u64 - node.imm);
             KnownBits {
                 known_zeros: sa.known_zeros | (mask ^ ALL_BITS),
@@ -223,7 +230,7 @@ public machine rewrite(
                     }
             }
         },
-        (op == |en|::ENODE_AND_MASK || op == |en|::ENODE_ZEXT) && node.imm > 0u64 && node.imm < 64u64 ->
+        is_low_projection(op, node.imm) && node.imm > 0u64 && node.imm < 64u64 ->
             Rewrite {
                 union_operand: ((sa.known_zeros ^ ALL_BITS) >> node.imm) == 0u64,
                 operand: node.a,
