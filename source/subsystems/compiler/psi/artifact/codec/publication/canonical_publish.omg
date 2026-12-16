@@ -55,7 +55,9 @@ use envelope.omg;
 public const CANONICAL_MAX_MACHINES: u64 = 128u64;
 public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
 public const CANONICAL_MAX_OPS: u64 = 2048u64;
-public const CANONICAL_MAX_ARGS: u64 = 1024u64;
+// Count arguments across the whole module. The system Build's 775 native
+// and 213 provider selections each pass an activation and a target.
+public const CANONICAL_MAX_ARGS: u64 = 2048u64;
 // Keep all six hosted schemas and their policy names in one publication.
 public const CANONICAL_MAX_NAMES: u64 = 49152u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = 1024u64;
@@ -102,7 +104,9 @@ public const CANONICAL_MAX_STRUCTURAL_PARAMS: u64 = 512u64;
 public const CANONICAL_MAX_STRUCT_IDS: u64 = 1024u64;
 public const CANONICAL_MAX_PATH_SEGS: u64 = 512u64;
 public const CANONICAL_MAX_PATH_QUALS: u64 = 128u64;
-public const CANONICAL_MAX_STRUCT_ARGS: u64 = 1024u64;
+// Each preparation borrows the plan. The corresponding commit also
+// carries its locator or provider option. A single call still takes up to 16.
+public const CANONICAL_MAX_STRUCT_ARGS: u64 = 2048u64;
 public const CANONICAL_MAX_RECORD_FIELD_INITS: u64 = 192u64;
 public const CANONICAL_MAX_CLEANUP_ACTIONS: u64 = 128u64;
 public const CANONICAL_MAX_STRUCT_OP_RESULTS: u64 = 512u64;
@@ -512,7 +516,7 @@ public data CanonicalPublishInput {
     op_count: u64;
     ops: [|scalar|::ScalarOperation; 2048];
     arg_count: u64;
-    args: [u64; 1024];
+    args: [u64; CANONICAL_MAX_ARGS];
     name_len: u64;
     name_pool: [u8; CANONICAL_MAX_NAMES];
     structural_type_count: u64;
@@ -577,7 +581,7 @@ public data CanonicalPublishInput {
     path_qual_count: u64;
     path_quals: [PublishedPathQual; 128];
     struct_arg_count: u64;
-    struct_args: [PublishedStructArg; 1024];
+    struct_args: [PublishedStructArg; CANONICAL_MAX_STRUCT_ARGS];
     record_field_init_count: u64;
     record_field_inits: [PublishedRecordFieldInit; 192];
     cleanup_action_count: u64;
