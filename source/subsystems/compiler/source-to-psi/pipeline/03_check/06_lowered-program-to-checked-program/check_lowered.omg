@@ -1610,11 +1610,10 @@ machine finish_call_borrow(
     let count: u64 = workspace.loan_count;
     let previous: u32 = workspace.last_loan_instruction;
     let id: u64 = previous as u64;
-    let start: u64 = call.arg_b as u64;
+    let segments: u64 = workspace.loan_segment_count;
     transition {
         count == 0 || count > MAX_ACTIVE_LOANS || workspace.first_loan_use != call_id -> {},
         id == 0 || previous >= call_id || id > program.insts.length -> {},
-        start > program.args.length || call.imm_u64 > program.args.length - start -> {},
         call.type_id != |tside|::TYPE_UNIT && call.type_id != |tside|::TYPE_BOOL && !|tside|::is_numeric_type(@typed.pool, call.type_id) -> {},
         _ -> {
             let last: u64 = count - 1;
@@ -1624,7 +1623,7 @@ machine finish_call_borrow(
             transition {
                 source.op != |lpir|::OP_BORROW || |tside|::type_kind(@typed.pool, source.type_id) != |tside|::TY_KIND_REFERENCE -> {},
                 source.arg_b != |tside|::type_data_b(@typed.pool, source.type_id) || source.arg_b > |tside|::REF_ACCESS_MUTABLE -> {},
-                workspace.loan_access[last] != reference_access(source.arg_b) || root >= |lpir|::MAX_LOWERED_LOCALS || loan.path_len > workspace.loan_segment_count -> {},
+                workspace.loan_access[last] != reference_access(source.arg_b) || root >= |lpir|::MAX_LOWERED_LOCALS || loan.path_len > segments -> {},
                 !sole_carrier(program, typed, call, first_formal, previous, 0, false) -> {},
                 _ -> {
                     match source.arg_b == |tside|::REF_ACCESS_MUTABLE {
@@ -1640,7 +1639,7 @@ machine finish_call_borrow(
                     workspace.local_loan_bits[root] = workspace.local_loan_bits[root] & (bit ^ 18446744073709551615u64);
                     workspace.val_def_block[id - 1] = 0;
                     workspace.loan_count = last;
-                    workspace.loan_segment_count = workspace.loan_segment_count - loan.path_len;
+                    workspace.loan_segment_count = segments - loan.path_len;
                     workspace.last_loan_instruction = 0;
                 }
             }
