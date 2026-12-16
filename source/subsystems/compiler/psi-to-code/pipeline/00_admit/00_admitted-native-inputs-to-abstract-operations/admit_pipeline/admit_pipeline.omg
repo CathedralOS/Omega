@@ -68,6 +68,7 @@ machine record_refusal(
     out_program.block_count = 0u64;
     out_program.operation_count = 0u64;
     out_program.facts.count = 0;
+    out_program.bindings.count = 0;
     refusal_code
 }
 
@@ -467,76 +468,55 @@ machine has_duplicate_machine_id(
     }
 }
 
-machine check_terminator_valid(
+machine admit_edge(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
-    function_result_kind: u8,
-    block_input: |abstract_ir|::AdmittedBlockInput,
-    taken: u64,
-    other: u64
+    target: u64,
+    edge: |abstract_ir|::ScalarEdge,
+    structural_count: u64,
+    bindings: @mutable |abstract_ir|::ScalarBindings
 ) -> bool {
-    let term_kind: u8 = block_input.terminator_kind;
-    match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
-        true ->
-            block_input.terminator_return_kind != |scalar_lower|::MACHINE_RESULT_UNIT && |scalar_lower|::check_return_terminator_kind(
-                function_result_kind,
-                block_input.terminator_return_kind
-            ) == |scalar_lower|::TERMINATOR_OK,
-        false ->
-            match term_kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT {
-                true ->
-                    block_input.terminator_return_kind == |scalar_lower|::MACHINE_RESULT_UNIT && |scalar_lower|::check_return_terminator_kind(
-                        function_result_kind,
-                        block_input.terminator_return_kind
-                    ) == |scalar_lower|::TERMINATOR_OK,
-                false ->
-                    match term_kind == |abstract_ir|::ADMIT_TERM_JUMP {
-                        true -> {
-                            transition taken > 0 && taken <= input.blocks.length {
-                                true ->
-                                    |scalar_lower|::check_successor_edge_arity(
-                                        true,
-                                        input.blocks[taken - 1].scalar_param_count,
-                                        block_input.edge_scalar_arg_count,
-                                        input.blocks[taken - 1].structural_param_count,
-                                        block_input.edge_structural_arg_count
-                                    ) == |scalar_lower|::TERMINATOR_OK,
-                                false -> false
-                            }
-                        },
-                        false ->
-                            match term_kind == |abstract_ir|::ADMIT_TERM_BRANCH {
-                                true -> {
-                                    transition taken > 0 && taken <= input.blocks.length && other > 0 && other <= input.blocks.length {
-                                        true -> {
-                                            let true_ok: bool = |scalar_lower|::check_successor_edge_arity(
-                                                true,
-                                                input.blocks[taken - 1].scalar_param_count,
-                                                block_input.edge_scalar_arg_count,
-                                                input.blocks[taken - 1].structural_param_count,
-                                                block_input.edge_structural_arg_count
-                                            ) == |scalar_lower|::TERMINATOR_OK;
-                                            let false_ok: bool = |scalar_lower|::check_successor_edge_arity(
-                                                true,
-                                                input.blocks[other - 1].scalar_param_count,
-                                                block_input.edge_scalar_arg_count,
-                                                input.blocks[other - 1].structural_param_count,
-                                                block_input.edge_structural_arg_count
-                                            ) == |scalar_lower|::TERMINATOR_OK;
-                                            true_ok && false_ok
-                                        },
-                                        false -> false
-                                    }
-                                },
-                                false ->
-                                    match term_kind == |abstract_ir|::ADMIT_TERM_CRASH {
-                                        true ->
-                                            block_input.terminator_value_id == 0u64 && block_input.true_target_block == 0u64 && block_input.false_target_block == 0u64
-                                                && block_input.edge_scalar_arg_count == 0u64 && block_input.edge_structural_arg_count == 0u64,
-                                        false -> false
-                                    }
-                            }
+    let end: u64 = input.bindings.count;
+    transition {
+        target == 0 || target > input.block_count || target > input.blocks.length -> false,
+        |scalar_lower|::check_successor_edge_arity(true, input.blocks[target -1].scalar_param_count, edge.count, input.blocks[target -1].structural_param_count, structural_count) != |scalar_lower|::TERMINATOR_OK ->
+            false,
+        edge.count == 0 -> true,
+        end > input.bindings.rows.length || edge.start > end || edge.count > end - edge.start -> false,
+        edge.start != bindings.count || edge.count >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
+        _ -> {
+            mutable assigned: [bool; |abstract_ir|::MAX_ABSTRACT_VREGS];
+            append(@input.bindings.rows[edge.start..edge.start + edge.count], bindings, @mutable assigned[..], 0)
+        }
+    }
+
+    machine append(
+        rows: @[|abstract_ir|::ScalarBinding],
+        out: @mutable |abstract_ir|::ScalarBindings,
+        assigned: @mutable [bool],
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            false -> true,
+            true -> {
+                let row: |abstract_ir|::ScalarBinding = rows[i];
+                let at: u64 = out.count;
+                let dst: u64 = row.parameter;
+                transition {
+                    at >= out.rows.length || dst == 0 || dst >= assigned.length || assigned[dst] -> false,
+                    row.argument == 0 || row.argument >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
+                    row.scalar_type != |abstract_ir|::SCALAR_TYPE_BOOL && !|abstract_ir|::is_integer(row.scalar_type) -> false,
+                    _ -> {
+                        assigned[dst] = true;
+                        out.rows[at] = row;
+                        out.count = at + 1;
+                        append(rows, out, assigned, i + 1)
                     }
+                }
             }
+        }
     }
 }
 
@@ -561,7 +541,30 @@ machine validate_and_lower_terminator(
         true -> dense_id(input, index, block_input.false_target_block),
         false -> 0
     };
-    let verdict_ok: bool = check_terminator_valid(input, function_result_kind, block_input, taken, other);
+    let edges: |abstract_ir|::ScalarSuccessors = block_input.scalar_edges;
+    let structural: u64 = block_input.edge_structural_arg_count;
+    let empty: bool = edges.taken.count == 0 && edges.other.count == 0 && structural == 0;
+    let returned: u8 = block_input.terminator_return_kind;
+    let verdict_ok: bool = match {
+        kind == |abstract_ir|::ADMIT_TERM_JUMP -> edges.other.count == 0 && admit_edge(input, taken, edges.taken, structural, @mutable out_program.bindings),
+        kind == |abstract_ir|::ADMIT_TERM_BRANCH ->
+            admit_edge(input, taken, edges.taken, structural, @mutable out_program.bindings) && admit_edge(
+                input,
+                other,
+                edges.other,
+                structural,
+                @mutable out_program.bindings
+            ),
+        !empty -> false,
+        kind == |abstract_ir|::ADMIT_TERM_CRASH ->
+            block_input.terminator_value_id == 0 && block_input.true_target_block == 0 && block_input.false_target_block == 0,
+        kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT ->
+            (kind == |abstract_ir|::ADMIT_TERM_RETURN_UNIT) == (returned == |scalar_lower|::MACHINE_RESULT_UNIT) && |scalar_lower|::check_return_terminator_kind(
+                function_result_kind,
+                returned
+            ) == |scalar_lower|::TERMINATOR_OK,
+        _ -> false
+    };
     match verdict_ok {
         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TERMINATOR, block_index),
         true -> {
@@ -571,7 +574,7 @@ machine validate_and_lower_terminator(
                 return_kind: block_input.terminator_return_kind,
                 true_target_block: taken,
                 false_target_block: other,
-                edge_scalar_arg_count: block_input.edge_scalar_arg_count,
+                scalar_edges: edges,
                 edge_structural_arg_count: block_input.edge_structural_arg_count
             };
             |abstract_ir|::ADMIT_OK
@@ -849,6 +852,7 @@ machine admit_entry(
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
 ) -> u32 {
     out_program.facts.count = 0;
+    out_program.bindings.count = 0;
     match input.entry {
         |abstract_ir|::EntryInput::Declared { custody, policy } -> resolve_declaration(custody, policy, input.target_arch, policy_arch, out_program),
         |abstract_ir|::EntryInput::Published { entry } -> {
@@ -896,6 +900,8 @@ public machine admit_native_inputs_to_abstract_operations(
                     let count: u64 = out_program.facts.count;
                     transition {
                         functions != |abstract_ir|::ADMIT_OK -> functions,
+                        out_program.bindings.count != input.bindings.count ->
+                            record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TERMINATOR, input.bindings.count),
                         count > out_program.facts.rows.length -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, count),
                         |proof|::order_accepted_facts(@mutable out_program.facts.rows[..count]) != |proof|::ATTACH_OK ->
                             record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_OBLIGATION, input.entry_machine_id),

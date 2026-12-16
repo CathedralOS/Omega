@@ -118,7 +118,7 @@ machine seed_arithmetic_and_bitwise_program(
         terminator_return_kind: 1u8,
         true_target_block: 0u64,
         false_target_block: 0u64,
-        edge_scalar_arg_count: 0u64,
+        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
         edge_structural_arg_count: 0u64
     };
     input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
@@ -290,7 +290,7 @@ machine seed_control_call_and_storage_program(
         terminator_return_kind: 0u8,
         true_target_block: 2u64,
         false_target_block: 3u64,
-        edge_scalar_arg_count: 0u64,
+        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
         edge_structural_arg_count: 0u64
     };
     input.blocks[1u64] = |abstract_ir|::AdmittedBlockInput {

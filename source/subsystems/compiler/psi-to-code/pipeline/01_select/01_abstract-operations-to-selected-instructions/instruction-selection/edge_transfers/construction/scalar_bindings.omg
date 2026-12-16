@@ -1,0 +1,224 @@
+use {native_abstract_operations}/abstract_operation_program.omg as ir;
+use {native_selected_instructions}/selected_instruction_program.omg as selected;
+
+// Assign distinct IDs before branch fusion, even if both edges originally
+// named the same block. Admission has already numbered the original blocks.
+public machine branch_targets(
+    term: |ir|::AbstractTerminatorEntry,
+    slot: u64
+) -> |ir|::AbstractTerminatorEntry
+    requires slot < |selected|::MAX_SELECTED_BLOCKS
+{
+    mutable result: |ir|::AbstractTerminatorEntry = term;
+    let base: u64 = |ir|::MAX_ABSTRACT_BLOCKS + 2 * slot;
+    match term.terminator_kind == |ir|::ADMIT_TERM_BRANCH {
+        true -> {
+            match term.scalar_edges.taken.count != 0 {
+                true -> {
+                    result.true_target_block = base + 1;
+                },
+                false -> {}
+            };
+            match term.scalar_edges.other.count != 0 {
+                true -> {
+                    result.false_target_block = base + 2;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    result
+}
+
+// An unconditional transfer belongs at the end of the predecessor.
+// Conditional transfers execute only on their own continuation.
+public machine emit(
+    bindings: @|ir|::ScalarBindings,
+    original: |ir|::AbstractTerminatorEntry,
+    targets: |ir|::AbstractTerminatorEntry,
+    temp: u64,
+    defined: @[bool],
+    program: @mutable |selected|::SelectedInstructionProgram
+) -> bool {
+    let edges: |ir|::ScalarSuccessors = original.scalar_edges;
+    let end: u64 = program.block_count;
+    transition {
+        edges.taken.count == 0 && edges.other.count == 0 -> true,
+        end == 0 || end > program.blocks.length -> false,
+        original.terminator_kind == |ir|::ADMIT_TERM_BRANCH ->
+            transfer(bindings, edges.taken, targets.true_target_block, original.true_target_block, temp, defined, program) && transfer(
+                bindings,
+                edges.other,
+                targets.false_target_block,
+                original.false_target_block,
+                temp,
+                defined,
+                program
+            ),
+        original.terminator_kind == |ir|::ADMIT_TERM_JUMP && edges.other.count == 0 ->
+            transfer(bindings, edges.taken, 0, original.true_target_block, temp, defined, program),
+        _ -> false
+    }
+}
+
+machine transfer(
+    bindings: @|ir|::ScalarBindings,
+    edge: |ir|::ScalarEdge,
+    bridge: u64,
+    target: u64,
+    temp: u64,
+    defined: @[bool],
+    program: @mutable |selected|::SelectedInstructionProgram
+) -> bool {
+    let before: u64 = program.instruction_count;
+    let slot: u64 = program.block_count;
+    let end: u64 = bindings.count;
+    transition {
+        edge.count == 0 -> true,
+        end > bindings.rows.length || edge.start > end || edge.count > end - edge.start -> false,
+        slot == 0 || slot > program.blocks.length || (bridge != 0 && slot == program.blocks.length) -> false,
+        !parallel_copy(@bindings.rows[edge.start..edge.start + edge.count], temp, defined, program) -> false,
+        program.instruction_count < before -> false,
+        bridge == 0 -> {
+            let start: u64 = program.blocks[slot - 1].instructions_start;
+            transition start <= before {
+                false -> false,
+                true -> {
+                    program.blocks[slot - 1].instructions_len = program.instruction_count - start;
+                    true
+                }
+            }
+        },
+        _ -> {
+            program.blocks[slot] = |selected|::SelectedBlockEntry {
+                block_id: bridge,
+                instructions_start: before,
+                instructions_len: program.instruction_count - before,
+                ..
+            };
+            program.terminators[slot] = |selected|::SelectedTerminatorEntry {
+                terminator_kind: |selected|::SEL_TERM_JUMP,
+                taken_target_block: target,
+                ..
+            };
+            program.block_count = slot + 1;
+            true
+        }
+    }
+}
+
+data Snapshots {
+    last_read: [u64; |selected|::MAX_SELECTED_VREGS];
+    saved: [u64; |selected|::MAX_SELECTED_VREGS];
+}
+
+// Preserve the old value of a parameter only when a later assignment
+// reads it. Every use of that old value shares one snapshot.
+machine parallel_copy(
+    pairs: @[|ir|::ScalarBinding],
+    temp: u64,
+    defined: @[bool],
+    program: @mutable |selected|::SelectedInstructionProgram
+) -> bool {
+    mutable state: Snapshots = Snapshots { .. };
+    last_reads(pairs, 0, temp, defined, @mutable state) && copies(pairs, 0, temp, @mutable state, program)
+
+    machine last_reads(
+        rows: @[|ir|::ScalarBinding],
+        i: u64,
+        limit: u64,
+        available: @[bool],
+        scratch: @mutable Snapshots
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            false -> true,
+            true -> {
+                let src: u64 = rows[i].argument;
+                let dst: u64 = rows[i].parameter;
+                transition limit <= |selected|::MAX_SELECTED_VREGS && src > 0 && src < limit && dst > 0 && dst < limit && src < available.length
+                        && available[src] {
+                    false -> false,
+                    true -> {
+                        scratch.last_read[src] = i;
+                        last_reads(rows, i + 1, limit, available, scratch)
+                    }
+                }
+            }
+        }
+    }
+
+    machine copies(
+        rows: @[|ir|::ScalarBinding],
+        i: u64,
+        next: u64,
+        scratch: @mutable Snapshots,
+        out: @mutable |selected|::SelectedInstructionProgram
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            false -> true,
+            true -> {
+                let src: u64 = rows[i].argument;
+                let dst: u64 = rows[i].parameter;
+                transition {
+                    src >= |selected|::MAX_SELECTED_VREGS || dst >= |selected|::MAX_SELECTED_VREGS -> false,
+                    src == dst -> copies(rows, i + 1, next, scratch, out),
+                    _ -> {
+                        let saved: u64 = scratch.saved[src];
+                        let from: u64 = match saved == 0 {
+                            true -> src,
+                            false -> saved
+                        };
+                        transition {
+                            scratch.last_read[dst] <= i -> {
+                                transition emit_copy(out, from, dst) {
+                                    false -> false,
+                                    true -> copies(rows, i + 1, next, scratch, out)
+                                }
+                            },
+                            next >= |selected|::MAX_SELECTED_VREGS || !emit_copy(out, dst, next) || !emit_copy(out, from, dst) -> false,
+                            _ -> {
+                                scratch.saved[dst] = next;
+                                copies(rows, i + 1, next + 1, scratch, out)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_copy(
+    program: @mutable |selected|::SelectedInstructionProgram,
+    src: u64,
+    dst: u64
+) -> bool {
+    let at: u64 = program.instruction_count;
+    transition at < program.instructions.length && dst < |selected|::MAX_SELECTED_VREGS {
+        false -> false,
+        true -> {
+            program.instructions[at] = |selected|::SelectedInstructionEntry {
+                opcode: |selected|::SEL_OP_COPY_I64,
+                register_class: |ir|::REG_CLASS_GPR64,
+                source_left_vreg: src,
+                destination_vreg: dst,
+                ..
+            };
+            program.instruction_count = at + 1;
+            match dst >= program.vreg_count {
+                true -> {
+                    program.vreg_count = dst + 1;
+                },
+                false -> {}
+            };
+            true
+        }
+    }
+}

@@ -280,6 +280,29 @@ public data AdmittedFunctionInput [copy] {
     blocks_len: u64;
 }
 
+// Bindings are simultaneous assignments on a particular successor.
+// The two arms of a conditional can have different destinations and arities.
+public data ScalarBinding [copy] {
+    argument: u64;
+    parameter: u64;
+    scalar_type: u8;
+}
+
+public data ScalarBindings {
+    count: u64;
+    rows: [ScalarBinding; MAX_ABSTRACT_OPERATIONS];
+}
+
+public data ScalarEdge [copy] {
+    start: u64;
+    count: u64;
+}
+
+public data ScalarSuccessors [copy] {
+    taken: ScalarEdge;
+    other: ScalarEdge;
+}
+
 public data AdmittedBlockInput [copy] {
     block_id: u64;
     scalar_param_count: u64;
@@ -291,7 +314,7 @@ public data AdmittedBlockInput [copy] {
     terminator_return_kind: u8;
     true_target_block: u64;
     false_target_block: u64;
-    edge_scalar_arg_count: u64;
+    scalar_edges: ScalarSuccessors;
     edge_structural_arg_count: u64;
 }
 
@@ -362,6 +385,7 @@ public data OperationFacts {
 }
 
 public data AdmittedNativeInputProgram {
+    bindings: ScalarBindings;
     evidence: [IntegerEvidence; MAX_ABSTRACT_OPERATIONS];
     target_arch: u8;
     entry_machine_id: u64;
@@ -430,11 +454,12 @@ public data AbstractTerminatorEntry [copy] {
     return_kind: u8;
     true_target_block: u64;
     false_target_block: u64;
-    edge_scalar_arg_count: u64;
+    scalar_edges: ScalarSuccessors;
     edge_structural_arg_count: u64;
 }
 
 public data AbstractOperationProgram {
+    bindings: ScalarBindings;
     facts: OperationFacts;
     admitted: bool;
     refusal_code: u32;

@@ -28,6 +28,12 @@ coordinates admission, instruction selection, rewrites, register allocation
 and frame planning. The stages under [pipeline/](pipeline/) exchange the
 program forms in [representations/](representations/).
 
+A block passes arguments to each successor independently. Admission preserves
+the argument and parameter pairs on the terminator. During selection,
+[scalar edge transfers](pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/edge_transfers/construction/scalar_bindings.omg)
+split conditional edges that carry values and save any register whose old
+value a later copy still needs.
+
 For Alpha, follow the [bound program](representations/bound-framed-machine/bound_framed_machine_program.omg)
 into the [ISA encoder](targets/isa-alpha/README.md). This is where calls,
 frame slots and branch targets become bytes in `omega-program.tape`.

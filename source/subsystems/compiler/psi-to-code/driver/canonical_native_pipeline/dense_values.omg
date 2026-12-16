@@ -19,7 +19,6 @@ data Registers {
 public data Span [copy] {
     ok: bool;
     next_temp: u64;
-    max_block: u64;
 }
 
 machine probe(
@@ -104,32 +103,21 @@ machine block_parameters(
     map: @mutable Registers,
     blocks: @mutable |body|::ScalarBlocks,
     i: u64,
-    remaining: u64,
-    highest: u64
-) -> u64
+    remaining: u64
+) -> bool
     terminates by remaining
 {
     transition {
-        remaining == 0 -> highest,
-        i >= blocks.rows.length -> 18446744073709551615u64,
+        remaining == 0 -> true,
+        i >= blocks.rows.length -> false,
         _ -> {
             let row: |body|::ScalarBlock = blocks.rows[i];
             let start: u64 = row.first_param;
             let count: u64 = row.param_count;
             transition {
-                start > blocks.params.length || count > blocks.params.length - start -> 18446744073709551615u64,
-                !parameters(map, @mutable blocks.params[start..start + count], 0) -> 18446744073709551615u64,
-                _ ->
-                    block_parameters(
-                        map,
-                        blocks,
-                        i + 1,
-                        remaining - 1,
-                        match row.id > highest {
-                            true -> row.id,
-                            false -> highest
-                        }
-                    )
+                start > blocks.params.length || count > blocks.params.length - start -> false,
+                !parameters(map, @mutable blocks.params[start..start + count], 0) -> false,
+                _ -> block_parameters(map, blocks, i + 1, remaining - 1)
             }
         }
     }
@@ -262,12 +250,11 @@ public machine compact(
     transition {
         first > blocks.rows.length || count > blocks.rows.length - first || !parameters(@mutable map, params, 0) -> rejected,
         _ -> {
-            let highest: u64 = block_parameters(@mutable map, blocks, first, count, 0);
             transition {
-                highest == 18446744073709551615u64 || !results(@mutable map, ops, 0) -> rejected,
+                !block_parameters(@mutable map, blocks, first, count) || !results(@mutable map, ops, 0) -> rejected,
                 !operands(@map, ops, 0) || !arguments(@map, args, 0) || !exits(@map, blocks, first, count) -> rejected,
                 map.count >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
-                _ -> Span { ok: true, next_temp: map.count + 1, max_block: highest }
+                _ -> Span { ok: true, next_temp: map.count + 1 }
             }
         }
     }
