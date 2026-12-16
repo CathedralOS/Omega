@@ -34,6 +34,13 @@ bytes, zero publication error and a matching entry before counting even
 a standalone policy. The application still has to bind the policy to its
 own published machine and the schema's required signatures.
 
+For a repeated publication refusal, trace the failing instruction in a
+disposable copy. Distinguish the lowered slot from the number of emitted
+operations. For an invalid cast operand, check whether its source is a
+scalar or a structural place. A byte qualification needs the field's domain
+from typing and proof over the decoded literal. Keep its original place.
+Recheck with the unchanged publisher after removing diagnostics.
+
 For a missing call target, compare the forwarded specialization with the
 lowered helper body. For a rejected case constructor, check that the
 calling declarations supplied the case and payload rows before lowering
