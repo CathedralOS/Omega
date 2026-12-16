@@ -57,6 +57,23 @@ impl CertifiedPsi<'_> {
         self.execution.effects()
     }
 
+    /// Returns the leaf-allocated byte memory arena if this execution has
+    /// touched byte memory (`None` for pure scalar runs).
+    pub fn mem_arena(&self) -> Option<&crate::mem_arena::PsiMemArena> {
+        self.execution.mem_arena()
+    }
+
+    /// Lazily allocates and returns the leaf-allocated byte memory arena.
+    pub fn mem_arena_mut(&mut self) -> &mut crate::mem_arena::PsiMemArena {
+        self.execution.mem_arena_mut()
+    }
+
+    /// Resets only the dirty prefix of the byte memory arena (O(1) no-op if
+    /// never allocated).
+    pub fn reset_mem_arena(&mut self) {
+        self.execution.reset_mem_arena();
+    }
+
     pub fn processor_state(&self) -> Option<&crate::TerminalProcessorStateEnvironment> {
         self.execution.processor_state()
     }
