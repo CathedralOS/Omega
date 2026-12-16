@@ -380,24 +380,52 @@ fn check_inventory(log: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn check_reports(log: &str) -> Result<(), String> {
+// Each pinned dot-product capture contains four exact operations. The facts
+// missing from the output must all have a discharge, and a commutation
+// accounts for one retained fact, never an extra occurrence.
+fn check_proofs(log: &str) -> Result<(), String> {
+    const EXACT_INPUTS: usize = 8;
     let proofs = single_report(log, "DAG proof_coverage ")?;
-    let observed = counter(proofs, "observed=")?;
-    if observed < 8
-        || counter(proofs, "checked=")? != observed
-        || counter(proofs, "unchecked=")? != 0
-        || counter(proofs, "unresolved_checked=")? != 0
-        || counter(proofs, "retained=")?.checked_add(counter(proofs, "discharged=")?)
-            != Some(observed)
+    let retained = counter(proofs, "retained=")?;
+    let discharged = counter(proofs, "discharged=")?;
+    if retained.checked_add(discharged) != Some(EXACT_INPUTS)
+        || proofs
+            != format!(
+                "observed={EXACT_INPUTS} checked={EXACT_INPUTS} unchecked=0 retained={retained} discharged={discharged} unresolved_checked=0"
+            )
     {
         return Err(format!("incomplete optimizer proofs: {proofs}"));
     }
+    let disposition = single_report(log, "DAG exact_disposition ")?;
+    if disposition != format!("discharged={discharged} unresolved=0") {
+        return Err(format!("inconsistent proof disposition: {disposition}"));
+    }
+    let facts = single_report(log, "DAG checked_exact_facts ")?;
+    let commuted = counter(facts, "commuted=")?;
+    if commuted > retained
+        || facts
+            != format!(
+                "input={EXACT_INPUTS} retained={retained} commuted={commuted} absent={discharged}"
+            )
+    {
+        return Err(format!("inconsistent exact facts: {facts}"));
+    }
+    Ok(())
+}
+
+fn check_reports(log: &str) -> Result<(), String> {
+    check_proofs(log)?;
     let regions = single_report(log, "DAG correspondence ")?;
-    if counter(regions, "checked=")? != 186
-        || counter(regions, "scalar=")?.checked_add(counter(regions, "packed=")?) != Some(186)
-        || counter(regions, "unsupported=")? != 0
-        || counter(regions, "rejected=")? != 0
-        || counter(regions, "missing=")? != 0
+    let scalar = counter(regions, "scalar=")?;
+    let packed = counter(regions, "packed=")?;
+    let transfers = counter(regions, "of_checked_authorized_transfers=")?;
+    // The report includes authorized transfers in the non-packed count.
+    if scalar.checked_add(packed) != Some(186)
+        || transfers > scalar
+        || regions
+            != format!(
+                "checked=186 scalar={scalar} packed={packed} unsupported=0 rejected=0 missing=0 of_unsupported_need_entry_range=0 of_checked_authorized_transfers={transfers}"
+            )
     {
         return Err(format!("incomplete optimizer correspondence: {regions}"));
     }
@@ -679,7 +707,7 @@ mod tests {
     #[test]
     fn qualification_requires_both_populations_on_each_isa() {
         let mut log = String::from(
-            "DAG proof_coverage observed=8 checked=8 unchecked=0 retained=6 discharged=2 unresolved_checked=0\nDAG correspondence checked=186 scalar=186 packed=0 unsupported=0 rejected=0 missing=0\n",
+            "DAG proof_coverage observed=8 checked=8 unchecked=0 retained=6 discharged=2 unresolved_checked=0\nDAG exact_disposition discharged=2 unresolved=0\nDAG checked_exact_facts input=8 retained=6 commuted=2 absent=2\nDAG correspondence checked=186 scalar=186 packed=0 unsupported=0 rejected=0 missing=0 of_unsupported_need_entry_range=0 of_checked_authorized_transfers=0\n",
         );
         log.push_str(
             "DAG lineage regions=186 indexed_regions=186 legacy_regions=0 checked_transports=2\n",
@@ -715,8 +743,39 @@ mod tests {
             }
         }
         assert!(check_reports(&log).is_ok());
+        assert!(
+            check_reports(&log.replace("commuted=2", "commuted=6").replace(
+                "of_checked_authorized_transfers=0",
+                "of_checked_authorized_transfers=1"
+            ))
+            .is_ok()
+        );
         for change in [
             log.replace("observed=8", "observed=0"),
+            log.replace("discharged=2 unresolved=0", "discharged=1 unresolved=1"),
+            log.replace("exact_disposition", "missing_disposition"),
+            log.replace("checked_exact_facts", "missing_facts"),
+            log.replace("commuted=2", "commuted=7"),
+            log.replace("absent=2", "absent=1"),
+            log.replace("input=8 retained=6", "input=7 retained=5"),
+            log.replace("observed=8 checked=8", "observed=9 checked=9")
+                .replace("retained=6", "retained=7")
+                .replace("input=8 retained", "input=9 retained"),
+            log.replace(
+                "of_unsupported_need_entry_range=0",
+                "of_unsupported_need_entry_range=1",
+            ),
+            log.replace(
+                "of_checked_authorized_transfers=0",
+                "of_checked_authorized_transfers=187",
+            ),
+            log.replace("scalar=186 packed=0", "scalar=1 packed=185")
+                .replace(
+                    "of_checked_authorized_transfers=0",
+                    "of_checked_authorized_transfers=2",
+                ),
+            format!("{log}DAG exact_disposition discharged=2 unresolved=0\n"),
+            format!("{log}DAG checked_exact_facts input=8 retained=6 commuted=2 absent=2\n"),
             log.replacen("Aarch64", "X86_64", 1),
             log.replace("Aarch64", "X86_64"),
             log.replace("bindings Aarch64", "bindings X86_64"),
