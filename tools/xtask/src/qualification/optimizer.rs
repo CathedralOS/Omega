@@ -127,6 +127,8 @@ const CROSS_CALL_FOLD: &str =
 const LITERAL_CATALOG: &str =
     "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::";
 const REQUIRED: &[&str] = &[
+    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::byte_view_address_preserves_either_nonliteral_operand",
+    "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::indexed_load_preserves_one_byte_read_and_faults",
     "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::compare_preserves_operand_order_for_live_flag_readers",
     "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::exact_add_preserves_both_literal_positions_and_proofs",
     "selected_rewrites::literal_fold_rewrites::selected_lowering::catalog::tests::exact_subtract_preserves_right_literal_and_proofs",
