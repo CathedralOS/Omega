@@ -1859,11 +1859,371 @@ public machine test_integer_policy_annotations_use_the_selected_module()
         true -> {
             typed.numeric_policy_modules[scope - 1] = true;
         },
-        false -> { crash Trap; }
+        false -> {
+            crash Trap;
+        }
     };
     let tagged: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(1), @mutable typed);
     let plain: u32 = |type_declarations|::lower_type_reference(@tables, @resolved, make_handle(2), @mutable typed);
     require_ok(|tside|::is_ok(@typed) && plain == |tside|::TYPE_U64);
     require_ok(|tside|::type_kind(@typed.pool, tagged) == |tside|::TY_KIND_POLICY_INTEGER);
     require_ok(|tside|::type_data_a(@typed.pool, tagged) == plain && |tside|::type_data_b(@typed.pool, tagged) == policy);
+}
+
+machine mark_prelude_data(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    sym: u32
+) {
+    let slot: u64 = (sym -| 1u32) as u64;
+    match sym > 0u32 && slot < resolved.build_prelude_data.length {
+        true -> {
+            resolved.build_prelude_data[slot] = true;
+        },
+        false -> {}
+    };
+}
+
+machine mark_boundary_trait(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    sym: u32
+) {
+    let slot: u64 = (sym -| 1u32) as u64;
+    match sym > 0u32 && slot < resolved.symbol_is_boundary_trait.length {
+        true -> {
+            resolved.symbol_is_boundary_trait[slot] = true;
+        },
+        false -> {}
+    };
+}
+
+machine seed_minimal_build_prelude_resolved(
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    build_scope: bool
+) {
+    |rside|::init_side_table(resolved);
+    resolved.has_file_selection = build_scope;
+    resolved.module_in_build_scope[0] = build_scope;
+
+    let plan_name: u32 = |rside|::intern_name(@mutable resolved.names, "BuildPlan");
+    let plan_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, plan_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+    resolved.build_plan = plan_sym;
+    mark_prelude_data(resolved, plan_sym);
+    let product_field_name: u32 = |rside|::intern_name(@mutable resolved.names, "product");
+    _ = |rside|::insert_symbol_raw(resolved, |rside|::KIND_FIELD, plan_sym, product_field_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+
+    let product_name: u32 = |rside|::intern_name(@mutable resolved.names, "BuildProduct");
+    let product_sym: u32 = |rside|::insert_symbol_raw(
+        resolved,
+        |rside|::KIND_DATA,
+        |rside|::ROOT_SYMBOL,
+        product_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    mark_prelude_data(resolved, product_sym);
+    let app_name: u32 = |rside|::intern_name(@mutable resolved.names, "Application");
+    _ = |rside|::insert_symbol_raw(resolved, |rside|::KIND_VARIANT, product_sym, app_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+
+    let target_name: u32 = |rside|::intern_name(@mutable resolved.names, "BuildTarget");
+    let target_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_DATA, |rside|::ROOT_SYMBOL, target_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+    mark_prelude_data(resolved, target_sym);
+    let win_name: u32 = |rside|::intern_name(@mutable resolved.names, "windows_x86_64");
+    _ = |rside|::insert_symbol_raw(resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, win_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+
+    let proto_name: u32 = |rside|::intern_name(@mutable resolved.names, "BuildBindingOperations");
+    let proto_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, proto_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+    resolved.selection_protocol = proto_sym;
+    mark_boundary_trait(resolved, proto_sym);
+    let prepare_name: u32 = |rside|::intern_name(@mutable resolved.names, "prepare");
+    _ = |rside|::insert_symbol_raw(resolved, |rside|::KIND_MACHINE, proto_sym, prepare_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+    let bind_name: u32 = |rside|::intern_name(@mutable resolved.names, "bind");
+    _ = |rside|::insert_symbol_raw(resolved, |rside|::KIND_MACHINE, proto_sym, bind_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+
+    let recv_name: u32 = |rside|::intern_name(@mutable resolved.names, "build_selection_receiver");
+    resolved.selection_receiver = |rside|::insert_symbol_raw(
+        resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        recv_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    let tgt_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "build_selection_target");
+    resolved.selection_target = |rside|::insert_symbol_raw(
+        resolved,
+        |rside|::KIND_MACHINE,
+        |rside|::ROOT_SYMBOL,
+        tgt_fn_name,
+        true,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+
+    let build_mod_name: u32 = |rside|::intern_name(@mutable resolved.names, "Build");
+    let build_mod: u32 = |rside|::insert_symbol_raw(
+        resolved,
+        |rside|::KIND_MODULE,
+        |rside|::ROOT_SYMBOL,
+        build_mod_name,
+        false,
+        |rside|::NO_ROOT_DECLARATION,
+        0,
+        0
+    );
+    resolved.selection_module = build_mod;
+    let art_name: u32 = |rside|::intern_name(@mutable resolved.names, "artifact_only");
+    _ = |rside|::insert_symbol_raw(resolved, |rside|::KIND_MACHINE, build_mod, art_name, true, |rside|::NO_ROOT_DECLARATION, 0, 0);
+}
+
+public machine test_build_prelude_types_seeded_only_for_build_scope()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    // Positive twin: Build-scoped table receives full `<build-prelude>` types.
+    mutable build_resolved: |rside|::ResolvedSyntaxSideTable;
+    seed_minimal_build_prelude_resolved(@mutable build_resolved, true);
+    mutable build_typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@build_resolved, @mutable build_typed);
+    require_ok(|tside|::is_ok(@build_typed));
+
+    let product_sym: u32 = |rside|::find_direct_child_in_namespace(
+        @build_resolved,
+        |rside|::ROOT_SYMBOL,
+        |rside|::lookup_name_id(@build_resolved.names, "BuildProduct"),
+        |rside|::NS_TYPE
+    );
+    let product_ty: u32 = |type_declarations|::get_sym_type(@build_typed, product_sym);
+    let product_field: u32 = |rside|::find_child_by_name_and_kind(
+        @build_resolved,
+        build_resolved.build_plan,
+        |rside|::lookup_name_id(@build_resolved.names, "product"),
+        |rside|::KIND_FIELD
+    );
+    require_ok(|type_declarations|::get_sym_type(@build_typed, product_field) == product_ty);
+
+    let app_variant: u32 = |rside|::find_child_by_name_and_kind(
+        @build_resolved,
+        product_sym,
+        |rside|::lookup_name_id(@build_resolved.names, "Application"),
+        |rside|::KIND_VARIANT
+    );
+    require_ok(|type_declarations|::get_sym_type(@build_typed, app_variant) == product_ty);
+    let app_slot: u64 = (app_variant -| 1u32) as u64;
+    require_ok(app_variant > 0u32 && app_slot < build_typed.variant_owner.length);
+    match app_slot < build_typed.variant_owner.length && app_slot < build_typed.variant_arity.length {
+        true -> {
+            require_ok(build_typed.variant_owner[app_slot] == product_sym);
+            require_ok(build_typed.variant_arity[app_slot] == 1u32);
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+
+    let target_sym: u32 = |rside|::find_direct_child_in_namespace(
+        @build_resolved,
+        |rside|::ROOT_SYMBOL,
+        |rside|::lookup_name_id(@build_resolved.names, "BuildTarget"),
+        |rside|::NS_TYPE
+    );
+    let win_const: u32 = |rside|::find_direct_child_in_namespace(
+        @build_resolved,
+        |rside|::ROOT_SYMBOL,
+        |rside|::lookup_name_id(@build_resolved.names, "windows_x86_64"),
+        |rside|::NS_VALUE
+    );
+    require_ok(|type_declarations|::get_sym_type(@build_typed, win_const) == |type_declarations|::get_sym_type(@build_typed, target_sym));
+    require_ok(|type_declarations|::get_sym_type(@build_typed, build_resolved.selection_receiver) != |tside|::TYPE_NONE);
+    require_ok(|type_declarations|::get_sym_type(@build_typed, build_resolved.selection_target) != |tside|::TYPE_NONE);
+
+    let art_sym: u32 = |rside|::find_child_by_name_and_kind(
+        @build_resolved,
+        build_resolved.selection_module,
+        |rside|::lookup_name_id(@build_resolved.names, "artifact_only"),
+        |rside|::KIND_MACHINE
+    );
+    require_ok(|type_declarations|::get_sym_type(@build_typed, art_sym) != |tside|::TYPE_NONE);
+
+    // Negative twin: ordinary non-build scope leaves synthetic prelude fields,
+    // target constants, helpers, and namespace machines untyped (`TYPE_NONE`).
+    mutable ordinary_resolved: |rside|::ResolvedSyntaxSideTable;
+    seed_minimal_build_prelude_resolved(@mutable ordinary_resolved, false);
+    mutable ordinary_typed: |tside|::TypedSyntaxSideTable;
+    |type_declarations|::init_typed_side_table(@ordinary_resolved, @mutable ordinary_typed);
+    require_ok(|tside|::is_ok(@ordinary_typed));
+    require_ok(|type_declarations|::get_sym_type(@ordinary_typed, product_field) == |tside|::TYPE_NONE);
+    require_ok(|type_declarations|::get_sym_type(@ordinary_typed, win_const) == |tside|::TYPE_NONE);
+    require_ok(|type_declarations|::get_sym_type(@ordinary_typed, ordinary_resolved.selection_receiver) == |tside|::TYPE_NONE);
+    require_ok(|type_declarations|::get_sym_type(@ordinary_typed, art_sym) == |tside|::TYPE_NONE);
+}
+
+public machine test_build_prelude_variant_constructor_typing_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    seed_minimal_build_prelude_resolved(@mutable resolved, true);
+    let product_sym: u32 = |rside|::find_direct_child_in_namespace(
+        @resolved,
+        |rside|::ROOT_SYMBOL,
+        |rside|::lookup_name_id(@resolved.names, "BuildProduct"),
+        |rside|::NS_TYPE
+    );
+    let app_variant: u32 = |rside|::find_child_by_name_and_kind(
+        @resolved,
+        product_sym,
+        |rside|::lookup_name_id(@resolved.names, "Application"),
+        |rside|::KIND_VARIANT
+    );
+    // Source layout: 0..4: "name"  5..10: "bogus"  11..16: "\"app\""
+    let source: @[u8] = "name bogus \"app\"";
+
+    // 1. Positive twin: `BuildProduct::Application { name: "app" }` types as `BuildProduct`.
+    check_variant(source, @mutable resolved, app_variant, 0u64, 4u64, true, true, 0u8);
+    // 2. Negative twin: unknown field `bogus` refuses with `TYPE_REFUSAL_UNKNOWN_FIELD`.
+    check_variant(source, @mutable resolved, app_variant, 5u64, 10u64, true, false, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD);
+    // 3. Negative twin: wrong field value type (`bool` instead of `@[u8]`) refuses with `TYPE_REFUSAL_TYPE_MISMATCH`.
+    check_variant(source, @mutable resolved, app_variant, 0u64, 4u64, false, false, |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+
+    machine check_variant(
+        source: @[u8],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        app_variant: u32,
+        field_start: u64,
+        field_end: u64,
+        string_value: bool,
+        expect_ok: bool,
+        expected_refusal: u8
+    )
+        crashes? Trap
+    {
+        mutable tables: |trees|::SyntaxTreeTables;
+        |trees|::clear(@mutable tables);
+        tables.text.sources[0].generation = 1u32;
+        tables.expressions.nodes[0] = match string_value {
+            true -> |exprs|::ExpressionNode::String { byte_start: 11, byte_end: 16 },
+            false -> |exprs|::ExpressionNode::Boolean { value: true }
+        };
+        tables.expressions.fields[0] = |exprs|::TableStructLiteralField {
+            name: make_ident(field_start, field_end),
+            qualifier: |ids|::ident_missing(),
+            value: make_handle(0)
+        };
+        tables.expressions.field_count = 1u32;
+        tables.expressions.nodes[1] = |exprs|::ExpressionNode::StructLiteral {
+            value: |exprs|::TableStructLiteral { fields: make_span(0, 1), .. }
+        };
+        tables.expressions.count = 2u64;
+        resolved.expr_syms[1] = app_variant;
+
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |type_declarations|::init_typed_side_table(resolved, @mutable typed);
+        let const_name: u32 = |rside|::intern_name(@mutable resolved.names, "tmp_product");
+        let const_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_CONSTANT, |rside|::ROOT_SYMBOL, const_name, false, 0, 0, 0);
+        let decl_node: |decl|::ConstSyntax = |decl|::ConstSyntax {
+            is_public: false,
+            name: make_ident(0, 4),
+            initializer: make_handle(1),
+            ..
+        };
+        |typer|::type_const_declaration(source, @tables, resolved, decl_node, const_sym, @mutable typed);
+        let ty: u32 = typed.expr_types[1];
+        match expect_ok {
+            true -> {
+                require_ok(|tside|::is_ok(@typed));
+                require_ok(ty == |type_declarations|::get_sym_type(@typed, app_variant));
+            },
+            false -> {
+                require_ok(!|tside|::is_ok(@typed));
+                require_ok(typed.refusal.kind == expected_refusal);
+            }
+        };
+    }
+}
+
+public machine test_build_prelude_build_bind_typing_twins()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    seed_minimal_build_prelude_resolved(@mutable resolved, true);
+    let builder_name: u32 = |rside|::intern_name(@mutable resolved.names, "builder");
+    let builder_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, |rside|::ROOT_SYMBOL, builder_name, false, 0, 0, 0);
+    // Source layout: 17..24: "builder"  25..53: "windows_x86_64::ProgramEntry"  54..65: "|app|::main"
+    let source: @[u8] = "name bogus \"app\" builder windows_x86_64::ProgramEntry |app|::main";
+
+    // Positive twin: `Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main)` with `builder: @mutable BuildPlan`.
+    check_bind(source, @mutable resolved, builder_sym, true);
+    // Negative twin: `Build::bind(builder, ...)` with `builder: u64` fails closed with `TYPE_REFUSAL_TYPE_MISMATCH`.
+    check_bind(source, @mutable resolved, builder_sym, false);
+
+    machine check_bind(
+        source: @[u8],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        builder_sym: u32,
+        valid_builder: bool
+    )
+        crashes? Trap
+    {
+        mutable tables: |trees|::SyntaxTreeTables;
+        |trees|::clear(@mutable tables);
+        tables.text.sources[0].generation = 1u32;
+        tables.expressions.path_members[0] = make_ident(25, 53);
+        tables.expressions.path_members[1] = make_ident(54, 65);
+        tables.expressions.path_count = 2u32;
+        tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name { name: make_ident(17, 24), .. };
+        tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name { name: make_ident(25, 53), members: make_span(0, 1), .. };
+        tables.expressions.nodes[2] = |exprs|::ExpressionNode::Name { name: make_ident(54, 65), members: make_span(1, 1), .. };
+        tables.expressions.expression_handles[0] = make_handle(0);
+        tables.expressions.expression_handles[1] = make_handle(1);
+        tables.expressions.expression_handles[2] = make_handle(2);
+        tables.expressions.handle_count = 3u32;
+        tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+            value: |exprs|::TableCallExpression { arguments: make_span(0, 3), .. }
+        };
+        tables.expressions.count = 4u64;
+        tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(3) };
+        tables.statements.count = 1u32;
+        tables.statements.handles[0] = make_handle(0);
+        tables.statements.handle_count = 1u32;
+        resolved.expr_syms[0] = builder_sym;
+        resolved.call_routes[3] = |rside|::CallRoute { kind: |rside|::CALL_ROOT_PATH, operation: 0u8 };
+
+        let build_fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "build");
+        let build_fn_sym: u32 = |rside|::insert_symbol_raw(resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, build_fn_name, false, 0, 0, 0);
+        mutable typed: |tside|::TypedSyntaxSideTable;
+        |type_declarations|::init_typed_side_table(resolved, @mutable typed);
+        let plan_ty: u32 = |type_declarations|::get_sym_type(@typed, resolved.build_plan);
+        let builder_ty: u32 = match valid_builder {
+            true -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, plan_ty, |tside|::REF_ACCESS_MUTABLE, 0u32),
+            false -> |tside|::TYPE_U64
+        };
+        |type_declarations|::set_sym_type(@mutable typed, builder_sym, builder_ty);
+        let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 0u32, |tside|::TYPE_UNIT);
+        |type_declarations|::set_sym_type(@mutable typed, build_fn_sym, fn_ty);
+
+        mutable params: |machines|::ParameterPage;
+        params.used = 0u32;
+        mutable clauses: |machines|::ClausePage;
+        clauses.used = 0u32;
+        let machine_decl: |machines|::Machine = |machines|::Machine { statements: make_span(0, 1), .. };
+        |typer|::type_machine_body(source, @tables, resolved, @params, @clauses, machine_decl, build_fn_sym, @mutable typed);
+        let result_ty: u32 = typed.expr_types[3];
+        match valid_builder {
+            true -> {
+                require_ok(|tside|::is_ok(@typed));
+                require_ok(result_ty == |tside|::TYPE_UNIT);
+                require_ok(typed.selection_count == 1u64);
+            },
+            false -> {
+                require_ok(!|tside|::is_ok(@typed));
+                require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH);
+            }
+        };
+    }
 }
