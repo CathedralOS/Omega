@@ -9,6 +9,7 @@ use {wire}/hashes/digest_encoder.omg;
 use {wire}/codec_bytes.omg;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
 use {psi_artifact_codec}/inspection/inspection_records.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
@@ -25,7 +26,7 @@ public data PsiVerifyWorkspace {
     inspection: |scalar_inspection|::InspectionWorkspace;
     scalar_parameters: [|scalar_body|::ScalarValue; 1024];
     scalar_operations: [|scalar_body|::ScalarOperation; 2048];
-    scalar_arguments: [u64; 1024];
+    scalar_arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
 }
 
 // A callable root can be inspected without a target. Publishing an
