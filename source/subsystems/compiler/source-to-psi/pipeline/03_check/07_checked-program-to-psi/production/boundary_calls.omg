@@ -10,11 +10,14 @@ use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use production/call_arguments.omg as args;
+use production/build_requests.omg as requests;
 use production/machine_results.omg;
 use {psi_declaration_encoding}/tags.omg;
 use production/storage_types.omg as storage;
 
 public data Catalog {
+    collect_requests: bool;
+    requests: |requests|::Companions;
     applications: [u32; |codec|::CANONICAL_MAX_BOUNDARY_MACHINES];
     owners: [u32; |codec|::CANONICAL_MAX_SERVICES];
 }
@@ -111,6 +114,7 @@ public machine emit(
     typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     slot: u64,
+    machine_id: u64,
     op: u64,
     result: |scalar|::ScalarValue,
     shape: |machine_results|::Shape,
@@ -171,7 +175,21 @@ public machine emit(
                         false -> old,
                         true -> declare(resolved, owner, row.symbol, inst.arg_a, outcome, order, scalars, rows.first_param, catalog, input)
                     };
-                    |args|::finish(input, rows, start, op, id, result, shape.storage)
+                    let emitted: |args|::Emitted = |args|::finish(input, rows, start, op, id, result, shape.storage);
+                    match emitted.ok && catalog.collect_requests {
+                        true ->
+                            |requests|::retain(
+                                @mutable catalog.requests,
+                                |requests|::Call {
+                                    machine_id: machine_id,
+                                    operation_id: op,
+                                    boundary_id: id,
+                                    request: |requests|::classify(resolved, typed, row.symbol, signature)
+                                }
+                            ),
+                        false -> {}
+                    };
+                    emitted
                 }
             }
         }

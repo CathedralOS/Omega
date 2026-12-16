@@ -4,6 +4,7 @@ use {psi_wire_storage_operations}/storage_operations.omg as stores;
 use {psi_declaration_encoding}/tags.omg as declaration;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as type_wire;
 use publish_canonical_psiart.omg as canonical_stage07;
+use production/build_requests.omg as requests;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -216,6 +217,7 @@ public machine test_publish_selected_build_receiver_before_main(
     );
     let size: u64 = publication.result.written;
     require_ok(publication.result.ok && publication.result.entry_machine_id == 1 && size > 0 && size <= bufs.out_bytes.length);
+    require_ok(bufs.workspace.boundaries.requests.entry_id == 1 && bufs.workspace.boundaries.requests.count == 0);
     require_ok(local_admission(@bufs.out_bytes[..size], @publication.closed_module.identity, 1, 2));
     require_ok(!local_admission(@bufs.out_bytes[..size], @publication.closed_module.identity, 2, 2));
     require_ok(bufs.workspace.input.machines[0].param_count == 0 && bufs.workspace.input.machines[0].structural_param_count == 1);
@@ -224,6 +226,7 @@ public machine test_publish_selected_build_receiver_before_main(
 
     // The source selection, lowered machine, and installed declaration must still agree on reuse.
     refused(@resolved, @typed, @program, @verdict, @custody, 2, selected, plan, bufs);
+    require_ok(bufs.workspace.boundaries.requests.entry_id == 0);
     refused(@resolved, @typed, @program, @verdict, @custody, 1, application, plan, bufs);
     refused(@resolved, @typed, @program, @verdict, @custody, 1, selected, marker, bufs);
     resolved.symbol_parent[(builder - 1) as u64] = application;
@@ -2214,6 +2217,126 @@ public machine test_borrowed_direct_calls_keep_storage_separate_from_scalars(
     require_ok(bufs.workspace.input.arg_count == 1 && bufs.workspace.input.args[0] == bufs.workspace.input.ops[2].result.id);
     program.args[0] = 3;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_dependency_requests_require_the_installed_signature(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    |resolved_table|::init_side_table(@mutable resolved);
+    |typed_table|::init_typed_side_table(@mutable typed);
+    let owner: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_TRAIT, |resolved_table|::ROOT_SYMBOL, "BuildRequestOperations");
+    require_ok(owner > 0 && owner as u64 <= resolved.symbol_is_boundary_trait.length);
+    resolved.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    let plan: u32 = record(@mutable resolved, @mutable typed, "BuildPlan");
+    let options: u32 = record(@mutable resolved, @mutable typed, "DependencyOptions");
+    let filesystem: u32 = record(@mutable resolved, @mutable typed, "ChildFilesystem");
+    let result: u32 = record(@mutable resolved, @mutable typed, "DependencyRegistration");
+    resolved.build_plan = |typed_table|::type_data_a(@typed.pool, plan);
+    let slice: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, |typed_table|::TYPE_U8, 0, 0);
+    let bytes: u32 = shared(@mutable typed, slice);
+    let builder: u32 = shared(@mutable typed, plan);
+    let view: u32 = shared(@mutable typed, filesystem);
+    let first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, builder));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_BOOL));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, bytes));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, bytes));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, options));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, view));
+    let bundled: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "register_bundled_dependency", first, result);
+    let path: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "register_path_dependency", first, result);
+    let git: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "register_git_dependency", first, result);
+    require_ok(action(@resolved, @typed, bundled) in |requests|::Request::Unsupported);
+    resolved.request_protocol = owner;
+    require_ok(action(@resolved, @typed, bundled) in |requests|::Request::RegisterBundled);
+    require_ok(action(@resolved, @typed, path) in |requests|::Request::RegisterPath);
+    require_ok(action(@resolved, @typed, git) in |requests|::Request::Unsupported);
+
+    let git_first: u32 = typed.pool.args_count;
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, builder));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_BOOL));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, bytes));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, bytes));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, bytes));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, |typed_table|::TYPE_BOOL));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, bytes));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, options));
+    require_ok(|typed_table|::append_type_arg(@mutable typed.pool, view));
+    let selected: u32 = boundary_application(@mutable resolved, @mutable typed, owner, "register_git_dependency", git_first, result);
+    require_ok(action(@resolved, @typed, selected) in |requests|::Request::RegisterGit);
+
+    // Two invocations of the same boundary retain distinct machine sites.
+    bufs.workspace.boundaries.requests = zero_value::<|requests|::Companions>();
+    let call: |requests|::Call = |requests|::Call {
+        machine_id: 2,
+        operation_id: 3,
+        boundary_id: 1,
+        request: action(@resolved, @typed, bundled)
+    };
+    |requests|::retain(@mutable bufs.workspace.boundaries.requests, call);
+    mutable next: |requests|::Call = call;
+    next.machine_id = 5;
+    |requests|::retain(@mutable bufs.workspace.boundaries.requests, next);
+    require_ok(bufs.workspace.boundaries.requests.count == 2 && !bufs.workspace.boundaries.requests.refused);
+    require_ok(bufs.workspace.boundaries.requests.calls[0].machine_id == 2 && bufs.workspace.boundaries.requests.calls[1].machine_id == 5);
+
+    // Same-spelled records outside the prelude and a mutable filesystem
+    // loan must both fail closed.
+    let symbol: u32 = |typed_table|::type_data_a(@typed.pool, options);
+    require_ok(symbol > 0 && symbol as u64 <= resolved.build_prelude_data.length);
+    resolved.build_prelude_data[(symbol - 1) as u64] = false;
+    require_ok(action(@resolved, @typed, bundled) in |requests|::Request::Unsupported);
+    resolved.build_prelude_data[(symbol - 1) as u64] = true;
+    let slot: u64 = (first as u64) + 5;
+    let loan: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, filesystem, |typed_table|::REF_ACCESS_MUTABLE, 0);
+    match slot < typed.pool.args.length {
+        true -> {
+            typed.pool.args[slot] = loan;
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+    next.request = action(@resolved, @typed, path);
+    |requests|::retain(@mutable bufs.workspace.boundaries.requests, next);
+    require_ok(bufs.workspace.boundaries.requests.refused && bufs.workspace.boundaries.requests.count == 2);
+
+    machine action(
+        symbols: @|resolved_table|::ResolvedSyntaxSideTable,
+        types: @|typed_table|::TypedSyntaxSideTable,
+        application: u32
+    ) -> |requests|::Request
+        crashes? Trap
+    {
+        require_ok(application != 0 && (application as u64) <= types.boundary_applications.length);
+        let member: u32 = types.boundary_applications[(application - 1) as u64].symbol;
+        |requests|::classify(symbols, types, member, |typed_table|::applied_boundary_signature(types, application))
+    }
+
+    machine shared(
+        types: @mutable |typed_table|::TypedSyntaxSideTable,
+        target: u32
+    ) -> u32 {
+        |typed_table|::intern_type(@mutable types.pool, |typed_table|::TY_KIND_REFERENCE, target, |typed_table|::REF_ACCESS_SHARED, 0)
+    }
+
+    machine record(
+        symbols: @mutable |resolved_table|::ResolvedSyntaxSideTable,
+        types: @mutable |typed_table|::TypedSyntaxSideTable,
+        name: @[u8]
+    ) -> u32
+        crashes? Trap
+    {
+        let symbol: u32 = declare_symbol(symbols, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, name);
+        require_ok(symbol > 0 && symbol as u64 <= symbols.build_prelude_data.length);
+        symbols.build_prelude_data[(symbol - 1) as u64] = true;
+        |typed_table|::intern_type(@mutable types.pool, |typed_table|::TY_KIND_DATA, symbol, 0, 0)
+    }
 }
 
 public machine test_boundary_calls_reuse_the_declared_signature(
