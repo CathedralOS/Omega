@@ -642,9 +642,106 @@ impl<'a> RegisteredTests<'a> {
     }
 }
 
+/// One concrete test machine discovered directly from frozen `SyntaxTrees` +
+/// Stage 02/04 additive side-tables without constructing legacy `TypedTrees`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableDiscoveredTest {
+    pub name: String,
+    pub symbol_id: u32,
+    pub spec_id: prepared_source::side_table::SpecId,
+    pub source_span: source_text::SourceSpan,
+}
+
+/// Discovers concrete, monomorphic, body-bearing, zero-parameter top-level test
+/// machines directly from frozen `SyntaxTrees` + `DenseSyntaxIndex` +
+/// `ResolvedSideTable` + `PreparedSideTable` (zero `TypedTrees`).
+pub fn discover_tests_from_side_tables(
+    syntax: &syntax_trees::SyntaxTrees,
+    dense_index: &syntax_trees::DenseSyntaxIndex,
+    resolved: &symbol_resolved_trees::side_table::ResolvedSideTable,
+    prepared: &prepared_source::side_table::PreparedSideTable,
+    name_prefix: Option<&str>,
+) -> Vec<SideTableDiscoveredTest> {
+    let mut discovered = Vec::new();
+    for (spec_index, spec) in prepared.specs.iter().enumerate() {
+        if spec.type_args.length != 0 || spec.is_nested {
+            continue;
+        }
+        let Some(handle) = dense_index.items.handle_at(spec.declaration_index as usize) else {
+            continue;
+        };
+        let Some(machine) = syntax.root_item(handle).as_machine() else {
+            continue;
+        };
+        if machine.bodyless
+            || machine.attached_data.is_some()
+            || machine.type_parameters.count() != 0
+        {
+            continue;
+        }
+        let entry_has_params = syntax
+            .items
+            .state_handles(machine.states)
+            .first()
+            .is_some_and(|&handle| syntax.items.state(handle).parameters.count() != 0);
+        if entry_has_params {
+            continue;
+        }
+        let name = machine.name.as_str(syntax);
+        if let Some(prefix) = name_prefix
+            && !name.starts_with(prefix)
+        {
+            continue;
+        }
+        let symbol_id = resolved
+            .item_syms
+            .get_raw_slot(spec.declaration_index as usize)
+            .unwrap_or(spec.declaration_symbol_id);
+        discovered.push(SideTableDiscoveredTest {
+            name: name.to_owned(),
+            symbol_id,
+            spec_id: prepared_source::side_table::SpecId::from_zero_based(spec_index),
+            source_span: machine.name.source_span(),
+        });
+    }
+    discovered.sort_by(|left, right| left.name.cmp(&right.name));
+    discovered
+}
+
+/// Compiles and seals one discovered test machine end-to-end through the
+/// additive side-table pipeline (`Stages 02 -> 07`) without touching legacy
+/// `TypedTrees`.
+pub fn publish_discovered_test_via_side_tables(
+    syntax: syntax_trees::SyntaxTrees,
+    sources: Option<std::sync::Arc<crate::source_inputs::SourceMap>>,
+    test_name: &str,
+    timings: &mut crate::CompileTimings,
+) -> Result<crate::PublishedPsi, Vec<Diagnostic>> {
+    let mut request =
+        crate::driver::side_table_pipeline::SideTablePipelineRequest::from_syntax_trees(syntax)
+            .with_entry_machine_name(test_name);
+    request.resolution.sources = sources;
+    let produced = crate::driver::side_table_pipeline::publish_syntax_via_side_tables_with_timings(
+        request,
+        terminal_codec::TerminalPublication::Portable,
+        timings,
+    )?;
+    let sealed = produced.into_portable_publication().map_err(|error| {
+        vec![
+            Diagnostic::error(format!(
+                "side-table test publication seal failed: {error:?}"
+            ))
+            .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+        ]
+    })?;
+    Ok(std::sync::Arc::new(sealed))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::TestSelection;
+    use super::{
+        TestSelection, discover_tests_from_side_tables, publish_discovered_test_via_side_tables,
+    };
 
     #[test]
     fn test_selection_validates_groups_and_applies_include_exclude_filters() {
@@ -674,5 +771,65 @@ mod tests {
         assert!(!selection.includes("Beta::run", &["fast".to_owned()]));
         assert!(!selection.includes("Alpha::run", &["fast".to_owned(), "slow".to_owned()]));
         assert!(!selection.includes("Alpha::run", &["other".to_owned()]));
+    }
+
+    #[test]
+    fn side_table_test_discovery_and_publication_runs_without_typed_trees() {
+        let source_text = "\
+machine helper(value: u64) -> u64 {
+    value +% 1
+}
+
+machine test_alpha() -> u64 {
+    helper(41)
+}
+
+machine test_beta() -> u64 {
+    helper(99)
+}
+";
+        let tokens = crate::test_support::frontend_fixture::Lexer::new(source_text)
+            .tokenize()
+            .expect("lex test fixture");
+        let mut syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId(0));
+        source_parser::parse_with_origin(
+            &mut syntax,
+            source_text::SourceId(0),
+            std::sync::Arc::from(source_text),
+            None,
+            &tokens,
+        )
+        .expect("parse test fixture");
+
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax.clone()),
+        );
+        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &typed.typed,
+        );
+
+        let discovered = discover_tests_from_side_tables(
+            &typed.ast,
+            &typed.dense_index,
+            &typed.resolved,
+            &prepared,
+            Some("test_"),
+        );
+        let names: Vec<&str> = discovered.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["test_alpha", "test_beta"]);
+
+        let psi = publish_discovered_test_via_side_tables(
+            syntax,
+            None,
+            "test_alpha",
+            &mut crate::CompileTimings::default(),
+        )
+        .expect("publish discovered test via side tables");
+        assert!(psi.semantic_bytes().starts_with(b"PSITERM\0"));
+        assert!(!psi.view().module().machines.is_empty());
     }
 }
