@@ -8,14 +8,15 @@ use {psi_semantics_structural_projections}/primitive_place.omg as place;
 use {wire}/codec_bytes.omg as bytes;
 
 // The selector and obligation must agree on the proof and the path.
-// A measured read copies the record into an owned place even though
-// the containing slice is shared. push_field_copy checks copyability.
+// A copied record is owned. A copied byte view still borrows its backing.
+// push_field_copy checks the requested access against the element type.
 public machine copy_element(
     input: @mutable |publish|::CanonicalPublishInput,
     machine_id: u64,
     producer: u64,
     source: u64,
     element: u64,
+    access: u8,
     obligation: u64,
     index: u64,
     length: u64,
@@ -36,7 +37,7 @@ public machine copy_element(
                 ..
             };
             input.path_seg_count = first + 1;
-            let result: u64 = |publish|::push_field_copy(input, producer, element, source, first, 1, |tags|::ACCESS_OWNED);
+            let result: u64 = |publish|::push_field_copy(input, producer, element, source, first, 1, access);
             match result == 0 {
                 true -> {
                     input.path_seg_count = first;

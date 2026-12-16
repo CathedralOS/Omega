@@ -1275,10 +1275,19 @@ machine emit_element_view(
             let ty: u32 = program.insts[a - 1].type_id;
             let source: |projection|::Place = workspace.value_places[a - 1];
             let slice: u32 = |typed_table|::type_data_a(@typed.pool, ty);
-            let element: u64 = |collection_views|::nominal_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
-            let tag: u8 = match element != 0 {
+            let record: u64 = |collection_views|::nominal_element(@typed.pool, ty, source, @workspace.storage_types, @workspace.input);
+            let tag: u8 = match record != 0 {
                 true -> |structural|::OP_ELEMENT_VIEW_LENGTH,
                 false -> |collection_views|::length_tag(@typed.pool, ty, source, @workspace.input)
+            };
+            let storage: u64 = source.storage;
+            let element: u64 = match read && record == 0 && tag == |structural|::OP_ELEMENT_VIEW_LENGTH && storage > 0 && storage <= workspace.input.structural_types.length {
+                true -> workspace.input.structural_types[storage - 1].target_type,
+                false -> record
+            };
+            let access: u8 = match read && record != 0 {
+                true -> |declaration|::ACCESS_OWNED,
+                false -> |declaration|::ACCESS_SHARED_BORROW
             };
             let measured: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
                 id: state.next_value_id,
@@ -1291,6 +1300,7 @@ machine emit_element_view(
             );
             transition {
                 tag == 0 || (!length && element == 0) -> invalid,
+                read && record == 0 && (|projection|::whole(source) == 0 || verdict.index_minimum_length[slot] == 0) -> invalid,
                 read && inst.type_id != |typed_table|::type_data_a(@typed.pool, slice) -> invalid,
                 !|collection_views|::measure(@mutable workspace.input, source, tag, state.next_op_id, measured) -> block_state_error(CANONICAL_PUB_CAPACITY),
                 length -> {
@@ -1316,6 +1326,7 @@ machine emit_element_view(
                                 next.next_op_id,
                                 source.id,
                                 element,
+                                access,
                                 state.next_obligation_id,
                                 selector,
                                 measured.id,
@@ -1353,10 +1364,7 @@ machine emit_element_view(
                                     true -> element,
                                     false -> source.storage
                                 },
-                                access: match read {
-                                    true -> |declaration|::ACCESS_OWNED,
-                                    false -> |declaration|::ACCESS_SHARED_BORROW
-                                },
+                                access: access,
                                 ..
                             };
                             next.next_op_id = increment_u64_clamped(next.next_op_id);
@@ -1399,7 +1407,7 @@ machine emit_place(
     transition {
         inst.op == |lowered_ir|::OP_INDEX_READ && a > 0 && a <= slot && |typed_table|::type_kind(@typed.pool, program.insts[a - 1].type_id) == |typed_table|::TY_KIND_ARRAY ->
             emit_array_access(typed, verdict, program, slot, state, workspace),
-        inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && b != 0) || (inst.op == |lowered_ir|::OP_INDEX_READ && |projection|::nominal(@typed.pool, inst.type_id)) ->
+        inst.op == |lowered_ir|::OP_COLLECTION_LENGTH || (inst.op == |lowered_ir|::OP_COLLECTION_WINDOW && b != 0) || (inst.op == |lowered_ir|::OP_INDEX_READ && (|projection|::nominal(@typed.pool, inst.type_id) || |views|::shared_bytes(@typed.pool, inst.type_id))) ->
             emit_element_view(typed, verdict, program, slot, state, workspace),
         inst.op == |lowered_ir|::OP_COLLECTION_WINDOW -> {
             transition |collection_views|::establish(

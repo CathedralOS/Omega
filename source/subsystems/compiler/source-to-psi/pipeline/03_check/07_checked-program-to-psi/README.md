@@ -8,6 +8,8 @@
 
 Fixed arrays have a declared extent. For a view the minimum supplies a premise about the live length. A runtime proof must still compare the selector with the value measured from the same view in the published block. A lower bound cannot replace that value in the goal.
 
+For a shared list of byte views, the publisher emits `ElementViewLength` immediately before `StructuralLeafCopy`. The copy selects a descriptor with the checked index. Its runtime path and [proof](../../../../psi/artifact/codec/measured_index_evidence.omg) share an obligation ID. A later byte length uses the copied descriptor, even if another argument has since replaced the original field.
+
 ## Exact shifts
 
 Stage 07 checks the shift instruction's proof bit and publishes its machine-local obligation with the original count type. The [integer evidence writer](production/integer_evidence.omg) uses the ranges of the corresponding operand definitions. Both directions require a count within the shifted value's width. Left shift also requires the mathematical result to fit the result type. If the proof cannot be encoded, publication fails. Only an explicit wrapping shift can use a wrapping scalar leaf.
