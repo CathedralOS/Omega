@@ -75,7 +75,7 @@ public machine add_calling(
 public machine add_installed_calling(
     input: @mutable |canon|::CanonicalPublishInput
 ) -> bool {
-    transition input.interfaces.schema_count == 2 && |canon|::publish_entry_abis(input) {
+    transition input.interfaces.schema_count == 2 && |canon|::publish_entry_abis(input, 64u16) {
         false -> false,
         true -> {
             bind_policy(input, 0, |policies|::Range { first: 0, count: 2 });

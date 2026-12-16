@@ -349,7 +349,7 @@ public machine test_hosted_policy_identities(
         "toolchain-contract::declaration(path(targets::windows_arm64::WindowsArm64CallingPolicy::plan),named-callable(path(nominal\\(toolchain-owner\\,path\\(targets::windows_arm64::WindowsArm64CallingPolicy::plan\\)\\)),parameters(parameter\\(mutable\\(no\\)\\,const\\(no\\)\\,named\\(name\\(nominal\\\\\\(toolchain-owner\\\\\\,path\\\\\\(BoundarySignature\\\\\\)\\\\\\)\\)\\)\\)),result-dispatch()))",
         94
     );
-    require_ok(|publisher|::publish_entry_abis(@mutable buffers.application_workspace.publication.publication.input));
+    require_ok(|publisher|::publish_entry_abis(@mutable buffers.application_workspace.publication.publication.input, 64u16));
     require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.signature_count == 12);
     require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.abi_count == 7);
     require_ok(buffers.application_workspace.publication.publication.input.interfaces.calling.instance_count == 0);

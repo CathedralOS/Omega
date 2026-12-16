@@ -30,6 +30,7 @@ use {psi_declaration_encoding}/error.omg as decl_err;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as sfields;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/terms/integer_types.omg;
 use {psi_declaration_encoding}/wire.omg as decl_wire;
 use {psi_publication_records}/machine_provenance.omg as provenance;
 use {psi_publication_records}/published_entry.omg as pub_entry;
@@ -4287,6 +4288,7 @@ machine intern_storage_type(
 // order. An address keeps its own wire kind even on a 64-bit host.
 machine entry_scalar(
     input: @mutable CanonicalPublishInput,
+    address_bits: u16,
     span: |entry_wire|::ByteSpan
 ) -> u64 {
     let start: u64 = span.start;
@@ -4294,7 +4296,7 @@ machine entry_scalar(
     transition {
         start > input.name_len || input.name_len > input.name_pool.length || size > input.name_len - start -> 0,
         _ -> {
-            let spec: PublishedScalarSpec = classify(@input.name_pool[start..start + size]);
+            let spec: PublishedScalarSpec = classify(address_bits, @input.name_pool[start..start + size]);
             transition spec.kind == SCALAR_KIND_NONE {
                 true -> 0,
                 false -> {
@@ -4312,10 +4314,11 @@ machine entry_scalar(
     }
 
     machine classify(
+        address_bits: u16,
         name: @[u8]
     ) -> PublishedScalarSpec {
         match {
-            bytes_equal(name, "named(name(address))", 0) -> PublishedScalarSpec { kind: SCALAR_KIND_ADDRESS, width: 64 },
+            bytes_equal(name, "named(name(address))", 0) -> PublishedScalarSpec { kind: SCALAR_KIND_ADDRESS, width: address_bits },
             bytes_equal(name, "named(name(i32))", 0) -> PublishedScalarSpec { kind: SCALAR_KIND_SIGNED, width: 32 },
             bytes_equal(name, "named(name(u32))", 0) -> PublishedScalarSpec { kind: SCALAR_KIND_UNSIGNED, width: 32 },
             bytes_equal(name, "named(name(u64))", 0) -> PublishedScalarSpec { kind: SCALAR_KIND_UNSIGNED, width: 64 },
@@ -4328,10 +4331,11 @@ machine entry_scalar(
 // The storage parent checked these exact fields in its declaration page.
 // Reuse the same primitive carriers as the hosted physical entry.
 machine extent_record(
-    input: @mutable CanonicalPublishInput
+    input: @mutable CanonicalPublishInput,
+    address_bits: u16
 ) -> u64 {
     let first: u64 = input.structural_field_count;
-    let base: PublishedScalarSpec = PublishedScalarSpec { kind: SCALAR_KIND_ADDRESS, width: 64 };
+    let base: PublishedScalarSpec = PublishedScalarSpec { kind: SCALAR_KIND_ADDRESS, width: address_bits };
     let length: PublishedScalarSpec = PublishedScalarSpec { kind: SCALAR_KIND_UNSIGNED, width: 64 };
     let address_id: u64 = intern_storage_type(input, "named(name(address))", scalar_spec_to_wire(base), 0, 0, 0);
     let length_id: u64 = intern_storage_type(input, "named(name(u64))", scalar_spec_to_wire(length), 0, 0, 0);
@@ -4422,7 +4426,8 @@ machine same_scalar_wire(
 // Publish definitions once in wire order and retain two references in
 // each schema's order. Policy instances consume those ranges separately.
 public machine publish_entry_abis(
-    input: @mutable CanonicalPublishInput
+    input: @mutable CanonicalPublishInput,
+    address_bits: u16
 ) -> bool {
     let names: u64 = input.name_len;
     let fields: u64 = input.structural_field_count;
@@ -4433,7 +4438,7 @@ public machine publish_entry_abis(
         count == 0 || count > input.interfaces.schemas.length || names > input.name_pool.length -> false,
         input.interfaces.calling.abi_count != 0 || input.interfaces.calling.parameter_count != 0 || input.interfaces.calling.signature_count != 0 -> false,
         !collect(input, @mutable catalog, 0, 0) -> false,
-        !publish(input, @catalog, 0) -> {
+        !publish(input, @catalog, address_bits, 0) -> {
             input.name_len = names;
             input.structural_field_count = fields;
             input.structural_type_count = types;
@@ -4475,6 +4480,7 @@ public machine publish_entry_abis(
     machine publish(
         input: @mutable CanonicalPublishInput,
         catalog: @|entry_signatures|::Catalog,
+        address_bits: u16,
         index: u64
     ) -> bool
         requires index <= 256
@@ -4483,8 +4489,8 @@ public machine publish_entry_abis(
         transition {
             index == catalog.count -> true,
             index >= catalog.rows.length -> false,
-            !append_entry_abi(input, catalog.rows[index]) -> false,
-            _ -> publish(input, catalog, index + 1)
+            !append_entry_abi(input, catalog.rows[index], address_bits) -> false,
+            _ -> publish(input, catalog, address_bits, index + 1)
         }
     }
 }
@@ -4493,7 +4499,8 @@ public machine publish_entry_abis(
 // after all its storage has been declared, including the result.
 public machine append_entry_abi(
     input: @mutable CanonicalPublishInput,
-    key: |entry_signatures|::Signature
+    key: |entry_signatures|::Signature,
+    address_bits: u16
 ) -> bool {
     let slot: u64 = input.interfaces.calling.abi_count;
     let first: u64 = input.interfaces.calling.parameter_count;
@@ -4502,21 +4509,28 @@ public machine append_entry_abi(
     let types: u64 = input.structural_type_count;
     transition {
         key.id == 0 || key.physical == key.checked_extent || key.parameter_count > key.parameters.length -> false,
-        key.physical != (key.result_type.len != 0) -> false,
+        !|integer_types|::valid_closed_width(true, address_bits) -> false,
+        !key.physical && key.result_type.len != 0 -> false,
+        key.result_type.len == 0 && key.result_type.start != 0 -> false,
         key.checked_extent && (key.parameter_count != 2 || key.parameters[0].identity == key.parameters[1].identity) -> false,
         slot >= input.interfaces.calling.abis.length || first > input.interfaces.calling.parameters.length || key.parameter_count > input.interfaces.calling.parameters.length - first ->
             false,
         slot > 0 && input.interfaces.calling.abis[slot - 1].id >= key.id -> false,
         _ -> {
-            let result_type: u64 = match key.physical {
-                true -> entry_scalar(input, key.result_type),
+            let result_type: u64 = match key.result_type.len != 0 {
+                true -> entry_scalar(input, address_bits, key.result_type),
                 false -> 0
             };
             let record: u64 = match key.checked_extent {
-                true -> extent_record(input),
+                true -> extent_record(input, address_bits),
                 false -> 0
             };
-            transition (result_type != 0 || record != 0) && arguments(input, key, record, first, 0) {
+            // A physical arrival may return unit. A named result must resolve.
+            let resolved: bool = match key.physical {
+                true -> key.result_type.len == 0 || result_type != 0,
+                false -> record != 0
+            };
+            transition resolved && arguments(input, key, address_bits, record, first, 0) {
                 false -> {
                     input.structural_type_count = types;
                     input.structural_field_count = fields;
@@ -4544,6 +4558,7 @@ public machine append_entry_abi(
     machine arguments(
         input: @mutable CanonicalPublishInput,
         key: |entry_signatures|::Signature,
+        address_bits: u16,
         record: u64,
         position: u64,
         ordinal: u64
@@ -4557,7 +4572,7 @@ public machine append_entry_abi(
             _ -> {
                 let parameter: |entry_signatures|::Parameter = key.parameters[ordinal];
                 let storage: u64 = match key.physical {
-                    true -> entry_scalar(input, parameter.type_name),
+                    true -> entry_scalar(input, address_bits, parameter.type_name),
                     false -> record
                 };
                 transition storage == 0 || parameter.identity == 0 {
@@ -4568,7 +4583,7 @@ public machine append_entry_abi(
                             access: |decl_tags|::ACCESS_OWNED,
                             structural_type: storage
                         };
-                        arguments(input, key, record, position + 1, ordinal + 1)
+                        arguments(input, key, address_bits, record, position + 1, ordinal + 1)
                     }
                 }
             }
