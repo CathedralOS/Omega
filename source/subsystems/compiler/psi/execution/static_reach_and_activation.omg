@@ -245,11 +245,11 @@ machine sorted_set_find_loop(
 }
 
 machine sorted_set_shift_right_loop(
-    items: @mutable [u64; 16],
+    items: @mutable [u64],
     pos: u32,
     cur: u32
 )
-    requires pos <= cur && cur < 16u32
+    requires pos <= cur && (cur as u64) < items.length
     reaches none
     terminates by cur - pos
 {
@@ -280,7 +280,7 @@ public machine sorted_set_insert(
                     false
                 },
                 _ -> {
-                    sorted_set_shift_right_loop(@mutable s.items, pos, len);
+                    sorted_set_shift_right_loop(@mutable s.items[..], pos, len);
                     s.items[pos as u64] = val;
                     s.len = len + 1u32;
                     true

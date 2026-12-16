@@ -630,9 +630,9 @@ machine collect_sorted_block_ids(
     first_block: u64,
     block_count: u64,
     offset: u64,
-    block_ids: @mutable [u64; 64]
+    block_ids: @mutable [u64]
 ) -> bool
-    requires block_count <= 64u64
+    requires block_count <= block_ids.length
     requires offset <= block_count
     terminates by block_count - offset
 {
@@ -665,10 +665,11 @@ machine build_successor_masks(
     first_block: u64,
     block_count: u64,
     offset: u64,
-    block_ids: @[u64; 64],
-    successor_masks: @mutable [u64; 64]
+    block_ids: @[u64],
+    successor_masks: @mutable [u64]
 ) -> bool
-    requires block_count <= 64u64
+    requires block_count <= block_ids.length
+    requires block_count <= successor_masks.length
     requires offset <= block_count
     terminates by block_count - offset
 {
@@ -693,7 +694,7 @@ machine build_successor_masks(
                             true
                         },
                         |scalar_body|::ScalarExit::Jump { successor } -> {
-                            let target_slot: u64 = find_block_slot(@block_ids[..], block_count, 0u64, successor.target);
+                            let target_slot: u64 = find_block_slot(block_ids, block_count, 0u64, successor.target);
                             match target_slot < block_count && target_slot < 64u64 {
                                 true -> {
                                     successor_masks[offset] = 1u64 << target_slot;
@@ -703,8 +704,8 @@ machine build_successor_masks(
                             }
                         },
                         |scalar_body|::ScalarExit::Conditional { when_true, when_false,.. } -> {
-                            let true_slot: u64 = find_block_slot(@block_ids[..], block_count, 0u64, when_true.target);
-                            let false_slot: u64 = find_block_slot(@block_ids[..], block_count, 0u64, when_false.target);
+                            let true_slot: u64 = find_block_slot(block_ids, block_count, 0u64, when_true.target);
+                            let false_slot: u64 = find_block_slot(block_ids, block_count, 0u64, when_false.target);
                             match true_slot < block_count && true_slot < 64u64 && false_slot < block_count && false_slot < 64u64 {
                                 true -> {
                                     successor_masks[offset] = (1u64 << true_slot) | (1u64 << false_slot);
@@ -736,11 +737,11 @@ machine audit_machine_cfg(
         false -> {
             mutable block_ids: [u64; 64];
             mutable successor_masks: [u64; 64];
-            let sorted_ok: bool = collect_sorted_block_ids(blocks, first_block, block_count, 0u64, @mutable block_ids);
+            let sorted_ok: bool = collect_sorted_block_ids(blocks, first_block, block_count, 0u64, @mutable block_ids[..]);
             transition !sorted_ok {
                 true -> |control_graph|::ERR_DUPLICATE_BLOCK,
                 false -> {
-                    let masks_ok: bool = build_successor_masks(blocks, first_block, block_count, 0u64, @block_ids, @mutable successor_masks);
+                    let masks_ok: bool = build_successor_masks(blocks, first_block, block_count, 0u64, @block_ids[..], @mutable successor_masks[..]);
                     transition !masks_ok {
                         true -> |control_graph|::ERR_UNKNOWN_TARGET,
                         false -> |control_graph|::validate_control_graph(@block_ids[..], entry_block_id, @successor_masks[..], block_count)
