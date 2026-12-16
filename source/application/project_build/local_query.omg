@@ -1,0 +1,246 @@
+// Drive the checked local Product request on the paused Build. The Product
+// is typed separately and retains its own symbol and source IDs. The Build
+// continues to own the artifact, argument bytes, proof settings and VM.
+use project_build/activation.omg;
+use project_build/build_sources.omg as sources;
+use project_build/check_subject.omg as subject;
+use project_build/query_inputs.omg as inputs;
+use project_build/queried_product.omg as answered;
+use arguments/build_inputs.omg as capture;
+use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {build_entry}/host/installed_requests.omg as installed;
+use {build_entry}/host/local_query_pages.omg as pages;
+use {build_entry}/host/query_product.omg as named;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use {source_admission}/custody.omg;
+use {omega_interpreter}/engine.omg;
+use {wire}/codec_bytes.omg as codec;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {system}/virtual_memory.omg as vm;
+
+public data Workspace {
+    imports: |authored|::EntryImports;
+    source: |named|::NamedSource;
+    product: |frontend|::Stage03Workspace;
+    encoded: [u8; 65536];
+    payload: [u8; 65536];
+}
+
+machine refuse(
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |receiver|::Invocation {
+    execution.vm.waiting.call.available = false;
+    |installed|::clear(@mutable execution.dependencies);
+    |receiver|::Invocation::InvalidPublication
+}
+
+// The only local Product entry available to this planner is the captured
+// main.omg. No path taken from a pending operation is opened as a file.
+machine prepare(
+    selected: @|authored|::EntryImports,
+    subject: @|subject|::Subject,
+    inventory: @|capture|::Inventory,
+    scratch: @mutable |sources|::Workspace,
+    product: @mutable |frontend|::Stage03Workspace
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let prefix: u64 = subject.prefix_len;
+    let end: u64 = subject.path_len;
+    let span: |custody|::TextSpan = subject.source.files[0].source;
+    let used: u64 = subject.source.used;
+    transition {
+        prefix >= end || end > subject.path.length || used > subject.bytes.length -> false,
+        span.len == 0 || span.start > used || span.len > used - span.start -> false,
+        selected.local_count != 1 || selected.used > selected.paths.length -> false,
+        !|custody|::text_span_eq(selected.local_paths[0], @selected.paths[..selected.used], subject.source.files[0].path, @subject.bytes[..used]) -> false,
+        _ -> {
+            let body: @[u8] = @subject.bytes[span.start..span.start + span.len];
+            let path: @[u8] = @subject.path[prefix..end];
+            transition {
+                !(|syntax|::parse_text(body, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
+                !(blocks? |sources|::retain(body, @product.parsed, path, @subject.path[..prefix], inventory, scratch, true) in |batch|::BatchResult::Complete) ->
+                    false,
+                !|sources|::prepare_product(path, scratch) -> false,
+                !(|sources|::resolve_entry(@product.parsed.roots, scratch, @mutable product.resolved) in |resolver|::ModuleResult::Complete) -> false,
+                _ ->
+                    |sources|::type_entry(@product.parsed.roots, scratch, @mutable product.resolved, @mutable product.typed) in |typing|::ModuleResult::Complete
+            }
+        }
+    }
+}
+
+// Preserve the identity from the first checked page. A helper can issue a
+// later request from a different Build file in the same activation.
+machine answer(
+    activation_id: u64,
+    serial: u64,
+    variant: u8,
+    length: u64,
+    entry: u64,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    author: @|parser|::ParsedRootItems,
+    joined: |pages|::Pages,
+    scratch: @|sources|::Workspace,
+    work: @mutable Workspace,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |receiver|::Invocation
+    terminates?
+{
+    transition joined {
+        |pages|::Pages::Refused -> refuse(execution),
+        |pages|::Pages::Joined { build, member, used } -> {
+            transition {
+                used > scratch.pool.length || scratch.prepared.file_count == 0 || scratch.typed_pages.length == 0 -> refuse(execution),
+                length == 0 || length > execution.product_text.length || length > work.source.name.length -> refuse(execution),
+                _ -> {
+                    match work.source.activation == 0 {
+                        true -> {
+                            work.source.activation = activation_id;
+                            work.source.root = execution.vm.waiting.call.receiver_root;
+                            work.source.variant = variant;
+                            work.source.owner = member.package_identity;
+                            work.source.length = |codec|::write_bytes(@mutable work.source.name[..], 0, @execution.product_text[..length]).next_pos;
+                        },
+                        false -> {}
+                    };
+                    let next: |engine|::RecordStart = |answered|::resume(
+                        @work.source,
+                        artifact,
+                        entry,
+                        publication,
+                        @build,
+                        author,
+                        @member,
+                        @scratch.pool[..used],
+                        @scratch.entry_binding,
+                        @scratch.typed_pages[0],
+                        @mutable work.product,
+                        @mutable work.encoded[..],
+                        @mutable work.payload[..],
+                        execution
+                    );
+                    |receiver|::after_query(
+                        artifact,
+                        |frontend|::build_request_sites(publication),
+                        @mutable execution.dependencies,
+                        activation_id,
+                        serial,
+                        next,
+                        @execution.identities[..],
+                        @execution.tables,
+                        @mutable execution.vm,
+                        @mutable execution.product_text[..]
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine drive(
+    result: |receiver|::Invocation,
+    root: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    artifact: @[u8],
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    roots: @|parser|::ParsedRootItems,
+    build: @|sources|::Workspace,
+    subject: @mutable |subject|::Subject,
+    scratch: @mutable |sources|::Workspace,
+    work: @mutable Workspace,
+    execution: @mutable |activation|::InterpreterWorkspace
+) -> |receiver|::Invocation
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition result {
+        |receiver|::Invocation::Query { activation as id, serial, variant, length } -> {
+            let entry: u64 = execution.published_entry;
+            let written: u64 = execution.published_length;
+            let selection: |inputs|::Request = |inputs|::request(entry, publication, execution, roots, build, @mutable work.imports);
+            transition selection {
+                |inputs|::Request::Refused -> refuse(execution),
+                |inputs|::Request::Local { serial as issued, source_id as file,.. } -> {
+                    transition {
+                        issued != serial || id == 0 || id != execution.dependencies.last_activation || serial != execution.dependencies.query_serial ->
+                            refuse(execution),
+                        written == 0 || written > artifact.length || entry == 0 || length == 0 || length > execution.product_text.length -> refuse(execution),
+                        file >= build.files.length || file > build.additional.length || build.prepared.byte_count > build.pool.length -> refuse(execution),
+                        _ -> {
+                            match subject.path_len == 0 {
+                                true -> blocks? |subject|::retain(inventory, prefix, subject),
+                                false -> {}
+                            };
+                            transition {
+                                work.source.activation == 0 && !blocks? prepare(@work.imports, subject, inventory, scratch, @mutable work.product) ->
+                                    refuse(execution),
+                                _ -> {
+                                    let joined: |pages|::Pages = |pages|::join(
+                                        root,
+                                        @execution.product_text[..length],
+                                        @work.imports,
+                                        build.files[file],
+                                        @build.pool[..build.prepared.byte_count],
+                                        scratch.files[0],
+                                        @mutable scratch.pool[..],
+                                        scratch.prepared.byte_count
+                                    );
+                                    let next: |receiver|::Invocation = match file == 0 {
+                                        true ->
+                                            answer(
+                                                id,
+                                                serial,
+                                                variant,
+                                                length,
+                                                entry,
+                                                @artifact[..written],
+                                                publication,
+                                                roots,
+                                                joined,
+                                                scratch,
+                                                work,
+                                                execution
+                                            ),
+                                        false ->
+                                            answer(
+                                                id,
+                                                serial,
+                                                variant,
+                                                length,
+                                                entry,
+                                                @artifact[..written],
+                                                publication,
+                                                @build.additional[file - 1].parsed.roots,
+                                                joined,
+                                                scratch,
+                                                work,
+                                                execution
+                                            )
+                                    };
+                                    blocks? drive(next, root, prefix, inventory, artifact, publication, roots, build, subject, scratch, work, execution)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> result
+    }
+}

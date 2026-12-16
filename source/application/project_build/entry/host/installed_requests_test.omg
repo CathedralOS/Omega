@@ -57,6 +57,31 @@ machine sites(
     };
 }
 
+public machine test_a_query_cannot_bypass_registration_or_binding(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies InstalledRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    |installed|::clear(@mutable buffers.session);
+    |fixtures|::check(|installed|::closed_local_check(@buffers.session));
+    buffers.session.call_count = 1;
+    |fixtures|::check(!|installed|::closed_local_check(@buffers.session));
+    buffers.session.query_length = 4;
+    |fixtures|::check(|installed|::closed_local_check(@buffers.session));
+    buffers.session.host.site_count = 1;
+    |fixtures|::check(!|installed|::closed_local_check(@buffers.session));
+    buffers.session.host.site_count = 0;
+    buffers.session.host.roots.count = 1;
+    |fixtures|::check(!|installed|::closed_local_check(@buffers.session));
+    buffers.session.host.roots.count = 0;
+    buffers.session.host.roots.provider_count = 1;
+    |fixtures|::check(!|installed|::closed_local_check(@buffers.session));
+    buffers.session.host.roots.provider_count = 0;
+    |installed|::clear(@mutable buffers.session);
+}
+
 public machine test_checked_sites_follow_the_publication_and_expire_between_builds(
     buffers: @mutable |fixtures|::Buffers
 )
