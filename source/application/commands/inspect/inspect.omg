@@ -356,11 +356,7 @@ machine inspect_in_scratch(
                             false
                         },
                         |index_pages|::Allocation::Ready { index } -> {
-                            mutable active: |index_pages|::Index = move index;
-                            let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
-                            let accepted: bool = blocks? inspect_bytes(@storage[..length], index_slots, has_max_bytes, max_bytes, profile, scratch);
-                            |index_pages|::release(move active);
-                            accepted
+                            blocks? inspect_indexed(@storage[..length], move index, has_max_bytes, max_bytes, profile, scratch)
                         }
                     },
                 false -> false
@@ -369,6 +365,27 @@ machine inspect_in_scratch(
             ok
         }
     }
+}
+
+machine inspect_indexed(
+    artifact: @[u8],
+    index: |index_pages|::Index,
+    has_max_bytes: bool,
+    max_bytes: u64,
+    profile: ProfileRequest,
+    scratch: @mutable InspectScratch
+) -> bool
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    mutable active: |index_pages|::Index = move index;
+    let index_slots: @mutable [|prefix|::IdentitySlot] = |run|::Run::as_mut_slice::<|prefix|::IdentitySlot in |index_pages|::IndexMemory, |prefix|::IdentitySlot>(@mutable active.storage);
+    let accepted: bool = blocks? inspect_bytes(artifact, index_slots, has_max_bytes, max_bytes, profile, scratch);
+    |index_pages|::release(move active);
+    accepted
 }
 
 machine inspect_bytes(

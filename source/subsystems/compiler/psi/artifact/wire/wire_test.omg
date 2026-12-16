@@ -1052,3 +1052,47 @@ public machine test_scalar_closure_preserves_high_catalog_ids()
     require_true(|scalar_scope|::machine_index(@graph, 512) == 1);
     require_true(graph.rows[0].first_call == 0 && graph.rows[1].first_call == 1);
 }
+
+// One identity beyond the old hosted inspection limit, including the empty
+// sentinel. Fill the remaining names with distinct printable ASCII pairs.
+public machine test_large_identity_index()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+{
+    mutable encoded: [u8; 49173];
+    mutable slots: [|prefix|::IdentitySlot; 16386];
+    mutable work: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 10000000 };
+    require_true(|bytes|::write_bytes(@mutable encoded[..], 0, "PSITERM\0E\x01\x8F\0\0\x01\x20\0\0\0\0\0\0").ok);
+    names(@mutable encoded[..], 0);
+    require_true(|prefix|::prefix_slots(@encoded[..]) == slots.length);
+    require_true(|prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..16385], @mutable work) in |prefix|::PrefixResult::ResourceLimit);
+    require_true(
+        match |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) {
+            |prefix|::PrefixResult::Decoded { identity_count, next,.. } -> identity_count == 8193 && next == encoded.length,
+            _ -> false
+        }
+    );
+    require_true(slots[8192].start == 49171 && slots[8192].end == encoded.length);
+    encoded[49171] = encoded[25];
+    encoded[49172] = encoded[26];
+    require_true(|prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work) in |prefix|::PrefixResult::InvalidIdentities);
+
+    machine names(
+        output: @mutable [u8],
+        i: u64
+    )
+        requires i <= 8192 && output.length == 49173
+        terminates by 8192 - i
+    {
+        transition i < 8192 {
+            true -> {
+                let pos: u64 = 21 + i * 6;
+                output[pos] = 2;
+                output[pos + 4] = (33 + i / 94) as u8;
+                output[pos + 5] = (33 + i % 94) as u8;
+                names(output, i + 1)
+            },
+            false -> {}
+        }
+    }
+}
