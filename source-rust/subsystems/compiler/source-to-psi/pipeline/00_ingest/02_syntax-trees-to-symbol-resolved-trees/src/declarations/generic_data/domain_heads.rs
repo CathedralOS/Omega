@@ -233,9 +233,7 @@ fn collect_domain_heads_in_type(
                 .iter()
                 .enumerate()
             {
-                let TypeConstraintNode::Domain(domain) = constraint else {
-                    continue;
-                };
+                let TypeConstraintNode::Domain(domain) = constraint;
                 if let Some((carrier, leaf)) = domain.name.as_str(syntax).rsplit_once("::")
                     && parameters.iter().any(|parameter| {
                         parameter.name.as_str(syntax) == carrier

@@ -278,9 +278,6 @@ fn resident_backing(
     let mut has_resident = false;
     for constraint in constraints {
         match constraint {
-            TypeConstraint::Named(name) if names(name, granted) && !has_granted => {
-                has_granted = true;
-            }
             TypeConstraint::Domain(application)
                 if names(&application.name, granted)
                     && application.arguments.is_empty()

@@ -342,7 +342,6 @@ pub(in crate::declarations::generic_data) fn type_reference_handle_is_substituta
                 .constraints(*constraints)
                 .iter()
                 .all(|constraint| match constraint {
-                    TypeConstraintNode::Named(_) => true,
                     TypeConstraintNode::Domain(domain) => syntax_type_references(syntax)
                         .type_reference_handles(domain.arguments)
                         .iter()

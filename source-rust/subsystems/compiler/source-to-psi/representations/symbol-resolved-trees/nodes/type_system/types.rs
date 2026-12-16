@@ -794,7 +794,6 @@ pub enum TypeReferenceNode {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TypeConstraint {
-    Named(DiagnosticName),
     Domain(DomainConstraint),
 }
 
@@ -807,7 +806,6 @@ pub struct DomainConstraint {
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TypeConstraintNode {
-    Named(DiagnosticName),
     Domain(DomainConstraintNode),
 }
 
@@ -827,7 +825,6 @@ impl TypeConstraintNode {
         source_expressions: crate::source_resolved::expression::ExpressionSource<'_>,
     ) -> Self {
         match constraint {
-            TypeConstraint::Named(name) => Self::Named(name.clone()),
             TypeConstraint::Domain(domain) => Self::Domain(DomainConstraintNode {
                 name: domain.name.clone(),
                 arguments: type_references.insert_type_reference_handle_span_from_trees(
@@ -844,13 +841,13 @@ impl TypeConstraintNode {
 
 impl Default for TypeConstraintNode {
     fn default() -> Self {
-        Self::Named(DiagnosticName::default())
+        Self::Domain(DomainConstraintNode::default())
     }
 }
 
 impl Default for TypeConstraint {
     fn default() -> Self {
-        Self::Named(DiagnosticName::default())
+        Self::Domain(DomainConstraint::default())
     }
 }
 

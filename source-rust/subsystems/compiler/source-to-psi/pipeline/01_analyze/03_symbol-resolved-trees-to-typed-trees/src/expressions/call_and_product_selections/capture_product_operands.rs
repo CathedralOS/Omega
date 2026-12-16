@@ -589,9 +589,6 @@ impl Capture<'_> {
         value: &source_types::TypeConstraint,
     ) -> Result<ProductOperandConstraint, Diagnostic> {
         Ok(match value {
-            source_types::TypeConstraint::Named(name) => {
-                ProductOperandConstraint::Named(self.name(name, SymbolHandle::invalid()))
-            }
             source_types::TypeConstraint::Domain(value) => ProductOperandConstraint::Domain {
                 name: self.type_name(
                     &value.name,

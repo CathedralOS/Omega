@@ -119,14 +119,6 @@ pub(super) fn collect_binder_mentions(
                             collect_binder_mentions(syntax, *argument, parameters, mentions);
                         }
                     }
-                    TypeConstraintNode::Named(name) => {
-                        if let Some(position) = parameters
-                            .iter()
-                            .position(|parameter| parameter == name.as_str(syntax))
-                        {
-                            mentions.push(position);
-                        }
-                    }
                 }
             }
         }
@@ -237,7 +229,6 @@ fn has_binder_mention(
                                         has_binder_mention(syntax, *argument, parameters)
                                     })
                         }
-                        TypeConstraintNode::Named(name) => has_name(name.as_str(syntax)),
                     })
         }
         TypeReferenceNode::SomeOpening(_) | TypeReferenceNode::Unit => false,

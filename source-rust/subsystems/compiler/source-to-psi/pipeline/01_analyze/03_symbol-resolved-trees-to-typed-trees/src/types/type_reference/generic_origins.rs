@@ -594,16 +594,11 @@ impl Equality<'_> {
         right_carrier: Handle<TypeReference>,
     ) -> bool {
         match (left, right) {
-            (TypeConstraint::Named(left), TypeConstraint::Named(right)) => self
-                .domain(left, left_carrier)
-                .is_some_and(|symbol| Some(symbol) == self.domain(right, right_carrier)),
             (TypeConstraint::Domain(left), TypeConstraint::Domain(right)) => {
                 self.domain(&left.name, left_carrier)
                     .is_some_and(|symbol| Some(symbol) == self.domain(&right.name, right_carrier))
                     && self.arguments(left.arguments, right.arguments)
             }
-
-            _ => false,
         }
     }
 

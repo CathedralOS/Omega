@@ -1224,8 +1224,6 @@ pub(crate) fn type_reference_mentions_parameter(
                             .any(|&argument| {
                                 type_reference_mentions_parameter(syntax, argument, substitution)
                             }),
-
-                        TypeConstraintNode::Named(_) => false,
                     })
         }
         TypeReferenceNode::FixedArray { element_type, .. } => {

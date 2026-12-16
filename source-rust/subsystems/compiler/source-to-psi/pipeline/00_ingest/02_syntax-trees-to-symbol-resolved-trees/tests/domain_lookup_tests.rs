@@ -412,13 +412,7 @@ fn a_domain_application_selects_its_const_in_signatures_and_casts() {
         .types
         .constraints
         .iter()
-        .filter_map(|(_, constraint)| {
-            if let TypeConstraint::Domain(domain) = constraint {
-                Some(domain.arguments)
-            } else {
-                None
-            }
-        });
+        .map(|(_, TypeConstraint::Domain(domain))| domain.arguments);
     assert_selected(
         constraints
             .next()

@@ -618,9 +618,8 @@ fn visit_name_positions<'program, T>(
                 .constraints
                 .span_or_empty(constrained.constraints)
             {
-                if let TypeConstraint::Domain(domain) = constraint {
-                    visit(TypePosition::Domain { name: &domain.name })?;
-                }
+                let TypeConstraint::Domain(domain) = constraint;
+                visit(TypePosition::Domain { name: &domain.name })?;
             }
             visit_name_positions(
                 program,

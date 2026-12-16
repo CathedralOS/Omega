@@ -816,9 +816,7 @@ pub(in crate::names) fn assign_type_reference_with_definitions(
                 definition_references,
             );
             for constraint in type_constraints.span_or_empty(constrained.constraints) {
-                let TypeConstraint::Domain(domain) = constraint else {
-                    continue;
-                };
+                let TypeConstraint::Domain(domain) = constraint;
                 if domain.receiving_application.is_valid() {
                     let selected = crate::names::lookup::top_level_symbol_for_source(
                         symbols,

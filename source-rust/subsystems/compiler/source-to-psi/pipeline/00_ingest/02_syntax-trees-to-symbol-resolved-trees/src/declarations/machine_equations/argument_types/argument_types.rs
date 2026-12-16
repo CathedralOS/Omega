@@ -177,14 +177,13 @@ pub(super) fn closed_type(trees: &SymbolResolvedTrees, root: &TypeReference) -> 
                     .constraints
                     .span_or_empty(constrained.constraints)
                 {
-                    if let types::TypeConstraint::Domain(domain) = constraint {
-                        pending.extend(
-                            domain
-                                .arguments
-                                .handles()
-                                .map(|handle| trees.child_type_reference(handle)),
-                        );
-                    }
+                    let types::TypeConstraint::Domain(domain) = constraint;
+                    pending.extend(
+                        domain
+                            .arguments
+                            .handles()
+                            .map(|handle| trees.child_type_reference(handle)),
+                    );
                 }
             }
             TypeReference::Generic(generic) => {

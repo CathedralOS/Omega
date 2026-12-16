@@ -232,9 +232,8 @@ impl TypeReferenceTable {
     pub fn domain_constraints(&self) -> Vec<DomainConstraint> {
         self.constraints
             .iter()
-            .filter_map(|(_, constraint)| match constraint {
-                TypeConstraintNode::Domain(domain) => Some(domain.clone()),
-                _ => None,
+            .map(|(_, constraint)| match constraint {
+                TypeConstraintNode::Domain(domain) => domain.clone(),
             })
             .collect()
     }
@@ -410,7 +409,6 @@ impl FixedArrayLength {
     record_storage::Record,
 )]
 pub enum TypeConstraintNode {
-    Named(Identifier),
     Domain(DomainConstraint),
 }
 
@@ -429,7 +427,7 @@ pub struct DomainConstraint {
 
 impl Default for TypeConstraintNode {
     fn default() -> Self {
-        Self::Named(Identifier::generated(""))
+        Self::Domain(DomainConstraint::default())
     }
 }
 

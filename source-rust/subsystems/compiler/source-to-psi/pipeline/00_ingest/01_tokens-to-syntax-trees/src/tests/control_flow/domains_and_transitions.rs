@@ -657,7 +657,6 @@ fn qualified_field_domains_keep_their_written_names() {
             .iter()
             .map(|constraint| match constraint {
                 TypeConstraintNode::Domain(name) => name.name.as_str(&parsed).to_owned(),
-                other => panic!("expected a domain, got {other:?}"),
             })
             .collect::<Vec<_>>()
     };

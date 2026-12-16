@@ -596,8 +596,6 @@ pub(crate) fn type_mentions_parameters(
                             .any(|argument| {
                                 type_mentions_parameters(syntax, *argument, substitution)
                             }),
-
-                        TypeConstraintNode::Named(_) => false,
                     })
         }
         TypeReferenceNode::Reference { referee, .. } => {
@@ -690,7 +688,6 @@ pub(crate) fn has_deferred_const_argument(
                             .type_reference_handles(domain.arguments)
                             .iter()
                             .any(|argument| has_deferred_const_argument(syntax, *argument)),
-                        _ => false,
                     })
         }
         _ => false,

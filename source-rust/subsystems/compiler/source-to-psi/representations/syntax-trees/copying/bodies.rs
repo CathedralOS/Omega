@@ -874,7 +874,6 @@ impl SyntaxCopy<'_> {
         self.copy_mapped_span(
             other.type_references.constraints(span),
             |this, constraint| match constraint {
-                TypeConstraintNode::Named(name) => TypeConstraintNode::Named(name.clone()),
                 TypeConstraintNode::Domain(domain) => {
                     TypeConstraintNode::Domain(DomainConstraint {
                         name: domain.name.clone(),
