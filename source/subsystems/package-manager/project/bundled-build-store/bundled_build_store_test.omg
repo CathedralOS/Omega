@@ -5,6 +5,7 @@ use bundled_store_and_prep.omg as bs;
 use catalog.omg;
 use member.omg;
 use {wire}/record_views.omg as views;
+use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as tree;
 
 public data StoreTestBufs {
     hasher: |sha|::Sha256;
@@ -512,8 +513,16 @@ machine test_bundled_frozen_member(
     mutable limits: |member|::Limits = |member|::Limits { entries: 3, bytes: 5, depth: 2 };
     let result: |member|::Result = |member|::acquire(@bufs.key, bytes, @rows[..], "system", limits, @mutable catalog_rows[..], @mutable output[..]);
     match result {
-        |member|::Result::Acquired { directory, count, byte_count, content } -> {
+        |member|::Result::Acquired { directory, count, byte_count, content, entry } -> {
             require_true(directory == 0 && count == 3 && byte_count == 5);
+            match entry {
+                |member|::EntryPath::Build { file } -> {
+                    require_true(file.start == 26 && file.end == 35 && file.body == 35 && file.limit == 38);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
             require_true(|views|::view_bytes_equal(@content[..], |views|::FieldSpan { offset: 0, length: 32 }, @bufs.other_key[..]));
             require_true(output[0].start == 26 && output[0].body == 35 && output[1].directory && output[2].start == 61);
         },
@@ -551,6 +560,86 @@ machine test_bundled_frozen_member(
             limit: limit,
             directory: end == limit,
             executable: false
+        }
+    }
+}
+
+// The two root entries can each be an empty file or a directory. The
+// nested build is a real file in every case.
+machine test_captured_entry_prefers_the_root_build_file(
+    bufs: @mutable StoreTestBufs
+)
+    satisfies BundledBuildStoreTests::run
+    crashes? Trap
+{
+    let both: |member|::EntryPath = captured_entry(bufs, false, false);
+    match both {
+        |member|::EntryPath::Build { file } -> {
+            require_true(file.start == 7 && file.end == 16 && file.body == file.limit && !file.directory);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let fallback: |member|::EntryPath = captured_entry(bufs, true, false);
+    match fallback {
+        |member|::EntryPath::Main { file } -> {
+            require_true(file.start == 20 && file.end == 28 && file.body == file.limit && !file.directory);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let absent: |member|::EntryPath = captured_entry(bufs, true, true);
+    require_true(absent in |member|::EntryPath::Missing);
+}
+
+machine captured_entry(
+    bufs: @mutable StoreTestBufs,
+    build_dir: bool,
+    main_dir: bool
+) -> |member|::EntryPath
+    crashes? Trap
+{
+    let bytes: @[u8] = "appapp/build.omgapp/main.omgapp/subapp/sub/build.omgpackages.tsvtool\tapp\n";
+    mutable rows: [|member|::Entry; 6];
+    rows[0] = |member|::Entry { start: 0, end: 3, directory: true, .. };
+    rows[1] = |member|::Entry { start: 3, end: 16, directory: build_dir, .. };
+    rows[2] = |member|::Entry { start: 16, end: 28, directory: main_dir, .. };
+    rows[3] = |member|::Entry { start: 28, end: 35, directory: true, .. };
+    rows[4] = |member|::Entry { start: 35, end: 52, .. };
+    rows[5] = |member|::Entry { start: 52, end: 64, body: 64, limit: 73, .. };
+    mutable state: |tree|::TreeIdentity;
+    |tree|::begin(@mutable state, 6);
+    |tree|::add_directory(@mutable state, "app");
+    match build_dir {
+        true -> {
+            |tree|::add_directory(@mutable state, "app/build.omg");
+        },
+        false -> {
+            |tree|::add_file(@mutable state, "app/build.omg", false, "");
+        }
+    };
+    match main_dir {
+        true -> {
+            |tree|::add_directory(@mutable state, "app/main.omg");
+        },
+        false -> {
+            |tree|::add_file(@mutable state, "app/main.omg", false, "");
+        }
+    };
+    |tree|::add_directory(@mutable state, "app/sub");
+    |tree|::add_file(@mutable state, "app/sub/build.omg", false, "");
+    |tree|::add_file(@mutable state, "packages.tsv", false, "tool\tapp\n");
+    bufs.key = |tree|::finish(@state);
+    mutable catalog_rows: [|catalog|::Entry; 1];
+    mutable output: [|member|::Entry; 4];
+    let limits: |member|::Limits = |member|::Limits { entries: 4, bytes: 0, depth: 2 };
+    let acquired: |member|::Result = |member|::acquire(@bufs.key, bytes, @rows[..], "tool", limits, @mutable catalog_rows[..], @mutable output[..]);
+    match acquired {
+        |member|::Result::Acquired { entry,.. } -> entry,
+        _ -> {
+            crash Trap;
         }
     }
 }
