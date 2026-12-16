@@ -1454,3 +1454,77 @@ fn closes_builtin_atomic_method_calls_and_refuses_unknown_methods() {
         "unknown method on AtomicU32 must fail closed with UnresolvedCallTarget"
     );
 }
+
+#[test]
+fn side_table_const_division_accepts_exact_untyped_quotient_and_refuses_fractional_intermediate() {
+    let build_const_div = |numerator: i64, denominator: i64| {
+        let mut syntax = SyntaxTrees::new(SourceId(0));
+        let lhs = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(
+                numerator,
+            )));
+        let rhs = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(
+                denominator,
+            )));
+        let div_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                left: lhs,
+                operator: BinaryOperator::Divide,
+                right: rhs,
+                policy: ArithmeticDomain::Exact,
+                negation: false,
+            }));
+        let two = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
+        let mul_expr = syntax
+            .expressions
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                left: div_expr,
+                operator: BinaryOperator::Multiply,
+                right: two,
+                policy: ArithmeticDomain::Exact,
+                negation: false,
+            }));
+        let const_item = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+            name: Identifier::generated("X"),
+            initializer: mul_expr,
+            ..Default::default()
+        })));
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_x = SymbolId::from_zero_based(1);
+        resolved.bind_item_symbol(&dense, const_item, sym_x);
+        let typed = build_typed_side_table(&syntax, 4);
+        let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+        let mul_slot = dense.expression_slot(mul_expr).unwrap();
+        let folded = prepared
+            .expression_const_id(mul_slot)
+            .and_then(|id| prepared.const_value(id));
+        (prepared, folded)
+    };
+
+    // Positive twin: `(6 / 2) * 2` has an exact integer quotient (6 % 2 == 0) -> folds to 6.
+    let (exact_prepared, folded_exact) = build_const_div(6, 2);
+    assert!(
+        exact_prepared.is_ok(),
+        "exact untyped division `(6 / 2) * 2` must fold cleanly: {:?}",
+        exact_prepared.refusals()
+    );
+    assert_eq!(folded_exact, Some(PreparedConstValue::Uint(6)));
+
+    // Negative twin: `(5 / 2) * 2` has a fractional intermediate (5 % 2 != 0) -> must refuse.
+    let (frac_prepared, _) = build_const_div(5, 2);
+    assert!(
+        frac_prepared
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::NonConstExpression),
+        "untyped division with fractional intermediate `(5 / 2) * 2` must fail closed: {:?}",
+        frac_prepared.refusals()
+    );
+}

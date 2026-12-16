@@ -11,7 +11,7 @@
 use crate::RouteVerdict;
 use crate::tests::build_purpose::judge_build;
 
-fn try_typed_complete(text: &str) -> Result<crate::source_state::TypedTrees, String> {
+fn try_lower_via_side_tables(text: &str) -> Result<crate::lowering::Elaboration, String> {
     let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x56; 32])
         .expect("nonempty fixture package identity");
     let mut sources = crate::source_inputs::SourceMap::default();
@@ -31,20 +31,18 @@ fn try_typed_complete(text: &str) -> Result<crate::source_state::TypedTrees, Str
         .map_err(|err| format!("{err:?}"))?;
     let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
         .map_err(|err| format!("{err:?}"))?;
-    let resolved =
-        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
-            syntax,
-            sources: Some(std::sync::Arc::new(sources)),
-            top_level_bindings: Vec::new(),
-            retained_base: None,
-        })
-        .map_err(|errs| {
-            errs.into_iter()
-                .map(|d| d.message)
-                .collect::<Vec<_>>()
-                .join("; ")
-        })?;
-    crate::typing::lower_symbol_resolved_trees(&resolved).map_err(|errs| format!("{errs:?}"))
+    crate::lower_request_via_side_tables(crate::resolution::ResolutionRequest {
+        syntax,
+        sources: Some(std::sync::Arc::new(sources)),
+        top_level_bindings: Vec::new(),
+        retained_base: None,
+    })
+    .map_err(|errs| {
+        errs.into_iter()
+            .map(|d| d.message)
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
 }
 
 fn accepted_and_runs_i32(text: &str, expected: i32) {
@@ -81,14 +79,10 @@ fn accepted_and_runs_i32(text: &str, expected: i32) {
 }
 
 fn rejected_source(text: &str, what: &str) {
-    let Ok(typed) = try_typed_complete(text) else {
+    let Ok(elaboration) = try_lower_via_side_tables(text) else {
         return;
     };
-    let elaborated = crate::tests::boundary_calls::lower_boundary(
-        typed,
-        terminal_codec::TerminalPublication::Invocation,
-    );
-    match crate::judge(elaborated) {
+    match crate::judge(Ok(elaboration)) {
         Ok(RouteVerdict::Accepted(_) | RouteVerdict::Laws(_)) => {
             panic!("expected rejection ({what}), got Accepted:\n{text}")
         }

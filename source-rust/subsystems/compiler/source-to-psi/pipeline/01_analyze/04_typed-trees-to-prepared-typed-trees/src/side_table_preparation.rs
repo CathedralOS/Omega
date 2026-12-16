@@ -1134,11 +1134,15 @@ fn evaluate_const_expression(
             let result_bit_width = typed
                 .expression_type(expression_slot)
                 .and_then(|type_id| integer_carrier_bit_width(type_id, typed));
+            let untyped_division = binary.operator == BinaryOperator::Divide
+                && is_untyped_numeric_const_expr(syntax, binary.left)
+                && is_untyped_numeric_const_expr(syntax, binary.right);
             evaluate_binary_const(
                 binary.operator,
                 binary.policy,
                 binary.negation,
                 result_bit_width,
+                untyped_division,
                 left_value,
                 right_value,
                 span_start,
@@ -1360,12 +1364,31 @@ fn wrap_signed_to_width(value: i64, bit_width: Option<u32>) -> i64 {
     }
 }
 
+fn is_untyped_numeric_const_expr(syntax: &SyntaxTrees, expr: ExpressionHandle) -> bool {
+    if !expr.is_valid() {
+        return false;
+    }
+    match syntax.expressions.expression(expr) {
+        ExpressionNode::Integer(literal) => literal.landing().is_none(),
+        ExpressionNode::Block(block) if block.statements.is_empty() && block.tail.is_valid() => {
+            is_untyped_numeric_const_expr(syntax, block.tail)
+        }
+        ExpressionNode::Unary(unary) => is_untyped_numeric_const_expr(syntax, unary.operand),
+        ExpressionNode::Binary(binary) => {
+            is_untyped_numeric_const_expr(syntax, binary.left)
+                && is_untyped_numeric_const_expr(syntax, binary.right)
+        }
+        _ => false,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn evaluate_binary_const(
     operator: BinaryOperator,
     policy: ArithmeticDomain,
     negation: bool,
     bit_width: Option<u32>,
+    untyped_division: bool,
     left: PreparedConstValue,
     right: PreparedConstValue,
     span_start: u64,
@@ -1484,9 +1507,8 @@ fn evaluate_binary_const(
                     )),
                     _ => None,
                 },
-                BinaryOperator::Divide => match lhs.checked_div(rhs) {
-                    Some(result) => Some(PreparedConstValue::Uint(result)),
-                    None => {
+                BinaryOperator::Divide => {
+                    if rhs == 0 {
                         record_const_refusal_if_required(
                             require_const,
                             PrepareRefusalKind::DivisionByZero,
@@ -1496,8 +1518,20 @@ fn evaluate_binary_const(
                             prepared,
                         );
                         None
+                    } else if untyped_division && lhs % rhs != 0 {
+                        record_const_refusal_if_required(
+                            require_const,
+                            PrepareRefusalKind::NonConstExpression,
+                            span_start,
+                            span_end,
+                            owner_symbol_id,
+                            prepared,
+                        );
+                        None
+                    } else {
+                        Some(PreparedConstValue::Uint(lhs / rhs))
                     }
-                },
+                }
                 BinaryOperator::Modulo => match lhs.checked_rem(rhs) {
                     Some(result) => Some(PreparedConstValue::Uint(result)),
                     None => {
@@ -1654,6 +1688,16 @@ fn evaluate_binary_const(
                         record_const_refusal_if_required(
                             require_const,
                             PrepareRefusalKind::DivisionByZero,
+                            span_start,
+                            span_end,
+                            owner_symbol_id,
+                            prepared,
+                        );
+                        None
+                    } else if untyped_division && lhs.checked_rem(rhs) != Some(0) {
+                        record_const_refusal_if_required(
+                            require_const,
+                            PrepareRefusalKind::NonConstExpression,
                             span_start,
                             span_end,
                             owner_symbol_id,
