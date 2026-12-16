@@ -216,9 +216,14 @@ machine build_binary_psiart(
         right: 0u64,
         ..
     };
+    let result_type: |scalar_body|::ScalarType = match {
+        op_kind == |scalar_body|::INTEGER_EQUAL || op_kind == |scalar_body|::INTEGER_LESS_THAN || op_kind == |scalar_body|::INTEGER_LESS_OR_EQUAL ->
+            |scalar_body|::boolean_type(),
+        _ -> word_type
+    };
     buffers.publish_input.ops[2u64] = |scalar_body|::ScalarOperation {
         id: 3u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: result_type },
         kind: op_kind,
         constant: 0u64,
         left: 1u64,
@@ -251,7 +256,7 @@ machine build_binary_psiart(
         first_block: 0u64,
         block_count: 1u64,
         entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: word_type },
+        result: |scalar_body|::ScalarValue { id: 3u64, scalar_type: result_type },
         ..
     };
     buffers.publish_input.machine_count = 1u64;
@@ -938,6 +943,13 @@ public machine test_wrapping_integer_carriers(
     let signed: |scalar_body|::ScalarType = |scalar_body|::signed_type(64);
     let reduce: [u8; 11] = [0x42, 24, 0x81, 0x42, 24, 0x7C, 0x42, 24, 0x82, 0xA7, 0x74];
     check(buffers, odd, 3, signed, 18446744073709551615, |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT, @reduce[..]);
+
+    // Widen the signed left operand for i8 < u64. For u64 == i64,
+    // identical bits do not imply equal values when i64 is negative.
+    let ordering: [u8; 10] = [0xAC, 0x20, 1, 0x54, 0x20, 0, 0x41, 0, 0x48, 0x72];
+    let equality: [u8; 8] = [0x51, 0x20, 1, 0x42, 0, 0x53, 0x45, 0x71];
+    check(buffers, byte, 18446744073709551615, word, 0, |scalar_body|::INTEGER_LESS_THAN, @ordering[..]);
+    check(buffers, word, 18446744073709551615, signed, 18446744073709551615, |scalar_body|::INTEGER_EQUAL, @equality[..]);
 
     machine check(
         buffers: @mutable SavedPsiWasmTestBuffers,
