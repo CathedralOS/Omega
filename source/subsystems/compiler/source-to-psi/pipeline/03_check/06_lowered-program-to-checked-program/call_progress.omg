@@ -141,6 +141,62 @@ machine compare_length(
     }
 }
 
+// For a checked load the local has definitely been initialized. Follow it
+// only if there is one possible store, and therefore one source value on
+// every incoming path. A mutable place can also change through a loan.
+machine producer(
+    program: @|ir|::LoweredProgram,
+    id: u64
+) -> u64
+    terminates by id
+{
+    transition {
+        id == 0 || id > program.insts.length || id >(program.inst_count as u64) -> 0,
+        _ -> {
+            let value: |ir|::LoweredInst = program.insts[id - 1];
+            let local: u64 = value.arg_a as u64;
+            transition {
+                value.op != |ir|::OP_LOAD_LOCAL -> id,
+                local == 0 || local > program.locals.length || local >(program.local_count as u64) -> 0,
+                program.locals[local - 1].type_id != value.type_id -> 0,
+                program.locals[local - 1].is_param -> id,
+                program.locals[local - 1].is_mutable -> 0,
+                _ -> {
+                    let source: u64 = initializer(program, value.arg_a, id, program.inst_count as u64, 0);
+                    transition {
+                        source == 0 || source >= id || program.insts[source - 1].type_id != value.type_id -> 0,
+                        _ -> producer(program, source)
+                    }
+                }
+            }
+        }
+    }
+
+    machine initializer(
+        program: @|ir|::LoweredProgram,
+        local: u32,
+        load: u64,
+        n: u64,
+        found: u64
+    ) -> u64
+        terminates by n
+    {
+        transition {
+            n == 0 -> found,
+            n > program.insts.length -> 0,
+            _ -> {
+                let value: |ir|::LoweredInst = program.insts[n - 1];
+                let source: u64 = value.arg_b as u64;
+                transition {
+                    value.op != |ir|::OP_STORE_LOCAL || value.arg_a != local -> initializer(program, local, load, n - 1, found),
+                    found != 0 || n >= load || source == 0 || source >= n -> 0,
+                    _ -> initializer(program, local, load, n - 1, source)
+                }
+            }
+        }
+    }
+}
+
 // Use the instruction's exact subtraction proof or a separate operand
 // bound. A policy suffix alone cannot establish strict descent.
 machine compare(
@@ -155,7 +211,7 @@ machine compare(
         source.local == 0 || target.local == 0 || source.length != target.length || (!source.length && source.carrier != target.carrier) || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= program.arg_count as u64 ->
             Comparison::Unknown,
         _ -> {
-            let id: u64 = program.args[argument] as u64;
+            let id: u64 = producer(program, program.args[argument] as u64);
             let slot: u64 = id -| 1;
             transition id > 0 && slot < program.insts.length && slot < program.inst_count as u64 {
                 false -> Comparison::Unknown,
