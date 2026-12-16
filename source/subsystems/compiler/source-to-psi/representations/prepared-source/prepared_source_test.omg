@@ -355,3 +355,76 @@ public machine test_spec_table_o1_index_collisions_epoch_reset_and_fallback(
     require_ok(|pst|::find_monomorphic_spec(@bufs.side_table.specs, 88u32) == 6u32);
     require_ok(|pst|::find_parameterized_spec(@bufs.side_table.specs, @bufs.side_table.spec_hashes[..], 40u32, 999999u64, @args_b[..]) == p2);
 }
+
+public machine test_closed_call_o1_index_epoch_and_fallback(
+    bufs: @mutable PreparedTestBufs
+)
+    satisfies PreparedSourceTests::run
+    crashes? Trap
+{
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    let s1: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 10u32, 0u32, false);
+    let s2: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 20u32, 1u32, false);
+    require_ok(s1 == 1u32 && s2 == 2u32);
+
+    require_ok(|pst|::append_closed_call(@mutable bufs.side_table, s1, 5u32, |pst|::CallTarget::Machine { spec: 11u32 }));
+    require_ok(|pst|::append_closed_call(@mutable bufs.side_table, s2, 5u32, |pst|::CallTarget::Boundary { application: 33u32 }));
+    require_ok(|pst|::append_closed_call(@mutable bufs.side_table, s1, 12u32, |pst|::CallTarget::Selection { request: 7u32 }));
+    require_ok(bufs.side_table.closed_call_indexed_count == 3u32);
+
+    // Same expression slot 5u64 disambiguated cleanly by caller_spec in O(1).
+    let t1: |pst|::CallTarget = |pst|::closed_call_target(@bufs.side_table, s1, 5u64);
+    let t2: |pst|::CallTarget = |pst|::closed_call_target(@bufs.side_table, s2, 5u64);
+    let t3: |pst|::CallTarget = |pst|::closed_call_target(@bufs.side_table, s1, 12u64);
+    let miss: |pst|::CallTarget = |pst|::closed_call_target(@bufs.side_table, s2, 12u64);
+    require_ok(
+        match t1 {
+            |pst|::CallTarget::Machine { spec } -> spec == 11u32,
+            _ -> false
+        }
+    );
+    require_ok(
+        match t2 {
+            |pst|::CallTarget::Boundary { application } -> application == 33u32,
+            _ -> false
+        }
+    );
+    require_ok(
+        match t3 {
+            |pst|::CallTarget::Selection { request } -> request == 7u32,
+            _ -> false
+        }
+    );
+    require_ok(miss in |pst|::CallTarget::Missing);
+
+    // Direct mutation falls back to linear scan; rebuild restores O(1).
+    bufs.side_table.closed_calls[3u64] = |pst|::ClosedCall {
+        caller_spec: s2,
+        site: 19u32,
+        target: |pst|::CallTarget::Machine { spec: 99u32 }
+    };
+    bufs.side_table.closed_count = 4u32;
+    require_ok(bufs.side_table.closed_call_indexed_count != bufs.side_table.closed_count);
+    let t4_fb: |pst|::CallTarget = |pst|::closed_call_target(@bufs.side_table, s2, 19u64);
+    require_ok(
+        match t4_fb {
+            |pst|::CallTarget::Machine { spec } -> spec == 99u32,
+            _ -> false
+        }
+    );
+    |pst|::rebuild_closed_call_index(@mutable bufs.side_table);
+    require_ok(bufs.side_table.closed_call_indexed_count == 4u32);
+    let t4_idx: |pst|::CallTarget = |pst|::closed_call_target(@bufs.side_table, s2, 19u64);
+    require_ok(
+        match t4_idx {
+            |pst|::CallTarget::Machine { spec } -> spec == 99u32,
+            _ -> false
+        }
+    );
+
+    // Re-init bumps epoch in O(1); stale closed calls read Missing.
+    |pst|::init_prepared_side_table(@mutable bufs.side_table);
+    let s1_fresh: u32 = |pst|::register_monomorphic_spec(@mutable bufs.side_table, 10u32, 0u32, false);
+    require_ok(s1_fresh == 1u32);
+    require_ok(|pst|::closed_call_target(@bufs.side_table, s1_fresh, 5u64) in |pst|::CallTarget::Missing);
+}

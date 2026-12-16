@@ -14,6 +14,9 @@ public const MAX_SPEC_ARGS: u64 = 512u64;
 // Open-addressed 2x bucket tables keep load factor <= 50% for O(1) spec lookup.
 const SPEC_HASH_BUCKETS: u64 = 512u64;
 const SPEC_HASH_MASK: u64 = 511u64;
+// Open-addressed bucket table over MAX_PREPARED_EXPRS (12,544) closed calls.
+const CLOSED_CALL_BUCKETS: u64 = 16384u64;
+const CLOSED_CALL_MASK: u64 = 16383u64;
 
 public const SPEC_NONE: u32 = 0u32;
 
@@ -183,6 +186,10 @@ public data PreparedSyntaxSideTable {
     open_argument_count: u32;
     closed_calls: [ClosedCall; MAX_PREPARED_EXPRS];
     closed_count: u32;
+    // Epoch-stamped open-addressed (caller_spec, site) -> 1-based closed_calls slot index.
+    closed_call_buckets: [u32; CLOSED_CALL_BUCKETS];
+    closed_call_indexed_count: u32;
+    closed_call_epoch: u16;
     sym_const: [ConstValue; MAX_PREPARED_SYMS];
     expr_const: [ConstValue; MAX_PREPARED_EXPRS];
     sym_field_offset: [u32; MAX_PREPARED_SYMS];
@@ -299,6 +306,8 @@ public machine init_prepared_side_table(
     prepared.open_count = 0;
     prepared.open_argument_count = 0;
     prepared.closed_count = 0;
+    bump_closed_call_epoch(prepared);
+    prepared.closed_call_indexed_count = 0u32;
     prepared.specs.count = 0;
     prepared.specs.type_args_count = 0;
     bump_spec_epoch(@mutable prepared.specs);
@@ -1159,6 +1168,160 @@ public machine get_sym_field_offset(
     }
 }
 
+machine closed_call_bucket(
+    caller_spec: u32,
+    site: u32
+) -> u64
+    ensures result < CLOSED_CALL_BUCKETS
+{
+    mix_spec_u64(((caller_spec as u64) << 32u64) | (site as u64)) & CLOSED_CALL_MASK
+}
+
+machine closed_call_index_fresh(
+    prepared: @PreparedSyntaxSideTable
+) -> bool {
+    prepared.closed_call_epoch != 0u16 && prepared.closed_call_indexed_count == prepared.closed_count
+}
+
+machine closed_call_bucket_entry(
+    prepared: @PreparedSyntaxSideTable,
+    bucket: u64
+) -> u16
+    requires bucket < CLOSED_CALL_BUCKETS
+{
+    let word: u32 = prepared.closed_call_buckets[bucket];
+    transition (word >> 16u32) == (prepared.closed_call_epoch as u32) {
+        true -> (word & 65535u32) as u16,
+        false -> 0u16
+    }
+}
+
+machine bump_closed_call_epoch(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    match prepared.closed_call_epoch < 65535u16 {
+        true -> {
+            prepared.closed_call_epoch = prepared.closed_call_epoch + 1u16;
+        },
+        false -> {
+            prepared.closed_call_buckets = zero_value::<[u32; CLOSED_CALL_BUCKETS]>();
+            prepared.closed_call_epoch = 1u16;
+        }
+    };
+}
+
+machine insert_closed_call_bucket(
+    buckets: @mutable [u32],
+    epoch: u16,
+    start_bucket: u64,
+    entry_id: u32
+)
+    requires buckets.length == CLOSED_CALL_BUCKETS && start_bucket < CLOSED_CALL_BUCKETS
+{
+    place(buckets, epoch, entry_id, start_bucket, 0u64)
+
+    machine place(
+        buckets: @mutable [u32],
+        epoch: u16,
+        entry_id: u32,
+        bucket: u64,
+        steps: u64
+    )
+        requires buckets.length == CLOSED_CALL_BUCKETS && bucket < CLOSED_CALL_BUCKETS && steps <= CLOSED_CALL_BUCKETS
+        terminates by CLOSED_CALL_BUCKETS - steps
+    {
+        transition steps == CLOSED_CALL_BUCKETS {
+            true -> {},
+            false -> {
+                let word: u32 = buckets[bucket];
+                let occupied: bool = (word >> 16u32) == (epoch as u32) && (word & 65535u32) != 0u32;
+                transition occupied {
+                    false -> {
+                        buckets[bucket] = ((epoch as u32) << 16u32) | (entry_id & 65535u32);
+                    },
+                    true -> place(buckets, epoch, entry_id, (bucket + 1u64) & CLOSED_CALL_MASK, steps + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_closed_call_index(
+    prepared: @mutable PreparedSyntaxSideTable
+) {
+    bump_closed_call_epoch(prepared);
+    let raw_count: u64 = prepared.closed_count as u64;
+    let limit: u64 = match raw_count <= MAX_PREPARED_EXPRS {
+        true -> raw_count,
+        false -> MAX_PREPARED_EXPRS
+    };
+    reindex(prepared, 0u64, limit);
+    prepared.closed_call_indexed_count = limit as u32;
+
+    machine reindex(
+        prepared: @mutable PreparedSyntaxSideTable,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_PREPARED_EXPRS
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let row: ClosedCall = prepared.closed_calls[slot];
+                let epoch: u16 = prepared.closed_call_epoch;
+                let start_bucket: u64 = closed_call_bucket(row.caller_spec, row.site);
+                insert_closed_call_bucket(@mutable prepared.closed_call_buckets[..], epoch, start_bucket, (slot + 1u64) as u32);
+                reindex(prepared, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_appended_closed_call(
+    prepared: @mutable PreparedSyntaxSideTable,
+    slot: u64,
+    entry_id: u32,
+    caller_spec: u32,
+    site: u32
+) {
+    transition {
+        prepared.closed_call_epoch == 0u16 && slot == 0u64 -> {
+            prepared.closed_call_epoch = 1u16;
+            let start_bucket: u64 = closed_call_bucket(caller_spec, site);
+            insert_closed_call_bucket(@mutable prepared.closed_call_buckets[..], 1u16, start_bucket, entry_id);
+            prepared.closed_call_indexed_count = entry_id;
+        },
+        prepared.closed_call_epoch != 0u16 && (prepared.closed_call_indexed_count as u64) == slot -> {
+            let epoch: u16 = prepared.closed_call_epoch;
+            let start_bucket: u64 = closed_call_bucket(caller_spec, site);
+            insert_closed_call_bucket(@mutable prepared.closed_call_buckets[..], epoch, start_bucket, entry_id);
+            prepared.closed_call_indexed_count = entry_id;
+        },
+        _ -> rebuild_closed_call_index(prepared)
+    }
+}
+
+public machine append_closed_call(
+    prepared: @mutable PreparedSyntaxSideTable,
+    caller_spec: u32,
+    site: u32,
+    target: CallTarget
+) -> bool {
+    let slot: u64 = prepared.closed_count as u64;
+    transition slot < MAX_PREPARED_EXPRS {
+        false -> false,
+        true -> {
+            let entry_id: u32 = (slot + 1u64) as u32;
+            prepared.closed_calls[slot] = ClosedCall { caller_spec: caller_spec, site: site, target: target };
+            prepared.closed_count = entry_id;
+            index_appended_closed_call(prepared, slot, entry_id, caller_spec, site);
+            true
+        }
+    }
+}
+
 // Source slots restart per page. The generated caller identifies the
 // owning declaration even when two pages use the same expression slot.
 public machine closed_call_target(
@@ -1166,10 +1329,48 @@ public machine closed_call_target(
     owner_spec: u32,
     expr_slot: u64
 ) -> CallTarget {
+    let limit: u64 = prepared.closed_count as u64;
     transition {
         expr_slot >= MAX_PREPARED_EXPRS -> CallTarget::Missing,
         owner_spec == SPEC_NONE || owner_spec > prepared.specs.count -> CallTarget::Missing,
+        limit <= MAX_PREPARED_EXPRS && closed_call_index_fresh(prepared) ->
+            probe(prepared, owner_spec, expr_slot as u32, limit, closed_call_bucket(owner_spec, expr_slot as u32), 0u64),
         _ -> find(prepared, owner_spec, expr_slot, 0)
+    }
+
+    machine probe(
+        prepared: @PreparedSyntaxSideTable,
+        caller: u32,
+        site: u32,
+        limit: u64,
+        bucket: u64,
+        steps: u64
+    ) -> CallTarget
+        requires limit <= MAX_PREPARED_EXPRS && bucket < CLOSED_CALL_BUCKETS && steps <= CLOSED_CALL_BUCKETS
+        terminates by CLOSED_CALL_BUCKETS - steps
+    {
+        transition steps == CLOSED_CALL_BUCKETS {
+            true -> CallTarget::Missing,
+            false -> {
+                let entry: u16 = closed_call_bucket_entry(prepared, bucket);
+                transition entry == 0u16 {
+                    true -> CallTarget::Missing,
+                    false -> {
+                        let slot: u64 = (entry as u64) - 1u64;
+                        transition slot < limit {
+                            false -> probe(prepared, caller, site, limit, (bucket + 1u64) & CLOSED_CALL_MASK, steps + 1u64),
+                            true -> {
+                                let row: ClosedCall = prepared.closed_calls[slot];
+                                transition row.caller_spec == caller && row.site == site {
+                                    true -> row.target,
+                                    false -> probe(prepared, caller, site, limit, (bucket + 1u64) & CLOSED_CALL_MASK, steps + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine find(
