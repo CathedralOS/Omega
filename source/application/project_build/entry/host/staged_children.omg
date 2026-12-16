@@ -5,6 +5,8 @@
 use activation/receiver_inputs.omg as receiver;
 use activation/returned_product.omg as product;
 use host/dependency_requests.omg as requests;
+use host/path_requests.omg as paths;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_host_requests}/activation_handles.omg as handles;
 use {build_host_requests}/registrations.omg;
@@ -14,7 +16,13 @@ use {omega_interpreter}/memory/storage.omg;
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as codec;
 
+public data Captured [copy] {
+    case Bundled;
+    case Path(alias: |views|::FieldSpan, locator: |views|::FieldSpan, saved: |views|::FieldSpan);
+}
+
 public data Workspace {
+    sources: [Captured; |publish|::CANONICAL_MAX_STRUCT_OPS];
     pending: u64;
     used: u64;
     names: [u8; |storage|::MAX_BYTE_ARENA];
@@ -51,6 +59,84 @@ public machine retain(
     text: @[u8],
     work: @mutable Workspace
 ) -> Result {
+    retain_name(slot, marker, Captured::Bundled, child, dependencies, text, work)
+}
+
+// Only the caller that evaluated this captured member supplies its returned
+// child. Rejoin the captured slot, alias and canonical path to the live
+// registration under the issuing module's parent. A path alone cannot join.
+public machine retain_path(
+    host: @|requests|::Host,
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    alias: |views|::FieldSpan,
+    base_dir: @[u8],
+    member: @[u8],
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    work: @mutable Workspace
+) -> Result {
+    mutable normalized: [u8; |planner|::MAX_MANIFEST_TEXT_BYTES];
+    let selected: |paths|::Resolution = |paths|::resolve(host, marker.opaque_identity, marker.structural_type, base_dir, @mutable normalized[..]);
+    let valid: bool = match selected {
+        |paths|::Resolution::Selected { slot as index, alias as name, length } ->
+            index == slot && name.offset == alias.offset && name.length == alias.length && length > 0 && length <= normalized.length && |views|::view_bytes_equal(
+                @normalized[..],
+                |views|::FieldSpan { offset: 0, length: length },
+                member
+            ),
+        _ -> false
+    };
+    transition !valid || slot >= host.dependencies.length {
+        true -> {
+            reset(work);
+            Result::InvalidRegistration
+        },
+        false -> {
+            let locator: |views|::FieldSpan = host.dependencies[slot].locator;
+            let first: u64 = alias.offset;
+            let end: u64 = locator.offset +| locator.length;
+            let start: u64 = work.used;
+            transition {
+                first >= end || end > host.used || end > host.text.length -> {
+                    reset(work);
+                    Result::InvalidRegistration
+                },
+                _ -> {
+                    // Keep the raw bytes until planning. A changed issuer
+                    // cannot redirect an already evaluated child.
+                    let saved: |codec|::WriteResult = |codec|::write_bytes(@mutable work.names[..], start, @host.text[first..end]);
+                    transition saved.ok {
+                        false -> {
+                            reset(work);
+                            Result::Capacity
+                        },
+                        true -> {
+                            work.used = saved.next_pos;
+                            let source: Captured = Captured::Path {
+                                alias: alias,
+                                locator: locator,
+                                saved: |views|::FieldSpan { offset: start, length: end - first }
+                            };
+                            retain_name(slot, marker, source, child, dependencies, text, work)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine retain_name(
+    slot: u64,
+    marker: |handles|::MintedMarker,
+    source: Captured,
+    child: |receiver|::Invocation,
+    dependencies: u64,
+    text: @[u8],
+    work: @mutable Workspace
+) -> Result {
     let length: u64 = match child {
         |receiver|::Invocation::Completed { destination, receiver_type, root_id,.. } ->
             match destination {
@@ -69,13 +155,14 @@ public machine retain(
         !(child in |receiver|::Invocation::Completed) -> Result::InvalidReturn,
         length == 0 -> Result::NotPackage,
         dependencies != 0 -> Result::NeedsDependencies,
-        length > text.length || slot >= work.markers.length || slot >= work.prepared.length -> Result::Capacity,
+        length > text.length || slot >= work.markers.length || slot >= work.sources.length || slot >= work.prepared.length -> Result::Capacity,
         _ -> {
             let copied: |codec|::WriteResult = |codec|::write_bytes(@mutable work.names[..], start, @text[..length]);
             match copied.ok {
                 false -> Result::Capacity,
                 true -> {
                     work.markers[slot] = marker;
+                    work.sources[slot] = source;
                     // No demanded sources or package graph yet. Leave the
                     // settled identity unset until resolution supplies it.
                     work.prepared[slot] = |staged|::PreparedEntry {
@@ -98,9 +185,29 @@ public machine retain(
     result
 }
 
+machine matches_source(
+    source: Captured,
+    row: |requests|::Dependency,
+    host: @|requests|::Host,
+    names: @[u8]
+) -> bool {
+    match source {
+        Captured::Bundled -> row.source in |requests|::Source::Bundled,
+        Captured::Path { alias, locator, saved } -> {
+            let first: u64 = alias.offset;
+            let end: u64 = locator.offset +| locator.length;
+            row.source in |requests|::Source::Path && row.revision.length == 0 && row.package_name.length == 0 && row.alias.offset == first && row.alias.length == alias.length
+                && locator.offset == row.locator.offset && locator.length == row.locator.length && first < end && end <= host.used && end <= host.text.length
+                && |views|::view_bytes_equal(names, saved, @host.text[first..end])
+        }
+    }
+}
+
 machine issued_rows(
     host: @|requests|::Host,
     markers: @[|handles|::MintedMarker],
+    sources: @[Captured],
+    names: @[u8],
     issued: @mutable [|staged|::IssuedDepRequest],
     index: u64
 ) -> bool
@@ -109,7 +216,7 @@ machine issued_rows(
 {
     transition {
         index == markers.length -> true,
-        index >= issued.length || index >= host.dependencies.length -> false,
+        index >= sources.length || index >= issued.length || index >= host.dependencies.length -> false,
         _ -> {
             let marker: |handles|::MintedMarker = markers[index];
             let found: |registrations|::Lookup = |registrations|::lookup(@host.registrations, @host.issued[..], marker.opaque_identity, marker.structural_type);
@@ -118,7 +225,7 @@ machine issued_rows(
                     let row: |requests|::Dependency = host.dependencies[index];
                     transition {
                         slot != index || prepared || !(dependency.purpose in |registrations|::Purpose::Product) || dependency.request_ordinal != index -> false,
-                        !(row.source in |requests|::Source::Bundled) -> false,
+                        !matches_source(sources[index], row, host, names) -> false,
                         _ -> {
                             let alias: |staged|::Alias = match row.alias.length == 0 {
                                 true -> |staged|::Alias::Declared,
@@ -129,7 +236,7 @@ machine issued_rows(
                                 alias: alias,
                                 forwarded: false
                             };
-                            issued_rows(host, markers, issued, index + 1)
+                            issued_rows(host, markers, sources, names, issued, index + 1)
                         }
                     }
                 },
@@ -151,9 +258,9 @@ public machine check(
     let result: Result = match {
         count == 0 || count != host.registrations.count || count != host.registrations.product_count || host.registrations.awaiting.found ->
             Result::InvalidRegistration,
-        aliases > host.text.length || used > work.names.length || count > work.markers.length || count > work.issued.length || count > work.prepared.length ->
+        aliases > host.text.length || used > work.names.length || count > work.sources.length || count > work.markers.length || count > work.issued.length || count > work.prepared.length ->
             Result::Capacity,
-        !issued_rows(host, @work.markers[..count], @mutable work.issued[..count], 0) -> Result::InvalidRegistration,
+        !issued_rows(host, @work.markers[..count], @work.sources[..count], @work.names[..used], @mutable work.issued[..count], 0) -> Result::InvalidRegistration,
         _ -> {
             mutable none: [|staged|::DemandedSource; 1];
             let joined: |staged|::SuccessorInputsSummary = |staged|::validate_successor_inputs(

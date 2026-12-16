@@ -305,3 +305,119 @@ public machine test_invalid_late_child_cannot_leave_a_partial_plan(
     require_ok(manifest.has_capacity_overflow && manifest.dependency_count == 0 && manifest.text_len == |planner|::MAX_MANIFEST_TEXT_BYTES - 11);
     require_ok(buffers.work.pending == 0);
 }
+
+machine local_second(
+    host: @mutable |requests|::Host,
+    alias: @[u8]
+)
+    crashes? Trap
+{
+    let name: |codec|::WriteResult = |codec|::write_bytes(@mutable host.text[..], 8, alias);
+    let locator: @[u8] = "../subsystems/compiler/psi";
+    let written: |codec|::WriteResult = |codec|::write_bytes(@mutable host.text[..], name.next_pos, locator);
+    require_ok(name.ok && written.ok);
+    host.used = written.next_pos;
+    host.dependencies[1] = |requests|::Dependency {
+        source: |requests|::Source::Path,
+        alias: |views|::FieldSpan { offset: 8, length: alias.length },
+        locator: |views|::FieldSpan { offset: name.next_pos, length: locator.length },
+        ..
+    };
+}
+
+machine collect_mixed(
+    buffers: @mutable Buffers,
+    member: @[u8]
+) -> |children|::Result
+    crashes? Trap
+{
+    |children|::reset(@mutable buffers.work);
+    let first: |receiver|::Invocation = named(|project|::PRODUCT_VARIANT_PACKAGE, 3);
+    require_ok(|children|::retain(0, buffers.host.issued[0].marker, first, 0, "lib", @mutable buffers.work) in |children|::Result::Retained);
+    |children|::retain_path(
+        @buffers.host,
+        1,
+        buffers.host.issued[1].marker,
+        buffers.host.dependencies[1].alias,
+        "source/application",
+        member,
+        named(|project|::PRODUCT_VARIANT_PACKAGE, 12),
+        0,
+        "compiler_psi",
+        @mutable buffers.work
+    )
+}
+
+public machine test_mixed_sources_keep_the_issued_locator_and_the_settled_alias(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    local_second(@mutable buffers.host, "");
+    let member: @[u8] = "source/subsystems/compiler/psi";
+    require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
+    mutable manifest: |planner|::ParsedBuildManifest;
+    |planner|::manifest_init(@mutable manifest);
+    manifest.free_build_machine_count = 1;
+    manifest.product_count = 1;
+    manifest.product_kind = |planner|::PRODUCT_KIND_PACKAGE;
+    let parent: |planner|::TextAppendResult = |planner|::manifest_append_text(@mutable manifest, "parent");
+    require_ok(parent.ok);
+    manifest.product_name = parent.span;
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::Checked);
+    require_ok(manifest.dependency_count == 2 && !buffers.host.issued[0].prepared && !buffers.host.issued[1].prepared);
+    let raw: |planner|::ManifestTextSpan = manifest.dependencies[1].locator;
+    require_ok(|views|::view_bytes_equal(@manifest.text_pool[..], |views|::FieldSpan { offset: raw.offset, length: raw.length }, "../subsystems/compiler/psi"));
+    mutable plan: |planner|::ValidatedBuildPlan;
+    |planner|::plan_build_manifest(@manifest, "source/application/product.omg", "linux_x86_64", |planner|::default_plan_request(), @mutable plan);
+    require_ok(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 1 && plan.path_dependency_count == 1);
+    require_ok(plan.resolved_dependencies[0].source_kind == |planner|::DEP_SOURCE_BUNDLED && plan.resolved_dependencies[1].source_kind == |planner|::DEP_SOURCE_PATH);
+    let path: |planner|::ManifestTextSpan = plan.resolved_dependencies[1].normalized_locator;
+    let alias: |planner|::ManifestTextSpan = plan.resolved_dependencies[1].alias;
+    require_ok(|views|::view_bytes_equal(@plan.normalized_pool[..], |views|::FieldSpan { offset: path.offset, length: path.length }, member));
+    require_ok(|views|::view_bytes_equal(@plan.normalized_pool[..], |views|::FieldSpan { offset: alias.offset, length: alias.length }, "compiler_psi"));
+
+    local_second(@mutable buffers.host, "engine");
+    require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
+    |planner|::manifest_init(@mutable manifest);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::Checked);
+    let explicit: |planner|::ManifestTextSpan = manifest.dependencies[1].alias;
+    require_ok(|views|::view_bytes_equal(@manifest.text_pool[..], |views|::FieldSpan { offset: explicit.offset, length: explicit.length }, "engine"));
+}
+
+public machine test_a_path_child_cannot_be_redirected_or_joined_as_bundled(
+    buffers: @mutable Buffers
+)
+    satisfies StagedChildrenTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    local_second(@mutable buffers.host, "engine");
+    collect(buffers, "compiler_psi");
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(collect_mixed(buffers, "subsystems/compiler/psi") in |children|::Result::InvalidRegistration);
+    require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
+
+    let member: @[u8] = "source/subsystems/compiler/psi";
+    require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
+    buffers.host.dependencies[1].source = |requests|::Source::Bundled;
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    local_second(@mutable buffers.host, "engine");
+    require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
+    require_ok(|codec|::patch_bytes(@mutable buffers.host.text[..], 14, "../subsystems/compiler/xyz"));
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::InvalidRegistration);
+    require_ok(buffers.work.pending == 0 && buffers.work.used == 0);
+
+    local_second(@mutable buffers.host, "tools");
+    require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
+    require_ok(|children|::check(@buffers.host, @mutable buffers.work) in |children|::Result::DuplicateAlias);
+    local_second(@mutable buffers.host, "engine");
+    require_ok(collect_mixed(buffers, member) in |children|::Result::Retained);
+    buffers.host.dependencies[1].service_count = 1;
+    mutable manifest: |planner|::ParsedBuildManifest;
+    |planner|::manifest_init(@mutable manifest);
+    require_ok(|planned|::apply(@buffers.host, @mutable buffers.work, @mutable manifest) in |children|::Result::InvalidRegistration);
+    require_ok(manifest.has_invalid_dependency && manifest.dependency_count == 0 && buffers.work.pending == 0);
+}
