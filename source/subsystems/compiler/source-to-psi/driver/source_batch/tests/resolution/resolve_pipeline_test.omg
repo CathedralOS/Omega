@@ -1766,6 +1766,23 @@ public machine test_direct_record_and_case_construction()
     require_ok(!(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_direct_application_lends_a_record_array_to_a_helper()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Row [copy] { key: u64; } machine first(items: @[Row]) -> u64 { transition items.length > 0 { true -> items[0].key, false -> 0 } } machine main() crashes? Trap { let rows: [Row; 2] = [Row { key: 7 }, Row { key: 9 }]; transition first(@rows[..]) == 7 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
+    let unchecked: @[u8] = "data Row [copy] { key: u64; } machine first(items: @[Row]) -> u64 { items[0].key } machine main() { let rows: [Row; 1] = [Row { key: 7 }]; let v: u64 = first(@rows[..]); }";
+    require_ok(|envelope|::parse_through_check_text(unchecked, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
+}
+
 public machine test_direct_application_borrows_record_fields()
     satisfies ResolvePipelineTests::run
     crashes? Trap
