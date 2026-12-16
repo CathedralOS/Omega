@@ -438,7 +438,7 @@ public machine run()
                 }
             }
         },
-        |args|::Invocation::PackagesCommandRun { discard_review, has_project, project_length } -> {
+        |args|::Invocation::PackagesCommandRun { update, resume, discard_review, has_project, project_length } -> {
             transition !has_project || project_length <= argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
@@ -449,7 +449,7 @@ public machine run()
                         true -> @argument[0..project_length],
                         false -> "."
                     };
-                    blocks? |packages_cmd|::run_package_command(discard_review, has_project, project_slice);
+                    blocks? |packages_cmd|::run_package_command(update, resume, discard_review, has_project, project_slice);
                 }
             }
         },

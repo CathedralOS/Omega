@@ -6,6 +6,7 @@
 // All large buffers live off-stack in OS virtual memory (`VirtualMemoryHost`)
 // so the command runs cleanly under Linux's default 8 MiB stack limit.
 
+use commands/packages/recovery.omg as publication;
 use {cli_command_policies}/policy.omg as command_policies;
 use {cli_options}/subcommands.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
@@ -1141,13 +1142,17 @@ public machine run_source_audit(
 }
 
 public machine run_package_command(
+    update: bool,
+    resume: bool,
     discard_review: bool,
     has_project: bool,
     project_path: @[u8]
 )
-    reaches |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery
+    reaches |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
+    crashes? Trap
+    crashes? Abort
 {
     let effective_path: @[u8] = match has_project {
         true -> project_path,
@@ -1197,8 +1202,30 @@ public machine run_package_command(
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 |pm_driver|::ProjectFilesVerdict::RecoveryRequired -> {
-                    |err|::ErrorConsole::write_line("omega packages: pending publication recovery required");
-                    |process_exit|::ProcessExit::exit_process(1);
+                    transition resume && !discard_review {
+                        false -> {
+                            |err|::ErrorConsole::write_line("omega packages: pending publication recovery required, use --resume with the original command");
+                            |process_exit|::ProcessExit::exit_process(1);
+                        },
+                        true -> {
+                            let result: |publication|::Outcome = blocks? |publication|::resume(effective_path, update);
+                            match result {
+                                |publication|::Outcome::Recovered -> |err|::ErrorConsole::write_line("omega packages: recovered pending publication"),
+                                _ -> {
+                                    |err|::ErrorConsole::write_line(
+                                        match result {
+                                            |publication|::Outcome::Busy -> "omega packages: another package operation holds the project lock",
+                                            |publication|::Outcome::DifferentCommand -> "omega packages: --resume must match the pending install or update",
+                                            |publication|::Outcome::InvalidIntent -> "omega packages: invalid publication journal",
+                                            |publication|::Outcome::Conflict -> "omega packages: cannot confirm the reviewed files, publication remains pending",
+                                            _ -> "omega packages: could not verify or synchronize the pending publication"
+                                        }
+                                    );
+                                    |process_exit|::ProcessExit::exit_process(1);
+                                }
+                            };
+                        }
+                    }
                 },
                 |pm_driver|::ProjectFilesVerdict::Valid ->
                     match discard_review {

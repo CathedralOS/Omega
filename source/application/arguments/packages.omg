@@ -510,6 +510,8 @@ machine finalize_packages_command(
                     match combo {
                         |tokens|::PackageArgumentStatus::Valid ->
                             |request|::Invocation::PackagesCommandRun {
+                                update: state.kind in |tokens|::PackageCommandKind::Update,
+                                resume: state.resume,
                                 discard_review: state.discard_review,
                                 has_project: state.has_project,
                                 project_length: state.project_length
