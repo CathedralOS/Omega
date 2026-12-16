@@ -857,8 +857,10 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                     && let Some(&(base, sz)) = slot_base.get(&s)
                 {
                     let off = byte_offset as usize;
-                    if off + width <= sz {
-                        apply_range(base + off, base + off + width, !writes);
+                    if let Some(end) = off.checked_add(width)
+                        && end <= sz
+                    {
+                        apply_range(base + off, base + end, !writes);
                     } else {
                         apply_range(base, base + sz, true);
                     }
@@ -872,10 +874,21 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                     .and_then(|o| slot_ptr(o.virtual_register))
                     && let Some(&(base, sz)) = slot_base.get(&s)
                 {
-                    let total_off = (off as usize) + (byte_offset as usize);
-                    if total_off + width <= sz {
-                        apply_range(base + total_off, base + total_off + width, !writes);
+                    if let Some(total_off) = (off as usize).checked_add(byte_offset as usize)
+                        && let Some(end) = total_off.checked_add(width)
+                        && end <= sz
+                    {
+                        apply_range(base + total_off, base + end, !writes);
                     } else {
+                        apply_range(base, base + sz, true);
+                    }
+                }
+                for op in inst.operands.iter().skip(1) {
+                    if !matches!(op.access, RegisterOperandAccess::Def)
+                        && let Some((FrameStorageSlotId::Local(s), _)) =
+                            slot_ptr(op.virtual_register)
+                        && let Some(&(base, sz)) = slot_base.get(&s)
+                    {
                         apply_range(base, base + sz, true);
                     }
                 }
@@ -890,8 +903,10 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                 {
                     let total_off = off as usize;
                     let w = spec.out_bytes as usize;
-                    if total_off + w <= sz {
-                        apply_range(base + total_off, base + total_off + w, false);
+                    if let Some(end) = total_off.checked_add(w)
+                        && end <= sz
+                    {
+                        apply_range(base + total_off, base + end, false);
                     }
                 }
                 for (i, &width) in spec.in_widths.iter().take(spec.in_count).enumerate() {
@@ -903,8 +918,10 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                     {
                         let total_off = off as usize;
                         let w = width as usize;
-                        if total_off + w <= sz {
-                            apply_range(base + total_off, base + total_off + w, true);
+                        if let Some(end) = total_off.checked_add(w)
+                            && end <= sz
+                        {
+                            apply_range(base + total_off, base + end, true);
                         } else {
                             apply_range(base, base + sz, true);
                         }
@@ -1028,8 +1045,9 @@ pub(super) fn eliminate_dead_local_stores_cfg(
                             .first()
                             .and_then(|o| slot_ptr(o.virtual_register))
                         && slot_base.contains_key(&s)
+                        && let Some(total_off) = (off as usize).checked_add(byte_offset as usize)
                     {
-                        Some((s, (off as usize) + (byte_offset as usize), width))
+                        Some((s, total_off, width))
                     } else {
                         None
                     }
@@ -1037,12 +1055,14 @@ pub(super) fn eliminate_dead_local_stores_cfg(
             };
             if let Some((s, off, width)) = write_loc {
                 let (base, sz) = slot_base[&s];
-                if off + width <= sz {
+                if let Some(end) = off.checked_add(width)
+                    && end <= sz
+                {
                     let prov_ok = is_pure_provenance(&inst.provenance)
                         || (can_transfer_work
                             && inst.provenance.obligations.is_empty()
                             && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term));
-                    if !bitset_any_in_range(&cur, base + off, base + off + width)
+                    if !bitset_any_in_range(&cur, base + off, base + end)
                         && prov_ok
                         && !is_protected(inst.id)
                     {
@@ -1936,6 +1956,12 @@ pub(super) fn dce_and_copy_prop_with_policy(
         let mut escaped_slots: FlatSet<FrameStorageSlotId> = FlatSet::new();
         for block in &function.blocks {
             for inst in &block.instructions {
+                if let SelectedInstructionKind::FrameAddress { slot, .. } = inst.kind
+                    && (inst.operands.is_empty()
+                        || !frame_slot_ptr.contains_key(inst.operands[0].virtual_register.0))
+                {
+                    escaped_slots.insert(slot);
+                }
                 for (pos, op) in inst.operands.iter().enumerate() {
                     if matches!(op.access, RegisterOperandAccess::Def) {
                         continue;
@@ -1943,14 +1969,21 @@ pub(super) fn dce_and_copy_prop_with_policy(
                     let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0) else {
                         continue;
                     };
-                    let safe_use = (pos == 0
-                        && (matches!(
+                    let safe_propagated_ptr = pos == 0
+                        && matches!(
                             inst.kind,
                             SelectedInstructionKind::CopyI64
                                 | SelectedInstructionKind::AddressOffset { .. }
-                                | SelectedInstructionKind::CopyBytes
-                                | SelectedInstructionKind::ZeroBytes
-                        ) || pointer_access(&inst.kind).is_some()))
+                        )
+                        && inst.operands.len() == 2
+                        && frame_slot_ptr.contains_key(inst.operands[1].virtual_register.0);
+                    let safe_use = safe_propagated_ptr
+                        || (pos == 0
+                            && (matches!(
+                                inst.kind,
+                                SelectedInstructionKind::CopyBytes
+                                    | SelectedInstructionKind::ZeroBytes
+                            ) || pointer_access(&inst.kind).is_some()))
                         || (pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
                         || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
                     let is_call_arg = matches!(
@@ -1969,6 +2002,28 @@ pub(super) fn dce_and_copy_prop_with_policy(
             for op in &term.operands {
                 if let Some(&(slot, _)) = frame_slot_ptr.get(op.virtual_register.0) {
                     escaped_slots.insert(slot);
+                }
+            }
+            for succ in terminator_successors(&block.terminator) {
+                successor_registers(succ, |role, register| {
+                    if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter)
+                        && let Some(&(slot, _)) = frame_slot_ptr.get(register.0)
+                    {
+                        escaped_slots.insert(slot);
+                    }
+                });
+                for sb in &succ.structural_bindings {
+                    if let selected_instructions::SelectedStructuralTransport::Address {
+                        base: selected_instructions::SelectedAddressBase::Local(s),
+                        ..
+                    }
+                    | selected_instructions::SelectedStructuralTransport::ScalarReference {
+                        base: selected_instructions::SelectedAddressBase::Local(s),
+                        ..
+                    } = sb.transport
+                    {
+                        escaped_slots.insert(FrameStorageSlotId::Local(s));
+                    }
                 }
             }
         }
@@ -3565,5 +3620,352 @@ mod liveness_worklist_tests {
         // Block 0: live_out[0] = 0b1010 -> live_in[0] = 0b1010.
         assert_eq!(live_out, vec![0b1010, 0b1111, 0b1110, 0]);
         assert_eq!(live_in, vec![0b1010, 0b1011, 0b1111, 0b1000]);
+    }
+
+    #[test]
+    fn forward_split_store32_refuses_slot_escaping_on_successor_binding_or_borrowed_case() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let packed_keys = PackedRegKeys::from_keys(&keys, &env).unwrap();
+        let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let vec_class = env.constraint(packed_keys.shuffle_reg).unwrap().operands[0].class;
+        let slot = LocalStorageSlotId::Structural {
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        };
+        let target_b = semantic_vocabulary::BlockId::new(2).unwrap();
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let ptr_v = VirtualRegisterId(0);
+        let lo_v = VirtualRegisterId(1);
+        let hi_v = VirtualRegisterId(2);
+        let load_v = VirtualRegisterId(3);
+        let param_v = VirtualRegisterId(4);
+        let mk_op = |ordinal, vreg, access| SelectedOperand {
+            operand: ordinal,
+            virtual_register: vreg,
+            class: gpr_class,
+            access,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id, kind, constraint, operands| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint,
+            operands,
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let build_func = |escape_kind: u8| -> SelectedFunction {
+            let mut bindings = Vec::new();
+            let mut structural_case = None;
+            if escape_kind == 1 {
+                bindings.push(selected_instructions::SelectedValueBinding {
+                    semantic: operation_operands::values::ValueBinding {
+                        argument: semantic_vocabulary::ValueId::new(1).unwrap(),
+                        parameter: semantic_vocabulary::ValueId::new(2).unwrap(),
+                        scalar_type: u64_ty,
+                    },
+                    transport: selected_instructions::SelectedValueTransport::Registers {
+                        argument: ptr_v,
+                        parameter: param_v,
+                    },
+                });
+            } else if escape_kind == 2 {
+                structural_case = Some(selected_instructions::SelectedStructuralCaseEdge {
+                    source: selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                        pointer: ptr_v,
+                        byte_size: 8,
+                    },
+                    case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+                    case_tag: 0,
+                    payloads: vec![],
+                    cleanup_actions: vec![],
+                });
+            }
+            SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
+                        id: slot,
+                        byte_size: 8,
+                        alignment: 8,
+                    }],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![ptr_v, lo_v, hi_v, load_v, param_v]
+                        .into_iter()
+                        .map(|id| VirtualRegister {
+                            id,
+                            scalar_type: u64_ty,
+                            class: gpr_class,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(0),
+                                operand: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        })
+                        .collect(),
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![
+                    selected_instructions::SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: selected_instructions::SelectedBlockOrigin::Source(
+                            semantic_vocabulary::BlockId::new(1).unwrap(),
+                        ),
+                        instructions: vec![
+                            mk_inst(
+                                0,
+                                SelectedInstructionKind::FrameAddress {
+                                    slot: FrameStorageSlotId::Local(slot),
+                                    byte_offset: 0,
+                                },
+                                keys.copy_i64,
+                                vec![mk_op(0, ptr_v, RegisterOperandAccess::Def)],
+                            ),
+                            mk_inst(
+                                1,
+                                SelectedInstructionKind::Store {
+                                    byte_size: 4,
+                                    byte_offset: 0,
+                                },
+                                keys.copy_i64,
+                                vec![
+                                    mk_op(0, ptr_v, RegisterOperandAccess::Use),
+                                    mk_op(1, lo_v, RegisterOperandAccess::Use),
+                                ],
+                            ),
+                            mk_inst(
+                                2,
+                                SelectedInstructionKind::Store {
+                                    byte_size: 4,
+                                    byte_offset: 4,
+                                },
+                                keys.copy_i64,
+                                vec![
+                                    mk_op(0, ptr_v, RegisterOperandAccess::Use),
+                                    mk_op(1, hi_v, RegisterOperandAccess::Use),
+                                ],
+                            ),
+                            mk_inst(
+                                3,
+                                SelectedInstructionKind::Load64 { byte_offset: 0 },
+                                keys.copy_i64,
+                                vec![
+                                    mk_op(0, ptr_v, RegisterOperandAccess::Use),
+                                    mk_op(1, load_v, RegisterOperandAccess::Def),
+                                ],
+                            ),
+                        ],
+                        terminator: SelectedTerminator::Jump {
+                            instruction: mk_inst(
+                                4,
+                                SelectedInstructionKind::Jump,
+                                keys.jump,
+                                vec![],
+                            ),
+                            successor: selected_instructions::SelectedSuccessor {
+                                block: SelectedBlockId(1),
+                                psi_edge: Some(semantic_vocabulary::EdgeId::new(1).unwrap()),
+                                source_target: target_b,
+                                role: SelectedSuccessorRole::Semantic,
+                                bindings,
+                                structural_bindings: vec![],
+                                structural_case,
+                                work: vec![],
+                            },
+                        },
+                    },
+                    selected_instructions::SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: selected_instructions::SelectedBlockOrigin::Source(target_b),
+                        instructions: vec![],
+                        terminator: SelectedTerminator::Return {
+                            instruction: mk_inst(
+                                5,
+                                SelectedInstructionKind::ReturnUnit,
+                                keys.return_unit,
+                                vec![],
+                            ),
+                            psi_return_edge: semantic_vocabulary::EdgeId::new(2).unwrap(),
+                        },
+                    },
+                ]
+                .into(),
+            }
+        };
+
+        // Positive control: non-escaping slot forwards the adjacent 32-bit stores into Load64.
+        let mut non_escaping = build_func(0);
+        let (mut next_i, mut next_v) = (100u32, 100u32);
+        let forwarded = forward_split_store32_to_load64(
+            &mut non_escaping,
+            &env,
+            &keys,
+            &packed_keys,
+            vec_class,
+            gpr_class,
+            |_| false,
+            &mut next_i,
+            &mut next_v,
+            |_| {},
+        );
+        assert_eq!(forwarded, vec![slot]);
+
+        // Negative twins: escaping via successor register binding or borrowed structural_case
+        // dispatch pointer must not forward or report the slot as non-escaping.
+        for escape_kind in [1u8, 2u8] {
+            let mut escaping = build_func(escape_kind);
+            let (mut ni, mut nv) = (100u32, 100u32);
+            let fwd = forward_split_store32_to_load64(
+                &mut escaping,
+                &env,
+                &keys,
+                &packed_keys,
+                vec_class,
+                gpr_class,
+                |_| false,
+                &mut ni,
+                &mut nv,
+                |_| {},
+            );
+            assert!(
+                fwd.is_empty(),
+                "escape_kind {escape_kind} must block forwarding and non-escaping classification"
+            );
+        }
+    }
+
+    #[test]
+    fn dead_local_store_cfg_fails_closed_when_slot_pointer_is_stored_as_value() {
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+        let slot = LocalStorageSlotId::Structural {
+            place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+            operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        };
+        let ptr_v = VirtualRegisterId(0);
+        let dst_v = VirtualRegisterId(1);
+        let val_v = VirtualRegisterId(2);
+        let mk_op = |ordinal, vreg, access| SelectedOperand {
+            operand: ordinal,
+            virtual_register: vreg,
+            class: gpr_class,
+            access,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id, kind, operands| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: keys.copy_i64,
+            operands,
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let mut func = SelectedFunction {
+            contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: vec![selected_instructions::SelectedLocalStorageSlot {
+                    id: slot,
+                    byte_size: 8,
+                    alignment: 8,
+                }],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                structural_block_parameters: vec![],
+                virtual_registers: vec![],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![selected_instructions::SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: selected_instructions::SelectedBlockOrigin::Source(
+                    semantic_vocabulary::BlockId::new(1).unwrap(),
+                ),
+                instructions: vec![
+                    mk_inst(
+                        0,
+                        SelectedInstructionKind::Store {
+                            byte_size: 8,
+                            byte_offset: 0,
+                        },
+                        vec![
+                            mk_op(0, ptr_v, RegisterOperandAccess::Use),
+                            mk_op(1, val_v, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                    // Store `ptr_v` itself as the value into an unrelated pointer `dst_v`.
+                    mk_inst(
+                        1,
+                        SelectedInstructionKind::Store {
+                            byte_size: 8,
+                            byte_offset: 0,
+                        },
+                        vec![
+                            mk_op(0, dst_v, RegisterOperandAccess::Use),
+                            mk_op(1, ptr_v, RegisterOperandAccess::Use),
+                        ],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(2, SelectedInstructionKind::ReturnUnit, vec![]),
+                    psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+
+        let mut slot_sizes = SlotMap::new();
+        slot_sizes.insert(slot, 8usize);
+        let mut local_slots = FlatSet::new();
+        local_slots.insert(slot);
+        let mut frame_slot_ptr = StampMap::new();
+        frame_slot_ptr.insert(ptr_v.0, (FrameStorageSlotId::Local(slot), 0));
+        let edge_reads = FlatMap::new();
+        let const_u64 = StampMap::new();
+        let protected = StampSet::new();
+
+        let removed = eliminate_dead_local_stores_cfg(
+            &mut func,
+            &slot_sizes,
+            &local_slots,
+            &frame_slot_ptr,
+            &edge_reads,
+            &const_u64,
+            &protected,
+        );
+        assert!(
+            !removed,
+            "storing a local slot pointer as a value must keep prior stores to that slot live"
+        );
     }
 }
