@@ -48,13 +48,6 @@ pub enum TerminalInterpretError {
     },
     ResidentStorage(TerminalEffectRejection),
     AffineFrontierMismatch,
-    NominalCleanupHasLiveLoans {
-        cleanup: terminal_psi::OwnedCleanupInvocation,
-        backing_identity: u64,
-        backing_path: Vec<terminal_psi::StructuralPathSegment>,
-        loan_carriers: Vec<(u64, Vec<terminal_psi::StructuralPathSegment>)>,
-        loan_carrier_homes: Vec<(PlaceId, crate::boundary::values::TerminalStructuralValue)>,
-    },
     StructuralReturnAffineFrontierMismatch {
         source: PlaceId,
         expected: Vec<terminal_psi::StructuralAffineDiscard>,
@@ -255,7 +248,6 @@ pub use psi_provider_selections::ProviderInstallationError;
 #[derive(Debug)]
 pub enum TerminalArtifactInterpretError {
     Synchronization(psi_provider_selections::PrivateWaitFailure),
-    ArtifactDecode(terminal_codec::CanonicalTerminalArtifactError),
     SemanticDecode(terminal_codec::CodecError),
     Execution(TerminalInterpretError),
 }

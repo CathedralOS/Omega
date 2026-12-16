@@ -58,7 +58,6 @@ pub enum CodecError {
     InvalidIdentityFormation(String),
     MalformedProposition(PropositionError),
     IntegerWidthClosure(semantic_vocabulary::IntegerWidthClosureError),
-    ObligationLedgerMismatch,
     /// The encoded input is larger than the receiving host admits. This is a
     /// resource refusal, not malformed input.
     InputTooLarge {
