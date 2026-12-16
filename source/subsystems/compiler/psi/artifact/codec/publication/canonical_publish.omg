@@ -2746,7 +2746,18 @@ machine intern_storage_type(
 {
     transition {
         slot >= input.structural_types.length -> 0,
+        element > input.structural_type_count || element > input.structural_types.length -> 0,
         slot == input.structural_type_count -> {
+            // A scalar and a zero-length array have no owned children.
+            // A populated array inherits each cleanup fact independently.
+            let no_code: bool = match element > 0 && length != 0 {
+                true -> input.structural_types[element - 1].no_code_affine_cleanup,
+                false -> true
+            };
+            let descriptors: bool = match element > 0 && length != 0 {
+                true -> input.structural_types[element - 1].descriptor_cleanup,
+                false -> true
+            };
             let start: u64 = push_name_bytes(input, description);
             transition start < CANONICAL_MAX_NAMES {
                 false -> 0,
@@ -2760,6 +2771,8 @@ machine intern_storage_type(
                         name_start: start,
                         name_len: description.length,
                         multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+                        no_code_affine_cleanup: no_code,
+                        descriptor_cleanup: descriptors,
                         shape_tag: tag,
                         target_type: element,
                         array_length: length,
@@ -2782,7 +2795,7 @@ machine intern_storage_type(
                         true -> row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && same_scalar_wire(row.primitive_scalar, scalar),
                         false -> row.shape_tag == |stype|::TAG_FIXED_ARRAY && row.target_type == element && row.array_length == length
                     };
-                    transition kind && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED {
+                    transition kind && row.id == slot + 1 && !row.owns_linear_claim && row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED {
                         true -> row.id,
                         false -> 0
                     }
