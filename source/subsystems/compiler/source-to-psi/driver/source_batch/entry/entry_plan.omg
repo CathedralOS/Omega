@@ -36,7 +36,15 @@ public data Plan [copy] {
     helper_type: u32;
 }
 
+// Calling records, their field types and their predicates use the same
+// syntax indices as unrelated occurrences in the provider and helper files.
+public data RecordPage {
+    binding: |bindings|::ResolvedPage;
+    types: |pages|::TypedPage;
+}
+
 public machine check(
+    records_page: @mutable RecordPage,
     input: @[u8],
     file: |driver|::EntryContractSourceFile,
     imported: |driver|::EntryContractSourceFile,
@@ -64,6 +72,7 @@ public machine check(
                             match provider {
                                 |calling|::Policy::Named { import_index, conformance_index,.. } ->
                                     bind(
+                                        records_page,
                                         @input[a..a + size],
                                         file.source_id,
                                         @input[b..b + width],
@@ -88,6 +97,7 @@ public machine check(
 // The calling file and the alias have already passed installed contract
 // selection. Keep the imported declarations in their own module scope.
 machine bind(
+    records_page: @mutable RecordPage,
     source: @[u8],
     source_id: u64,
     imported: @[u8],
@@ -127,7 +137,7 @@ machine bind(
                     table.file_alias_count = 1;
                     table.has_file_selection = true;
                     |types|::extend_typed_side_table(table, typed, first);
-                    let ready: bool = type_fields(imported, page, scope, table, typed);
+                    let ready: bool = type_fields(records_page, vocabulary_id, row.generation, imported, page, scope, table, typed);
                     let next: u64 = table.symbol_count as u64;
                     let item: |parser|::Root = roots.items[conformance_index];
                     match item {
@@ -209,6 +219,9 @@ machine index_imports(
 // types in the shared symbol table and restore the provider's occurrence
 // bindings on every exit, including a refused field.
 machine type_fields(
+    records_page: @mutable RecordPage,
+    source_id: u64,
+    generation: u32,
     source: @[u8],
     roots: @|parser|::ParsedRootItems,
     scope: u32,
@@ -222,7 +235,16 @@ machine type_fields(
     |pages|::save_page(typed, @mutable saved);
     |pages|::load_binding(@imported, table);
     |pages|::load_page(@blank, typed);
-    let ready: bool = fields(source, roots, scope, table, typed, 0);
+    mutable record_symbols: [u32; |parser|::ROOT_ITEM_CAPACITY] = zero_value::<[u32; |parser|::ROOT_ITEM_CAPACITY]>();
+    let ready: bool = fields(source, roots, scope, table, typed, 0) && predicates(source, roots, table, typed, @mutable record_symbols[..], source_id, 0);
+    records_page.binding = |pages|::current_binding(table);
+    records_page.binding.root_syms = record_symbols;
+    records_page.binding.source_id = source_id;
+    records_page.binding.generation = generation;
+    records_page.types.source_id = source_id;
+    records_page.types.generation = generation;
+    records_page.types.module_scope = scope;
+    |pages|::save_page(typed, @mutable records_page.types);
     |pages|::load_page(@saved, typed);
     |pages|::load_binding(@provider, table);
     ready
@@ -521,6 +543,7 @@ public machine clear_shapes(
 }
 
 public machine bind_shapes(
+    records_page: @RecordPage,
     input: @[u8],
     entry: |driver|::EntryContractSourceFile,
     shapes: |driver|::EntryContractSourceFile,
@@ -581,7 +604,7 @@ public machine bind_shapes(
                                     |types|::extend_typed_side_table(@workspace.symbols, typed, first);
                                     let ready: bool = type_shapes(source, page, @mutable workspace.symbols, typed);
                                     ready && resolve_provider_helper(entry_source, @workspace.page.roots, plan, @mutable workspace.symbols, typed)
-                                        && prepare_policy(entry_source, source, vocabulary, entry.source_id, generation, plan, typed, workspace, page)
+                                        && prepare_policy(records_page, entry_source, source, vocabulary, entry.source_id, generation, plan, typed, workspace, page)
                                 }
                             }
                         }
@@ -824,6 +847,7 @@ machine resolve_provider_helper(
 // The provider and the imported helper page can reuse a call index. Only a
 // closed specialization on the provider page may satisfy the plan slot.
 public machine prepare_policy(
+    records_page: @RecordPage,
     source: @[u8],
     helper_source: @[u8],
     vocabulary: @|parser|::ParsedRootItems,
@@ -874,7 +898,19 @@ public machine prepare_policy(
                 @mutable facts,
                 @mutable helpers.policy.lowered.facts
             );
-            transition ready && |lowering|::lower_policy(
+            let records_ready: bool = ready && records_page.binding.module_scope == plan.scope && records_page.binding.generation == generation
+                && |lowering|::lower_records(
+                vocabulary,
+                @records_page.binding,
+                @records_page.types,
+                @mutable workspace.symbols,
+                typed,
+                @mutable helpers.policy.lowered.facts,
+                @mutable helpers.policy.lowered.program
+            );
+            |pages|::load_binding(@entry, @mutable workspace.symbols);
+            |pages|::load_page(@provider, typed);
+            transition records_ready && |lowering|::lower_policy(
                     source,
                     @workspace.page,
                     @entry,
@@ -916,4 +952,42 @@ public machine forwards_to(
         owner.machine,
         helper
     )
+}
+
+// Type constraints after every field signature is available, including
+// projections through declarations later in the calling file.
+machine predicates(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    table: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @mutable |typed|::TypedSyntaxSideTable,
+    symbols: @mutable [u32],
+    source_id: u64,
+    index: u64
+) -> bool
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        !|typed|::is_ok(typed) -> false,
+        index == roots.count -> true,
+        index >= roots.items.length || index >= symbols.length -> false,
+        _ -> {
+            let root: |parser|::Root = roots.items[index];
+            let ready: bool = match root {
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } -> {
+                            let symbol: u32 = |symbols|::find_child_by_decl_and_kind(table, table.active_module, index as u32, |symbols|::KIND_DATA);
+                            symbols[index] = symbol;
+                            |typing|::type_domain_predicates(source, @roots.tables, table, @roots.clauses, definition.requires_facts, typed);
+                            symbol != |symbols|::SYMBOL_NONE && definition.name.source_span.source_id == source_id
+                        },
+                        _ -> true
+                    },
+                _ -> true
+            };
+            ready && predicates(source, roots, table, typed, symbols, source_id, index + 1)
+        }
+    }
 }

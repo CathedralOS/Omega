@@ -174,7 +174,6 @@ public machine lower_policy(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     body: @mutable PolicyProgram
 ) -> bool {
-    clear_policy(body);
     let first: ModuleResult = visit(Pass::Machines, source, parsed, entry, provider, @facts[0], resolved, typed, @mutable body.facts, @mutable body.program);
     let result: ModuleResult = match first in ModuleResult::Complete {
         false -> first,
@@ -466,4 +465,33 @@ machine run_pass(
             }
         }
     }
+}
+
+// Keep specialization IDs and layouts shared, but switch all syntax-indexed
+// inputs together. The caller restores the provider binding and types.
+public machine lower_records(
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) -> bool {
+    mutable saved: |prepare|::PreparedPage;
+    |prepare|::save_page(prepared, @mutable saved);
+    let ready: bool = roots.count > 0 && roots.count <= roots.items.length && |prepare|::prepare_records(roots, binding, types, resolved, typed, prepared);
+    match ready && roots.count <= roots.items.length {
+        true -> {
+            let empty: [u8; 0] = [];
+            emit(Pass::Records, @empty[..], @empty[..], roots, @binding.root_syms[..], resolved, typed, prepared, program, 0);
+            match |lpir|::is_ok(program) {
+                true -> |record_storage|::close_defaults(typed, program),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+    |prepare|::load_page(@saved, prepared);
+    ready && |lpir|::is_ok(program)
 }

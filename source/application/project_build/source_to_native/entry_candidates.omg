@@ -190,6 +190,7 @@ public machine project_installed_entry(
                             generation,
                             names
                         ) || (slot.owner != |targets|::PROFILE_UEFI_X64 && (workspace.file_index >= sources.files.length || !|plans|::bind_shapes(
+                            @names.records_page,
                             input,
                             sources.files[workspace.file_index],
                             shapes,

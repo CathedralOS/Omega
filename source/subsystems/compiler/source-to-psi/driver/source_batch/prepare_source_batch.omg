@@ -15,6 +15,7 @@ data Pass [copy] {
     case Declarations;
     case Bodies;
     case Requested;
+    case Records;
 }
 
 machine prepare_page(
@@ -91,6 +92,7 @@ machine prepare_roots(
             let declarations: bool = phase in Pass::Declarations;
             let root: |parser|::Root = roots.items[index];
             match root {
+                _ if phase in Pass::Records && !(root in |parser|::Root::Data) -> {},
                 |parser|::Root::Machine { declaration } -> {
                     let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_MACHINE, prepared);
                     match {
@@ -105,9 +107,13 @@ machine prepare_roots(
                     match item {
                         |records|::DataItem::Definition { definition } -> {
                             let sym: u32 = lookup(resolved, symbols, index, |rside|::KIND_DATA, prepared);
-                            match declarations {
+                            match declarations || phase in Pass::Records {
                                 true -> |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, sym, prepared),
-                                false -> |stage04_prepare|::prepare_predicates(sym, @roots.tables, resolved, typed, definition.requires_facts, false, prepared)
+                                false -> {}
+                            };
+                            match !declarations && |pside|::is_ok(prepared) {
+                                true -> |stage04_prepare|::prepare_predicates(sym, @roots.tables, resolved, typed, definition.requires_facts, false, prepared),
+                                false -> {}
                             };
                         },
                         _ -> {}
@@ -318,43 +324,6 @@ machine finish(
     }
 }
 
-// The installed calling vocabulary supplies layout declarations without
-// executable roots. Visit each record in its original module scope. In
-// particular, the second field of a record cannot inherit offset zero.
-machine prepare_layouts(
-    roots: @|parser|::ParsedRootItems,
-    scope: u32,
-    source_id: u64,
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    prepared: @mutable |pside|::PreparedSyntaxSideTable,
-    index: u64
-)
-    requires index <= roots.count && roots.count <= roots.items.length
-    terminates by roots.count - index
-{
-    transition index < roots.count && |pside|::is_ok(prepared) {
-        false -> {},
-        true -> {
-            let root: |parser|::Root = roots.items[index];
-            match root {
-                |parser|::Root::Data { item } ->
-                    match item {
-                        |records|::DataItem::Definition { definition } -> {
-                            let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, scope, index as u32, |rside|::KIND_DATA);
-                            match symbol != |rside|::SYMBOL_NONE && definition.name.source_span.source_id == source_id {
-                                true -> |stage04_prepare|::prepare_data_layout(@roots.tables, resolved, definition, symbol, prepared),
-                                false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol)
-                            }
-                        },
-                        _ -> {}
-                    },
-                _ -> {}
-            };
-            prepare_layouts(roots, scope, source_id, resolved, prepared, index + 1)
-        }
-    }
-}
-
 // Preparing a named policy requires the concrete body of its forwarder.
 // A boundary call or a target selected only on the helper page cannot
 // stand in for the provider's closed machine specialization.
@@ -388,7 +357,6 @@ public machine prepare_forwarding_call(
             // These pages belong to distinct workspaces. Borrow them in place
             // and restore the provider's occurrences on refusal as well.
             |stage04_prepare|::init_prepared_side_table(prepared);
-            prepare_layouts(vocabulary, scope, vocabulary_id, resolved, prepared, 0);
             let first: ModuleResult = visit(roots, entry, entry_types, Pass::Declarations, resolved, typed, prepared, @mutable output[0]);
             let declarations: ModuleResult = match first in ModuleResult::Complete {
                 true -> visit(helpers, imported, helper_types, Pass::Declarations, resolved, typed, prepared, @mutable output[1]),
@@ -514,4 +482,27 @@ public machine prepare_with_entry(
             false -> result
         }
     }
+}
+
+// A calling vocabulary supplies data declarations, without contributing
+// executable roots. Start its occurrences empty even on repeated requests.
+public machine prepare_records(
+    roots: @|parser|::ParsedRootItems,
+    binding: @|resolve|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) -> bool {
+    mutable page: PreparedPage;
+    binding.module_scope > |rside|::ROOT_SYMBOL && binding.source_id > 0 && visit(
+        roots,
+        binding,
+        types,
+        Pass::Records,
+        resolved,
+        typed,
+        prepared,
+        @mutable page
+    ) in ModuleResult::Complete
 }

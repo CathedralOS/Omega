@@ -115,6 +115,7 @@ public machine physical_slot_and_storage_parent(
         true -> {
             let source: @[u8] = @storage.bytes[source_start..source_start + size];
             require_true(!|plans|::prepare_policy(
+                @storage.names.records_page,
                 source,
                 helpers,
                 @storage.calling_page.roots,
@@ -126,6 +127,7 @@ public machine physical_slot_and_storage_parent(
                 @mutable storage.shapes
             ));
             require_true(!|plans|::prepare_policy(
+                @storage.names.records_page,
                 source,
                 helpers,
                 @storage.calling_page.roots,
@@ -139,6 +141,7 @@ public machine physical_slot_and_storage_parent(
             wrong = storage.names.plan;
             wrong.vocabulary_id = 99;
             require_true(!|plans|::prepare_policy(
+                @storage.names.records_page,
                 source,
                 helpers,
                 @storage.calling_page.roots,
@@ -150,6 +153,7 @@ public machine physical_slot_and_storage_parent(
                 @mutable storage.shapes
             ));
             require_true(!|plans|::prepare_policy(
+                @storage.names.records_page,
                 source,
                 "",
                 @storage.calling_page.roots,
@@ -163,6 +167,7 @@ public machine physical_slot_and_storage_parent(
             require_true(storage.shapes.policy.lowered.program.machine_count == 0);
             require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, storage.names.plan.helper, storage.names.source_id));
             require_true(|plans|::prepare_policy(
+                @storage.names.records_page,
                 source,
                 helpers,
                 @storage.calling_page.roots,
