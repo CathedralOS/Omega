@@ -302,15 +302,15 @@ public machine test_typed_build_candidates_require_selected_machine_signatures()
             let signature: u32 = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_UNIT);
             typed.sym_types[slot] = signature;
             // Inserting a symbol without an authored identifier cannot make it an entry.
-            require_true(|es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output) == 0);
+            require_true(|es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output[..]) == 0);
             resolved.machine_name_spans[slot] = |rel|::SyntaxSourceSpan {
                 source_id: 4294967305u64,
                 span: |rel|::SyntaxSpan { start: 8, end: 13 }
             };
             typed.sym_types[slot] = |types|::TYPE_BOOL;
-            require_true(|es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output) == 0);
+            require_true(|es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output[..]) == 0);
             typed.sym_types[slot] = signature;
-            let count: u64 = |es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output);
+            let count: u64 = |es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output[..]);
             let selected: |es|::BuildMachineSelectResult = |es|::select_unique_build_machine(@output[..], count, 4294967305u64, 8, 13);
             require_true(count == 1 && selected.status == |es|::ADMIT_OK && selected.symbol_id == sym as u64);
 
@@ -318,13 +318,13 @@ public machine test_typed_build_candidates_require_selected_machine_signatures()
             selection.kind = |sources|::SEL_EXPLICIT;
             selection.flag_len = 10;
             selection.flags[9] = true;
-            let high: u64 = |es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output);
+            let high: u64 = |es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output[..]);
             require_true(|es|::select_unique_build_machine(@output[..], high, 4294967305u64, 8, 13).status == |es|::ADMIT_ERR_NO_MATCH);
             resolved.machine_name_spans[slot].source_id = 9;
-            let low: u64 = |es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output);
+            let low: u64 = |es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output[..]);
             require_true(|es|::select_unique_build_machine(@output[..], low, 9, 8, 13).status == |es|::ADMIT_OK);
             typed.refusal.kind = |types|::TYPE_REFUSAL_TYPE_MISMATCH;
-            require_true(|es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output) == 0);
+            require_true(|es|::typed_machine_candidates(@resolved, @typed, @selection, @mutable output[..]) == 0);
         }
     };
 }
@@ -858,7 +858,7 @@ machine fill_path_pool(
 {
     mutable stem: [u8; 124];
     initialize(@mutable stem[..], 0);
-    fill(imports, @mutable stem, 0);
+    fill(imports, @mutable stem[..], 0);
     require_true(imports.used +| 11 == imports.paths.length);
     require_true(|authored|::enqueue_local("product", imports) == 96);
     require_true(imports.used == imports.paths.length && imports.local_count == 97);
@@ -881,10 +881,10 @@ machine fill_path_pool(
 
     machine fill(
         input: @mutable |authored|::EntryImports,
-        path: @mutable [u8; 124],
+        path: @mutable [u8],
         i: u64
     )
-        requires i <= 96
+        requires i <= 96 && 96 <= path.length
         terminates by 96 - i
         crashes? Trap
     {

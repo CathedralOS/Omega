@@ -367,7 +367,7 @@ machine closure(
 ) -> bool {
     selection.product = product;
     mutable expanded: [bool; FILE_COUNT];
-    (product || entry.entry_length == 0) && entry.count <= entry.edges.length && add_entry(entry, selection, 0) && expand(selection, @mutable expanded, 0)
+    (product || entry.entry_length == 0) && entry.count <= entry.edges.length && add_entry(entry, selection, 0) && expand(selection, @mutable expanded[..], 0)
         && (product || add_core(selection, FILE_COUNT, 0))
 
     machine add_entry(
@@ -400,7 +400,7 @@ machine closure(
     // distinct, but a shared file contributes its outgoing edges just once.
     machine expand(
         selection: @mutable Selection,
-        expanded: @mutable [bool; FILE_COUNT],
+        expanded: @mutable [bool],
         index: u64
     ) -> bool
         requires index <= IMPORT_CAPACITY
