@@ -1163,3 +1163,294 @@ fn closes_path_based_static_type_arguments_across_nested_generic_calls() {
         &[TypeId::U64.raw()]
     );
 }
+
+#[test]
+fn folds_compound_struct_and_array_constants_and_const_symbol_projections() {
+    let mut syntax = SyntaxTrees::new(SourceId(12));
+
+    // const INNER = Inner { flag: true };
+    // const OUTER = Outer { count: 24, inner: Inner { flag: true } };
+    // const COUNT = OUTER.count;
+    // const ITEMS = [10, 20];
+    // const SECOND = ITEMS[1];
+    let lit_true = syntax.expressions.insert(ExpressionNode::Boolean(true));
+    let inner_fields = syntax
+        .expressions
+        .insert_struct_fields([TableStructLiteralField {
+            qualifier: None,
+            name: Identifier::generated("flag"),
+            value: lit_true,
+        }]);
+    let inner_literal =
+        syntax
+            .expressions
+            .insert(ExpressionNode::StructLiteral(TableStructLiteral {
+                zero_omitted_fields: false,
+                application_type: Default::default(),
+                constructor_name: Identifier::generated("Inner"),
+                fields: inner_fields,
+            }));
+    let lit_24 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(24)));
+    let outer_fields = syntax.expressions.insert_struct_fields([
+        TableStructLiteralField {
+            qualifier: None,
+            name: Identifier::generated("count"),
+            value: lit_24,
+        },
+        TableStructLiteralField {
+            qualifier: None,
+            name: Identifier::generated("inner"),
+            value: inner_literal,
+        },
+    ]);
+    let outer_literal =
+        syntax
+            .expressions
+            .insert(ExpressionNode::StructLiteral(TableStructLiteral {
+                zero_omitted_fields: false,
+                application_type: Default::default(),
+                constructor_name: Identifier::generated("Outer"),
+                fields: outer_fields,
+            }));
+    let const_outer = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("OUTER"),
+        initializer: outer_literal,
+        ..Default::default()
+    })));
+
+    let ref_outer = syntax.expressions.insert(ExpressionNode::Name {
+        members: Default::default(),
+        application: None,
+    });
+    let outer_count = syntax
+        .expressions
+        .insert(ExpressionNode::Member(TableMemberExpression {
+            receiver: ref_outer,
+            member: Identifier::generated("count"),
+            position: None,
+            access_source_span: Default::default(),
+            qualifier: None,
+            case_variant: None,
+        }));
+    let const_count = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("COUNT"),
+        initializer: outer_count,
+        ..Default::default()
+    })));
+
+    let lit_10 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(10)));
+    let lit_20 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(20)));
+    let arr_first = syntax.expressions.append_expression_handle(lit_10);
+    let _ = syntax.expressions.append_expression_handle(lit_20);
+    let arr_literal =
+        syntax
+            .expressions
+            .insert(ExpressionNode::ArrayLiteral(HandleSpan::from_parts(
+                arr_first, 2,
+            )));
+    let const_items = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("ITEMS"),
+        initializer: arr_literal,
+        ..Default::default()
+    })));
+
+    let ref_items = syntax.expressions.insert(ExpressionNode::Name {
+        members: Default::default(),
+        application: None,
+    });
+    let lit_one = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let items_second = syntax
+        .expressions
+        .insert(ExpressionNode::Indexed(TableIndexedExpression {
+            collection: ref_items,
+            index: lit_one,
+        }));
+    let const_second = syntax.push_root_item(Item::Const(ConstDefinition::from(ConstSyntax {
+        name: Identifier::generated("SECOND"),
+        initializer: items_second,
+        ..Default::default()
+    })));
+
+    let dense_index = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
+    let sym_outer = SymbolId::from_zero_based(1);
+    let sym_count = SymbolId::from_zero_based(2);
+    let sym_items = SymbolId::from_zero_based(3);
+    let sym_second = SymbolId::from_zero_based(4);
+    resolved.bind_item_symbol(&dense_index, const_outer, sym_outer);
+    resolved.bind_item_symbol(&dense_index, const_count, sym_count);
+    resolved.bind_item_symbol(&dense_index, const_items, sym_items);
+    resolved.bind_item_symbol(&dense_index, const_second, sym_second);
+    resolved.bind_expression_symbol(&dense_index, ref_outer, sym_outer);
+    resolved.bind_expression_symbol(&dense_index, ref_items, sym_items);
+
+    let typed = build_typed_side_table(&syntax, 10);
+    let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
+    assert!(
+        prepared.is_ok(),
+        "expected compound struct/array constants to prepare cleanly, got {:?}",
+        prepared.refusals()
+    );
+    assert!(matches!(
+        prepared.symbol_const_value(sym_outer.raw()),
+        Some(PreparedConstValue::EvaluatedRef { .. })
+    ));
+    assert!(matches!(
+        prepared.symbol_const_value(sym_items.raw()),
+        Some(PreparedConstValue::EvaluatedRef { .. })
+    ));
+    assert_eq!(
+        prepared.symbol_const_value(sym_count.raw()),
+        Some(PreparedConstValue::Uint(24))
+    );
+    assert_eq!(
+        prepared.symbol_const_value(sym_second.raw()),
+        Some(PreparedConstValue::Uint(20))
+    );
+}
+
+#[test]
+fn closes_builtin_atomic_method_calls_and_refuses_unknown_methods() {
+    let mut syntax = SyntaxTrees::new(SourceId(13));
+
+    let atomic_type_ref = syntax
+        .type_references
+        .insert_named(Identifier::generated("AtomicU32"));
+    let receiver_good = syntax.expressions.insert(ExpressionNode::Name {
+        members: Default::default(),
+        application: None,
+    });
+    let good_call =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::default(),
+                receiver: receiver_good,
+                target: Identifier::generated("fetch_or"),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let good_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(good_call));
+    let good_stmt_ref = syntax.items.append_statement_handle(good_stmt);
+    let good_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("entry"),
+        statements: HandleSpan::from_parts(good_stmt_ref, 1),
+        ..Default::default()
+    });
+    let good_state_ref = syntax.items.append_state_handle(good_state);
+    let good_machine = syntax.push_root_item(Item::Machine(Machine {
+        name: Identifier::generated("good_atomic"),
+        states: HandleSpan::from_parts(good_state_ref, 1),
+        ..Default::default()
+    }));
+
+    let dense_index = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
+    let sym_atomic_u32 = SymbolId::from_zero_based(1);
+    let sym_good = SymbolId::from_zero_based(2);
+    resolved.bind_type_symbol(&dense_index, atomic_type_ref, sym_atomic_u32);
+    resolved.bind_item_symbol(&dense_index, good_machine, sym_good);
+
+    let mut typed = build_typed_side_table(&syntax, 10);
+    let atomic_data_type = typed
+        .type_pool
+        .intern(TypeKind::Data, sym_atomic_u32.raw(), 0, 0);
+    let atomic_ref_type = typed
+        .type_pool
+        .intern(TypeKind::Reference, atomic_data_type.raw(), 0, 0);
+    typed.bind_expression_type(
+        dense_index.expression_slot(receiver_good).unwrap(),
+        atomic_ref_type,
+    );
+
+    let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
+    assert!(
+        prepared.is_ok(),
+        "expected builtin AtomicU32::fetch_or to close cleanly, got {:?}",
+        prepared.refusals()
+    );
+    let good_spec = prepared
+        .find_monomorphic_specialization(sym_good.raw())
+        .expect("good_atomic registered");
+    let call_local = prepared
+        .local_expression_index(good_spec, dense_index.expression_slot(good_call).unwrap())
+        .unwrap();
+    assert_eq!(
+        prepared.closed_call_target(good_spec, call_local),
+        Some(PreparedCallTarget::Boundary { application_id: 0 })
+    );
+
+    // Negative twin: unknown method on AtomicU32 must fail closed with UnresolvedCallTarget.
+    let mut bad_syntax = SyntaxTrees::new(SourceId(14));
+    let bad_atomic_ref = bad_syntax
+        .type_references
+        .insert_named(Identifier::generated("AtomicU32"));
+    let receiver_bad = bad_syntax.expressions.insert(ExpressionNode::Name {
+        members: Default::default(),
+        application: None,
+    });
+    let bad_call =
+        bad_syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::default(),
+                receiver: receiver_bad,
+                target: Identifier::generated("not_an_atomic_op"),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: Default::default(),
+                evidence_arguments: Default::default(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let bad_stmt = bad_syntax
+        .statements
+        .insert(StatementNode::Expression(bad_call));
+    let bad_stmt_ref = bad_syntax.items.append_statement_handle(bad_stmt);
+    let bad_state = bad_syntax.items.insert_state(&State {
+        name: Identifier::generated("entry"),
+        statements: HandleSpan::from_parts(bad_stmt_ref, 1),
+        ..Default::default()
+    });
+    let bad_state_ref = bad_syntax.items.append_state_handle(bad_state);
+    let bad_machine = bad_syntax.push_root_item(Item::Machine(Machine {
+        name: Identifier::generated("bad_atomic"),
+        states: HandleSpan::from_parts(bad_state_ref, 1),
+        ..Default::default()
+    }));
+    let bad_dense = bad_syntax.dense_index();
+    let mut bad_resolved = ResolvedSideTable::from_dense_index(&bad_dense);
+    bad_resolved.bind_type_symbol(&bad_dense, bad_atomic_ref, sym_atomic_u32);
+    bad_resolved.bind_item_symbol(&bad_dense, bad_machine, sym_good);
+    let mut bad_typed = build_typed_side_table(&bad_syntax, 10);
+    let bad_atomic_ty = bad_typed
+        .type_pool
+        .intern(TypeKind::Data, sym_atomic_u32.raw(), 0, 0);
+    bad_typed.bind_expression_type(
+        bad_dense.expression_slot(receiver_bad).unwrap(),
+        bad_atomic_ty,
+    );
+    let bad_prepared =
+        prepare_syntax_side_table(&bad_syntax, &bad_dense, &bad_resolved, &bad_typed);
+    assert!(
+        bad_prepared
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::UnresolvedCallTarget),
+        "unknown method on AtomicU32 must fail closed with UnresolvedCallTarget"
+    );
+}

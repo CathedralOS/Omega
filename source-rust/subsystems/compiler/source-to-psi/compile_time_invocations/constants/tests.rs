@@ -2191,25 +2191,119 @@ fn failing_constant_preserves_its_own_error_when_unrelated_provider_reads_it() {
     );
 }
 
+fn prepare_side_table_for_test(
+    source_text: &str,
+) -> (
+    typing::TypedSyntaxProgram,
+    prepared_source::side_table::PreparedSideTable,
+) {
+    let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x52; 32]).unwrap();
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let source = sources
+        .add_checked_instance(
+            "constants/main.omg".into(),
+            source_text,
+            "constants".into(),
+            Some(package),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            DependencyScope::Product,
+        )
+        .source_id;
+    let tokens = frontend_fixture::Lexer::new(source_text)
+        .tokenize()
+        .unwrap();
+    let syntax = frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+    let mut request = resolution::ResolutionRequest::new(syntax);
+    request.sources = Some(Arc::new(sources));
+    let resolved = resolution::resolve_to_side_table(request);
+    assert!(
+        resolved.is_ok(),
+        "side-table resolution refused: {:?}",
+        resolved.side_table.refusals()
+    );
+    let typed = typing::type_resolved_syntax_program(resolved);
+    assert!(
+        typed.is_ok(),
+        "side-table typing refused: {:?}",
+        typed.typed.refusals()
+    );
+    let prepared = typed_trees_to_prepared_typed_trees::prepare_syntax_side_table(
+        &typed.ast,
+        &typed.dense_index,
+        &typed.resolved,
+        &typed.typed,
+    );
+    assert!(
+        prepared.is_ok(),
+        "side-table preparation refused: {:?}",
+        prepared.refusals()
+    );
+    (typed, prepared)
+}
+
 #[test]
 fn constant_shift_left_large_count_succeeds() {
+    use crate::compile_time_invocations::constants::side_table::evaluate_constants_from_side_tables;
+    use crate::compile_time_invocations::side_table::SideTableContext;
+    use prepared_source::side_table::PreparedConstValue;
+
     let source = "const M: u64 = (1u64 << 15) | (1u64 << 16) | (1u64 << 17);\n\
                   machine main() -> u64 { M }\n";
-    let mut program = typed_source(source);
-    let entry = program.realized_machine_named("main").unwrap().symbol;
-    let entries = [entry];
-    let mut accounting = SourceCompletionAccounting::default();
-    let result = evaluate_demanded_values(
-        &mut program,
-        &ValueDemand {
-            deferred_subject_machines: None,
-            compilation: request(&entries),
-            constant_providers: Default::default(),
-            layout_scopes: &[],
-            authority: None,
-            source_consent: None,
-        },
-        &mut accounting,
+    let (typed, prepared) = prepare_side_table_for_test(source);
+    let context = SideTableContext {
+        syntax: &typed.ast,
+        dense_index: &typed.dense_index,
+        resolved: &typed.resolved,
+        typed: &typed.typed,
+        prepared: &prepared,
+    };
+    let evaluated = evaluate_constants_from_side_tables(&context)
+        .expect("shift-left bitmask constant must evaluate cleanly via side-tables");
+    assert_eq!(evaluated.len(), 1);
+    assert_eq!(evaluated[0].name, "M");
+    assert_eq!(
+        evaluated[0].value,
+        PreparedConstValue::Uint((1u64 << 15) | (1u64 << 16) | (1u64 << 17))
     );
-    assert!(result.is_ok(), "unexpected failure: {:?}", result.err());
+}
+
+#[test]
+fn side_table_evaluates_forward_and_compound_constants_without_typed_trees() {
+    use crate::compile_time_invocations::constants::side_table::evaluate_constants_from_side_tables;
+    use crate::compile_time_invocations::side_table::SideTableContext;
+    use prepared_source::side_table::PreparedConstValue;
+
+    let source = "data Format [copy] { radix: u32; precision: u32; }
+                  const RESULT: u8 = SUBTOTAL + INCREMENT;
+                  const SUBTOTAL: u8 = INCREMENT;
+                  const INCREMENT: u8 = 2u8 + 3u8;
+                  const FMT: Format = Format { radix: 2u32, precision: 24u32 };
+                  const RADIX: u32 = FMT.radix;
+                  machine main() -> u8 { RESULT }";
+    let (typed, prepared) = prepare_side_table_for_test(source);
+    let context = SideTableContext {
+        syntax: &typed.ast,
+        dense_index: &typed.dense_index,
+        resolved: &typed.resolved,
+        typed: &typed.typed,
+        prepared: &prepared,
+    };
+    let evaluated = evaluate_constants_from_side_tables(&context)
+        .expect("forward and compound constants must evaluate via side-tables");
+    let by_name = |target: &str| {
+        evaluated
+            .iter()
+            .find(|entry| entry.name == target)
+            .unwrap_or_else(|| panic!("missing constant `{target}` in {evaluated:?}"))
+            .value
+    };
+    assert_eq!(by_name("INCREMENT"), PreparedConstValue::Uint(5));
+    assert_eq!(by_name("SUBTOTAL"), PreparedConstValue::Uint(5));
+    assert_eq!(by_name("RESULT"), PreparedConstValue::Uint(10));
+    assert!(matches!(
+        by_name("FMT"),
+        PreparedConstValue::EvaluatedRef { .. }
+    ));
+    assert_eq!(by_name("RADIX"), PreparedConstValue::Uint(2));
 }
