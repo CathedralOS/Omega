@@ -1470,6 +1470,14 @@ impl Program<'_> {
                 "exact-control hardware-entry asm machine must return unit",
             ));
         }
+        // A lexical helper is called with ordinary arguments. Its final
+        // transfer still proves the privilege-exit obligations, but the
+        // caller did not arrive with an IDT or SYSCALL hardware frame.
+        if let Some(&caller) = self.symbols.get(id)
+            && self.typed.enclosing_machines(caller).next().is_some()
+        {
+            return Ok(None);
+        }
         let mut has_iret = false;
         let mut has_sysret = false;
         for block in blocks {
