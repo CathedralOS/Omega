@@ -3613,3 +3613,126 @@ fn emits_domain_entry_obligation_on_add_domain_cast() {
         "as +Small must emit a domain-entry obligation for Stage 06 checking"
     );
 }
+
+#[test]
+fn lowers_float_contract_comparison_to_ieee_float_proposition() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let f64_param_ty = make_named_type(&mut syntax, "f64");
+    let f64_ret_ty = make_named_type(&mut syntax, "f64");
+
+    let param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("reading", 1),
+            type_reference: f64_param_ty,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param]);
+
+    // requires reading >= 1.5
+    let reading_req = make_name_expr(&mut syntax, &["reading"]);
+    let lit_1_5 =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Float(syntax_trees::FloatSpelling::new(
+                "1.5",
+                dummy_span(20, 23),
+            )));
+    let cmp_ge = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::GreaterOrEqual,
+            left: reading_req,
+            right: lit_1_5,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let req_fact = syntax
+        .items
+        .append_proof_fact(syntax_trees::item::ProofFact::Expression(cmp_ge));
+    let req_contract =
+        syntax
+            .items
+            .append_capability_contract(syntax_trees::item::CapabilityContract {
+                kind: syntax_trees::item::CapabilityContractKind::Requires,
+                keyword_source_span: None,
+                binding: None,
+                facts: HandleSpan::from_parts(req_fact, 1),
+            });
+    let contracts = HandleSpan::from_parts(req_contract, 1);
+
+    let body_reading = make_name_expr(&mut syntax, &["reading"]);
+    let target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(body_reading));
+    let stmt = syntax
+        .statements
+        .insert(StatementNode::Transition(TableTransition {
+            target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: dummy_span(30, 40),
+            ..Default::default()
+        }));
+    let stmts = push_statements(&mut syntax, &[stmt]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("keep_reading", 1),
+        parameters: params,
+        return_type: f64_ret_ty,
+        contracts,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("keep_reading", 1),
+        is_public: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let sym = SymbolId::new(2).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine_item, sym);
+    for ty_ref in [f64_param_ty, f64_ret_ty] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::F64,
+        );
+    }
+    for expr in [reading_req, lit_1_5, body_reading] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::F64);
+    }
+    typed.bind_expression_type(dense_index.expression_slot(cmp_ge).unwrap(), TypeId::BOOL);
+    prepared.register_monomorphic_specialization(
+        sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("f64 requires clause should lower to ScalarIeeeFloatComparison");
+
+    assert!(
+        elaboration.module.machines[0]
+            .contract
+            .requires
+            .iter()
+            .any(|prop| matches!(
+                prop,
+                semantic_vocabulary::Proposition::ScalarIeeeFloatComparison { .. }
+            )),
+        "f64 contract comparison must emit Proposition::ScalarIeeeFloatComparison"
+    );
+}

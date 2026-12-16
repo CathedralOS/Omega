@@ -608,7 +608,25 @@ fn lower_machine_signature(
                         Unserved::Parameter("unit parameter type not supported"),
                     )
                 })?;
-            if let Some(access) = context.reference_access(concrete_type_id) {
+            let syntax_ref_access = match context
+                .syntax
+                .type_references
+                .type_reference(param.type_reference)
+            {
+                syntax_trees::types::TypeReferenceNode::Reference {
+                    access, referee, ..
+                } if !matches!(
+                    context.syntax.type_references.type_reference(*referee),
+                    syntax_trees::types::TypeReferenceNode::Slice { .. }
+                ) =>
+                {
+                    Some(*access)
+                }
+                _ => None,
+            };
+            if let Some(access) =
+                syntax_ref_access.or_else(|| context.reference_access(concrete_type_id))
+            {
                 let home = match value_type {
                     crate::body::ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
                     crate::body::ValueType::Record(..) | crate::body::ValueType::Rigid(_) => None,

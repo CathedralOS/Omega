@@ -3,8 +3,9 @@
 //! Stage 02–04 additive side-tables into canonical `semantic_vocabulary::Proposition`.
 
 use semantic_vocabulary::{
-    CanonicalStructuralPathSegment, ContentPlaceVersion, IntegerSign, IntegerType, MachineId,
-    PlaceId, Proposition, ScalarReadProjection, ScalarTerm, ScalarType, StructuralTypeId, ValueId,
+    CanonicalStructuralPathSegment, ContentPlaceVersion, IeeeFloatComparisonKind, IeeeFloatFormat,
+    IeeeFloatValue, IntegerSign, IntegerType, MachineId, PlaceId, Proposition,
+    ScalarReadProjection, ScalarTerm, ScalarType, StructuralCaseId, StructuralTypeId, ValueId,
 };
 use syntax_trees::expression::{BinaryOperator, ExpressionHandle, ExpressionNode, UnaryOperator};
 use syntax_trees::identifier::Identifier;
@@ -39,6 +40,7 @@ struct ClauseScope<'a> {
     )>,
     self_scalar: Option<(ScalarTerm, ScalarType)>,
     const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
+    active_case: Option<StructuralCaseId>,
 }
 
 impl<'a> ClauseScope<'a> {
@@ -113,6 +115,7 @@ impl<'a> ClauseScope<'a> {
             self_structural: None,
             self_scalar: None,
             const_bindings: Vec::new(),
+            active_case: None,
         }
     }
 
@@ -167,6 +170,7 @@ impl<'a> ClauseScope<'a> {
             )),
             self_scalar: None,
             const_bindings: Vec::new(),
+            active_case: None,
         }
     }
 
@@ -192,6 +196,25 @@ impl<'a> ClauseScope<'a> {
                 scalar_type,
             )),
             const_bindings,
+            active_case: None,
+        }
+    }
+
+    fn with_active_case(&self, case_id: StructuralCaseId) -> Self {
+        Self {
+            machine_id: self.machine_id,
+            spec_type_args: self.spec_type_args,
+            formal_names: self.formal_names.clone(),
+            formal_types: self.formal_types.clone(),
+            formal_values: self.formal_values.clone(),
+            formal_places: self.formal_places.clone(),
+            formal_is_borrowed: self.formal_is_borrowed.clone(),
+            result_value: self.result_value,
+            result_place: self.result_place,
+            self_structural: self.self_structural.clone(),
+            self_scalar: self.self_scalar.clone(),
+            const_bindings: self.const_bindings.clone(),
+            active_case: Some(case_id),
         }
     }
 
@@ -209,6 +232,7 @@ impl<'a> ClauseScope<'a> {
             self_structural: self.self_structural.clone(),
             self_scalar: Some((term, scalar_type)),
             const_bindings: self.const_bindings.clone(),
+            active_case: self.active_case,
         }
     }
 
@@ -231,6 +255,7 @@ impl<'a> ClauseScope<'a> {
             self_structural: Some((root, path, record_id)),
             self_scalar: None,
             const_bindings: self.const_bindings.clone(),
+            active_case: None,
         }
     }
 
@@ -582,7 +607,12 @@ fn lower_proposition(
         ExpressionNode::Binary(bin) => match bin.operator {
             BinaryOperator::And => {
                 let left = lower_proposition(context, scope, bin.left)?;
-                let right = lower_proposition(context, scope, bin.right)?;
+                let right = if let Some(case_id) = active_case_from_proposition(&left) {
+                    let right_scope = scope.with_active_case(case_id);
+                    lower_proposition(context, &right_scope, bin.right)?
+                } else {
+                    lower_proposition(context, scope, bin.right)?
+                };
                 crate::canonical::conjunction(vec![left, right], scope.machine_id)
             }
             BinaryOperator::Or => {
@@ -601,6 +631,38 @@ fn lower_proposition(
                 let (left_term, left_ty) = lower_scalar_term(context, scope, bin.left, hint)?;
                 let (right_term, _right_ty) =
                     lower_scalar_term(context, scope, bin.right, Some(left_ty))?;
+                if let ScalarType::IeeeFloat(format) = left_ty {
+                    let (kind, left, right) = match bin.operator {
+                        BinaryOperator::Equal => {
+                            (IeeeFloatComparisonKind::Equal, left_term, right_term)
+                        }
+                        BinaryOperator::NotEqual => {
+                            (IeeeFloatComparisonKind::NotEqual, left_term, right_term)
+                        }
+                        BinaryOperator::Less => {
+                            (IeeeFloatComparisonKind::LessThan, left_term, right_term)
+                        }
+                        BinaryOperator::LessOrEqual => {
+                            (IeeeFloatComparisonKind::LessOrEqual, left_term, right_term)
+                        }
+                        BinaryOperator::Greater => {
+                            (IeeeFloatComparisonKind::LessThan, right_term, left_term)
+                        }
+                        BinaryOperator::GreaterOrEqual => {
+                            (IeeeFloatComparisonKind::LessOrEqual, right_term, left_term)
+                        }
+                        _ => unreachable!(),
+                    };
+                    return crate::canonical::canonical_clause(
+                        Proposition::ScalarIeeeFloatComparison {
+                            kind,
+                            format,
+                            left,
+                            right,
+                        },
+                        scope.machine_id,
+                    );
+                }
                 match bin.operator {
                     BinaryOperator::Equal => {
                         crate::canonical::equal(left_term, right_term, scope.machine_id)
@@ -734,12 +796,21 @@ fn infer_operand_scalar_hint(
                 }
                 if let Some((_, _, record_id)) = &scope.self_structural
                     && let Some((_, field_ty)) =
-                        lookup_record_or_sum_field(context, *record_id, name)
+                        lookup_record_or_sum_field(context, *record_id, name, scope.active_case)
                 {
                     return field_ty.scalar();
                 }
             }
             None
+        }
+        ExpressionNode::Float(spelling) => {
+            let text = spelling.as_str(context.syntax);
+            let format = if text.ends_with("f32") {
+                IeeeFloatFormat::Binary32
+            } else {
+                IeeeFloatFormat::Binary64
+            };
+            Some(ScalarType::IeeeFloat(format))
         }
         ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
             infer_operand_scalar_hint(context, scope, unary.operand)
@@ -776,6 +847,33 @@ fn lower_scalar_term(
     let node = context.syntax.expressions.expression(expr_handle).clone();
     match node {
         ExpressionNode::Boolean(value) => Ok((ScalarTerm::Boolean(value), ScalarType::Boolean)),
+        ExpressionNode::Float(spelling) => {
+            let raw_text = spelling.as_str(context.syntax);
+            let format = match expected_scalar {
+                Some(ScalarType::IeeeFloat(fmt)) => fmt,
+                _ if raw_text.ends_with("f32") => IeeeFloatFormat::Binary32,
+                _ => IeeeFloatFormat::Binary64,
+            };
+            let cleaned = raw_text
+                .trim_end_matches("f32")
+                .trim_end_matches("f64")
+                .replace('_', "");
+            let parsed = cleaned.parse::<f64>().map_err(|_| {
+                refuse(
+                    scope.machine_id,
+                    Construct::Machine,
+                    Unserved::Expression("invalid float literal in contract clause"),
+                )
+            })?;
+            let ieee = match format {
+                IeeeFloatFormat::Binary32 => IeeeFloatValue::Binary32((parsed as f32).to_bits()),
+                IeeeFloatFormat::Binary64 => IeeeFloatValue::Binary64(parsed.to_bits()),
+            };
+            Ok((
+                ScalarTerm::IeeeFloatLiteral(ieee),
+                ScalarType::IeeeFloat(format),
+            ))
+        }
         ExpressionNode::Integer(literal) => {
             let int_ty = expected_scalar
                 .and_then(|scalar| match scalar {
@@ -864,7 +962,7 @@ fn lower_scalar_term(
             }
             if let Some((self_place, ref self_path, record_id)) = scope.self_structural
                 && let Some((extra_segments, field_ty)) =
-                    lookup_record_or_sum_field(context, record_id, name)
+                    lookup_record_or_sum_field(context, record_id, name, scope.active_case)
                 && let Some(scalar_type) = field_ty.scalar()
             {
                 let mut full_path = self_path.clone();
@@ -1218,15 +1316,25 @@ fn resolve_member_place(
     let field_name = field_ident.as_str(context.syntax);
     let (root_place, mut path, owner_record) =
         resolve_structural_place(context, scope, object_expr)?;
-    let (extra_segments, field_ty) = lookup_record_or_sum_field(context, owner_record, field_name)?;
+    let (extra_segments, field_ty) =
+        lookup_record_or_sum_field(context, owner_record, field_name, scope.active_case)?;
     path.extend(extra_segments);
     Some(((root_place, path), field_ty))
+}
+
+fn active_case_from_proposition(prop: &Proposition) -> Option<StructuralCaseId> {
+    match prop {
+        Proposition::StructuralCaseMembership { case, .. } => Some(*case),
+        Proposition::Conjunction(parts) => parts.iter().find_map(active_case_from_proposition),
+        _ => None,
+    }
 }
 
 fn lookup_record_or_sum_field(
     context: &SideTableContext<'_>,
     record_id: StructuralTypeId,
     field_name: &str,
+    active_case: Option<StructuralCaseId>,
 ) -> Option<(Vec<CanonicalStructuralPathSegment>, ValueType)> {
     let metadata = context.record_metadata_for(record_id)?;
     let record = context.records.get(record_id)?;
@@ -1243,6 +1351,24 @@ fn lookup_record_or_sum_field(
             ))
         }
         StorageShape::Sum(cases) => {
+            if let Some(target_case_id) = active_case {
+                for (case_index, case) in cases.iter().enumerate() {
+                    if case.id == target_case_id
+                        && let Some(case_fields) = metadata.case_field_names.get(case_index)
+                        && let Some(field_index) =
+                            case_fields.iter().position(|name| name == field_name)
+                        && let Some(field) = case.fields.get(field_index)
+                    {
+                        return Some((
+                            vec![
+                                CanonicalStructuralPathSegment::Case(case.id),
+                                CanonicalStructuralPathSegment::Field(field.id),
+                            ],
+                            field.value_type,
+                        ));
+                    }
+                }
+            }
             for (case_index, case_fields) in metadata.case_field_names.iter().enumerate() {
                 if let Some(field_index) = case_fields.iter().position(|name| name == field_name)
                     && let Some(case) = cases.get(case_index)
@@ -1290,9 +1416,19 @@ fn scalar_type_from_type_id(context: &SideTableContext<'_>, type_id: TypeId) -> 
         TypeId::U64 => Some(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).ok()?,
         )),
+        TypeId::F32 => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary32)),
+        TypeId::F64 => Some(ScalarType::IeeeFloat(IeeeFloatFormat::Binary64)),
         _ => {
             let row = context.typed.type_pool.row(type_id)?;
             match row.kind {
+                typed_trees::side_table::TypeKind::Float => {
+                    let format = if row.data_first == 32 {
+                        IeeeFloatFormat::Binary32
+                    } else {
+                        IeeeFloatFormat::Binary64
+                    };
+                    Some(ScalarType::IeeeFloat(format))
+                }
                 typed_trees::side_table::TypeKind::PolicyInteger
                 | typed_trees::side_table::TypeKind::ConstInteger => {
                     let base = TypeId::new(row.data_first)?;
