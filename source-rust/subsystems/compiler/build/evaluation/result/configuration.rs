@@ -52,6 +52,72 @@ impl ExecutedBuildEntry {
             ]
         })
     }
+
+    /// Rejoin this executed Build entry against source-free machine candidate
+    /// coordinates (`(SourceFile, Span, Id)`) without touching legacy `TypedTrees`.
+    pub fn rejoin_from_entries<Id: Copy + Eq>(
+        &self,
+        candidates: impl IntoIterator<Item = (source_admission::SourceFile, source_text::Span, Id)>,
+        source_is_selected: impl Fn(source_text::SourceId) -> bool,
+    ) -> Result<Id, Vec<diagnostics::Diagnostic>> {
+        let refuse = |reason: &str| {
+            vec![
+                diagnostics::Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+            ]
+        };
+        if self.declaration.kind() != symbols::SymbolKind::Machine {
+            return Err(refuse(
+                "retained declaration is absent or changed in the admitted source context",
+            ));
+        }
+        let mut selected: Option<(Id, source_admission::SourceFile)> = None;
+        for (source_file, span, candidate_id) in candidates {
+            if span != self.declaration.span() || !source_is_selected(source_file.source_id) {
+                continue;
+            }
+            if !source_file.continues_capture_of(self.declaration.source()) {
+                continue;
+            }
+            if let Some((existing_id, _)) = selected
+                && existing_id != candidate_id
+            {
+                return Err(refuse(
+                    "retained declaration is ambiguous in the admitted source context",
+                ));
+            }
+            selected = Some((candidate_id, source_file));
+        }
+        let Some((matched_id, matched_file)) = selected else {
+            return Err(refuse(
+                "retained declaration is absent or changed in the admitted source context",
+            ));
+        };
+        let file = self.declaration.source();
+        let default_path =
+            std::path::Path::new(source_admission::source_identity::DEFAULT_BUILD_PATH);
+        let toolchain_default = file.origin == source_admission::SourceOrigin::Toolchain
+            && file.path == default_path
+            && file.package_root == default_path
+            && file.package_identity.is_none()
+            && file.dependency_scope == source_provenance::DependencyScope::Build;
+        if !toolchain_default {
+            let subject = self.declaration.source().package_identity;
+            let requested = matched_file.package_identity == subject
+                || (subject.is_none()
+                    && matched_file.origin == source_admission::SourceOrigin::User);
+            let admitted = source_is_selected(matched_file.source_id)
+                && !matched_file.origin.is_toolchain()
+                && matched_file.dependency_scope == source_provenance::DependencyScope::Build
+                && requested;
+            if !admitted {
+                return Err(refuse(
+                    "selected Build activation is outside the package's admitted Build sources",
+                ));
+            }
+        }
+        Ok(matched_id)
+    }
 }
 
 #[derive(Clone)]
@@ -224,5 +290,132 @@ impl ComputedBuildConfig {
                     })
             })
             .transpose()
+    }
+
+    /// Rejoin the selected Build machine against source-free candidate metadata
+    /// (`(SourceFile, Span, Id)`) and resolve its callable identity without
+    /// touching legacy `TypedTrees`.
+    pub fn selected_machine_identity_from_entries<Id: Copy + Eq>(
+        &self,
+        candidates: impl IntoIterator<Item = (source_admission::SourceFile, source_text::Span, Id)>,
+        source_is_selected: impl Fn(source_text::SourceId) -> bool,
+        callable_identity_for: impl FnOnce(Id) -> Option<String>,
+    ) -> Result<Option<String>, Vec<diagnostics::Diagnostic>> {
+        self.executed_entry
+            .as_ref()
+            .map(|entry| {
+                let selected = entry.rejoin_from_entries(candidates, source_is_selected)?;
+                callable_identity_for(selected).ok_or_else(|| {
+                    vec![
+                        diagnostics::Diagnostic::error(
+                            "internal compiler error: selected build machine has no resolved callable ID",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
+                        ),
+                    ]
+                })
+            })
+            .transpose()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use source_admission::{SourceOrigin, SourceResolutionStratum};
+    use source_provenance::DependencyScope;
+    use source_text::Span;
+    use std::path::PathBuf;
+
+    fn make_source_file(
+        path: &str,
+        root: &str,
+        owner: Option<semantic_vocabulary::PackageKeyIdentity>,
+        origin: SourceOrigin,
+        text: &str,
+    ) -> source_admission::SourceFile {
+        let mut sources = source_compiler::representations::source_inputs::SourceMap::default();
+        sources
+            .add_checked_instance(
+                PathBuf::from(path),
+                text.to_owned(),
+                PathBuf::from(root),
+                owner,
+                origin,
+                SourceResolutionStratum::Base,
+                DependencyScope::Build,
+            )
+            .clone()
+    }
+
+    #[test]
+    fn executed_build_entry_rejoins_from_source_free_entries_without_typed_trees() {
+        let text = "machine build() -> u64 { 0u64 }";
+        let span = Span::new(8, 13);
+        let anonymous = make_source_file("pkg/build.omg", "pkg", None, SourceOrigin::User, text);
+        let entry = ExecutedBuildEntry {
+            declaration: source_admission::RetainedDeclaration::from_source_occurrence(
+                anonymous.clone(),
+                span,
+                symbols::SymbolKind::Machine,
+            ),
+            callable_identity: "build".to_owned(),
+        };
+
+        // Anonymous capture promotes cleanly to a named package owner.
+        let owner = semantic_vocabulary::PackageKeyIdentity::from_digest([5; 32]).unwrap();
+        let owned = make_source_file(
+            "pkg/build.omg",
+            "pkg",
+            Some(owner),
+            SourceOrigin::User,
+            text,
+        );
+        assert_eq!(
+            entry
+                .rejoin_from_entries([(owned.clone(), span, 42u32)], |_| true)
+                .unwrap(),
+            42u32
+        );
+
+        // Unselected source fails closed.
+        assert!(
+            entry
+                .rejoin_from_entries([(owned.clone(), span, 42u32)], |_| false)
+                .is_err()
+        );
+
+        // Ambiguous duplicate candidates fail closed.
+        let ambiguous = entry
+            .rejoin_from_entries(
+                [(owned.clone(), span, 1u32), (owned.clone(), span, 2u32)],
+                |_| true,
+            )
+            .unwrap_err();
+        assert!(ambiguous[0].message.contains("ambiguous"), "{ambiguous:?}");
+
+        // Existing owner cannot be replaced by a different owner.
+        let owned_entry = ExecutedBuildEntry {
+            declaration: source_admission::RetainedDeclaration::from_source_occurrence(
+                owned,
+                span,
+                symbols::SymbolKind::Machine,
+            ),
+            callable_identity: "pkg::build".to_owned(),
+        };
+        let other_owner = semantic_vocabulary::PackageKeyIdentity::from_digest([9; 32]).unwrap();
+        let wrong_owned = make_source_file(
+            "pkg/build.omg",
+            "pkg",
+            Some(other_owner),
+            SourceOrigin::User,
+            text,
+        );
+        assert!(
+            owned_entry
+                .rejoin_from_entries([(wrong_owned, span, 7u32)], |_| true)
+                .is_err()
+        );
     }
 }
