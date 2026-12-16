@@ -40,6 +40,14 @@ fn main() {
         for (body, reason) in [
             ("", "Build returned no project role"),
             (
+                r#"builder.product = BuildProduct::Package { name: "" };"#,
+                "package identity ``",
+            ),
+            (
+                r#"builder.product = BuildProduct::Application { name: "hello world" };"#,
+                "package identity `hello world`",
+            ),
+            (
                 r#"builder.proof.index_expansion_terms = 0; builder.product = BuildProduct::Package { name: "fixture" };"#,
                 "Build.proof.index_expansion_terms must be a positive integer",
             ),
@@ -65,7 +73,7 @@ fn main() {
                 assert_eq!(hosted, reference, "{op} rejected {body:?}");
             }
         }
-        println!("9 Build activation diagnostics matched status, stdout and stderr");
+        println!("15 Build activation diagnostics matched status, stdout and stderr");
     }
 
     fn write_chain(dir: &Path, depth: usize, wrong: bool) {
