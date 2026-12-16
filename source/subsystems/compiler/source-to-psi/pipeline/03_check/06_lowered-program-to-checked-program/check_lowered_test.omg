@@ -47,6 +47,10 @@ public machine test_literal_qualification_checks_the_decoded_bytes()
     typed.domain_predicates[2].byte_mask = 2;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(|checker|::is_admitted(@verdict) && verdict.literal_domain[1] == 3);
+    program.insts[1].imm_u64 = 4294967299u64;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[1] == 0);
+    program.insts[1].imm_u64 = 3;
     typed.domain_predicates[2].byte_mask = 0;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.literal_domain[1] == 0);

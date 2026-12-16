@@ -40,6 +40,11 @@ operations. For an invalid cast operand, check whether its source is a
 scalar or a structural place. A byte qualification needs the field's domain
 from typing and proof over the decoded literal. Keep its original place.
 Recheck with the unchanged publisher after removing diagnostics.
+Centralize prerequisite checks. When several builds fail in one imported
+package, check that package alone on the unmodified base with the same
+compiler and library. If the base fails too, compare with a compiler built
+from that base before changing unrelated proof guards. Resume the larger
+batch once the shared package passes.
 
 For a missing call target, compare the forwarded specialization with the
 lowered helper body. For a rejected case constructor, check that the
