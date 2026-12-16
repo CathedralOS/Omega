@@ -1,0 +1,108 @@
+use build_imports.omg as authored;
+use prelude_sources.omg as prelude;
+use local_sources.omg;
+use {source_admission}/custody.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+
+public trait LocalSourceTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition !ok {
+        true -> {
+            crash Trap;
+        },
+        false -> {}
+    }
+}
+
+machine request(
+    name: @[u8],
+    source: u64,
+    generation: u32,
+    ordinal: u64,
+    work: @mutable |authored|::EntryImports
+) -> bool {
+    let path: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(generation, |rel|::SyntaxSourceSpan { source_id: source, span: |rel|::SyntaxSpan { start: 0, end: name.length } })];
+    |authored|::request(name, source, generation, |ids|::ident_missing(), @path[..], ordinal, work)
+}
+
+machine file(
+    start: u64,
+    length: u64
+) -> |custody|::SourceFile {
+    |custody|::SourceFile {
+        path: |custody|::TextSpan { start: start, len: length },
+        origin: |custody|::SOURCE_ORIGIN_USER,
+        dependency_scope: |provenance|::DEP_SCOPE_PRODUCT,
+        resolution_stratum: |custody|::STRATUM_BASE,
+        ..
+    }
+}
+
+public machine test_aliases_and_cycles_share_one_page_per_captured_path()
+    satisfies LocalSourceTests::run
+    crashes? Trap
+{
+    mutable input: |authored|::EntryImports;
+    check(request("a", 0, 1, 1, @mutable input));
+    check(request("a", 0, 1, 3, @mutable input));
+    check(request("b", 1, 2, 0, @mutable input));
+    check(request("a", 2, 3, 1, @mutable input));
+    let pool: @[u8] = "main.omga.omgb.omg";
+    let captured: [|custody|::SourceFile; 2] = [file(8, 5), file(13, 5)];
+    mutable files: [|custody|::SourceFile; 3];
+    files[0] = file(0, 8);
+    check(|prelude|::install_product_locals(@captured[..1], @mutable files[..], 0));
+    check(|prelude|::install_product_locals(@captured[..], @mutable files[..], 1));
+    mutable rows: |prelude|::PreparedSources;
+    check(|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    check(rows.file_count == 3 && rows.byte_count == pool.length && rows.import_count == 4);
+    check(rows.units.count == 0 && rows.roots.shared_count == 0 && rows.roots.namespace_count == 0);
+    check(rows.imports[0].import_ordinal == 1 && rows.imports[0].declaration_source_id == 1);
+    check(rows.imports[1].import_ordinal == 3 && rows.imports[1].declaration_source_id == 1);
+    check(rows.imports[2].importer_source_id == 1 && rows.imports[2].declaration_source_id == 2);
+    check(rows.imports[3].importer_source_id == 2 && rows.imports[3].declaration_source_id == 1);
+    input.edges[3].target = |authored|::Target::Installed { slot: 0 };
+    check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    check(rows.file_count == 0 && rows.import_count == 0 && rows.byte_count == 0);
+}
+
+public machine test_only_current_product_pages_can_satisfy_an_import()
+    satisfies LocalSourceTests::run
+    crashes? Trap
+{
+    mutable input: |authored|::EntryImports;
+    check(request("a", 0, 1, 0, @mutable input));
+    let pool: @[u8] = "main.omga.omg";
+    mutable files: [|custody|::SourceFile; 2];
+    files[0] = file(0, 8);
+    mutable captured: [|custody|::SourceFile; 1];
+    captured[0] = file(8, 5);
+    captured[0].dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+    check(!|prelude|::install_product_locals(@captured[..], @mutable files[..], 0));
+    captured[0].dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
+    check(|prelude|::install_product_locals(@captured[..], @mutable files[..], 0));
+    mutable rows: |prelude|::PreparedSources;
+    check(!|local_sources|::prepare(@input, @files[..1], pool, @mutable rows));
+    check(!|local_sources|::prepare(@input, @files[..], "main.omgb.omg", @mutable rows));
+    files[1].has_package_identity = true;
+    check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    files[1].has_package_identity = false;
+    files[0].path = files[1].path;
+    check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    files[0] = file(0, 8);
+    check(|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    check(request("a", 0, 1, 0, @mutable input));
+    check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    check(rows.import_count == 0 && rows.file_count == 0);
+}
