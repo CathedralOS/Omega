@@ -119,8 +119,7 @@ fn a_domain_declared_on_an_alias_retains_its_qualified_carrier_and_index_binders
         panic!("the alias's carrier is Segment<Word>")
     };
     assert_eq!(base_name.as_str(&syntax), "Segment");
-    let [syntax_trees::types::TypeConstraintNode::Domain(stored)] = refs.constraints(*constraints)
-    else {
+    let [stored] = refs.constraints(*constraints) else {
         panic!("the carrier has one indexed domain")
     };
     assert_eq!(stored.name.as_str(&syntax), "Stored");

@@ -373,9 +373,7 @@ use syntax_trees::item::{
     ConstDefinition, DataDefinition, DataMember, Item, ProofFact, TypeParameterKind,
 };
 use syntax_trees::statement::StatementNode;
-use syntax_trees::types::{
-    FixedArrayLength, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
-};
+use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 
 mod arguments;
 mod const_evaluation;
@@ -608,10 +606,9 @@ pub(crate) fn canonicalize_selected_declared_const_definition(
         constraints,
     } = syntax_type_references(syntax).type_reference(definition.type_reference)
     {
-        let has_domain = syntax_type_references(syntax)
+        let has_domain = !syntax_type_references(syntax)
             .constraints(*constraints)
-            .iter()
-            .any(|constraint| matches!(constraint, TypeConstraintNode::Domain(_)));
+            .is_empty();
         if has_domain && !qualification_names_itself(definition) {
             return Err(
                 "constant qualification requires a checked declaration-site result judgment"

@@ -24,7 +24,6 @@ use syntax_trees::item::TypeParameter;
 use syntax_trees::item::TypeParameterKind;
 use syntax_trees::types::DomainConstraint;
 use syntax_trees::types::FixedArrayLength;
-use syntax_trees::types::TypeConstraintNode;
 use syntax_trees::types::TypeReferenceHandle;
 use syntax_trees::types::TypeReferenceNode;
 
@@ -354,26 +353,22 @@ pub(crate) fn type_reference_slug(
 */
 pub(crate) fn constraint_slug(
     syntax: &SyntaxTrees,
-    constraint: &TypeConstraintNode,
+    domain: &DomainConstraint,
     selection: Option<&declaration_selection::ConstantSelection>,
 ) -> Option<String> {
-    match constraint {
-        TypeConstraintNode::Domain(domain) => {
-            let arguments = syntax_type_references(syntax).type_reference_handles(domain.arguments);
-            if arguments.is_empty() {
-                return Some(domain.name.as_str(syntax).to_string());
-            }
-            let indices = arguments
-                .iter()
-                .map(|argument| type_reference_slug(syntax, *argument, selection))
-                .collect::<Option<Vec<_>>>()?;
-            Some(format!(
-                "{}<{}>",
-                domain.name.as_str(syntax),
-                indices.join(",")
-            ))
-        }
+    let arguments = syntax_type_references(syntax).type_reference_handles(domain.arguments);
+    if arguments.is_empty() {
+        return Some(domain.name.as_str(syntax).to_string());
     }
+    let indices = arguments
+        .iter()
+        .map(|argument| type_reference_slug(syntax, *argument, selection))
+        .collect::<Option<Vec<_>>>()?;
+    Some(format!(
+        "{}<{}>",
+        domain.name.as_str(syntax),
+        indices.join(",")
+    ))
 }
 
 /*
@@ -589,93 +584,81 @@ pub(crate) fn closed_argument_identity(
         } => {
             let base = closed_argument_identity(syntax, selection, *base_type, false)?;
             let mut identities = Vec::with_capacity(constraints.count() as usize);
-            for constraint in syntax_type_references(syntax)
+            for domain in syntax_type_references(syntax)
                 .constraints(*constraints)
                 .iter()
             {
-                identities.push(match constraint {
-                    TypeConstraintNode::Domain(domain) if !domain.arguments.is_empty() => {
-                        indexed_domain_identity(
-                            syntax,
-                            selection,
-                            &domain.name,
-                            &base,
-                            domain.arguments,
-                        )?
-                    }
-                    TypeConstraintNode::Domain(syntax_trees::types::DomainConstraint {
-                        name,
-                        arguments: _,
-                    }) => {
-                        let name_str = name.as_str(syntax);
-                        if let Some(selection) = selection {
-                            match selection.domain(syntax, name_str, name.source_span(), None) {
-                                Some(domain) => {
-                                    if closed_argument_identity(
+                identities.push(if !domain.arguments.is_empty() {
+                    indexed_domain_identity(
+                        syntax,
+                        selection,
+                        &domain.name,
+                        &base,
+                        domain.arguments,
+                    )?
+                } else {
+                    let name = &domain.name;
+                    let name_str = name.as_str(syntax);
+                    if let Some(selection) = selection {
+                        match selection.domain(syntax, name_str, name.source_span(), None) {
+                            Some(domain) => {
+                                if closed_argument_identity(
+                                    syntax,
+                                    Some(selection),
+                                    domain.target_type,
+                                    false,
+                                )
+                                .as_ref()
+                                    != Some(&base)
+                                {
+                                    return None;
+                                }
+                                let declaration =
+                                    syntax.root_item_handles().iter().copied().find(|handle| {
+                                        matches!(syntax.root_item(*handle), Item::Domain(candidate)
+                                                if std::ptr::eq(candidate, domain))
+                                    })?;
+                                ClosedConstraintIdentity::Declaration(declaration)
+                            }
+                            None => {
+                                if selection.contested_domain(syntax, name_str, name.source_span())
+                                {
+                                    return None;
+                                }
+                                let carrier = syntax_type_references(syntax)
+                                    .type_reference(*base_type)
+                                    .as_named()?;
+                                ClosedConstraintIdentity::RetainedDeclaration(
+                                    selection.retained_domain_identity(syntax, carrier, name)?,
+                                )
+                            }
+                        }
+                    } else {
+                        let is_qualified = name_str.contains("::");
+                        let mut candidates =
+                            syntax.root_item_handles().iter().copied().filter(|handle| {
+                                let Some(domain) = syntax.root_item(*handle).as_domain() else {
+                                    return false;
+                                };
+                                let domain_name = domain.name.as_str(syntax);
+                                let matching_name = domain_name == name_str
+                                    || (!is_qualified
+                                        && domain_name.rsplit("::").next() == Some(name_str));
+                                matching_name
+                                    && closed_argument_identity(
                                         syntax,
-                                        Some(selection),
+                                        None,
                                         domain.target_type,
                                         false,
                                     )
                                     .as_ref()
-                                        != Some(&base)
-                                    {
-                                        return None;
-                                    }
-                                    let declaration = syntax
-                                        .root_item_handles()
-                                        .iter()
-                                        .copied()
-                                        .find(|handle| {
-                                            matches!(syntax.root_item(*handle), Item::Domain(candidate)
-                                                if std::ptr::eq(candidate, domain))
-                                        })?;
-                                    ClosedConstraintIdentity::Declaration(declaration)
-                                }
-                                None => {
-                                    if selection.contested_domain(
-                                        syntax,
-                                        name_str,
-                                        name.source_span(),
-                                    ) {
-                                        return None;
-                                    }
-                                    let carrier = syntax_type_references(syntax)
-                                        .type_reference(*base_type)
-                                        .as_named()?;
-                                    ClosedConstraintIdentity::RetainedDeclaration(
-                                        selection
-                                            .retained_domain_identity(syntax, carrier, name)?,
-                                    )
-                                }
-                            }
-                        } else {
-                            let is_qualified = name_str.contains("::");
-                            let mut candidates =
-                                syntax.root_item_handles().iter().copied().filter(|handle| {
-                                    let Some(domain) = syntax.root_item(*handle).as_domain() else {
-                                        return false;
-                                    };
-                                    let domain_name = domain.name.as_str(syntax);
-                                    let matching_name = domain_name == name_str
-                                        || (!is_qualified
-                                            && domain_name.rsplit("::").next() == Some(name_str));
-                                    matching_name
-                                        && closed_argument_identity(
-                                            syntax,
-                                            None,
-                                            domain.target_type,
-                                            false,
-                                        )
-                                        .as_ref()
-                                            == Some(&base)
-                                });
-                            let declaration = candidates.next()?;
-                            if candidates.next().is_some() {
-                                return None;
-                            }
-                            ClosedConstraintIdentity::Declaration(declaration)
+                                        == Some(&base)
+                            });
+                        let declaration = candidates.next()?;
+                        if candidates.next().is_some() {
+                            return None;
                         }
+                        ClosedConstraintIdentity::Declaration(declaration)
                     }
                 });
             }
@@ -1014,10 +997,8 @@ fn normalize_domain_head_node(
                     continue;
                 }
                 let mut domain_arguments = Vec::new();
-                for constraint in syntax.type_references.constraints(*constraints) {
-                    if let TypeConstraintNode::Domain(domain) = constraint
-                        && !domain.arguments.is_empty()
-                    {
+                for domain in syntax.type_references.constraints(*constraints) {
+                    if !domain.arguments.is_empty() {
                         domain_arguments.extend_from_slice(
                             syntax_type_references(syntax).type_reference_handles(domain.arguments),
                         );
@@ -1037,13 +1018,9 @@ fn normalize_domain_head_node(
         match action {
             Action::Generic { rewrite, nested } => {
                 if let Some((name, arguments, carrier)) = rewrite {
-                    let constraints =
-                        syntax
-                            .type_references
-                            .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
-                                name,
-                                arguments,
-                            })]);
+                    let constraints = syntax
+                        .type_references
+                        .insert_constraints([DomainConstraint { name, arguments }]);
                     let base_type = carrier.materialize(syntax);
                     syntax.type_references.replace_type_reference(
                         handle,

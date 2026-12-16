@@ -34,9 +34,7 @@ use symbols::BuiltinTypeAtom;
 use syntax_trees::expression::ExpressionNode;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{ItemHandle, TypeParameter, TypeParameterKind};
-use syntax_trees::types::{
-    DomainConstraint, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
-};
+use syntax_trees::types::{DomainConstraint, TypeReferenceHandle, TypeReferenceNode};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Constructor {
@@ -233,7 +231,7 @@ impl Solver<'_, '_> {
                 constraints,
             } => {
                 let constraints = self.syntax.type_references.constraints(*constraints);
-                let [TypeConstraintNode::Domain(constraint)] = constraints else {
+                let [constraint] = constraints else {
                     return Err(
                         self.type_structure_error("requires an exact declared application", span)
                     );
@@ -613,13 +611,13 @@ impl Solver<'_, '_> {
             let declared_name = domain
                 .declared_name
                 .expect("construct_application requests domain declared_name");
-            let constraints =
-                self.syntax
-                    .type_references
-                    .insert_constraints([TypeConstraintNode::Domain(DomainConstraint {
-                        name: declared_name,
-                        arguments,
-                    })]);
+            let constraints = self
+                .syntax
+                .type_references
+                .insert_constraints([DomainConstraint {
+                    name: declared_name,
+                    arguments,
+                }]);
             return Ok(Some(self.syntax.type_references.insert(
                 TypeReferenceNode::Constrained {
                     base_type,

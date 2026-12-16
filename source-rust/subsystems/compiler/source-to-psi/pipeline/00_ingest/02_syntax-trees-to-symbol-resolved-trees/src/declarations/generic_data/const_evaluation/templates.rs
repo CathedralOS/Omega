@@ -1,7 +1,7 @@
 /* Constant evaluation: templates. */
 use super::super::{
     DataMember, Diagnostic, ExpressionNode, Identifier, Item, SortedMap, SortedSet, SyntaxTrees,
-    TypeConstraintNode, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
+    TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
 };
 use crate::declarations::generic_data::uses::{
     collect_expression_handles, visit_expression_type_inputs,
@@ -410,9 +410,7 @@ fn visit_type_positions(
             if !include_domain_arguments || traversal == TypePositionTraversal::Storage {
                 return;
             }
-            for TypeConstraintNode::Domain(domain) in
-                syntax.type_references.constraints(*constraints)
-            {
+            for domain in syntax.type_references.constraints(*constraints) {
                 for argument in
                     syntax_type_references(syntax).type_reference_handles(domain.arguments)
                 {

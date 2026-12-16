@@ -1,6 +1,6 @@
 use syntax_trees::expression::{BinaryOperator, ExpressionNode};
 use syntax_trees::item::{DataMember, Item};
-use syntax_trees::types::{TypeConstraintNode, TypeReferenceNode};
+use syntax_trees::types::TypeReferenceNode;
 
 /// The source that puts `operand` in a static argument of `owner`: a nested
 /// type application, a nested domain application or a conformance head.
@@ -252,8 +252,7 @@ fn long_domain_chains_preserve_source_order() {
         };
         let domains = references.constraints(*constraints);
         assert_eq!(domains.len(), count);
-        for (index, constraint) in domains.iter().enumerate() {
-            let TypeConstraintNode::Domain(domain) = constraint;
+        for (index, domain) in domains.iter().enumerate() {
             let expected = match index {
                 0 => "First",
                 last if last + 1 == count => "Last",
@@ -355,9 +354,7 @@ fn nested_static_values_keep_closers_shifts_and_named_argument_transactions() {
                     match syntax.type_references.type_reference(field.type_reference) {
                         TypeReferenceNode::Generic { arguments, .. } => *arguments,
                         TypeReferenceNode::Constrained { constraints, .. } => {
-                            let [TypeConstraintNode::Domain(domain)] =
-                                syntax.type_references.constraints(*constraints)
-                            else {
+                            let [domain] = syntax.type_references.constraints(*constraints) else {
                                 panic!("domain");
                             };
                             domain.arguments

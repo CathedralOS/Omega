@@ -310,7 +310,7 @@ impl<'source> FileQualifiers<'source> {
         reference: TypeReferenceHandle,
         role: QualifierUse<'source>,
     ) {
-        use syntax_trees::types::{FixedArrayLength, TypeConstraintNode};
+        use syntax_trees::types::FixedArrayLength;
         if !reference.is_valid() {
             return;
         }
@@ -350,17 +350,13 @@ impl<'source> FileQualifiers<'source> {
                 constraints,
             } => {
                 self.mark_type_reference(trees, *base_type, role);
-                for constraint in trees.type_references.constraints(*constraints) {
-                    match constraint {
-                        TypeConstraintNode::Domain(domain) => {
-                            self.mark(std::slice::from_ref(&domain.name), role);
-                            for &argument in trees
-                                .type_references
-                                .type_reference_handles(domain.arguments)
-                            {
-                                self.mark_type_reference(trees, argument, role);
-                            }
-                        }
+                for domain in trees.type_references.constraints(*constraints) {
+                    self.mark(std::slice::from_ref(&domain.name), role);
+                    for &argument in trees
+                        .type_references
+                        .type_reference_handles(domain.arguments)
+                    {
+                        self.mark_type_reference(trees, argument, role);
                     }
                 }
             }

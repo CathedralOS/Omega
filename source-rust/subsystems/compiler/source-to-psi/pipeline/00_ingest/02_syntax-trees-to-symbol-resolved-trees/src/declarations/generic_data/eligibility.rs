@@ -22,7 +22,6 @@ use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::DataMember;
 use syntax_trees::types::FixedArrayLength;
-use syntax_trees::types::TypeConstraintNode;
 use syntax_trees::types::TypeReferenceHandle;
 use syntax_trees::types::TypeReferenceNode;
 
@@ -341,8 +340,8 @@ pub(in crate::declarations::generic_data) fn type_reference_handle_is_substituta
             ) && syntax_type_references(syntax)
                 .constraints(*constraints)
                 .iter()
-                .all(|constraint| match constraint {
-                    TypeConstraintNode::Domain(domain) => syntax_type_references(syntax)
+                .all(|domain| {
+                    syntax_type_references(syntax)
                         .type_reference_handles(domain.arguments)
                         .iter()
                         .all(|&argument| {
@@ -350,7 +349,7 @@ pub(in crate::declarations::generic_data) fn type_reference_handle_is_substituta
                                 syntax.tables.type_references.type_reference(argument),
                                 TypeReferenceNode::Named(_) | TypeReferenceNode::ConstExpression(_)
                             ) || !type_reference_mentions_parameter(syntax, argument, parameters)
-                        }),
+                        })
                 })
         }
         _ => !type_reference_mentions_parameter(syntax, type_reference, parameters),

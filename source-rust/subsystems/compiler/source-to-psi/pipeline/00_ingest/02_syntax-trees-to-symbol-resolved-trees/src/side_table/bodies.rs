@@ -21,9 +21,7 @@ use syntax_trees::item::{
     MathematicalTypeNode, ProofFact, StateSignature, TypeParameterKind,
 };
 use syntax_trees::statement::{StatementHandle, StatementNode, TransitionGuardNode};
-use syntax_trees::types::{
-    FixedArrayLength, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
-};
+use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 
 pub(crate) fn resolve_all_bodies(
     program: &mut ResolvedSyntaxProgram,
@@ -1018,8 +1016,7 @@ pub(crate) fn resolve_type_reference(
                 .type_references
                 .constraints(constraints)
                 .to_vec();
-            for constraint in constraints {
-                let TypeConstraintNode::Domain(domain_constraint) = constraint;
+            for domain_constraint in constraints {
                 let domain_text = domain_constraint.name.as_str(&program.ast).to_owned();
                 let segments: Vec<&str> = domain_text.split("::").collect();
                 if let QualifiedNameLookup::NotFound = symbols.resolve_qualified_path(

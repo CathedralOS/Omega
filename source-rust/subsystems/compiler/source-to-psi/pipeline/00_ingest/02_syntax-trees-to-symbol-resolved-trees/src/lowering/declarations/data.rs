@@ -101,9 +101,7 @@ fn retain_derived_const_argument_origins(
                 constraints,
             } => {
                 pending.push(*base_type);
-                for syntax::types::TypeConstraintNode::Domain(domain) in
-                    table.constraints(*constraints)
-                {
+                for domain in table.constraints(*constraints) {
                     pending.extend_from_slice(table.type_reference_handles(domain.arguments));
                 }
             }

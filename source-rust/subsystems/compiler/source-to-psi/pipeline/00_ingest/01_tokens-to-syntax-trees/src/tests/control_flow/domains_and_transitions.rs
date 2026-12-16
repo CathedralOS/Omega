@@ -4,7 +4,6 @@ use syntax_trees::expression::ExpressionNode;
 use syntax_trees::item::DataMember;
 use syntax_trees::item::Item;
 use syntax_trees::statement::StatementNode;
-use syntax_trees::types::TypeConstraintNode;
 use syntax_trees::types::TypeReferenceNode;
 
 fn assert_expression_count(
@@ -563,7 +562,7 @@ fn parses_value_and_policy_domain_chain_as_one_constrained_type() {
     let constraints = parsed.type_references.constraints(*constraints);
     assert!(matches!(
         constraints,
-        [TypeConstraintNode::Domain(value), TypeConstraintNode::Domain(policy)]
+        [value, policy]
             if value.name.as_str(&parsed) == "Finite"
                 && policy.name.as_str(&parsed) == "Saturating"
     ));
@@ -601,8 +600,7 @@ fn preserves_open_index_operator_expression_in_domain_argument() {
     else {
         panic!("quantity should be a constrained carrier");
     };
-    let [TypeConstraintNode::Domain(domain)] = parsed.type_references.constraints(*constraints)
-    else {
+    let [domain] = parsed.type_references.constraints(*constraints) else {
         panic!("quantity domain constraint");
     };
     let [argument] = parsed
@@ -655,9 +653,7 @@ fn qualified_field_domains_keep_their_written_names() {
             .type_references
             .constraints(*constraints)
             .iter()
-            .map(|constraint| match constraint {
-                TypeConstraintNode::Domain(name) => name.name.as_str(&parsed).to_owned(),
-            })
+            .map(|domain| domain.name.as_str(&parsed).to_owned())
             .collect::<Vec<_>>()
     };
 

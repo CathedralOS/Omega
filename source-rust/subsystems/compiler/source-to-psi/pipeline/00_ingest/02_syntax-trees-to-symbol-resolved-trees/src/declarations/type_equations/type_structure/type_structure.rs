@@ -31,9 +31,7 @@ use symbols::BuiltinTypeAtom;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::JoinedSyntaxPath;
 use syntax_trees::item::TypeParameterKind;
-use syntax_trees::types::{
-    FixedArrayLength, TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode,
-};
+use syntax_trees::types::{FixedArrayLength, TypeReferenceHandle, TypeReferenceNode};
 
 mod applications;
 
@@ -104,21 +102,17 @@ pub(super) fn collect_binder_mentions(
             constraints,
         } => {
             collect_binder_mentions(syntax, *base_type, parameters, mentions);
-            for constraint in syntax.type_references.constraints(*constraints) {
-                match constraint {
-                    TypeConstraintNode::Domain(domain) => {
-                        if let Some(position) = parameters
-                            .iter()
-                            .position(|name| name == domain.name.as_str(syntax))
-                        {
-                            mentions.push(position);
-                        }
-                        for argument in
-                            syntax_type_references(syntax).type_reference_handles(domain.arguments)
-                        {
-                            collect_binder_mentions(syntax, *argument, parameters, mentions);
-                        }
-                    }
+            for domain in syntax.type_references.constraints(*constraints) {
+                if let Some(position) = parameters
+                    .iter()
+                    .position(|name| name == domain.name.as_str(syntax))
+                {
+                    mentions.push(position);
+                }
+                for argument in
+                    syntax_type_references(syntax).type_reference_handles(domain.arguments)
+                {
+                    collect_binder_mentions(syntax, *argument, parameters, mentions);
                 }
             }
         }
@@ -219,16 +213,12 @@ fn has_binder_mention(
                     .type_references
                     .constraints(*constraints)
                     .iter()
-                    .any(|constraint| match constraint {
-                        TypeConstraintNode::Domain(domain) => {
-                            has_name(domain.name.as_str(syntax))
-                                || syntax_type_references(syntax)
-                                    .type_reference_handles(domain.arguments)
-                                    .iter()
-                                    .any(|argument| {
-                                        has_binder_mention(syntax, *argument, parameters)
-                                    })
-                        }
+                    .any(|domain| {
+                        has_name(domain.name.as_str(syntax))
+                            || syntax_type_references(syntax)
+                                .type_reference_handles(domain.arguments)
+                                .iter()
+                                .any(|argument| has_binder_mention(syntax, *argument, parameters))
                     })
         }
         TypeReferenceNode::SomeOpening(_) | TypeReferenceNode::Unit => false,
@@ -461,10 +451,7 @@ impl Solver<'_, '_> {
             },
             TypeReferenceNode::Generic { .. } => PatternKind::Application,
             TypeReferenceNode::Constrained { constraints, .. }
-                if matches!(
-                    self.syntax.type_references.constraints(*constraints),
-                    [TypeConstraintNode::Domain(_)]
-                ) =>
+                if self.syntax.type_references.constraints(*constraints).len() == 1 =>
             {
                 PatternKind::Application
             }
@@ -657,10 +644,9 @@ impl Solver<'_, '_> {
     fn application_shape(&self, reference: TypeReferenceHandle) -> bool {
         match self.syntax.type_references.type_reference(reference) {
             TypeReferenceNode::Generic { .. } => true,
-            TypeReferenceNode::Constrained { constraints, .. } => matches!(
-                self.syntax.type_references.constraints(*constraints),
-                [TypeConstraintNode::Domain(_)]
-            ),
+            TypeReferenceNode::Constrained { constraints, .. } => {
+                self.syntax.type_references.constraints(*constraints).len() == 1
+            }
             _ => false,
         }
     }
@@ -709,10 +695,7 @@ impl Solver<'_, '_> {
             }
             TypeReferenceNode::Generic { .. } => ConstructKind::Application,
             TypeReferenceNode::Constrained { constraints, .. }
-                if matches!(
-                    self.syntax.type_references.constraints(*constraints),
-                    [TypeConstraintNode::Domain(_)]
-                ) =>
+                if self.syntax.type_references.constraints(*constraints).len() == 1 =>
             {
                 ConstructKind::Application
             }

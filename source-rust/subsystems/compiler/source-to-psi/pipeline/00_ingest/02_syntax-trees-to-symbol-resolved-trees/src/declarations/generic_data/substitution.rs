@@ -25,7 +25,6 @@ use syntax_trees::item::DataMember;
 use syntax_trees::item::ProofFact;
 use syntax_trees::types::DomainConstraint;
 use syntax_trees::types::FixedArrayLength;
-use syntax_trees::types::TypeConstraintNode;
 use syntax_trees::types::TypeReferenceHandle;
 use syntax_trees::types::TypeReferenceNode;
 
@@ -1029,7 +1028,7 @@ fn substitute_constrained_type_reference(
     snapshot: &SyntaxTrees,
     type_reference: TypeReferenceHandle,
     base_type: TypeReferenceHandle,
-    constraints: HandleSpan<TypeConstraintNode>,
+    constraints: HandleSpan<DomainConstraint>,
     substitution: &SortedMap<String, TypeReferenceHandle>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
@@ -1046,12 +1045,7 @@ fn substitute_constrained_type_reference(
         && syntax_type_references(syntax)
             .constraints(constraints)
             .iter()
-            .any(|constraint| {
-                matches!(
-                    constraint,
-                    TypeConstraintNode::Domain(domain) if !domain.arguments.is_empty()
-                )
-            });
+            .any(|domain| !domain.arguments.is_empty());
     if !has_domain_arguments {
         if substituted_base == base_type {
             return type_reference;
@@ -1069,44 +1063,42 @@ fn substitute_constrained_type_reference(
         .to_vec();
     let mut changed = substituted_base != base_type;
     let mut rewritten = Vec::with_capacity(source_constraints.len());
-    for constraint in source_constraints {
-        let (constraint, constraint_changed) = match constraint {
-            TypeConstraintNode::Domain(domain) if !domain.arguments.is_empty() => {
-                let arguments = syntax_type_references(syntax)
-                    .type_reference_handles(domain.arguments)
-                    .to_vec();
-                let mut domain_changed = false;
-                let mut substituted_arguments = Vec::with_capacity(arguments.len());
-                for argument in arguments {
-                    let substituted = substitute_domain_index_argument(
-                        syntax,
-                        snapshot,
-                        argument,
-                        substitution,
-                        selection,
-                        warnings,
-                    );
-                    domain_changed |= substituted != argument;
-                    substituted_arguments.push(substituted);
-                }
-                if domain_changed {
-                    let arguments = syntax
-                        .tables
-                        .type_references
-                        .insert_type_reference_handles(substituted_arguments);
-                    (
-                        TypeConstraintNode::Domain(DomainConstraint {
-                            name: domain.name,
-                            arguments,
-                        }),
-                        true,
-                    )
-                } else {
-                    (TypeConstraintNode::Domain(domain), false)
-                }
+    for domain in source_constraints {
+        let (constraint, constraint_changed) = if !domain.arguments.is_empty() {
+            let arguments = syntax_type_references(syntax)
+                .type_reference_handles(domain.arguments)
+                .to_vec();
+            let mut domain_changed = false;
+            let mut substituted_arguments = Vec::with_capacity(arguments.len());
+            for argument in arguments {
+                let substituted = substitute_domain_index_argument(
+                    syntax,
+                    snapshot,
+                    argument,
+                    substitution,
+                    selection,
+                    warnings,
+                );
+                domain_changed |= substituted != argument;
+                substituted_arguments.push(substituted);
             }
-
-            constraint => (constraint, false),
+            if domain_changed {
+                let arguments = syntax
+                    .tables
+                    .type_references
+                    .insert_type_reference_handles(substituted_arguments);
+                (
+                    DomainConstraint {
+                        name: domain.name,
+                        arguments,
+                    },
+                    true,
+                )
+            } else {
+                (domain, false)
+            }
+        } else {
+            (domain, false)
         };
         changed |= constraint_changed;
         rewritten.push(constraint);
@@ -1217,13 +1209,13 @@ pub(crate) fn type_reference_mentions_parameter(
                 || syntax_type_references(syntax)
                     .constraints(*constraints)
                     .iter()
-                    .any(|constraint| match constraint {
-                        TypeConstraintNode::Domain(domain) => syntax_type_references(syntax)
+                    .any(|domain| {
+                        syntax_type_references(syntax)
                             .type_reference_handles(domain.arguments)
                             .iter()
                             .any(|&argument| {
                                 type_reference_mentions_parameter(syntax, argument, substitution)
-                            }),
+                            })
                     })
         }
         TypeReferenceNode::FixedArray { element_type, .. } => {

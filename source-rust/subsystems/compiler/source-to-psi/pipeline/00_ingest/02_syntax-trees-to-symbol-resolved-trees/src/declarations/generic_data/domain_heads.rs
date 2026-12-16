@@ -20,7 +20,7 @@ use diagnostics::Diagnostic;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::{DataMember, Item, TypeParameterKind};
-use syntax_trees::types::{TypeConstraintNode, TypeReferenceHandle, TypeReferenceNode};
+use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
 use crate::declarations::declaration_selection::ConstantSelection;
 use crate::tables::HandleSet;
@@ -151,7 +151,7 @@ pub(crate) fn normalize(
             continue;
         };
         let mut constraints = syntax.type_references.constraints(constraints).to_vec();
-        let Some(TypeConstraintNode::Domain(domain)) = constraints.get_mut(ordinal) else {
+        let Some(domain) = constraints.get_mut(ordinal) else {
             continue;
         };
         domain.name = Identifier::new(address, reference);
@@ -228,12 +228,11 @@ fn collect_domain_heads_in_type(
             base_type,
             constraints,
         } => {
-            for (ordinal, constraint) in syntax_type_references(syntax)
+            for (ordinal, domain) in syntax_type_references(syntax)
                 .constraints(*constraints)
                 .iter()
                 .enumerate()
             {
-                let TypeConstraintNode::Domain(domain) = constraint;
                 if let Some((carrier, leaf)) = domain.name.as_str(syntax).rsplit_once("::")
                     && parameters.iter().any(|parameter| {
                         parameter.name.as_str(syntax) == carrier

@@ -791,12 +791,10 @@ pub(super) fn normalize_applied_operands(syntax: &mut SyntaxTrees) -> Result<(),
         let domain_name = Identifier::new(domain_parts.joined_path_in(syntax), domain_span);
         let mut constraints = arena::HandleSpan::empty();
         constraints.push_contiguous(syntax.type_references.append_constraint(
-            syntax_trees::types::TypeConstraintNode::Domain(
-                syntax_trees::types::DomainConstraint {
-                    name: domain_name,
-                    arguments: membership.domain_arguments,
-                },
-            ),
+            syntax_trees::types::DomainConstraint {
+                name: domain_name,
+                arguments: membership.domain_arguments,
+            },
         ));
         let reference = syntax
             .type_references

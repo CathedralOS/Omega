@@ -98,7 +98,6 @@ fn selected_types_use_type_argument_delimiters() {
 #[test]
 fn nested_domains_and_generics_keep_their_own_arguments() {
     use syntax_trees::item::Item;
-    use syntax_trees::types::TypeConstraintNode::Domain;
 
     let parsed =
         crate::tests::parse_source("data A = Pair<L, T in D & E<B, U in F<Slice<C>>, V> & G, R>;");
@@ -123,7 +122,7 @@ fn nested_domains_and_generics_keep_their_own_arguments() {
     let TypeReferenceNode::Constrained { constraints, .. } = types.type_reference(*outer) else {
         panic!("outer domain chain");
     };
-    let [Domain(first), Domain(middle), Domain(last)] = types.constraints(*constraints) else {
+    let [first, middle, last] = types.constraints(*constraints) else {
         panic!("outer constraints");
     };
     assert_eq!(
@@ -137,7 +136,7 @@ fn nested_domains_and_generics_keep_their_own_arguments() {
     let TypeReferenceNode::Constrained { constraints, .. } = types.type_reference(*inner) else {
         panic!("inner domain");
     };
-    let [Domain(domain)] = types.constraints(*constraints) else {
+    let [domain] = types.constraints(*constraints) else {
         panic!("inner constraint");
     };
     assert_eq!(domain.name.as_str(&parsed), "F");
