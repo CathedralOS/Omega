@@ -1,0 +1,256 @@
+// The source companion pairs native calls by a one-based preparation
+// row. Runtime tickets are shared with the other Build operations.
+use host/native_requests.omg as adapter;
+use host/native_imports.omg as text;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {build_evaluation_result}/executed_bindings.omg as executed;
+use {build_host_native_bindings}/locator_decoder.omg as decoder;
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/native_selections.omg as native;
+use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/record_requests.omg as requests;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+
+public data Declaration [copy] {
+    occurrence: u32;
+    selecting_machine: |syntax|::SyntaxSourceSpan;
+    operand: |types|::ProductOperands;
+}
+
+public data Selection [copy] {
+    preparation: u64;
+    declaration: Declaration;
+    site: |tickets|::Site;
+    storage: u64;
+    locator: |native|::Locator;
+}
+
+public data Bindings {
+    count: u64;
+    owner: |tickets|::Owner;
+    names: |symbols|::NamePool;
+    // Native.index selects the declaration. The Build publication may
+    // already be reused when Product scope resolves the retained name.
+    selections: [Selection; |tickets|::MAX_BINDING_PAIRS];
+    // Indexed by the one-based Native.locator_id in execution order.
+    imports: [|decoder|::DecodedImportLocator; |tickets|::MAX_BINDING_PAIRS];
+    pool: |text|::Pool;
+}
+
+public machine clear(
+    bindings: @mutable Bindings
+) {
+    bindings.count = 0;
+    bindings.owner = |tickets|::Owner { .. };
+    bindings.names.count = 0;
+    bindings.names.byte_len = 0;
+    bindings.pool.used = 0;
+}
+
+machine retain(
+    request: |source|::Request,
+    original: @|symbols|::NamePool,
+    names: @mutable |symbols|::NamePool
+) -> Declaration {
+    transition request {
+        |source|::Request::PrepareNative { occurrence, selecting_machine, operand } -> {
+            let path: @[u8] = |executed|::path(original, operand.subject.name);
+            mutable saved: |types|::ProductOperands = operand;
+            saved.subject.name = |symbols|::intern_name(names, path);
+            Declaration {
+                occurrence: occurrence,
+                selecting_machine: selecting_machine,
+                operand: saved
+            }
+        },
+        _ -> Declaration { .. }
+    }
+}
+
+machine site(
+    row: |source|::Call
+) -> |tickets|::Site {
+    |tickets|::Site {
+        machine_id: row.machine_id,
+        operation_id: row.operation_id,
+        boundary_id: row.boundary_id
+    }
+}
+
+public machine install(
+    bindings: @mutable Bindings,
+    host: @mutable |tickets|::Activation,
+    companion: @|source|::Companions
+) -> bool {
+    let prior: u64 = host.count;
+    transition {
+        !host.active || host.native_sites != 0 || host.issued != 0 || companion.refused || companion.count > companion.calls.length -> false,
+        !|closed|::digest32_eq(@host.owner.fingerprint, @companion.fingerprint) -> false,
+        _ -> {
+            clear(bindings);
+            transition collect(bindings, host, companion, 0, 0) {
+                false -> {
+                    // Discard this suffix without losing earlier service or root pairs.
+                    |tickets|::discard_unissued_pairs(host, prior);
+                    host.native_sites = 0;
+                    clear(bindings);
+                    false
+                },
+                true -> {
+                    bindings.count = host.native_sites;
+                    bindings.owner = host.owner;
+                    true
+                }
+            }
+        }
+    }
+
+    machine collect(
+        bindings: @mutable Bindings,
+        host: @mutable |tickets|::Activation,
+        companion: @|source|::Companions,
+        index: u64,
+        prepared: u64
+    ) -> bool
+        requires index <= companion.count
+        terminates by companion.count - index
+    {
+        transition {
+            index == companion.count -> prepared == host.native_sites,
+            index >= companion.calls.length -> false,
+            _ -> {
+                let row: |source|::Call = companion.calls[index];
+                transition row.request {
+                    |source|::Request::PrepareNative { occurrence, selecting_machine, operand } -> {
+                        transition {
+                            occurrence == 0 || prepared >= bindings.selections.length || operand.provider.name != 0 -> false,
+                            selecting_machine.source_id != operand.source_span.source_id || selecting_machine.span.start >= selecting_machine.span.end -> false,
+                            selecting_machine.span.end > operand.source_span.span.start || operand.source_span.span.start >= operand.source_span.span.end ->
+                                false,
+                            operand.source_span.span.end >= operand.subject.written.start || operand.subject.written.start >= operand.subject.written.end ->
+                                false,
+                            |executed|::path(@companion.native_names, operand.subject.name).length == 0 -> false,
+                            _ -> collect(bindings, host, companion, index + 1, prepared + 1)
+                        }
+                    },
+                    |source|::Request::CommitNative { occurrence, preparation, storage, locator } -> {
+                        let slot: u64 = host.native_sites;
+                        transition {
+                            preparation == 0 || preparation > index || preparation > companion.calls.length || storage == 0 -> false,
+                            slot >= bindings.selections.length || locator in |native|::Locator::Invalid -> false,
+                            _ -> {
+                                let earlier: |source|::Call = companion.calls[preparation - 1];
+                                let declaration: Declaration = retain(earlier.request, @companion.native_names, @mutable bindings.names);
+                                let kind: u8 = match locator {
+                                    |native|::Locator::FunctionField -> |vocabulary|::EXT_BIND_FUNCTION_FIELD,
+                                    |native|::Locator::Export { .. } -> |vocabulary|::EXT_BIND_FOREIGN_EXPORT,
+                                    _ -> |vocabulary|::EXT_BIND_FOREIGN
+                                };
+                                transition {
+                                    declaration.occurrence == 0 || declaration.occurrence != occurrence || declaration.operand.subject.name == 0 -> false,
+                                    !|tickets|::install_native(host, site(earlier), site(row), slot, kind) -> false,
+                                    _ -> {
+                                        bindings.selections[slot] = Selection {
+                                            preparation: preparation,
+                                            declaration: declaration,
+                                            site: site(row),
+                                            storage: storage,
+                                            locator: locator
+                                        };
+                                        collect(bindings, host, companion, index + 1, prepared)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    _ -> collect(bindings, host, companion, index + 1, prepared)
+                }
+            }
+        }
+    }
+}
+
+public data Outcome [copy] {
+    case Other;
+    case Refused;
+    case Committed;
+}
+
+// A matching operation with a mismatched boundary is never a provider
+// fallback. Unsupported locator forms can stay dormant in the program.
+public machine commit(
+    bindings: @mutable Bindings,
+    host: @mutable |tickets|::Activation,
+    invocation: u64,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState
+) -> Outcome {
+    let count: u64 = bindings.count;
+    transition {
+        count > bindings.selections.length || count != host.native_sites -> Outcome::Refused,
+        count != 0 && (invocation != bindings.owner.invocation || !|closed|::digest32_eq(@bindings.owner.fingerprint, @host.owner.fingerprint)) ->
+            Outcome::Refused,
+        _ -> {
+            let call: |requests|::Pending = vm.waiting.call;
+            let index: u64 = find(@bindings.selections[..count], call.site, 0);
+            transition {
+                index == count -> Outcome::Other,
+                index >= bindings.selections.length -> Outcome::Refused,
+                _ -> {
+                    let selected: Selection = bindings.selections[index];
+                    transition selected.locator {
+                        |native|::Locator::Import { object_length, symbol_length, version_length } -> {
+                            let published: |adapter|::Import = |adapter|::Import {
+                                site: selected.site,
+                                storage: selected.storage,
+                                widths: |decoder|::LocatorWidths { w0: object_length, w1: symbol_length, w2: version_length }
+                            };
+                            let owner: |tickets|::Owner = |tickets|::Owner {
+                                invocation: invocation,
+                                fingerprint: vm.waiting.summary.identity.program_fingerprint
+                            };
+                            transition |adapter|::commit_import(
+                                    host,
+                                    owner,
+                                    @mutable bindings.imports[..],
+                                    @mutable bindings.pool,
+                                    published,
+                                    semantic,
+                                    identities,
+                                    records,
+                                    vm
+                                ) {
+                                |tickets|::Result::Unit -> Outcome::Committed,
+                                _ -> Outcome::Refused
+                            }
+                        },
+                        _ -> Outcome::Refused
+                    }
+                }
+            }
+        }
+    }
+
+    machine find(
+        rows: @[Selection],
+        requested: |requests|::Site,
+        at: u64
+    ) -> u64
+        requires at <= rows.length
+        terminates by rows.length - at
+    {
+        transition {
+            at == rows.length -> at,
+            rows[at].site.machine_id == requested.machine_id && rows[at].site.operation_id == requested.operation_id -> at,
+            _ -> find(rows, requested, at + 1)
+        }
+    }
+}
