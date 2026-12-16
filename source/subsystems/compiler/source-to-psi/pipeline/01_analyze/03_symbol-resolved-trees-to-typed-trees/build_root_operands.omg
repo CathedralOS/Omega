@@ -62,29 +62,113 @@ machine product_path(
                                 true -> |ids|::ident_from_path(source, @mutable arena, fragment),
                                 false -> |ids|::ident_missing()
                             };
-                            transition path.kind {
-                                |ids|::IDENT_KIND_SOURCE_BACKED -> {
-                                    let start: u64 = path.source_span.span.start;
-                                    let limit: u64 = path.source_span.span.end;
-                                    transition start < limit && limit <= source.length {
-                                        true -> |symbols|::intern_name(names, @source[start..limit]),
-                                        false -> 0
-                                    }
-                                },
-                                |ids|::IDENT_KIND_OWNED -> {
-                                    let start: u64 = path.owned_start;
-                                    let length: u64 = path.owned_len;
-                                    transition length > 0 && start <= arena.owned_bytes.length && length <= arena.owned_bytes.length - start {
-                                        true -> |symbols|::intern_name(names, @arena.owned_bytes[start..start + length]),
-                                        false -> 0
-                                    }
-                                },
-                                _ -> 0
-                            }
+                            intern_path(source, @arena, path, names)
                         }
                     }
                 },
                 _ -> 0
             }
+    }
+}
+
+// Retain the two designated operands in declaration order. Their names
+// belong to the Product. Resolution and schema checks happen after its
+// imports have been supplied, never by looking up a Build-side namesake.
+public machine retain_provider(
+    source: @[u8],
+    table: @|exprs|::ExpressionTable,
+    site: |exprs|::TableCallExpression,
+    names: @mutable |symbols|::NamePool
+) -> |types|::ProviderRequest {
+    let span: |rel|::PageHandleSpan = site.machine_arguments;
+    let second: u64 = span.start.arena_index as u64;
+    let target: |rel|::SyntaxSourceSpan = site.target.source_span;
+    transition {
+        span.count != 2 || second == 0 || span.start.generation != site.callee.generation -> |types|::ProviderRequest { .. },
+        second >= table.static_count || second >= table.static_arguments.length || second >= table.static_argument_ends.length ->
+            |types|::ProviderRequest { .. },
+        _ -> {
+            let subject: |types|::ProviderOperand = operand(source, table, second - 1, span.start.generation, target.source_id, target.span.end, names);
+            let provider: |types|::ProviderOperand = operand(source, table, second, span.start.generation, target.source_id, subject.written.end, names);
+            |types|::ProviderRequest { source_span: target, subject: subject, provider: provider }
+        }
+    }
+
+    machine operand(
+        source: @[u8],
+        table: @|exprs|::ExpressionTable,
+        index: u64,
+        generation: u32,
+        source_id: u64,
+        after: u64,
+        names: @mutable |symbols|::NamePool
+    ) -> |types|::ProviderOperand
+        requires index < table.static_arguments.length && index < table.static_argument_ends.length
+    {
+        let item: |exprs|::StaticMachineArgument = table.static_arguments[index];
+        let empty: |types|::ProviderOperand = |types|::ProviderOperand { .. };
+        transition item {
+            |exprs|::StaticMachineArgument::Name { path, application } -> {
+                let first: u64 = path.start.arena_index as u64;
+                let end: u64 = table.static_argument_ends[index] as u64;
+                let used: u64 = table.path_count as u64;
+                transition {
+                    path.start.generation != generation || first == 0 || first > used || used > table.path_members.length -> empty,
+                    path.count == 0 || (path.count as u64) > used - first + 1 || end >= source.length -> empty,
+                    _ -> {
+                        let start: |rel|::SyntaxSourceSpan = table.path_members[first - 1].source_span;
+                        transition start.source_id == source_id && after < start.span.start && start.span.start < start.span.end && start.span.end <= end {
+                            false -> empty,
+                            true -> {
+                                mutable arena: |ids|::IdentifierTextArena = |ids|::IdentifierTextArena {
+                                    owned_len: table.path_text.owned_len,
+                                    owned_bytes: table.path_text.owned_bytes
+                                };
+                                let name: |ids|::Identifier = |exprs|::selected_name(
+                                    source,
+                                    @mutable arena,
+                                    item,
+                                    @table.path_members[..used],
+                                    @table.static_arguments[..index]
+                                );
+                                |types|::ProviderOperand {
+                                    name: intern_path(source, @arena, name, names),
+                                    written: |rel|::SyntaxSpan { start: start.span.start, end: end },
+                                    applied: |exprs|::has_application(application) || application.member.arena_index != 0
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> empty
+        }
+    }
+}
+
+machine intern_path(
+    source: @[u8],
+    arena: @|ids|::IdentifierTextArena,
+    path: |ids|::Identifier,
+    names: @mutable |symbols|::NamePool
+) -> u32 {
+    transition path.kind {
+        |ids|::IDENT_KIND_SOURCE_BACKED -> {
+            let start: u64 = path.source_span.span.start;
+            let limit: u64 = path.source_span.span.end;
+            transition start < limit && limit <= source.length {
+                true -> |symbols|::intern_name(names, @source[start..limit]),
+                false -> 0
+            }
+        },
+        |ids|::IDENT_KIND_OWNED -> {
+            let start: u64 = path.owned_start;
+            let length: u64 = path.owned_len;
+            transition length > 0 && start <= arena.owned_bytes.length && length <= arena.owned_bytes.length - start {
+                true -> |symbols|::intern_name(names, @arena.owned_bytes[start..start + length]),
+                false -> 0
+            }
+        },
+        _ -> 0
     }
 }

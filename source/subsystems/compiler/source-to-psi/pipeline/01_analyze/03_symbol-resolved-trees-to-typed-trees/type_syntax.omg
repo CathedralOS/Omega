@@ -2474,11 +2474,18 @@ machine type_build_selection(
                         true -> |build_root_operands|::retain(source, expressions, site, description, @mutable typed.selection_names),
                         false -> |tside|::RootBindingRequest { .. }
                     };
-                    transition root && (request_row.slot == 0 || (!description && request_row.implementation == 0)) {
+                    let selecting: bool = !root && route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION;
+                    let provider: |tside|::ProviderRequest = match selecting {
+                        true -> |build_root_operands|::retain_provider(source, expressions, site, @mutable typed.selection_names),
+                        false -> |tside|::ProviderRequest { .. }
+                    };
+                    transition (root && (request_row.slot == 0 || (!description && request_row.implementation == 0))) || (selecting && (provider.subject.name == 0
+                            || provider.provider.name == 0)) {
                         true -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                         false -> {
                             typed.selections[index] = |tside|::BuildSelection {
                                 root: request_row,
+                                provider: provider,
                                 route: route,
                                 protocol: plan.protocol_op,
                                 requirement_symbol: requirement,

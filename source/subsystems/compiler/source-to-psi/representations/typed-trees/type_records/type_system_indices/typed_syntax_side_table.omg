@@ -235,10 +235,25 @@ public data RootBindingRequest [copy] {
     implementation: u32;
 }
 
-// Keep page handles for preparation and the durable spelling for root
-// selections. Only the builder and runtime values are evaluated.
+// The name indexes selection_names. The source range ends at the argument
+// delimiter, preserving applied arguments that the path alone cannot name.
+public data ProviderOperand [copy] {
+    name: u32;
+    written: |rel|::SyntaxSpan;
+    applied: bool;
+}
+
+public data ProviderRequest [copy] {
+    source_span: |rel|::SyntaxSourceSpan;
+    subject: ProviderOperand;
+    provider: ProviderOperand;
+}
+
+// Keep page handles for preparation and durable Product operands.
+// Only the builder and runtime values are evaluated.
 public data BuildSelection [copy] {
     root: RootBindingRequest;
+    provider: ProviderRequest;
     route: |symbols|::CallRoute;
     protocol: u8;
     // The supplied boundary declaration. Zero leaves a service name

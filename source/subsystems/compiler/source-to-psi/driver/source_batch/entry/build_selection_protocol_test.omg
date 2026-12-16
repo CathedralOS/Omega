@@ -1,4 +1,5 @@
 use {checked_program}/checked_program_verdict.omg as verdict;
+use {compiler_foundation}/language-core/build_ops.omg;
 use {lowered_program_to_checked_program}/check_lowered.omg as checking;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use driver/source_batch/lower_source_batch.omg as lower;
@@ -138,6 +139,13 @@ public machine test_service_requires_a_boundary_when_supplied_by_build()
     product("public boundary trait LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "describe_service", 0);
     product("public trait LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
     product("public data LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
+}
+
+public machine test_applied_provider_keeps_the_authored_arguments()
+    satisfies BuildSelectionProtocolTests::run
+    crashes? Trap
+{
+    product("machine f(b: @mutable Plan) { Build::select_provider::<|app|::Contract, |impl|::Service<u64>>(b); }", "select", 0);
 }
 
 public machine test_enable_unsafe_refuses_a_user_boundary_with_the_core_name()
@@ -411,6 +419,36 @@ machine verify_pages(
                                     };
                                 },
                                 false -> check(row.root.slot == 0 && row.root.implementation == 0)
+                            };
+                            match row.route.kind == |side|::CALL_PRODUCT && row.route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION {
+                                true -> {
+                                    let subject: |types|::ProviderOperand = row.provider.subject;
+                                    let supplied: |types|::ProviderOperand = row.provider.provider;
+                                    check(row.provider.source_span.source_id == 0 && row.provider.source_span.span.end < subject.written.start);
+                                    check(subject.written.start < subject.written.end && subject.written.end < supplied.written.start);
+                                    check(supplied.written.start < supplied.written.end && supplied.written.end <= entry.length);
+                                    check(!subject.applied && |side|::name_equals(@typed.selection_names, subject.name, "|app|::Contract"));
+                                    check(|side|::name_equals(@typed.selection_names, subject.name, @entry[subject.written.start..subject.written.end]));
+                                    match supplied.applied {
+                                        true -> {
+                                            check(|side|::name_equals(@typed.selection_names, supplied.name, "|impl|::Service"));
+                                            check(supplied.written.end - supplied.written.start == "|impl|::Service<u64>".length);
+                                        },
+                                        false -> {
+                                            check(|side|::name_equals(
+                                                @typed.selection_names,
+                                                supplied.name,
+                                                @entry[supplied.written.start..supplied.written.end]
+                                            ));
+                                            check(|side|::name_equals(@typed.selection_names, supplied.name, "|impl|::Service") || |side|::name_equals(
+                                                @typed.selection_names,
+                                                supplied.name,
+                                                "|app|::Provider"
+                                            ));
+                                        }
+                                    };
+                                },
+                                false -> check(row.provider.subject.name == 0 && row.provider.provider.name == 0)
                             };
                             match row.route.kind {
                                 |side|::CALL_ROOT_PATH -> check(row.names.count == 2 && row.values.count == 0),
