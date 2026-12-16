@@ -225,7 +225,14 @@ pub(crate) fn lower_declarations_and_signatures(
         if matches!(signature.crashes, CrashCeiling::Inferred) {
             signature.crashes = CrashCeiling::DeclaredNone;
         }
-        context.register_boundary(symbol_id, None, boundary_name, signature);
+        let boundary_id = context.register_boundary(symbol_id, None, boundary_name, signature);
+        if machine_decl.terminates_guarantee
+            && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
+        {
+            boundary.envelope.termination = terminal_psi::TerminalCallableTermination::Terminates {
+                premises: Vec::new(),
+            };
+        }
     }
 
     // Pass 3c: Register monomorphic `boundary trait` methods into `context.boundaries` so
@@ -267,6 +274,7 @@ pub(crate) fn lower_declarations_and_signatures(
             let reaches_span = state_sig.service_reaches;
             let suspends = state_sig.suspends;
             let blocks = state_sig.blocks;
+            let terminates_guarantee = state_sig.terminates_guarantee;
             let mut parameters = Vec::with_capacity(param_handles.len());
             let mut erased = Vec::new();
             let mut borrowed = Vec::new();
@@ -277,11 +285,21 @@ pub(crate) fn lower_declarations_and_signatures(
                     ok = false;
                     break;
                 };
-                let Ok(Some(value_type)) = context.lower_type(bootstrap_machine, raw_ty, &[])
-                else {
+                let Ok(Some(mut value_type)) = context.lower_type_for_reference(
+                    bootstrap_machine,
+                    param.type_reference,
+                    raw_ty,
+                    &[],
+                ) else {
                     ok = false;
                     break;
                 };
+                if let crate::body::ValueType::Scalar(_, ref mut qualification) = value_type
+                    && qualification.policy.is_none()
+                    && let Some(policy) = context.policy_for_type_reference(param.type_reference)
+                {
+                    qualification.policy = Some(policy);
+                }
                 let position = parameters.len();
                 if param.relevance == language_core::BindingRelevance::Erased {
                     erased.push(position);
@@ -326,11 +344,18 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             let result = if ret_ref.is_valid() {
-                match context
-                    .type_reference_type(ret_ref)
-                    .map(|raw_ty| context.lower_type(bootstrap_machine, raw_ty, &[]))
-                {
-                    Some(Ok(val)) => val,
+                match context.type_reference_type(ret_ref).map(|raw_ty| {
+                    context.lower_type_for_reference(bootstrap_machine, ret_ref, raw_ty, &[])
+                }) {
+                    Some(Ok(mut val)) => {
+                        if let Some(crate::body::ValueType::Scalar(_, ref mut qualification)) = val
+                            && qualification.policy.is_none()
+                            && let Some(policy) = context.policy_for_type_reference(ret_ref)
+                        {
+                            qualification.policy = Some(policy);
+                        }
+                        val
+                    }
                     _ => continue,
                 }
             } else {
@@ -358,7 +383,11 @@ pub(crate) fn lower_declarations_and_signatures(
                 crashes: CrashCeiling::DeclaredNone,
                 reaches,
                 invokes: Ceiling::Authored(Vec::new()),
-                termination: Termination::Promised,
+                termination: if terminates_guarantee {
+                    Termination::Promised
+                } else {
+                    Termination::Silent
+                },
                 ranking: None,
             };
             if super::contracts::lower_state_signature_contracts(
@@ -373,7 +402,15 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             }
             let qualified = format!("{trait_name}::{method_name}");
-            context.register_boundary(0, None, qualified, signature);
+            let boundary_id = context.register_boundary(0, None, qualified, signature);
+            if terminates_guarantee
+                && let Some(boundary) = context.boundaries.rows.get_mut(boundary_id)
+            {
+                boundary.envelope.termination =
+                    terminal_psi::TerminalCallableTermination::Terminates {
+                        premises: Vec::new(),
+                    };
+            }
         }
     }
 
@@ -856,8 +893,12 @@ fn lower_machine_signature(
                 })?;
             let concrete_type_id =
                 substitute_generic_param_type(context, raw_type_id, &spec_type_args);
-            let Some(mut value_type) =
-                context.lower_type(machine_id, concrete_type_id, &spec_type_args)?
+            let Some(mut value_type) = context.lower_type_for_reference(
+                machine_id,
+                param.type_reference,
+                concrete_type_id,
+                &spec_type_args,
+            )?
             else {
                 // Zero-sized unit parameter (`()`) carries no runtime storage slot
                 // (e.g. reflection compiler primitives `callable(declaration: ())`).
@@ -942,7 +983,12 @@ fn lower_machine_signature(
                         )
                     })?;
             let concrete = substitute_generic_param_type(context, raw_return_type, &spec_type_args);
-            let mut return_type = context.lower_type(machine_id, concrete, &spec_type_args)?;
+            let mut return_type = context.lower_type_for_reference(
+                machine_id,
+                state.return_type,
+                concrete,
+                &spec_type_args,
+            )?;
             if let Some(crate::body::ValueType::Scalar(_, ref mut qualification)) = return_type
                 && qualification.policy.is_none()
                 && let Some(policy) = context.policy_for_type_reference(state.return_type)
@@ -1032,6 +1078,39 @@ fn lower_machine_signature(
         &mut signature,
     )?;
     Ok(signature)
+}
+
+/// Extracts an authored arithmetic policy (`Wrapping`, `Saturating`) from a
+/// `TypeReferenceNode::Constrained` annotation, including module-qualified names
+/// such as `|numeric_policy|::Wrapping` and `|numeric_policy|::Saturating`.
+pub(crate) fn policy_for_type_reference_qualified(
+    context: &SideTableContext<'_>,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+) -> Option<crate::body::Policy> {
+    if !type_reference.is_valid() {
+        return None;
+    }
+    let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } = context
+        .syntax
+        .type_references
+        .type_reference(type_reference)
+    else {
+        return None;
+    };
+    context
+        .syntax
+        .type_references
+        .constraints(*constraints)
+        .iter()
+        .find_map(|constraint| {
+            let raw = constraint.name.as_str(context.syntax);
+            let leaf = raw.rsplit("::").next().unwrap_or(raw);
+            match leaf {
+                "Wrapping" => Some(crate::body::Policy::Wrapping),
+                "Saturating" => Some(crate::body::Policy::Saturating),
+                _ => None,
+            }
+        })
 }
 
 /// Substitutes a `TypeKind::GenericParam` row using the specialization's concrete `type_args`
