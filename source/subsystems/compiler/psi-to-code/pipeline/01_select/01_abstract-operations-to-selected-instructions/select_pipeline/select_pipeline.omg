@@ -22,6 +22,9 @@ const MAX_TRACKED_VREGS: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS;
 const X86_IMM32_MAX: u64 = 2147483647u64;
 
 data BlockSelectionState {
+    // Zero means unused, one-based slot means used only there, and
+    // MAX_ABSTRACT_BLOCKS + 1 means used in more than one block.
+    use_owner: [u64; MAX_TRACKED_VREGS];
     defined: [bool; MAX_TRACKED_VREGS];
     is_constant: [bool; MAX_TRACKED_VREGS];
     constant_negative: [bool; MAX_TRACKED_VREGS];
@@ -160,6 +163,7 @@ machine init_block_state(
     {
         transition vreg_index < MAX_TRACKED_VREGS {
             true -> {
+                target_state.use_owner[vreg_index] = 0;
                 target_state.defined[vreg_index] = param_count > 0u64 && vreg_index <= param_count;
                 target_state.is_constant[vreg_index] = false;
                 target_state.constant_negative[vreg_index] = false;
@@ -174,12 +178,14 @@ machine init_block_state(
 }
 
 machine reset_block_local_state(
-    state: @mutable BlockSelectionState
+    state: @mutable BlockSelectionState,
+    owner: u64
 ) {
-    clear_local_loop(state, 0u64);
+    clear_local_loop(state, owner, 0u64);
 
     machine clear_local_loop(
         target_state: @mutable BlockSelectionState,
+        local_owner: u64,
         vreg_index: u64
     )
         requires vreg_index <= MAX_TRACKED_VREGS
@@ -190,9 +196,13 @@ machine reset_block_local_state(
                 target_state.is_constant[vreg_index] = false;
                 target_state.constant_negative[vreg_index] = false;
                 target_state.constant_magnitude[vreg_index] = 0u64;
-                target_state.use_counts[vreg_index] = 0u64;
+                let used: u64 = target_state.use_owner[vreg_index];
+                target_state.use_counts[vreg_index] = match used != 0 && used != local_owner {
+                    true -> 2,
+                    false -> 0
+                };
                 target_state.use_summaries[vreg_index] = |branch_plan|::empty_value_use_summary();
-                clear_local_loop(target_state, vreg_index + 1u64)
+                clear_local_loop(target_state, local_owner, vreg_index + 1u64)
             },
             false -> {}
         }
@@ -1728,11 +1738,10 @@ machine probe_slp_adjacent_loads(
 
 // Branch and shift fusion may erase definitions only
 // when no instruction or terminator outside this block observes them.
-// Reserve those uses before selecting the block.
-machine reserve_cross_block_uses(
+// Summarize all uses once per function, including calls and terminators.
+machine collect_use_owners(
     program: @|abstract_ir|::AbstractOperationProgram,
     state: @mutable BlockSelectionState,
-    current: u64,
     index: u64,
     end: u64
 )
@@ -1742,25 +1751,21 @@ machine reserve_cross_block_uses(
     transition index < end {
         false -> {},
         true -> {
-            match index != current {
-                true -> {
-                    let block: |abstract_ir|::AbstractBlockEntry = program.blocks[index];
-                    let term: |abstract_ir|::AbstractTerminatorEntry = program.terminators[index];
-                    match term.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
-                        true -> reserve(state, term.value_id),
-                        false -> {}
-                    };
-                    visit(program, state, block.operations_start, block.operations_len);
-                },
+            let block: |abstract_ir|::AbstractBlockEntry = program.blocks[index];
+            let term: |abstract_ir|::AbstractTerminatorEntry = program.terminators[index];
+            match term.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH || term.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+                true -> reserve(state, index + 1, term.value_id),
                 false -> {}
             };
-            reserve_cross_block_uses(program, state, current, index + 1, end)
+            visit(program, state, index + 1, block.operations_start, block.operations_len);
+            collect_use_owners(program, state, index + 1, end)
         }
     }
 
     machine visit(
         program: @|abstract_ir|::AbstractOperationProgram,
         state: @mutable BlockSelectionState,
+        owner: u64,
         index: u64,
         remaining: u64
     )
@@ -1772,45 +1777,45 @@ machine reserve_cross_block_uses(
                 match {
                     op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL -> {
                         match op.call_arg_count > 0 {
-                            true -> reserve(state, op.call_arg_0),
+                            true -> reserve(state, owner, op.call_arg_0),
                             false -> {}
                         };
                         match op.call_arg_count > 1 {
-                            true -> reserve(state, op.call_arg_1),
+                            true -> reserve(state, owner, op.call_arg_1),
                             false -> {}
                         };
                         match op.call_arg_count > 2 {
-                            true -> reserve(state, op.call_arg_2),
+                            true -> reserve(state, owner, op.call_arg_2),
                             false -> {}
                         };
                         match op.call_arg_count > 3 {
-                            true -> reserve(state, op.call_arg_3),
+                            true -> reserve(state, owner, op.call_arg_3),
                             false -> {}
                         };
                         match op.call_arg_count > 4 {
-                            true -> reserve(state, op.call_arg_4),
+                            true -> reserve(state, owner, op.call_arg_4),
                             false -> {}
                         };
                         match op.call_arg_count > 5 {
-                            true -> reserve(state, op.call_arg_5),
+                            true -> reserve(state, owner, op.call_arg_5),
                             false -> {}
                         };
                         match op.call_arg_count > 6 {
-                            true -> reserve(state, op.call_arg_6),
+                            true -> reserve(state, owner, op.call_arg_6),
                             false -> {}
                         };
                         match op.call_arg_count > 7 {
-                            true -> reserve(state, op.call_arg_7),
+                            true -> reserve(state, owner, op.call_arg_7),
                             false -> {}
                         };
                     },
                     op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT -> {},
                     _ -> {
-                        reserve(state, op.left_value_id);
-                        reserve(state, op.right_value_id);
+                        reserve(state, owner, op.left_value_id);
+                        reserve(state, owner, op.right_value_id);
                     }
                 };
-                visit(program, state, index + 1, remaining - 1)
+                visit(program, state, owner, index + 1, remaining - 1)
             },
             false -> {}
         }
@@ -1818,11 +1823,16 @@ machine reserve_cross_block_uses(
 
     machine reserve(
         state: @mutable BlockSelectionState,
+        owner: u64,
         value: u64
     ) {
         match value < MAX_TRACKED_VREGS {
             true -> {
-                state.use_counts[value] = 2;
+                let previous: u64 = state.use_owner[value];
+                state.use_owner[value] = match previous == 0 || previous == owner {
+                    true -> owner,
+                    false -> |abstract_ir|::MAX_ABSTRACT_BLOCKS + 1
+                };
             },
             false -> {}
         }
@@ -1849,8 +1859,11 @@ machine select_function_blocks_loop(
             transition ops_start <= abstract_program.operation_count && ops_len <= abstract_program.operation_count - ops_start && abstract_program.operation_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                 true -> {
-                    reset_block_local_state(state);
-                    reserve_cross_block_uses(abstract_program, state, block_cursor, block_start, block_end);
+                    // Empty jumps neither inspect nor define block-local values.
+                    match ops_len == 0 && abstract_program.terminators[block_cursor].terminator_kind == |abstract_ir|::ADMIT_TERM_JUMP {
+                        true -> {},
+                        false -> reset_block_local_state(state, block_cursor + 1)
+                    };
                     let inst_start: u64 = out_selected.instruction_count;
                     let ops_status: u32 = select_block_operations_loop(
                         abstract_program,
@@ -1966,6 +1979,7 @@ machine select_functions_loop(
                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_FUNCTION_TABLE, function_cursor),
                         true -> {
                             init_block_state(state, fn_entry.parameter_count);
+                            collect_use_owners(abstract_program, state, blocks_start, blocks_start + blocks_len);
                             let block_status: u32 = select_function_blocks_loop(
                                 abstract_program,
                                 blocks_start,
