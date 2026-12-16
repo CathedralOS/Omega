@@ -3352,6 +3352,15 @@ machine OmegaScalarCompiler::prove_result_field_const_upper(
             OmegaCheckedValueKind::MatchExpr -> match_expr(self.parser.expressions[value])
             OmegaCheckedValueKind::JoinedMatchValue -> joined_match(self.value_payloads[value])
             OmegaCheckedValueKind::Place -> place_origin()
+            OmegaCheckedValueKind::ForwardedReference -> forwarded_ref(self.value_payloads[value])
+            _ -> return 0
+        }
+    }
+    machine forwarded_ref(slot: i32) {
+        transition (slot >= 0) && (field >= 0) &&
+            (self.prove_place_bound(source, state_index, before, slot, self.field_offsets[field],
+                field, self.field_types[field], 0, maximum, guard, truth) == 1) {
+            true -> return 1
             _ -> return 0
         }
     }
@@ -3471,7 +3480,15 @@ machine OmegaScalarCompiler::prove_result_field_const_upper(
         }
     }
     machine place_origin() {
-        let origin: i32 = self.immutable_value_source(value);
+        transition (field >= 0) && (self.place_offsets[value] == 0) && (self.place_fields[value] < 0) &&
+            (self.place_indirect[value] == 0) &&
+            (self.prove_place_bound(source, state_index, before, self.place_roots[value],
+                self.field_offsets[field], field, self.field_types[field], 0, maximum, guard, truth) == 1) {
+            true -> return 1
+            _ -> place_unfold(self.immutable_value_source(value))
+        }
+    }
+    machine place_unfold(origin: i32) {
         transition (origin >= 0) && (origin != value) {
             true -> place_origin_check(origin)
             _ -> return 0
