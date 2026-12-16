@@ -264,6 +264,50 @@ fn main() {
                 "`Missing` while reading the signature of `read`",
             ),
             (
+                "data Rate { n: i64; } machine read() { let rate: Rate = Rate { n: true }; }",
+                "scalar carrier `bool` but the field it initializes requires `i64`",
+            ),
+            (
+                "data Item { value: i32; } machine read(item: @mutable Item) { item.value = true; }",
+                "scalar carrier `bool` but the place it is assigned to requires `i32`",
+            ),
+            (
+                "machine read() { let ok: bool = true; let x: u64 = ok; }",
+                "scalar carrier `bool` but the local it initializes requires `u64`",
+            ),
+            (
+                "machine take(x: u8) {} machine read() { take(true); }",
+                "scalar carrier `bool` but the parameter it is passed for requires `u8`",
+            ),
+            (
+                "machine read() -> i32 { true }",
+                "scalar carrier `bool` but the machine's result requires `i32`",
+            ),
+            (
+                "machine read() { let xs: [u32; 1] = [true]; }",
+                "scalar carrier `bool` but the array element it initializes requires `u32`",
+            ),
+            (
+                "machine read() { let x: bool = 2u64; }",
+                "this literal has scalar carrier `u64` but its context requires `bool`",
+            ),
+            (
+                "machine read() { let x: u16 = 2u8; }",
+                "this literal has scalar carrier `u8` but its context requires `u16`",
+            ),
+            (
+                "machine read() -> i64 { 2u64 }",
+                "this literal has scalar carrier `u64` but its context requires `i64`",
+            ),
+            (
+                "machine take(xs: @[i64; 2]) {} machine read() { take(@[1, 2u64]); }",
+                "this literal has scalar carrier `u64` but its context requires `i64`",
+            ),
+            (
+                "machine read() { let xs: [i64; 2] = [1i64, 2u64]; }",
+                "this literal has scalar carrier `u64` but its context requires `i64`",
+            ),
+            (
                 "machine read() { let xs: [u8; 2] = []; }",
                 "supplied array has 0 while reading the local binding of `read::entry::xs`",
             ),

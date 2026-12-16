@@ -289,6 +289,10 @@ machine carrier(
     ty: u32
 ) -> @[u8] {
     match ty {
+        |types|::TYPE_BOOL -> "bool",
+        |types|::TYPE_F32 -> "f32",
+        |types|::TYPE_F64 -> "f64",
+        |types|::TYPE_ADDRESS -> "address",
         |types|::TYPE_U8 -> "u8",
         |types|::TYPE_U16 -> "u16",
         |types|::TYPE_U32 -> "u32",
@@ -319,7 +323,38 @@ public machine report_type(
             let end: u64 = |src|::append_u64_decimal(@mutable reason[..], c, supplied);
             report_body(table, refusal, @reason[..end], path, package_name, position)
         },
-        _ -> report_refinement(table, refusal, path, package_name, position)
+        |types|::TypeEvidence::None -> report_refinement(table, refusal, path, package_name, position),
+        _ -> {
+            let prefix: @[u8] = match refusal.evidence {
+                |types|::TypeEvidence::ExplicitIntegerLiteral -> "this literal has scalar carrier `",
+                _ -> "this value has scalar carrier `"
+            };
+            let receiving: @[u8] = match refusal.evidence {
+                |types|::TypeEvidence::ExplicitIntegerLiteral -> "` but its context requires `",
+                |types|::TypeEvidence::Parameter -> "` but the parameter it is passed for requires `",
+                |types|::TypeEvidence::Result -> "` but the machine's result requires `",
+                |types|::TypeEvidence::Field -> "` but the field it initializes requires `",
+                |types|::TypeEvidence::Local -> "` but the local it initializes requires `",
+                |types|::TypeEvidence::Assigned -> "` but the place it is assigned to requires `",
+                |types|::TypeEvidence::ArrayElement -> "` but the array element it initializes requires `",
+                _ -> ""
+            };
+            let supplied: @[u8] = carrier(refusal.found_type);
+            let expected: @[u8] = carrier(refusal.expected_type);
+            mutable reason: [u8; 192];
+            let end: u64 = join_message(
+                @mutable reason[..],
+                prefix,
+                supplied,
+                receiving,
+                expected,
+                "`: there is no implicit scalar conversion at a receiving type"
+            );
+            transition receiving.length > 0 && supplied.length > 0 && expected.length > 0 && end > 0 && end <= reason.length {
+                true -> report_body(table, refusal, @reason[..end], path, package_name, position),
+                false -> false
+            }
+        }
     }
 }
 
