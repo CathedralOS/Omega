@@ -1812,10 +1812,10 @@ fn verify_one(
         let diagnostics = String::from_utf8_lossy(&out.stderr);
         if let Some(expected) = &project.incomplete {
             expected.judge(out.status.code(), &diagnostics)?;
-            return Ok(hosted::Verdict::status("incomplete"));
+            return Ok(hosted::Verdict::check("incomplete", out));
         }
         judge_rejection(project, out.status.code(), &diagnostics)?;
-        return Ok(hosted::Verdict::status("rejected"));
+        return Ok(hosted::Verdict::check("rejected", out));
     }
 
     if project.rel_path.starts_with("samples/programs/uefi/") {
@@ -1887,7 +1887,7 @@ fn verify_one(
         if !out.status.success() {
             return Err(format!("check-fail: {}", captured_text(&out)));
         }
-        return Ok(hosted::Verdict::status("checked"));
+        return Ok(hosted::Verdict::check("checked", out));
     }
 
     if mode.executes() && is_wasm_target(target) {
@@ -3458,6 +3458,57 @@ esac
             }
         }
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn paired_checks_compare_both_streams_after_each_rejection_matches() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let mut sample = invalid_sample(&dir);
+        sample.rejection = vec!["required contract".into()];
+        let compiler = |name: &str, stdout: &str, detail: &str| {
+            let path = dir.join(name);
+            fs::write(&path, format!(
+                "#!/bin/sh\nprintf '%s' '{stdout}'\nprintf 'error: required contract {detail}\\n' >&2\nexit 1\n"
+            )).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            path
+        };
+        let rust = compiler("reference", "", "missing");
+        for (case, stdout, detail, difference) in [
+            ("agree", "", "missing", None),
+            (
+                "reason",
+                "",
+                "invalid",
+                Some("check stderr differs at byte"),
+            ),
+            (
+                "extra",
+                "!",
+                "missing",
+                Some("check stdout differs at byte 0"),
+            ),
+        ] {
+            let hosted = compiler(case, stdout, detail);
+            let cli = SampleCompiler {
+                path: &rust,
+                peer: Some(&hosted),
+                library: &dir,
+                workers: None,
+                fixture: None,
+            };
+            let evidence = dir.join(format!("evidence-{case}"));
+            let result =
+                verify_sample_in_mode(cli, &sample, host_target(), &evidence, GateMode::SourceOnly);
+            match difference {
+                Some(expected) => assert!(result.unwrap_err().contains(expected)),
+                None => assert_eq!(result.unwrap(), "rejected"),
+            }
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]
