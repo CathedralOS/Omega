@@ -646,14 +646,18 @@ public machine encode_unsigned_dot(
     append_vex_list_loop(out, 0u64, @seq[..], 0u64, 9u64)
 }
 
-public machine encode_float_minmax_num(
+// 8-instruction IEEE-754 packed float minNum/maxNum sequence shared across
+// XMM f32x4, XMM f64x2, and YMM f32x8 (mirrors `float_minmax.rs::float_minmax_num_insns`).
+public machine append_float_minmax_num_at(
+    output: @mutable [u8],
+    position: u64,
     is_max: bool,
     is_f64: bool,
-    dst: u8,
-    out: @mutable [u8]
+    is_ymm: bool,
+    dst: u8
 ) -> |sfe|::AppendResult
-    requires dst < 16u8
-    ensures result.next_len <= out.length
+    requires position <= output.length && dst < 16u8
+    ensures result.next_len <= output.length
 {
     let pp: u8 = match is_f64 {
         true -> VEX_PP_66,
@@ -663,38 +667,37 @@ public machine encode_float_minmax_num(
         true -> 95u8,
         _ -> 93u8
     };
-    transition !is_max {
-        true -> {
-            let seq: [VexSpec; 10] = [
-                vex_reg_bin(false, VEX_MAP_0F, pp, false, mm_opc, 2u8, 0u8, 1u8),
-                vex_reg_bin(false, VEX_MAP_0F, pp, false, mm_opc, 3u8, 1u8, 0u8),
-                vex_reg_bin_imm(false, VEX_MAP_0F, pp, false, 194u8, 0u8, 2u8, 2u8, 0u8),
-                vex_reg_bin_imm(false, VEX_MAP_0F, pp, false, 194u8, 1u8, 3u8, 3u8, 0u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 219u8, 3u8, 3u8, 1u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 235u8, 1u8, 1u8, 0u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 223u8, 1u8, 1u8, 2u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 219u8, 2u8, 2u8, 0u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 235u8, 2u8, 2u8, 3u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 235u8, dst, 2u8, 1u8)
-            ];
-            append_vex_list_loop(out, 0u64, @seq[..], 0u64, 10u64)
-        },
-        _ -> {
-            let seq: [VexSpec; 10] = [
-                vex_reg_bin(false, VEX_MAP_0F, pp, false, mm_opc, 2u8, 0u8, 1u8),
-                vex_reg_bin(false, VEX_MAP_0F, pp, false, mm_opc, 3u8, 1u8, 0u8),
-                vex_reg_bin_imm(false, VEX_MAP_0F, pp, false, 194u8, 0u8, 2u8, 2u8, 0u8),
-                vex_reg_bin_imm(false, VEX_MAP_0F, pp, false, 194u8, 1u8, 3u8, 3u8, 0u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 223u8, 0u8, 0u8, 3u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 219u8, 3u8, 3u8, 2u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 235u8, 3u8, 3u8, 0u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 219u8, 3u8, 3u8, 1u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 223u8, 2u8, 1u8, 2u8),
-                vex_reg_bin(false, VEX_MAP_0F, VEX_PP_66, false, 235u8, dst, 3u8, 2u8)
-            ];
-            append_vex_list_loop(out, 0u64, @seq[..], 0u64, 10u64)
-        }
-    }
+    let neutralize_opc: u8 = match is_max {
+        true -> 235u8,
+        _ -> 223u8
+    };
+    let merge_opc: u8 = match is_max {
+        true -> 219u8,
+        _ -> 235u8
+    };
+    let seq: [VexSpec; 8] = [
+        vex_reg_bin(is_ymm, VEX_MAP_0F, pp, false, mm_opc, 2u8, 0u8, 1u8),
+        vex_reg_bin(is_ymm, VEX_MAP_0F, pp, false, mm_opc, 3u8, 1u8, 0u8),
+        vex_reg_bin_imm(is_ymm, VEX_MAP_0F, pp, false, 194u8, 0u8, 0u8, 0u8, 3u8),
+        vex_reg_bin_imm(is_ymm, VEX_MAP_0F, pp, false, 194u8, 1u8, 1u8, 1u8, 3u8),
+        vex_reg_bin(is_ymm, VEX_MAP_0F, VEX_PP_66, false, 223u8, 1u8, 0u8, 1u8),
+        vex_reg_bin(is_ymm, VEX_MAP_0F, VEX_PP_66, false, neutralize_opc, 3u8, 0u8, 3u8),
+        vex_reg_bin(is_ymm, VEX_MAP_0F, VEX_PP_66, false, neutralize_opc, 2u8, 1u8, 2u8),
+        vex_reg_bin(is_ymm, VEX_MAP_0F, VEX_PP_66, false, merge_opc, dst, 2u8, 3u8)
+    ];
+    append_vex_list_loop(output, position, @seq[..], 0u64, 8u64)
+}
+
+public machine encode_float_minmax_num(
+    is_max: bool,
+    is_f64: bool,
+    dst: u8,
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    requires dst < 16u8
+    ensures result.next_len <= out.length
+{
+    append_float_minmax_num_at(out, 0u64, is_max, is_f64, false, dst)
 }
 
 public machine encode_fma_f32x8_reg(

@@ -698,44 +698,7 @@ public machine encode_avx2_minmax_f32x8(
             let prefix: |sfe|::AppendResult = append_minmax_f32x8_prefix(left_ymm, right_ymm, output);
             transition prefix.ok {
                 false -> prefix,
-                true -> {
-                    let minmax_opcode: u8 = match is_max {
-                        true -> 95u8,
-                        false -> 93u8
-                    };
-                    match is_max {
-                        false -> {
-                            let body: [|ps|::VexSpec; 10] = [
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, minmax_opcode, 2u8, 0u8, 1u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, minmax_opcode, 3u8, 1u8, 0u8),
-                                |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 194u8, 0u8, 2u8, 2u8, 0u8),
-                                |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 194u8, 1u8, 3u8, 3u8, 0u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 3u8, 3u8, 1u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, 1u8, 1u8, 0u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 1u8, 1u8, 2u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 2u8, 2u8, 0u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, 2u8, 2u8, 3u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_ymm, 2u8, 1u8)
-                            ];
-                            append_vex_sequence(output, prefix.next_len, @body[..], 0u64, 10u64)
-                        },
-                        true -> {
-                            let body: [|ps|::VexSpec; 10] = [
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, minmax_opcode, 2u8, 0u8, 1u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, minmax_opcode, 3u8, 1u8, 0u8),
-                                |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 194u8, 0u8, 2u8, 2u8, 0u8),
-                                |ps|::vex_reg_bin_imm(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_NONE, false, 194u8, 1u8, 3u8, 3u8, 0u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 0u8, 0u8, 3u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 3u8, 3u8, 2u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, 3u8, 3u8, 0u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 3u8, 3u8, 1u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 2u8, 1u8, 2u8),
-                                |ps|::vex_reg_bin(true, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_ymm, 3u8, 2u8)
-                            ];
-                            append_vex_sequence(output, prefix.next_len, @body[..], 0u64, 10u64)
-                        }
-                    }
-                }
+                true -> |ps|::append_float_minmax_num_at(output, prefix.next_len, is_max, false, true, destination_ymm)
             }
         }
     }

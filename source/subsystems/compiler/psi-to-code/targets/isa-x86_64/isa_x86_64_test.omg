@@ -1107,7 +1107,7 @@ machine test_packed_simd_and_avx2(
     assert_true(!|ps|::encode_packed_indexed128(true, 7u8, 6u8, 0u8, 3u8, 0i32, @mutable bufs.sel_buf[..]).ok);
 
     // Composite sequences: carryless fold (3 insns), signed word distance (4 insns), unsigned dot (9 insns),
-    // branchless IEEE float minNum/maxNum (10 insns), AVX2 FMA f32x8 (all 4 alias cases), and hsum f32x8 (4 insns).
+    // branchless IEEE float minNum/maxNum (8 insns, 34 bytes), AVX2 FMA f32x8 (all 4 alias cases), and hsum f32x8 (4 insns).
     let cf: |sfe|::AppendResult = |ps|::encode_carryless_fold(1u8, 2u8, 3u8, 0u8, @mutable bufs.sel_buf[..]);
     assert_true(cf.ok && cf.next_len == 16u64 && bufs.sel_buf[5u64] == 0u8 && bufs.sel_buf[11u64] == 17u8);
     let swd: |sfe|::AppendResult = |ps|::encode_signed_word_distance(1u8, 2u8, 3u8, 0u8, @mutable bufs.sel_buf[..]);
@@ -1115,9 +1115,11 @@ machine test_packed_simd_and_avx2(
     let udot: |sfe|::AppendResult = |ps|::encode_unsigned_dot(1u8, 2u8, 3u8, 4u8, 5u8, 6u8, @mutable bufs.sel_buf[..]);
     assert_true(udot.ok && udot.next_len == 41u64 && bufs.sel_buf[3u64] == 48u8 && bufs.sel_buf[39u64] == 2u8);
     let fmin: |sfe|::AppendResult = |ps|::encode_float_minmax_num(false, false, 0u8, @mutable bufs.sel_buf[..]);
-    assert_true(fmin.ok && fmin.next_len == 42u64 && bufs.sel_buf[2u64] == 93u8);
+    assert_true(fmin.ok && fmin.next_len == 34u64 && bufs.sel_buf[2u64] == 93u8 && bufs.sel_buf[12u64] == 3u8 && bufs.sel_buf[20u64] == 223u8
+        && bufs.sel_buf[32u64] == 235u8);
     let fmax: |sfe|::AppendResult = |ps|::encode_float_minmax_num(true, true, 9u8, @mutable bufs.sel_buf[..]);
-    assert_true(fmax.ok && fmax.next_len == 42u64 && bufs.sel_buf[2u64] == 95u8);
+    assert_true(fmax.ok && fmax.next_len == 34u64 && bufs.sel_buf[2u64] == 95u8 && bufs.sel_buf[12u64] == 3u8 && bufs.sel_buf[24u64] == 235u8
+        && bufs.sel_buf[32u64] == 219u8);
     let fma_acc: |sfe|::AppendResult = |ps|::encode_fma_f32x8_reg(0u8, 1u8, 2u8, 0u8, @mutable bufs.sel_buf[..]);
     assert_true(fma_acc.ok && fma_acc.next_len == 5u64 && bufs.sel_buf[3u64] == 184u8);
     let fma_new: |sfe|::AppendResult = |ps|::encode_fma_f32x8_reg(0u8, 1u8, 2u8, 3u8, @mutable bufs.sel_buf[..]);
@@ -1357,11 +1359,11 @@ machine test_packed_avx2_vector256(
     let sat5: |sfe|::AppendResult = |pa256|::encode_avx2_saturating_f32x8_to_i32x8(5u8, 4u8, @mutable bufs.sel_buf[..]);
     assert_true(sat5.ok && sat5.next_len == 54u64 && bufs.sel_buf[2u64] == 40u8);
 
-    // IEEE minNum / maxNum f32x8: in-place (l=0, r=1 => 10 insns) vs swapped (l=1, r=0 => 3+10=13 insns).
+    // IEEE minNum / maxNum f32x8: in-place (l=0, r=1 => 8 insns, 34 bytes) vs swapped (l=1, r=0 => 3+8=11 insns, 46 bytes).
     let min_in_place: |sfe|::AppendResult = |pa256|::encode_avx2_minmax_f32x8(false, 0u8, 1u8, 4u8, @mutable bufs.sel_buf[..]);
-    assert_true(min_in_place.ok && min_in_place.next_len == 42u64 && bufs.sel_buf[2u64] == 93u8);
+    assert_true(min_in_place.ok && min_in_place.next_len == 34u64 && bufs.sel_buf[2u64] == 93u8 && bufs.sel_buf[32u64] == 235u8);
     let max_swapped: |sfe|::AppendResult = |pa256|::encode_avx2_minmax_f32x8(true, 1u8, 0u8, 4u8, @mutable bufs.sel_buf[..]);
-    assert_true(max_swapped.ok && max_swapped.next_len == 54u64 && bufs.sel_buf[2u64] == 40u8 && bufs.sel_buf[14u64] == 95u8);
+    assert_true(max_swapped.ok && max_swapped.next_len == 46u64 && bufs.sel_buf[2u64] == 40u8 && bufs.sel_buf[14u64] == 95u8 && bufs.sel_buf[44u64] == 219u8);
 }
 
 machine test_packed_register_ops(
@@ -1441,9 +1443,9 @@ machine test_packed_register_ops(
     let red_f32_sum: |sfe|::AppendResult = |pro|::encode_packed_reduce_float_reg(|pro|::PackedFloatReduceKind::SumF32x4, 0u8, 3u8, @mutable bufs.sel_buf[..]);
     assert_true(red_f32_sum.ok && red_f32_sum.next_len == 18u64);
     let red_f32_min: |sfe|::AppendResult = |pro|::encode_packed_reduce_float_reg(|pro|::PackedFloatReduceKind::MinF32x4, 2u8, 3u8, @mutable bufs.sel_buf[..]);
-    assert_true(red_f32_min.ok && red_f32_min.next_len == 98u64);
+    assert_true(red_f32_min.ok && red_f32_min.next_len == 82u64);
     let mm128: |sfe|::AppendResult = |pro|::encode_minmax_128_reg(true, true, 1u8, 0u8, 4u8, @mutable bufs.sel_buf[..]);
-    assert_true(mm128.ok && mm128.next_len == 54u64 && bufs.sel_buf[14u64] == 95u8);
+    assert_true(mm128.ok && mm128.next_len == 46u64 && bufs.sel_buf[14u64] == 95u8 && bufs.sel_buf[44u64] == 219u8);
 }
 
 machine test_packed_memory_ops(
