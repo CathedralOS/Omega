@@ -14,6 +14,10 @@ use publication/entry_signatures.omg;
 public data ServiceSchema [copy] {
     // Preparation only. The calling policy links these keys to a checked body.
     entry_signatures: |entry_signatures|::Pair;
+    // Exact source-owned identities survive reuse of the selection workspace.
+    // They identify the required body, never authority to execute it.
+    policy_machine: |wire|::ByteSpan;
+    policy_entry: |wire|::ByteSpan;
     declaration: |wire|::ByteSpan;
     application: |wire|::ByteSpan;
     surface: |wire|::ByteSpan;

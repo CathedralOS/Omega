@@ -299,3 +299,11 @@ made that function fail. Check both cases before changing arithmetic.
 Keep the original overflow refusal and use a helper that checks the
 same immutable value immediately before its exact cast. A clamped value
 must never admit an invalid range. Recheck the full caller as well.
+
+For repeated subslice failures after a boolean assertion helper, isolate
+the helper from the field access. On alpha.5, a helper with
+`ensures condition` accepted the boolean argument but did not establish
+the underlying range for a subsequent slice. The direct-field and
+local-length variants both failed with the helper and both passed inside
+`transition length <= input.pool.length`. Reversing the comparison still
+failed. Guard the slice once and reuse that bounded view for both names.

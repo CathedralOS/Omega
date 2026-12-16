@@ -1,0 +1,6 @@
+use source_to_native_test.omg as saved;
+public machine main()
+    crashes? Trap
+{
+    |saved|::with_source_to_native_bufs::<|saved|::test_hosted_policy_identities>();
+}

@@ -54,7 +54,8 @@ public const CANONICAL_MAX_MACHINES: u64 = 128u64;
 public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
 public const CANONICAL_MAX_OPS: u64 = 2048u64;
 public const CANONICAL_MAX_ARGS: u64 = 1024u64;
-public const CANONICAL_MAX_NAMES: u64 = 16384u64;
+// Keep all six hosted schemas and their policy names in one publication.
+public const CANONICAL_MAX_NAMES: u64 = 49152u64;
 public const CANONICAL_MAX_IDENTITIES: u64 = 1024u64;
 public const CANONICAL_MAX_ID_TEXT: u64 = 262144u64;
 public const CANONICAL_MAX_SEMANTIC_BYTES: u64 = 524288u64;
@@ -508,7 +509,7 @@ public data CanonicalPublishInput {
     arg_count: u64;
     args: [u64; 1024];
     name_len: u64;
-    name_pool: [u8; 16384];
+    name_pool: [u8; CANONICAL_MAX_NAMES];
     structural_type_count: u64;
     structural_types: [PublishedStructuralTypeSpec; 64];
     structural_field_count: u64;
@@ -790,15 +791,20 @@ public machine append_toolchain_entry(
     declaration: @[u8],
     application: @[u8],
     surface: @[u8],
+    policy_machine: @[u8],
+    policy_entry: @[u8],
     physical: |entry_signatures|::Formals,
     storage: |entry_signatures|::Formals
 ) -> bool {
     let index: u64 = input.interfaces.schema_count;
     let owner_start: u64 = reserved_end(input.name_len, target.length);
     let applied_start: u64 = reserved_end(owner_start, declaration.length);
-    let surface_start: u64 = reserved_end(applied_start, application.length);
+    let machine_start: u64 = reserved_end(applied_start, application.length);
+    let entry_start: u64 = reserved_end(machine_start, policy_machine.length);
+    let surface_start: u64 = reserved_end(entry_start, policy_entry.length);
     transition {
         index >= input.interfaces.schemas.length || declaration.length == 0 || application.length == 0 -> false,
+        policy_machine.length == 0 || policy_entry.length == 0 -> false,
         surface_start >= CANONICAL_MAX_NAMES || surface.length == 0 || surface.length > CANONICAL_MAX_NAMES - surface_start -> false,
         _ -> {
             let signatures: |entry_signatures|::Pair = |entry_signatures|::prepare(surface, surface_start, physical, storage);
@@ -813,9 +819,13 @@ public machine append_toolchain_entry(
                 true -> {
                     let owner: u64 = push_name_bytes(input, declaration);
                     let applied: u64 = push_name_bytes(input, application);
+                    let machine_name: u64 = push_name_bytes(input, policy_machine);
+                    let entry_name: u64 = push_name_bytes(input, policy_entry);
                     let data_start: u64 = push_name_bytes(input, surface);
                     input.interfaces.schemas[index] = |interfaces|::ServiceSchema {
                         entry_signatures: signatures,
+                        policy_machine: |entry_wire|::ByteSpan { start: machine_name, len: policy_machine.length },
+                        policy_entry: |entry_wire|::ByteSpan { start: entry_name, len: policy_entry.length },
                         declaration: |entry_wire|::ByteSpan { start: owner, len: declaration.length },
                         application: |entry_wire|::ByteSpan { start: applied, len: application.length },
                         surface: |entry_wire|::ByteSpan { start: data_start, len: surface.length },

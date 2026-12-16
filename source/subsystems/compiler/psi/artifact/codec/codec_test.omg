@@ -1687,6 +1687,8 @@ public machine test_canonical_entry_contracts(
         "Entry",
         "App",
         "truncated",
+        "policy",
+        "policy::entry",
         |entry_signatures|::Formals { .. },
         |entry_signatures|::Formals { .. }
     ));

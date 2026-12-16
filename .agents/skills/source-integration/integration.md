@@ -215,12 +215,15 @@ Read the test plan before starting another process. On alpha.5,
 `build --tests` schedules both Psi and native when available. Running
 `run --tests` on the same cases concurrently duplicated interpreter work
 on a four-core host. Prefer one `build --compare-tests` batch for the
-changed groups. If only one case exhausts its Psi work budget, keep the
-other results and rerun only that case with `run --tests --psi-work-budget`
-in a focused copy. Preserve the original test body and inputs, including
-both target emissions from the same retained artifact. Record the budget
-and each engine's outcome separately. An incomplete comparison stays
-incomplete until both observations can be compared.
+changed groups. Registered tests use the fixed TEST_PSI_WORK_ALLOWANCE
+(100 million units on alpha.5). Even `run --tests --psi-work-budget 400000000`
+stopped at 100 million. Preserve completed results and measure an expensive
+case separately through a temporary application entry that invokes its
+original buffer wrapper and test body. Run `omega run --psi-work-budget
+400000000` without `--tests`. A small countdown program exhausted one unit
+and passed with the larger limit. Preserve both emissions from the same
+retained artifact. Report separate engine observations as such. They do
+not turn an incomplete registered comparison into a pass.
 
 ## Check focused builds after package moves
 
@@ -274,3 +277,25 @@ below the base. Run `omega source analyze FILE --summary` on the original,
 the reordered subtraction, and a twin allowing equality. Alpha.5 rejected
 the original and the unsafe twin for both lookups. Both reordered versions
 passed. Preserve the strict guard and the sparse lookup path.
+
+## Measure a large saved application case directly
+
+Use [hosted.omg](assets/saved-applications/hosted.omg) for the six
+policy identities and [images.omg](assets/saved-applications/images.omg)
+for the two images from one artifact. Each calls the test through its
+original workspace initializer. Work in a disposable copy at the tested
+revision. Keep the test function and helpers byte-identical.
+
+1. Copy the selected file as `hosted.omg` beside the copied
+   `source/application/project_build/source_to_native/build.omg`.
+2. In the copied manifest keep the current package name, dependencies
+   and services. Change the product to `BuildProduct::Application`.
+   Replace test imports with `use hosted.omg as checks;` and group
+   registrations with
+   `Build::bind(builder, linux_x86_64::ProgramEntry, |checks|::main);`.
+3. From that directory run
+   `omega build --no-opt --target linux_x86_64 build.omg` and
+   `timeout 120 build/omega-program < /dev/null`. Independently run
+   `timeout 4500 omega run --psi-work-budget 400000000 --target linux_x86_64 build.omg < /dev/null`.
+   Run one command at a time per build directory. Record process status,
+   test scope, and any fixed-allowance failures from the registered group.
