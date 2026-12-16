@@ -1,0 +1,242 @@
+// build/evaluation/host/bindings/bindings.rs. Each execution of prepare
+// creates a fresh pending request. Bind consumes it exactly once.
+public data Owner [copy] {
+    invocation: u64;
+    fingerprint: [u8; 32];
+}
+
+public data Receiver [copy] {
+    root: u64;
+    record_type: u64;
+}
+
+public data Site [copy] {
+    machine_id: u64;
+    operation_id: u64;
+    boundary_id: u64;
+}
+
+// Identity of the authored entry in one publication. Slot and implementation
+// are interned in that publication's name pool. Repeated lowering can assign
+// different operation numbers to the same source request.
+public data Request [copy] {
+    source_id: u64;
+    start: u64;
+    end: u64;
+    slot: u32;
+    implementation: u32;
+}
+
+machine same_request(
+    left: Request,
+    right: Request
+) -> bool {
+    left.source_id == right.source_id && left.start == right.start && left.end == right.end && left.slot == right.slot && left.implementation == right.implementation
+}
+
+public data Binding [copy] {
+    request: Request;
+    root_index: u64;
+    prepare: Site;
+    bind: Site;
+}
+
+public data Activation {
+    owner: Owner;
+    original: Receiver;
+    active: bool;
+    bindings: [Binding; 512];
+    count: u64;
+    // Tickets are zero-based and are never recycled during an activation.
+    // Each slot holds a one-based binding index. Zero denotes retirement.
+    pending: [u64; 512];
+    issued: u64;
+    executed: [u64; 512];
+    committed: u64;
+}
+
+// The interpreter adapter must supply only these two exact shapes.
+public data Arguments [copy] {
+    case Original(receiver: Receiver);
+    case Unsigned(ticket: u64);
+    case Invalid;
+}
+
+public data Result [copy] {
+    case Ticket(value: u64);
+    case Unit;
+    case Refused;
+}
+
+public machine begin(
+    host: @mutable Activation,
+    owner: Owner,
+    original: Receiver
+) {
+    host.owner = owner;
+    host.original = original;
+    host.issued = 0;
+    host.committed = 0;
+    host.count = 0;
+    host.active = owner.invocation != 0 && original.root != 0 && original.record_type != 0;
+}
+
+machine same_operation(
+    left: Site,
+    right: Site
+) -> bool {
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id
+}
+
+machine matches(
+    left: Site,
+    right: Site
+) -> bool {
+    same_operation(left, right) && left.boundary_id == right.boundary_id
+}
+
+machine known(
+    bindings: @[Binding],
+    site: Site,
+    end: u64
+) -> bool
+    terminates by end
+{
+    transition {
+        end == 0 -> false,
+        end > bindings.length -> true,
+        same_operation(bindings[end - 1].prepare, site) || same_operation(bindings[end - 1].bind, site) -> true,
+        _ -> known(bindings, site, end - 1)
+    }
+}
+
+public machine install(
+    host: @mutable Activation,
+    binding: Binding
+) -> bool {
+    let index: u64 = host.count;
+    let first: Site = binding.prepare;
+    let last: Site = binding.bind;
+    transition {
+        !host.active || host.issued != 0 || index >= host.bindings.length || binding.root_index != index -> false,
+        binding.request.start >= binding.request.end || binding.request.slot == 0 || binding.request.implementation == 0 -> false,
+        first.machine_id == 0 || first.machine_id != last.machine_id || first.operation_id == 0 || last.operation_id == 0 || first.operation_id == last.operation_id ->
+            false,
+        first.boundary_id == 0 || last.boundary_id == 0 || first.boundary_id == last.boundary_id -> false,
+        known(@host.bindings[..], first, index) || known(@host.bindings[..], last, index) -> false,
+        _ -> {
+            host.bindings[index] = binding;
+            host.count = index + 1;
+            true
+        }
+    }
+}
+
+machine same_fingerprint(
+    left: @[u8; 32],
+    right: @[u8; 32],
+    end: u64
+) -> bool
+    requires end <= 32
+    terminates by end
+{
+    transition {
+        end == 0 -> true,
+        left[end - 1] != right[end - 1] -> false,
+        _ -> same_fingerprint(left, right, end - 1)
+    }
+}
+
+machine same_owner(
+    host: @Activation,
+    owner: Owner
+) -> bool {
+    host.active && host.owner.invocation == owner.invocation && same_fingerprint(@host.owner.fingerprint, @owner.fingerprint, 32)
+}
+
+public machine dispatch(
+    host: @mutable Activation,
+    owner: Owner,
+    site: Site,
+    arguments: Arguments
+) -> Result {
+    transition !same_owner(host, owner) {
+        true -> Result::Refused,
+        false -> {
+            let count: u64 = host.count;
+            select(host, site, arguments, count)
+        }
+    }
+
+    machine select(
+        host: @mutable Activation,
+        site: Site,
+        arguments: Arguments,
+        end: u64
+    ) -> Result
+        terminates by end
+    {
+        transition {
+            end == 0 || end > host.bindings.length -> Result::Refused,
+            matches(host.bindings[end - 1].prepare, site) -> {
+                let next: u64 = host.issued;
+                transition arguments {
+                    Arguments::Original { receiver } -> {
+                        transition {
+                            receiver.root != host.original.root || receiver.record_type != host.original.record_type || next >= host.pending.length ->
+                                Result::Refused,
+                            _ -> {
+                                host.pending[next] = end;
+                                host.issued = next + 1;
+                                Result::Ticket { value: next }
+                            }
+                        }
+                    },
+                    _ -> Result::Refused
+                }
+            },
+            matches(host.bindings[end - 1].bind, site) -> {
+                let next: u64 = host.committed;
+                transition arguments {
+                    Arguments::Unsigned { ticket } -> {
+                        transition {
+                            ticket >= host.issued || ticket >= host.pending.length || next >= host.executed.length -> Result::Refused,
+                            host.pending[ticket] == 0 || host.pending[ticket] > host.count || host.pending[ticket] > host.bindings.length -> Result::Refused,
+                            !same_request(host.bindings[host.pending[ticket] - 1].request, host.bindings[end - 1].request) -> Result::Refused,
+                            _ -> {
+                                host.pending[ticket] = 0;
+                                host.executed[next] = host.bindings[end - 1].root_index;
+                                host.committed = next + 1;
+                                Result::Unit
+                            }
+                        }
+                    },
+                    _ -> Result::Refused
+                }
+            },
+            _ -> select(host, site, arguments, end - 1)
+        }
+    }
+}
+
+// The caller applies the executed rows only on a clean return.
+public data Completion [copy] {
+    case Returned(count: u64);
+    case Refused;
+}
+
+public machine finish(
+    host: @mutable Activation,
+    owner: Owner,
+    complete: bool
+) -> Completion {
+    let accepted: bool = complete && same_owner(host, owner) && host.issued == host.committed;
+    host.active = false;
+    transition accepted {
+        true -> Completion::Returned { count: host.committed },
+        false -> {
+            host.committed = 0;
+            Completion::Refused
+        }
+    }
+}

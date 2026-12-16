@@ -1,0 +1,145 @@
+use binding_tickets.omg as tickets;
+
+public trait BindingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine probe(
+    host: @mutable |tickets|::Activation,
+    owner: |tickets|::Owner,
+    original: |tickets|::Receiver
+)
+    crashes? Trap
+{
+    check(host.count == 2);
+    let first: |tickets|::Binding = host.bindings[0];
+    let second: |tickets|::Binding = host.bindings[1];
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    let zero: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
+    let one: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 1 };
+    mutable detached: |tickets|::Receiver = original;
+    detached.root = 78;
+    mutable wrong: |tickets|::Site = first.prepare;
+    wrong.machine_id = 99;
+    mutable foreign: |tickets|::Owner = owner;
+    foreign.invocation = 77;
+    check(!|tickets|::install(host, |tickets|::Binding { request: first.request, root_index: 2, prepare: first.prepare, bind: first.bind }));
+    check(|tickets|::dispatch(host, owner, wrong, receiver) in |tickets|::Result::Refused);
+    wrong = first.prepare;
+    wrong.boundary_id = first.bind.boundary_id;
+    check(|tickets|::dispatch(host, owner, wrong, receiver) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, foreign, first.prepare, receiver) in |tickets|::Result::Refused);
+    foreign = owner;
+    foreign.fingerprint[31] = owner.fingerprint[31] ^ 1u8;
+    check(|tickets|::dispatch(host, foreign, first.prepare, receiver) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, owner, first.prepare, |tickets|::Arguments::Original { receiver: detached }) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, owner, first.prepare, zero) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, owner, first.bind, zero) in |tickets|::Result::Refused);
+    match |tickets|::dispatch(host, owner, first.prepare, receiver) {
+        |tickets|::Result::Ticket { value } -> check(value == 0),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|tickets|::dispatch(host, owner, second.bind, zero) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, owner, first.bind, receiver) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(host, owner, first.bind, zero) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(host, owner, first.bind, zero) in |tickets|::Result::Refused);
+    match |tickets|::dispatch(host, owner, second.prepare, receiver) {
+        |tickets|::Result::Ticket { value } -> check(value == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|tickets|::dispatch(host, owner, second.bind, one) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(host, owner, second.bind, one) in |tickets|::Result::Refused);
+    match |tickets|::finish(host, owner, true) {
+        |tickets|::Completion::Returned { count } -> check(count == 2 && host.executed[0] == 0 && host.executed[1] == 1),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|tickets|::finish(host, owner, true) in |tickets|::Completion::Refused);
+}
+
+public machine test_helper_calls_authenticate_their_site_receiver_and_ticket()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 5, .. };
+    |tickets|::begin(@mutable host, owner, original);
+    let first: |tickets|::Binding = |tickets|::Binding {
+        root_index: 0,
+        request: |tickets|::Request { source_id: 5, start: 2, end: 6, slot: 7, implementation: 8 },
+        prepare: |tickets|::Site { machine_id: 2, operation_id: 11, boundary_id: 1 },
+        bind: |tickets|::Site { machine_id: 2, operation_id: 12, boundary_id: 2 }
+    };
+    let second: |tickets|::Binding = |tickets|::Binding {
+        root_index: 1,
+        request: |tickets|::Request { source_id: 5, start: 9, end: 13, slot: 7, implementation: 8 },
+        prepare: |tickets|::Site { machine_id: 3, operation_id: 11, boundary_id: 1 },
+        bind: |tickets|::Site { machine_id: 3, operation_id: 12, boundary_id: 2 }
+    };
+    check(|tickets|::install(@mutable host, first));
+    check(|tickets|::install(@mutable host, second));
+    probe(@mutable host, owner, original);
+    |tickets|::begin(@mutable host, owner, original);
+    check(|tickets|::install(@mutable host, first));
+    check(|tickets|::dispatch(@mutable host, owner, first.prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Refused);
+}
+
+public machine test_repeated_execution_issues_fresh_tickets_and_preserves_commit_order()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 6, .. };
+    let first: |tickets|::Binding = |tickets|::Binding {
+        root_index: 0,
+        request: |tickets|::Request { source_id: 2, start: 7, end: 11, slot: 1, implementation: 2 },
+        prepare: |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 1 },
+        bind: |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 2 }
+    };
+    mutable duplicate: |tickets|::Binding = first;
+    duplicate.root_index = 1;
+    duplicate.prepare.operation_id = 3;
+    duplicate.bind.operation_id = 4;
+    |tickets|::begin(@mutable host, owner, original);
+    check(|tickets|::install(@mutable host, first));
+    check(|tickets|::install(@mutable host, duplicate));
+    check(|tickets|::dispatch(@mutable host, owner, first.prepare, receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, first.prepare, receiver) in |tickets|::Result::Ticket);
+    let zero: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 0 };
+    let one: |tickets|::Arguments = |tickets|::Arguments::Unsigned { ticket: 1 };
+    check(|tickets|::dispatch(@mutable host, owner, duplicate.bind, one) in |tickets|::Result::Unit);
+    check(|tickets|::dispatch(@mutable host, owner, first.bind, zero) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    check(host.committed == 2 && host.executed[0] == 1 && host.executed[1] == 0);
+    |tickets|::begin(@mutable host, owner, original);
+    check(|tickets|::install(@mutable host, first));
+    check(|tickets|::dispatch(@mutable host, owner, first.bind, zero) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, first.prepare, receiver) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(@mutable host, owner, first.bind, zero) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, owner, false) in |tickets|::Completion::Refused);
+    check(host.committed == 0);
+}

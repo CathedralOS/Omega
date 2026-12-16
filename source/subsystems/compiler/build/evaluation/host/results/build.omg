@@ -1,8 +1,10 @@
+use binding_tickets_test.omg as tickets;
 use host_results_test.omg as test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "build_evaluation_host_results" };
+    _ = builder.tests.group::<|tickets|::BindingTests::run>();
     _ = builder.tests.group::<|test|::BuildEvaluationHostResultsTests::run>();
 }
