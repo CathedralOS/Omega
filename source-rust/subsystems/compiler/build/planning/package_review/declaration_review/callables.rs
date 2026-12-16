@@ -396,7 +396,6 @@ impl PolicySource<'_> {
                 PackageReviewSemanticDependencyExposure::PublicInterface,
             )?;
             let arguments = source
-                .type_reference_table
                 .type_reference_handles(edge.arguments)
                 .iter()
                 .map(|argument| self.declared_type(declaration.symbol, *argument))

@@ -63,6 +63,168 @@ pub struct ExactOwnerTypeIdentityRequest<'a> {
 }
 
 impl TypedTrees {
+    /// Returns the slice of child type references owned by `span`.
+    #[inline]
+    pub fn type_reference_handles(
+        &self,
+        span: arena::HandleSpan<TypeReferenceHandle>,
+    ) -> &[TypeReferenceHandle] {
+        self.tables.type_reference_handles(span)
+    }
+
+    /// Returns whether `reference` is a live handle in this typed forest.
+    #[inline]
+    pub fn contains_type_reference(&self, reference: TypeReferenceHandle) -> bool {
+        self.type_reference_table.contains_type_reference(reference)
+    }
+
+    /// Strips any outer domain constraints from `reference`.
+    #[inline]
+    pub fn unconstrained_type_reference(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> TypeReferenceHandle {
+        self.type_reference_table
+            .unconstrained_type_reference(reference)
+    }
+
+    /// Reads the resolved type-reference row for `reference`.
+    #[inline]
+    pub fn type_reference(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> &crate::source_state::types::TypeReferenceNode {
+        self.type_reference_table.type_reference(reference)
+    }
+
+    /// Returns the domain constraints attached to a constrained type reference.
+    #[inline]
+    pub fn type_reference_constraints(
+        &self,
+        constraints: arena::HandleSpan<crate::source_state::types::TypeConstraintNode>,
+    ) -> &[crate::source_state::types::TypeConstraintNode] {
+        self.type_reference_table.constraints(constraints)
+    }
+
+    /// Returns the resolved operand lifetime identities attached to `reference`.
+    #[inline]
+    pub fn operand_lifetimes(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> &[LifetimeParameterIdentity] {
+        self.type_reference_table.operand_lifetimes(reference)
+    }
+
+    /// Returns the declaration symbol owning elided/named lifetimes on `reference`.
+    #[inline]
+    pub fn operand_lifetime_owner(&self, reference: TypeReferenceHandle) -> SymbolHandle {
+        self.type_reference_table.operand_lifetime_owner(reference)
+    }
+
+    /// If `reference` is a bare named type, returns its declaration symbol.
+    pub fn named_type_symbol(&self, reference: TypeReferenceHandle) -> Option<SymbolHandle> {
+        let crate::source_state::types::TypeReferenceNode::Named { symbol, .. } =
+            self.type_reference_table.type_reference(reference)
+        else {
+            return None;
+        };
+        Some(*symbol)
+    }
+
+    /// Returns the nominal carrier symbol if `reference` is either a bare named type
+    /// (when `lifetimes` is empty) or a lifetime-only generic application matching `lifetimes`.
+    pub fn nominal_carrier_with_lifetimes(
+        &self,
+        reference: TypeReferenceHandle,
+        lifetimes: &[crate::source_state::name::Identifier],
+    ) -> Option<SymbolHandle> {
+        use crate::source_state::types::TypeReferenceNode;
+        match self.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Named { symbol, .. } if lifetimes.is_empty() => Some(*symbol),
+            TypeReferenceNode::Generic {
+                base_symbol,
+                lifetime_arguments,
+                arguments,
+                ..
+            } if arguments.is_empty() && lifetime_arguments.as_slice() == lifetimes => {
+                Some(*base_symbol)
+            }
+            _ => None,
+        }
+    }
+
+    /// If `reference` is a single-domain-constrained bare named type, returns
+    /// `(base_symbol, domain_constraint)`.
+    pub fn single_domain_constrained_named(
+        &self,
+        reference: TypeReferenceHandle,
+    ) -> Option<(SymbolHandle, &crate::source_state::types::DomainConstraint)> {
+        use crate::source_state::types::{TypeConstraintNode, TypeReferenceNode};
+        let TypeReferenceNode::Constrained {
+            base_type,
+            constraints,
+        } = self.type_reference_table.type_reference(reference)
+        else {
+            return None;
+        };
+        let TypeReferenceNode::Named { symbol, .. } =
+            self.type_reference_table.type_reference(*base_type)
+        else {
+            return None;
+        };
+        let [TypeConstraintNode::Domain(domain)] =
+            self.type_reference_table.constraints(*constraints)
+        else {
+            return None;
+        };
+        Some((*symbol, domain))
+    }
+
+    /// Validates a data declaration's `cleanup_selection` and returns its nominal
+    /// cleanup operation symbol when it has no explicit application arguments.
+    pub fn nominal_data_cleanup_operation(
+        &self,
+        definition: &data::DataDefinition,
+    ) -> Result<Option<SymbolHandle>, &'static str> {
+        let Some(selection) = definition.cleanup_selection else {
+            return Ok(None);
+        };
+        let table = &self.expression_table;
+        if !table.static_machine_application_is_valid(selection.application) {
+            return Err("the selected data cleanup application");
+        }
+        let app = table.static_machine_application(selection.application);
+        let bindings = table.static_machine_application_lifetimes(selection.application);
+        let nominal_cleanup = self
+            .machine_by_symbol(app.registration_operation)
+            .is_some_and(|machine| {
+                let ordered_lifetimes = bindings.len() == machine.lifetime_parameters.len()
+                    && bindings.len() == definition.lifetime_parameters.len()
+                    && bindings
+                        .iter()
+                        .zip(&machine.lifetime_parameters)
+                        .zip(&definition.lifetime_parameters)
+                        .all(|((binding, parameter), own)| {
+                            binding.parameter == *parameter && binding.argument == *own
+                        });
+                machine.type_parameters.is_empty()
+                    && machine.conformance_bounds.is_empty()
+                    && (bindings.is_empty() || ordered_lifetimes)
+            });
+        if app.lexical_owner != definition.symbol
+            || app.registration_operation != app.binding_declaration
+            || !app.arguments.is_empty()
+            || !nominal_cleanup
+            || !app.bindings.is_empty()
+            || !app.input_selections.is_empty()
+            || !app.selected_machine_arguments.is_empty()
+            || app.conformance_selection.is_some()
+        {
+            return Err("a data cleanup with explicit application arguments");
+        }
+        Ok(Some(app.registration_operation))
+    }
+
     pub fn closed_data_field_definition(
         &self,
         reference: TypeReferenceHandle,
