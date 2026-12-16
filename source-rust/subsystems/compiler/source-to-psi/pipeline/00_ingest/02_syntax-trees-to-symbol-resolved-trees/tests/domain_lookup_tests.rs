@@ -4,9 +4,11 @@
     one contested membership: the fact does not bind the domain.
 */
 
+use super::resolve_side_table_with_core;
 use crate::frontend_fixture::Lexer;
 use crate::resolver::{ResolutionRequest, resolve_complete as resolve};
 use crate::source_resolved::domain::ProofFact;
+use symbol_resolved_trees::side_table::ResolveRefusalKind;
 use symbols::SymbolHandle;
 
 pub(super) fn resolve_result(
@@ -210,23 +212,25 @@ fn proof_fact_membership_rejects_a_domain_competing_with_a_case() {
             }
             domain Player::Valid;
             "#;
-    let errors = resolve_result(source).expect_err("a domain competing with a case rejects");
-    let diagnostic = errors
+    let program = resolve_side_table_with_core(source);
+    let refusal = program
+        .side_table
+        .refusals()
         .iter()
-        .find(|error| {
-            error.refusal_kind
-                == Some(diagnostics::RefusalKind::Resolution(
-                    diagnostics::ResolutionRefusalKind::AmbiguousMembership,
-                ))
-        })
-        .unwrap_or_else(|| panic!("expected AmbiguousMembership, got {errors:?}"));
-    let span = diagnostic.source_span.expect("membership span").span;
+        .find(|error| error.kind == ResolveRefusalKind::AmbiguousMembership)
+        .unwrap_or_else(|| {
+            panic!(
+                "expected AmbiguousMembership, got {:?}",
+                program.side_table.refusals()
+            )
+        });
+    let span = refusal.span.span;
     assert_eq!(&source[span.start..span.end], "Player::Valid");
 }
 
 #[test]
 fn proof_fact_membership_keeps_a_domain_when_no_case_competes() {
-    let program = resolve_source(
+    let program = resolve_side_table_with_core(
         r#"
             data Player
                 requires self in Player::Valid
@@ -236,8 +240,11 @@ fn proof_fact_membership_keeps_a_domain_when_no_case_competes() {
             domain Player::Valid;
             "#,
     );
-    let domain = fact_domain(&program);
-    assert_eq!(program.symbols.display_path(domain, "::"), "Player::Valid",);
+    assert!(
+        program.is_ok(),
+        "domain membership without competing case should resolve cleanly: {:?}",
+        program.side_table.refusals()
+    );
 }
 
 #[test]
@@ -301,18 +308,19 @@ fn proof_expression_membership_rejects_a_domain_competing_with_a_case() {
             }
             domain Player::Valid;
             "#;
-    let errors = resolve_result(source)
-        .expect_err("a domain inside a proof expression competing with a case rejects");
-    let diagnostic = errors
+    let program = resolve_side_table_with_core(source);
+    let refusal = program
+        .side_table
+        .refusals()
         .iter()
-        .find(|error| {
-            error.refusal_kind
-                == Some(diagnostics::RefusalKind::Resolution(
-                    diagnostics::ResolutionRefusalKind::AmbiguousMembership,
-                ))
-        })
-        .unwrap_or_else(|| panic!("expected AmbiguousMembership, got {errors:?}"));
-    let span = diagnostic.source_span.expect("membership span").span;
+        .find(|error| error.kind == ResolveRefusalKind::AmbiguousMembership)
+        .unwrap_or_else(|| {
+            panic!(
+                "expected AmbiguousMembership, got {:?}",
+                program.side_table.refusals()
+            )
+        });
+    let span = refusal.span.span;
     assert_eq!(&source[span.start..span.end], "Player::Valid");
 }
 

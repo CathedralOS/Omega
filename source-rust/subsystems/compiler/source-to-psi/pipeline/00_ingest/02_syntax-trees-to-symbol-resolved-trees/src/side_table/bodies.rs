@@ -1291,7 +1291,15 @@ fn resolve_proof_facts(
                         .map(str::to_owned)
                         .collect();
                     let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
-                    if matches!(
+                    let first_span = domain_idents[0].source_span();
+                    let last_span = domain_idents.last().unwrap().source_span();
+                    let full_span = SourceSpan::new(
+                        first_span.source_id,
+                        source_text::Span::new(first_span.span.start, last_span.span.end),
+                    );
+                    if !check_ambiguous_case_domain_membership(
+                        program, symbols, scope, &segments, full_span,
+                    ) && matches!(
                         symbols.resolve_qualified_path(
                             &program.side_table,
                             scope,
@@ -2612,33 +2620,43 @@ fn resolve_expression(
                     .map(str::to_owned)
                     .collect();
                 let segments: Vec<&str> = segments_owned.iter().map(String::as_str).collect();
-                match symbols.resolve_qualified_path(
-                    &program.side_table,
-                    scope,
-                    source_id,
-                    &segments,
-                    NS_DOMAIN | NS_TYPE | NS_VALUE,
+                let first_span = domain_idents[0].source_span();
+                let last_span = domain_idents.last().unwrap().source_span();
+                let full_span = SourceSpan::new(
+                    first_span.source_id,
+                    source_text::Span::new(first_span.span.start, last_span.span.end),
+                );
+                if !check_ambiguous_case_domain_membership(
+                    program, symbols, scope, &segments, full_span,
                 ) {
-                    QualifiedNameLookup::Resolved { symbol, .. } => {
-                        program.bind_expression_symbol(handle, symbol);
-                    }
-                    QualifiedNameLookup::UnknownMember { parent } => {
-                        SideTableSymbolIndex::record_refusal(
-                            &mut program.side_table,
-                            ResolveRefusalKind::UndeclaredType,
-                            domain_idents.last().unwrap().source_span(),
-                            None,
-                            Some(parent),
-                        );
-                    }
-                    QualifiedNameLookup::NotFound => {
-                        SideTableSymbolIndex::record_refusal(
-                            &mut program.side_table,
-                            ResolveRefusalKind::UndeclaredType,
-                            domain_idents[0].source_span(),
-                            None,
-                            None,
-                        );
+                    match symbols.resolve_qualified_path(
+                        &program.side_table,
+                        scope,
+                        source_id,
+                        &segments,
+                        NS_DOMAIN | NS_TYPE | NS_VALUE,
+                    ) {
+                        QualifiedNameLookup::Resolved { symbol, .. } => {
+                            program.bind_expression_symbol(handle, symbol);
+                        }
+                        QualifiedNameLookup::UnknownMember { parent } => {
+                            SideTableSymbolIndex::record_refusal(
+                                &mut program.side_table,
+                                ResolveRefusalKind::UndeclaredType,
+                                domain_idents.last().unwrap().source_span(),
+                                None,
+                                Some(parent),
+                            );
+                        }
+                        QualifiedNameLookup::NotFound => {
+                            SideTableSymbolIndex::record_refusal(
+                                &mut program.side_table,
+                                ResolveRefusalKind::UndeclaredType,
+                                domain_idents[0].source_span(),
+                                None,
+                                None,
+                            );
+                        }
                     }
                 }
             }
@@ -2926,6 +2944,64 @@ fn resolve_call_expression(
         program.bind_expression_symbol(handle, callee_symbol);
     }
     resolved_callee
+}
+
+fn check_ambiguous_case_domain_membership(
+    program: &mut ResolvedSyntaxProgram,
+    symbols: &mut SideTableSymbolIndex,
+    scope: SymbolId,
+    segments: &[&str],
+    full_span: SourceSpan,
+) -> bool {
+    if segments.len() != 2 {
+        return false;
+    }
+    let Some(owner_sym) = symbols.lexical_candidate(scope, segments[0], NS_TYPE) else {
+        return false;
+    };
+    let owner_target = symbols.follow_alias_target(owner_sym);
+    if !symbols
+        .record(owner_target)
+        .is_some_and(|record| record.kind == SideTableSymbolKind::Data)
+    {
+        return false;
+    }
+    let Some(leaf_name_id) = symbols.names.lookup(segments[1]) else {
+        return false;
+    };
+    let Some(variant_sym) = symbols.find_direct_child_by_name_and_kind(
+        owner_target,
+        leaf_name_id,
+        SideTableSymbolKind::Variant,
+    ) else {
+        return false;
+    };
+    let Some(domain_sym) = symbols.lexical_candidate(scope, segments[1], NS_DOMAIN) else {
+        return false;
+    };
+    let domain_matches_owner = symbols
+        .record(domain_sym)
+        .and_then(|record| record.item_handle)
+        .is_some_and(|item_handle| match program.ast.root_item(item_handle) {
+            Item::Domain(domain) => {
+                let raw = domain.name.as_str(&program.ast);
+                raw.strip_suffix(segments[1])
+                    .and_then(|prefix| prefix.strip_suffix("::"))
+                    .is_some_and(|carrier| carrier == segments[0])
+            }
+            _ => false,
+        });
+    if !domain_matches_owner {
+        return false;
+    }
+    SideTableSymbolIndex::record_refusal(
+        &mut program.side_table,
+        ResolveRefusalKind::AmbiguousMembership,
+        full_span,
+        Some(variant_sym),
+        Some(domain_sym),
+    );
+    true
 }
 
 fn resolve_struct_literal(

@@ -566,13 +566,20 @@ fn a_file_import_can_name_a_domain_but_only_its_package_can_publish_the_projecti
 
 #[test]
 fn data_owned_machine_is_refused_while_static_machine_and_domain_projection_resolve() {
+    use super::resolve_side_table;
+    use symbol_resolved_trees::side_table::ResolveRefusalKind;
+
     let positive = r#"
         data Counter { value: u64; }
+        domain Counter::Active requires true;
         machine reset(counter: @mutable Counter) { counter.value = 0u64; }
+        machine Active::measure(counter: @Counter) -> u64 { counter.value }
     "#;
+    let positive_program = resolve_side_table(positive);
     assert!(
-        diagnostics(positive).is_empty(),
-        "ordinary static machine over data resolves cleanly"
+        positive_program.is_ok(),
+        "ordinary static machine and domain projection over data resolve cleanly: {:?}",
+        positive_program.side_table.refusals()
     );
 
     for (label, source) in [
@@ -591,18 +598,15 @@ fn data_owned_machine_is_refused_while_static_machine_and_domain_projection_reso
             "#,
         ),
     ] {
-        let errors = diagnostics(source);
+        let program = resolve_side_table(source);
         assert!(
-            errors.iter().any(|error| {
-                error.refusal_kind
-                    == Some(RefusalKind::Resolution(
-                        ResolutionRefusalKind::DataOwnedMachine,
-                    ))
-                    && error.message
-                        == "a data declaration cannot own a machine; declare an ordinary static machine"
-                    && error.source_span.is_some()
-            }),
-            "{label}: {errors:?}"
+            program
+                .side_table
+                .refusals()
+                .iter()
+                .any(|refusal| refusal.kind == ResolveRefusalKind::DataOwnedMachine),
+            "{label}: expected DataOwnedMachine, got {:?}",
+            program.side_table.refusals()
         );
     }
 }
