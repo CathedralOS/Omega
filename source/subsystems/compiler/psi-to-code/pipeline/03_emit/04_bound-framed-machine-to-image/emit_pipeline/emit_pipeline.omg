@@ -2656,7 +2656,7 @@ machine encode_x86_64_instruction(
                 }
             }
         },
-        op == |selected_ir|::SEL_OP_ZEXT_U8 || op == |selected_ir|::SEL_OP_ZEXT_U16 || op == |selected_ir|::SEL_OP_ZEXT_U32 || op == |selected_ir|::SEL_OP_SEXT_I8 || op == |selected_ir|::SEL_OP_SEXT_I16 || op == |selected_ir|::SEL_OP_SEXT_I32 -> {
+        |selected_ir|::is_extension(op) -> {
             transition dst >= 16u8 || lhs >= 16u8 {
                 true -> EncodeCursor {
                         status: EMIT_REFUSAL_INVALID_PREG,
@@ -2665,19 +2665,12 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let is_signed_ext: bool = op == |selected_ir|::SEL_OP_SEXT_I8 || op == |selected_ir|::SEL_OP_SEXT_I16 || op == |selected_ir|::SEL_OP_SEXT_I32;
-                    let width: u8 = match op {
-                        |selected_ir|::SEL_OP_ZEXT_U8 -> 8u8,
-                        |selected_ir|::SEL_OP_SEXT_I8 -> 8u8,
-                        |selected_ir|::SEL_OP_ZEXT_U16 -> 16u8,
-                        |selected_ir|::SEL_OP_SEXT_I16 -> 16u8,
-                        _ -> 32u8
-                    };
+                    let form: |arithmetic|::IntegerWordExtension = |selected_ir|::extension(op, inst.word_extension);
                     let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_extend_integer_word(
                         lhs,
                         dst,
-                        width,
-                        is_signed_ext,
+                        form.bits,
+                        form.signed,
                         @mutable workspace.instruction_scratch[..]
                     );
                     transition !enc.ok || enc.next_len > 64u64 {
@@ -4558,22 +4551,30 @@ machine encode_aarch64_instruction(
                 }
             }
         },
-        op == |selected_ir|::SEL_OP_ZEXT_U8 || op == |selected_ir|::SEL_OP_ZEXT_U16 || op == |selected_ir|::SEL_OP_ZEXT_U32 || op == |selected_ir|::SEL_OP_SEXT_I8 || op == |selected_ir|::SEL_OP_SEXT_I16 || op == |selected_ir|::SEL_OP_SEXT_I32 -> {
-            transition dst > 30u8 || lhs > 30u8 {
-                true -> EncodeCursor {
+        |selected_ir|::is_extension(op) -> {
+            let form: |arithmetic|::IntegerWordExtension = |selected_ir|::extension(op, inst.word_extension);
+            transition {
+                dst > 30 || lhs > 30 -> EncodeCursor {
                         status: EMIT_REFUSAL_INVALID_PREG,
                         site: site,
-                        text_len: 0u64,
+                        text_len: 0,
                         encoded_count: cursor.encoded_count
                     },
-                false -> {
-                    let word: u32 = match op {
-                        |selected_ir|::SEL_OP_ZEXT_U8 -> ARM64_OPC_UBFM_X | (7u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32),
-                        |selected_ir|::SEL_OP_ZEXT_U16 -> ARM64_OPC_UBFM_X | (15u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32),
-                        |selected_ir|::SEL_OP_ZEXT_U32 -> ARM64_OPC_MOV_W | ((lhs as u32) << 16u32) | (dst as u32),
-                        |selected_ir|::SEL_OP_SEXT_I8 -> ARM64_OPC_SBFM_X | (7u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32),
-                        |selected_ir|::SEL_OP_SEXT_I16 -> ARM64_OPC_SBFM_X | (15u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32),
-                        _ -> ARM64_OPC_SBFM_X | (31u32 << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
+                form.bits == 0 || form.bits >= 64 ->
+                    EncodeCursor {
+                        status: EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0,
+                        encoded_count: cursor.encoded_count
+                    },
+                _ -> {
+                    let base: u32 = match form.signed {
+                        true -> ARM64_OPC_SBFM_X,
+                        false -> ARM64_OPC_UBFM_X
+                    };
+                    let word: u32 = match op == |selected_ir|::SEL_OP_ZEXT_U32 {
+                        true -> ARM64_OPC_MOV_W | ((lhs as u32) << 16u32) | (dst as u32),
+                        false -> base | (((form.bits - 1) as u32) << 10u32) | ((lhs as u32) << 5u32) | (dst as u32)
                     };
                     let next_len: u64 = append_u32_le_text(word, cursor.text_len, text_store);
                     match next_len > REL32_SPAN {

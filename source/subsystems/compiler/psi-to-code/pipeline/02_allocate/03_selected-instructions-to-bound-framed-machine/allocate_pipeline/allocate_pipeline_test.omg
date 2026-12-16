@@ -767,6 +767,30 @@ public machine test_fixed_pair_preserves_only_live_incoming_divisor(
     require_ok(bufs.bound.instructions[0].source_right_preg == 2 && bufs.bound.instructions[1].source_right_preg == 1);
 }
 
+public machine test_allocate_preserves_integer_word_extension(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    crashes? Trap
+{
+    build_two_param_add_and_call(|selected_ir|::SEL_ARCH_AARCH64, @mutable bufs.selected);
+    bufs.selected.instruction_count = 1;
+    bufs.selected.blocks[0].instructions_len = 1;
+    bufs.selected.terminators[0].condition_vreg = 3;
+    bufs.selected.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD,
+        word_extension: |arithmetic|::IntegerWordExtension { bits: 33, signed: true },
+        destination_vreg: 3,
+        source_left_vreg: 1,
+        ..
+    };
+    let status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_AAPCS64, @mutable bufs.bound);
+    require_ok(status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    let bound: |bound_ir|::BoundInstructionEntry = bufs.bound.instructions[0];
+    require_ok(bound.opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD && bound.word_extension.bits == 33 && bound.word_extension.signed);
+    require_ok(bound.source_left_preg == 0 && bound.destination_preg == bufs.bound.terminators[0].condition_preg);
+}
+
 public machine test_trapping_shift_preserves_psi_site_and_distinct_operand_carriers(
     bufs: @mutable AllocateTestBuffers
 )

@@ -4652,6 +4652,34 @@ public machine test_fuses_shift_pairs_to_zext_sext_and_cancels_double_not_neg(
     require_ok(bufs.selected_program.instructions[1u64].opcode == |selected_ir|::SEL_OP_SHIFTED_ALU_RR && bufs.selected_program.instructions[1u64].auxiliary_kind == 9u8
         && bufs.selected_program.instructions[1u64].shift_amount == 40u8 && bufs.selected_program.instructions[1u64].source_right_vreg == 0u64);
 
+    // Nonstandard widths have no dedicated instruction tag.
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
+    bufs.selected_program.instruction_count = 2;
+    bufs.selected_program.blocks[0].instructions_len = 2;
+    bufs.selected_program.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHL_RI,
+        destination_vreg: 2,
+        source_left_vreg: 0,
+        shift_amount: 40,
+        ..
+    };
+    bufs.selected_program.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SHR_S_RI,
+        destination_vreg: 3,
+        source_left_vreg: 2,
+        shift_amount: 40,
+        ..
+    };
+    bufs.selected_program.terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 3,
+        ..
+    };
+    require_ok(|stage02|::rewrite_selected_instructions(@mutable bufs.selected_program) == |selected_ir|::REWRITE_OK);
+    let narrow: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[0];
+    require_ok(bufs.selected_program.instruction_count == 1 && narrow.opcode == |selected_ir|::SEL_OP_EXTEND_INTEGER_WORD);
+    require_ok(narrow.source_left_vreg == 0 && narrow.destination_vreg == 3 && narrow.word_extension.signed && narrow.word_extension.bits == 24);
+
     // 2. (~v0) - (~v1) -> v1 - v0 ; (~v0) ^ (~v1) -> v0 ^ v1 ; (-v0) - (-v1) -> v1 - v0 (all NOT/NEGs swept dead).
     seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_X86_64);
     bufs.selected_program.instruction_count = 7u64;

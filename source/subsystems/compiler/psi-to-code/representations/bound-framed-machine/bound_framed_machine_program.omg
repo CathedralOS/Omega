@@ -87,6 +87,7 @@ public data BoundInstructionEntry [copy] {
     opcode: u8;
     trapping: TrappingInteger;
     saturating: |arithmetic|::SaturatingForm;
+    word_extension: |arithmetic|::IntegerWordExtension;
     register_class: u8;
     destination_preg: u8;
     source_left_preg: u8;

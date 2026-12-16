@@ -64,6 +64,7 @@ public const SEL_OP_CSEL: u8 = 44u8;
 public const SEL_OP_MNEG: u8 = 45u8;
 public const SEL_OP_UBFX: u8 = 46u8;
 public const SEL_OP_SBFX: u8 = 47u8;
+public const SEL_OP_EXTEND_INTEGER_WORD: u8 = 54;
 public const SEL_OP_SATURATING_INTEGER: u8 = 53u8;
 public const SEL_OP_TRAPPING_INTEGER: u8 = 48u8;
 // Alpha materializes predicates directly, with no machine flags.
@@ -172,6 +173,7 @@ public data SelectedInstructionEntry [copy] {
     opcode: u8;
     trapping: TrappingInteger;
     saturating: |arithmetic|::SaturatingForm;
+    word_extension: |arithmetic|::IntegerWordExtension;
     register_class: u8;
     destination_vreg: u64;
     source_left_vreg: u64;
@@ -192,6 +194,51 @@ public data SelectedInstructionEntry [copy] {
     call_argument_vregs: [u64; 8];
     reads_flags: bool;
     writes_flags: bool;
+}
+
+// Scalar extensions with dedicated instruction forms retain their opcodes.
+// All other fixed subword widths travel with the instruction.
+public machine extension_opcode(
+    bits: u8,
+    signed: bool
+) -> u8
+    requires bits > 0 && bits < 64
+{
+    match {
+        bits == 8 && signed -> SEL_OP_SEXT_I8,
+        bits == 8 -> SEL_OP_ZEXT_U8,
+        bits == 16 && signed -> SEL_OP_SEXT_I16,
+        bits == 16 -> SEL_OP_ZEXT_U16,
+        bits == 32 && signed -> SEL_OP_SEXT_I32,
+        bits == 32 -> SEL_OP_ZEXT_U32,
+        _ -> SEL_OP_EXTEND_INTEGER_WORD
+    }
+}
+
+public machine is_extension(
+    opcode: u8
+) -> bool {
+    opcode == SEL_OP_EXTEND_INTEGER_WORD || opcode == SEL_OP_ZEXT_U8 || opcode == SEL_OP_ZEXT_U16 || opcode == SEL_OP_ZEXT_U32 || opcode == SEL_OP_SEXT_I8
+        || opcode == SEL_OP_SEXT_I16 || opcode == SEL_OP_SEXT_I32
+}
+
+public machine extension(
+    opcode: u8,
+    form: |arithmetic|::IntegerWordExtension
+) -> |arithmetic|::IntegerWordExtension {
+    match opcode == SEL_OP_EXTEND_INTEGER_WORD {
+        true -> form,
+        false ->
+            |arithmetic|::IntegerWordExtension {
+                signed: opcode == SEL_OP_SEXT_I8 || opcode == SEL_OP_SEXT_I16 || opcode == SEL_OP_SEXT_I32,
+                bits: match {
+                    opcode == SEL_OP_ZEXT_U8 || opcode == SEL_OP_SEXT_I8 -> 8,
+                    opcode == SEL_OP_ZEXT_U16 || opcode == SEL_OP_SEXT_I16 -> 16,
+                    opcode == SEL_OP_ZEXT_U32 || opcode == SEL_OP_SEXT_I32 -> 32,
+                    _ -> 0
+                }
+            }
+    }
 }
 
 public data SelectedTerminatorEntry [copy] {
