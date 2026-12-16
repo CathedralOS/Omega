@@ -1,4 +1,5 @@
 use host/provider_requests.omg as adapter;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
 use host/installed_requests.omg as installed;
 use activation/returned_providers.omg as returned;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
@@ -200,4 +201,147 @@ public machine test_returned_providers_keep_paths_and_repeated_targets_until_res
     check(|returned|::retain(@buffers.companion, @host, 8, 2, 7, @mutable buffers.session.providers));
     |installed|::clear(@mutable buffers.session);
     check(buffers.session.providers.count == 0 && buffers.session.providers.owner.invocation == 0);
+}
+
+machine choose(
+    host: @mutable |tickets|::Activation,
+    owner: |tickets|::Owner,
+    original: |tickets|::Receiver,
+    start: u64,
+    args: |tickets|::Arguments
+)
+    crashes? Trap
+{
+    let prepare: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: start, boundary_id: 3 };
+    let select: |tickets|::Site = |tickets|::Site { machine_id: 1, operation_id: start +| 1, boundary_id: 4 };
+    check(|tickets|::dispatch(host, owner, prepare, |tickets|::Arguments::Original { receiver: original }) in |tickets|::Result::Ticket);
+    check(|tickets|::dispatch(host, owner, select, args) in |tickets|::Result::Unit);
+}
+
+machine linux(
+    buffers: @|fixtures|::Buffers,
+    original: |tickets|::Receiver,
+    output: @mutable |returned|::Targeted
+) -> bool {
+    |returned|::for_target(
+        @buffers.companion,
+        @buffers.session.host,
+        buffers.session.last_activation,
+        original,
+        @buffers.session.providers,
+        |catalog|::TARGET_LINUX_X86_64,
+        output
+    )
+}
+
+// The system Build selects these two TimeHost providers. The application
+// separately names TimeHost in its system dependency's service ceiling.
+public machine test_child_providers_follow_the_returned_tickets_before_target_selection(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ProviderRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    |installed|::clear(@mutable buffers.session);
+    buffers.companion.refused = false;
+    buffers.companion.fingerprint[0] = 17;
+    buffers.companion.providers.names.count = 0;
+    buffers.companion.providers.names.byte_len = 0;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 9, fingerprint: buffers.companion.fingerprint };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 2, record_type: 7 };
+    buffers.session.last_activation = owner.invocation;
+    buffers.session.host.registrations.owner.activation_id = owner.invocation;
+    buffers.session.host.receiver_type = original.record_type;
+    |tickets|::begin(@mutable buffers.session.host.roots, owner, original);
+    mutable row: |providers|::Binding = stage(@mutable buffers.vm);
+    row.request.source_span.source_id = 3;
+    row.request.source_span.span.start = 7;
+    row.request.source_span.span.end = 22;
+    row.request.subject.written.start = 25;
+    row.request.subject.written.end = 46;
+    row.request.provider.written.start = 48;
+    row.request.provider.written.end = 92;
+    row.request.subject.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|time_host|::TimeHost");
+    row.request.provider.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|linux_x86_64_time_host|::LinuxX8664TimeHost");
+    buffers.companion.providers.rows[0] = row;
+    check(|adapter|::install(@mutable buffers.session.host.roots, 0, @row));
+    row.prepare.operation_id = 10;
+    row.select.operation_id = 11;
+    row.option.cases[4] = 48;
+    row.request.source_span.span.start = 127;
+    row.request.source_span.span.end = 142;
+    row.request.subject.written.start = 145;
+    row.request.subject.written.end = 166;
+    row.request.provider.written.start = 168;
+    row.request.provider.written.end = 211;
+    row.request.provider.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|windows_x86_64_time_host|::WindowsTimeHost");
+    buffers.companion.providers.rows[1] = row;
+    check(|adapter|::install(@mutable buffers.session.host.roots, 1, @row));
+    row.prepare.operation_id = 12;
+    row.select.operation_id = 13;
+    row.request.source_span.span.start = 247;
+    row.request.source_span.span.end = 262;
+    row.request.subject.written.start = 265;
+    row.request.subject.written.end = 278;
+    row.request.provider.written.start = 280;
+    row.request.provider.written.end = 297;
+    row.option.target = false;
+    row.request.subject.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|io|::Console");
+    row.request.provider.name = |symbols|::intern_name(@mutable buffers.companion.providers.names, "|common|::Console");
+    buffers.companion.providers.rows[2] = row;
+    buffers.companion.providers.count = 3;
+    check(|adapter|::install(@mutable buffers.session.host.roots, 2, @row));
+
+    choose(@mutable buffers.session.host.roots, owner, original, 12, |tickets|::Arguments::Mode { ticket: 0, mode: |catalog|::COMP_MODE_INDEPENDENT });
+    choose(@mutable buffers.session.host.roots, owner, original, 10, |tickets|::Arguments::Target { ticket: 1, code: 4 });
+    choose(@mutable buffers.session.host.roots, owner, original, 8, |tickets|::Arguments::Target { ticket: 2, code: 1 });
+    check(|tickets|::finish(@mutable buffers.session.host.roots, owner, true) in |tickets|::Completion::Returned);
+    check(|returned|::retain(@buffers.companion, @buffers.session.host.roots, 9, 2, 7, @mutable buffers.session.providers));
+    mutable output: |returned|::Targeted;
+    check(linux(buffers, original, @mutable output));
+    check(output.target == |catalog|::TARGET_LINUX_X86_64 && output.selections.count == 2 && output.selections.owner.invocation == 9);
+    let common: |returned|::Selection = output.selections.rows[0];
+    let selected: |returned|::Selection = output.selections.rows[1];
+    check(common.site == 2 && common.execution == 0 && common.target == |catalog|::TARGET_NONE && common.mode == |catalog|::COMP_MODE_INDEPENDENT);
+    check(selected.site == 0 && selected.execution == 2 && selected.target == |catalog|::TARGET_LINUX_X86_64 && selected.mode == |catalog|::COMP_MODE_FUSED);
+    check(selected.request.source_span.source_id == 3 && selected.request.provider.written.start == 48);
+    check(|symbols|::name_equals(@output.selections.names, selected.request.subject.name, "|time_host|::TimeHost"));
+    check(|symbols|::name_equals(@output.selections.names, selected.request.provider.name, "|linux_x86_64_time_host|::LinuxX8664TimeHost"));
+
+    // Even the discarded Windows execution must still match the publication.
+    let skipped: |returned|::Selection = buffers.session.providers.rows[1];
+    buffers.session.providers.rows[1].request.provider.written.end = 1;
+    check(!linux(buffers, original, @mutable output));
+    check(output.selections.count == 0 && output.selections.names.byte_len == 0 && output.target == |catalog|::TARGET_NONE);
+    buffers.session.providers.rows[1] = skipped;
+    buffers.session.providers.rows[1].site = 0;
+    check(!linux(buffers, original, @mutable output));
+    buffers.session.providers.rows[1] = skipped;
+    buffers.session.providers.rows[1].mode = 4;
+    buffers.session.host.roots.providers[1].mode = 4;
+    check(!linux(buffers, original, @mutable output));
+    buffers.session.providers.rows[1] = skipped;
+    buffers.session.host.roots.providers[1].mode = skipped.mode;
+    buffers.session.providers.rows[1].target = 254;
+    buffers.session.host.roots.providers[1].target = 254;
+    check(!linux(buffers, original, @mutable output));
+    buffers.session.providers.rows[1] = skipped;
+    buffers.session.host.roots.providers[1].target = skipped.target;
+    buffers.session.providers.names.bytes[0] = 0;
+    check(!linux(buffers, original, @mutable output));
+    buffers.session.providers.names.bytes[0] = 124;
+    buffers.session.last_activation = 10;
+    check(!linux(buffers, original, @mutable output));
+    buffers.session.last_activation = 9;
+    buffers.companion.fingerprint[0] = 18;
+    check(!linux(buffers, original, @mutable output));
+    buffers.companion.fingerprint[0] = 17;
+    check(!linux(buffers, |tickets|::Receiver { root: 3, record_type: 7 }, @mutable output));
+    check(linux(buffers, original, @mutable output));
+    |installed|::clear(@mutable buffers.session);
+    buffers.companion.providers.names.bytes[0] = 0;
+    check(|symbols|::name_equals(@output.selections.names, selected.request.subject.name, "|time_host|::TimeHost"));
+    check(!linux(buffers, original, @mutable output));
+    check(output.selections.owner.invocation == 0 && output.selections.count == 0);
 }

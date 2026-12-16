@@ -1,6 +1,10 @@
 // bindings.rs::ExecutedProductSelection. One published call can execute
 // repeatedly with different options. Keep its two paths with each result
 // while the publication still owns the names. Product resolves them later.
+use host/dependency_requests.omg as dependencies;
+use {build_evaluation_result}/executed_bindings.omg as paths;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as catalog;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/provider_bindings.omg as providers;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
@@ -9,6 +13,9 @@ use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 
 public data Selection [copy] {
+    // Original zero-based indices. A single site may execute many times.
+    site: u64;
+    execution: u64;
     request: |types|::ProductOperands;
     target: u8;
     mode: u8;
@@ -53,7 +60,6 @@ public machine retain(
         },
         _ -> {
             output.owner = owner;
-            output.count = count;
             true
         }
     }
@@ -77,17 +83,176 @@ machine collect(
             transition {
                 index >= publication.count || index >= publication.rows.length -> false,
                 _ -> {
-                    mutable saved: |types|::ProductOperands = publication.rows[index].request;
-                    saved.subject.name = |roots|::keep(@publication.names, saved.subject.name, @mutable output.names);
-                    saved.provider.name = |roots|::keep(@publication.names, saved.provider.name, @mutable output.names);
+                    let binding: |providers|::Binding = publication.rows[index];
+                    let selected: Selection = Selection {
+                        site: index,
+                        execution: cursor,
+                        request: binding.request,
+                        target: row.target,
+                        mode: row.mode
+                    };
                     transition {
-                        saved.subject.name == 0 || saved.provider.name == 0 -> false,
-                        _ -> {
-                            output.rows[cursor] = Selection { request: saved, target: row.target, mode: row.mode };
-                            collect(publication, executed, output, cursor + 1)
-                        }
+                        !valid_event(@binding, row) || !append(@publication.names, selected, output) -> false,
+                        _ -> collect(publication, executed, output, cursor + 1)
                     }
                 }
+            }
+        }
+    }
+}
+
+machine append(
+    names: @|symbols|::NamePool,
+    selected: Selection,
+    output: @mutable Executed
+) -> bool {
+    let at: u64 = output.count;
+    mutable row: Selection = selected;
+    row.request.subject.name = |roots|::keep(names, selected.request.subject.name, @mutable output.names);
+    row.request.provider.name = |roots|::keep(names, selected.request.provider.name, @mutable output.names);
+    transition {
+        at >= output.rows.length || row.request.subject.name == 0 || row.request.provider.name == 0 -> false,
+        _ -> {
+            output.rows[at] = row;
+            output.count = at + 1;
+            true
+        }
+    }
+}
+
+machine valid_event(
+    binding: @|providers|::Binding,
+    event: |tickets|::Provider
+) -> bool {
+    let request: |types|::ProductOperands = binding.request;
+    let targeted: bool = binding.targeted || binding.option.target;
+    transition {
+        request.source_span.span.start >= request.source_span.span.end || request.source_span.span.end >= request.subject.written.start -> false,
+        request.subject.written.start >= request.subject.written.end || request.subject.written.end >= request.provider.written.start -> false,
+        request.provider.written.start >= request.provider.written.end -> false,
+        targeted && (binding.option.storage == 0 || event.target >= |catalog|::TARGET_COUNT) -> false,
+        !targeted && event.target != |catalog|::TARGET_NONE -> false,
+        binding.targeted && binding.option.target -> false,
+        event.mode == |catalog|::COMP_MODE_FUSED -> true,
+        _ -> event.mode == |catalog|::COMP_MODE_INDEPENDENT && binding.option.storage != 0 && !binding.option.target
+    }
+}
+
+// These are requests for Product declaration resolution. Their paths carry
+// no service identity, grant or proof that an implementation is applicable.
+public data Targeted {
+    target: u8;
+    original: |tickets|::Receiver;
+    selections: Executed;
+}
+
+// Verify the whole returned sequence before projecting a target. An invalid
+// row for another platform must not disappear behind a target filter.
+public machine for_target(
+    companion: @|source|::Companions,
+    host: @|dependencies|::Host,
+    invocation: u64,
+    original: |tickets|::Receiver,
+    retained: @Executed,
+    target: u8,
+    output: @mutable Targeted
+) -> bool {
+    output.target = |catalog|::TARGET_NONE;
+    output.original = |tickets|::Receiver { .. };
+    clear(@mutable output.selections);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
+    let count: u64 = retained.count;
+    transition {
+        companion.refused || target >= |catalog|::TARGET_COUNT || invocation == 0 || host.registrations.owner.activation_id != invocation -> false,
+        original.root == 0 || original.record_type == 0 || host.receiver_type != original.record_type -> false,
+        host.roots.original.root != original.root || host.roots.original.record_type != original.record_type || !|tickets|::returned_to(@host.roots, owner) ->
+            false,
+        host.roots.provider_sites != companion.providers.count || companion.providers.count > companion.providers.rows.length -> false,
+        !bounded(@companion.providers.names) || !bounded(@retained.names) -> false,
+        count != host.roots.provider_count || count > host.roots.providers.length || count > retained.rows.length -> false,
+        count == 0 && (retained.owner.invocation != 0 || retained.names.count != 0 || retained.names.byte_len != 0) -> false,
+        count != 0 && !|tickets|::returned_to(@host.roots, retained.owner) -> false,
+        !matches(@companion.providers, @host.roots.providers[..count], retained, 0) -> false,
+        !project(retained, target, @mutable output.selections, 0) -> {
+            clear(@mutable output.selections);
+            false
+        },
+        _ -> {
+            output.target = target;
+            output.original = original;
+            output.selections.owner = owner;
+            true
+        }
+    }
+}
+
+machine bounded(
+    names: @|symbols|::NamePool
+) -> bool {
+    (names.count as u64) <= names.starts.length && (names.count as u64) <= names.lengths.length && (names.byte_len as u64) <= names.bytes.length
+}
+
+machine same_operand(
+    issued: |types|::ProductOperand,
+    original: @|symbols|::NamePool,
+    saved: |types|::ProductOperand,
+    retained: @|symbols|::NamePool
+) -> bool {
+    let path: @[u8] = |paths|::path(retained, saved.name);
+    issued.written.start == saved.written.start && issued.written.end == saved.written.end && issued.applied == saved.applied && path.length > 0
+        && |paths|::path(original, issued.name).length == path.length && |symbols|::name_equals(original, issued.name, path)
+}
+
+machine matches(
+    publication: @|providers|::Bindings,
+    events: @[|tickets|::Provider],
+    retained: @Executed,
+    cursor: u64
+) -> bool
+    requires cursor <= events.length
+    terminates by events.length - cursor
+{
+    transition {
+        cursor == events.length -> true,
+        cursor >= retained.rows.length -> false,
+        _ -> {
+            let event: |tickets|::Provider = events[cursor];
+            let index: u64 = event.index;
+            let saved: Selection = retained.rows[cursor];
+            transition {
+                index >= publication.count || index >= publication.rows.length || index != saved.site || cursor != saved.execution -> false,
+                event.target != saved.target || event.mode != saved.mode || !valid_event(@publication.rows[index], event) -> false,
+                _ -> {
+                    let issued: |types|::ProductOperands = publication.rows[index].request;
+                    transition {
+                        !|syntax|::same_source_span(issued.source_span, saved.request.source_span) -> false,
+                        !same_operand(issued.subject, @publication.names, saved.request.subject, @retained.names) -> false,
+                        !same_operand(issued.provider, @publication.names, saved.request.provider, @retained.names) -> false,
+                        _ -> matches(publication, events, retained, cursor + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine project(
+    input: @Executed,
+    target: u8,
+    output: @mutable Executed,
+    cursor: u64
+) -> bool
+    requires cursor <= input.count
+    terminates by input.count - cursor
+{
+    transition {
+        cursor == input.count -> true,
+        cursor >= input.rows.length -> false,
+        _ -> {
+            let row: Selection = input.rows[cursor];
+            transition {
+                (row.target == |catalog|::TARGET_NONE || row.target == target) && !append(@input.names, row, output) -> false,
+                _ -> project(input, target, output, cursor + 1)
             }
         }
     }
