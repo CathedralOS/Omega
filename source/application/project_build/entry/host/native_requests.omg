@@ -1,6 +1,8 @@
 // build/evaluation/host/bindings/native_bindings/locator.rs. The checked
 // site supplies the type and widths. Only the waiting VM supplies a value.
 use host/binding_arguments.omg as binding;
+use host/native_imports.omg as imports;
+use {build_host_native_bindings}/snapshot_reader.omg as snapshot;
 use activation/returned_product.omg as product;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_native_bindings}/locator_decoder.omg as decoder;
@@ -26,6 +28,7 @@ public machine commit_import(
     host: @mutable |tickets|::Activation,
     owner: |tickets|::Owner,
     rows: @mutable [|decoder|::DecodedImportLocator],
+    pool: @mutable |imports|::Pool,
     published: Import,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
@@ -33,6 +36,12 @@ public machine commit_import(
     vm: @|storage|::InterpreterState
 ) -> |tickets|::Result {
     let at: u64 = host.native_count;
+    let start: u64 = match at == 0 {
+        true -> 0,
+        false -> pool.used
+    };
+    let widths: |decoder|::LocatorWidths = published.widths;
+    let budget: |snapshot|::BudgetResult = |snapshot|::compute_widths_budget(widths.w0, widths.w1, widths.w2);
     let call: |requests|::Pending = vm.waiting.call;
     let home: |storage|::PlaceBinding = vm.tmp_places[0];
     let site: |tickets|::Site = published.site;
@@ -48,8 +57,9 @@ public machine commit_import(
         home.kind != |storage|::PLACE_HOME || home.access != |tags|::ACCESS_OWNED || home.path.len != 0 -> |tickets|::Result::Refused,
         home.root_id == 0 || home.root_id == call.receiver_root || home.root_id > vm.next_root_id -> |tickets|::Result::Refused,
         published.storage == 0 || home.type_id != published.storage -> |tickets|::Result::Refused,
+        budget.status != |snapshot|::SNAP_OK || start > pool.bytes.length || budget.total_bytes > pool.bytes.length - start -> |tickets|::Result::Refused,
         _ -> {
-            let value: |decoder|::DecodedImportLocator = read_import(semantic, identities, records, vm, home, published.widths);
+            let value: |decoder|::DecodedImportLocator = read_import(semantic, identities, records, vm, home, widths, @mutable pool.bytes[..], start);
             transition value.status == |decoder|::LOC_OK {
                 false -> |tickets|::Result::Refused,
                 true -> {
@@ -62,6 +72,7 @@ public machine commit_import(
                     transition |tickets|::dispatch(host, owner, site, args) {
                         |tickets|::Result::Unit -> {
                             rows[at] = value;
+                            pool.used = start + budget.total_bytes;
                             |tickets|::Result::Unit
                         },
                         _ -> |tickets|::Result::Refused
@@ -78,7 +89,9 @@ machine read_import(
     records: @[|catalog|::StructuralRow],
     vm: @|storage|::InterpreterState,
     home: |storage|::PlaceBinding,
-    widths: |decoder|::LocatorWidths
+    widths: |decoder|::LocatorWidths,
+    bytes: @mutable [u8],
+    start: u64
 ) -> |decoder|::DecodedImportLocator {
     let invalid: |decoder|::DecodedImportLocator = |decoder|::DecodedImportLocator { status: |decoder|::LOC_ERR_UNKNOWN_CASE, .. };
     let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root_id, home.path);
@@ -90,7 +103,12 @@ machine read_import(
                 |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
                     let label: |views|::FieldSpan = |product|::case_label(semantic, identities, identity as u64);
                     transition {
-                        field_count != 1 || !|views|::view_bytes_equal(semantic, label, "Syscall") -> invalid,
+                        field_count != 1 -> invalid,
+                        |views|::view_bytes_equal(semantic, label, "DllImport") -> {
+                            let path: |storage|::PathKey = |storage|::path_append(home.path, |storage|::SEG_KIND_CASE, active.case_id);
+                            |imports|::read(semantic, identities, records, vm, home.root_id, path, selected, widths, bytes, start)
+                        },
+                        !|views|::view_bytes_equal(semantic, label, "Syscall") -> invalid,
                         _ -> {
                             let field: |catalog|::NamedField = |catalog|::find_case_field(semantic, identities, selected, "number");
                             let cell: |storage|::ScalarLookupResult = number(vm, home, active.case_id, field);

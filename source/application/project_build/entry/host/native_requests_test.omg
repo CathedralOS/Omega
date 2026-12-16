@@ -1,4 +1,5 @@
 use host/native_requests.omg as adapter;
+use host/native_imports.omg as imports;
 use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_native_bindings}/locator_decoder.omg as decoder;
@@ -43,6 +44,7 @@ data Fixture {
     owner: |tickets|::Owner;
     published: |adapter|::Import;
     rows: [|decoder|::DecodedImportLocator; 2];
+    pool: |imports|::Pool;
 }
 
 machine declaration(
@@ -133,6 +135,7 @@ machine commit(
         @mutable f.host,
         f.owner,
         @mutable f.rows[..],
+        @mutable f.pool,
         f.published,
         @f.semantic[..],
         @f.identities[..],
