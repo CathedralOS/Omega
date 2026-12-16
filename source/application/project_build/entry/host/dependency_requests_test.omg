@@ -1,3 +1,5 @@
+use host/bundled_query_identity.omg as query;
+use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use {wire}/codec_bytes.omg as codec;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -393,7 +395,7 @@ public machine test_bundled_acquisition_uses_the_issued_name_and_preserves_alias
     mutable output: [|member|::Entry; 1];
     let result: |bundled|::Acquisition = acquire(@host, issued, 3, @mutable output[..]);
     match result {
-        |bundled|::Acquisition::Acquired { slot, alias, name, package_key, directory, count, byte_count, content, entry,.. } -> {
+        |bundled|::Acquisition::Acquired { slot, alias, name, package_key, directory, count, byte_count, content, entry, library } -> {
             let expected: [u8; 32] = [
                 71,
                 38,
@@ -464,6 +466,17 @@ public machine test_bundled_acquisition_uses_the_issued_name_and_preserves_alias
                 206
             ];
             check(|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @expected_key[..]));
+            let role: u8 = |project|::PRODUCT_VARIANT_PACKAGE;
+            mutable row: |member|::Entry = |member|::Entry { start: 0, end: 3, body: 3, limit: 3, directory: true, .. };
+            check(|query|::matches(@package_key, library, row, "lib", role, "system"));
+            check(!|query|::matches(@package_key, library, row, "lib", role, "pkg"));
+            check(!|query|::matches(@package_key, library, row, "lib", role, "lib"));
+            check(!|query|::matches(@package_key, library, row, "lib", |project|::PRODUCT_VARIANT_APPLICATION, "system"));
+            check(!|query|::matches(@package_key, content, row, "lib", role, "system"));
+            check(!|query|::matches(@package_key, library, row, "src", role, "system"));
+            check(!|query|::matches(@package_key, library, row, "li", role, "system"));
+            row.directory = false;
+            check(!|query|::matches(@package_key, library, row, "lib", role, "system"));
             check(slot == 0 && directory == 0 && count == 1 && byte_count == 3);
             check(output[0].start == 7 && output[0].end == 16 && output[0].body == 16);
             match entry {
