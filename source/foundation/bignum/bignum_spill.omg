@@ -1,0 +1,2695 @@
+use {omega}/language/core/numeric/numeric_policy.omg;
+use bignum.omg as bn;
+use bignum_ops.omg as bo;
+
+/*
+Mechanism (Notes Last Updated: 2026-12-16)
+
+Transparent growable slice spill for `BigInt` and `BigRational` beyond the
+zero-heap `[copy]` 16-limb (1024-bit) inline fast path (Mark 3 M28):
+  - `BigInt` stays 136 B `[copy]`. Values with `<= 16` limbs (`<= 1024` bits)
+    stay inline (`overflow == BI_STORAGE_INLINE`, zero spill writes).
+  - Values exceeding 16 limbs spill transparently into a caller-owned flat
+    `@mutable [u64]` slice managed by `BigIntSpillPool`:
+      * `overflow == BI_STORAGE_SPILLED` (`2u8`)
+      * `limbs[0]` = `spill_offset` in `storage`
+      * `limbs[1]` = `spill_len` (`> 16`, top limb guaranteed nonzero)
+      * `len == 0u16` (so legacy non-spill callers fail closed on `overflow != 0`)
+  - Results that shrink back to `<= 16` limbs automatically demote back to
+    inline storage and rewind temporary spill allocations.
+  - Zero hard caps: if the caller's backing `[u64]` slice is too small for an
+    operation, `pool.capacity_exceeded` is set and `pool.required_limbs`
+    records the exact capacity needed so the caller can grow the slice,
+    migrate via `spill_pool_migrate`, and retry with all prior handles intact.
+*/
+
+const MAX_BITLEN_LIMBS: u64 = 288230376151711743u64; // (u64::MAX / 64) - 1
+
+public data BigIntSpillPool [copy] {
+    used_limbs: u64;
+    required_limbs: u64;
+    spill_count: u64;
+    capacity_exceeded: bool;
+}
+
+data Mul64Pair [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+data SpillReserve [copy] {
+    ok: bool;
+    offset: u64;
+}
+
+// --- Wrapping u64 primitives ---
+
+machine u64_wrap_add(
+    left: u64,
+    right: u64
+) -> u64 {
+    let left_wrap: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+    let right_wrap: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
+    let sum_wrap: u64 in |numeric_policy|::Wrapping = left_wrap + right_wrap;
+    sum_wrap as - |numeric_policy|::Wrapping
+}
+
+machine u64_wrap_sub(
+    left: u64,
+    right: u64
+) -> u64 {
+    let left_wrap: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+    let right_wrap: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
+    let diff_wrap: u64 in |numeric_policy|::Wrapping = left_wrap - right_wrap;
+    diff_wrap as - |numeric_policy|::Wrapping
+}
+
+machine u64_wrap_shl(
+    value: u64,
+    shift: u64
+) -> u64
+    requires shift < 64u64
+{
+    let val_wrap: u64 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
+    let shifted_wrap: u64 in |numeric_policy|::Wrapping = val_wrap << (shift as u8);
+    shifted_wrap as - |numeric_policy|::Wrapping
+}
+
+machine u64_mul_wide(
+    left: u64,
+    right: u64
+) -> Mul64Pair {
+    let left_lo: u64 = left & 4294967295u64;
+    let left_hi: u64 = left >> 32u8;
+    let right_lo: u64 = right & 4294967295u64;
+    let right_hi: u64 = right >> 32u8;
+
+    let part0: u64 = left_lo * right_lo;
+    let part1: u64 = left_lo * right_hi;
+    let part2: u64 = left_hi * right_lo;
+    let part3: u64 = left_hi * right_hi;
+
+    let mid1: u64 = (part0 >> 32u8) + (part1 & 4294967295u64);
+    let mid2: u64 = mid1 + (part2 & 4294967295u64);
+
+    let lo: u64 = (part0 & 4294967295u64) | ((mid2 & 4294967295u64) << 32u8);
+    let hi: u64 = part3 + (part1 >> 32u8) + (part2 >> 32u8) + (mid2 >> 32u8);
+    Mul64Pair { lo: lo, hi: hi }
+}
+
+// --- Spill pool lifecycle & dynamic growth ---
+
+public machine spill_pool_new(
+) -> BigIntSpillPool {
+    BigIntSpillPool {
+        used_limbs: 0u64,
+        required_limbs: 0u64,
+        spill_count: 0u64,
+        capacity_exceeded: false
+    }
+}
+
+public machine spill_pool_reset(
+    pool: @mutable BigIntSpillPool
+) {
+    pool.used_limbs = 0u64;
+    pool.required_limbs = 0u64;
+    pool.spill_count = 0u64;
+    pool.capacity_exceeded = false;
+}
+
+public machine spill_pool_needs_grow(
+    pool: BigIntSpillPool,
+    storage_capacity: u64
+) -> bool {
+    pool.capacity_exceeded || pool.required_limbs > storage_capacity
+}
+
+public machine spill_pool_recommended_capacity(
+    pool: BigIntSpillPool,
+    current_capacity: u64
+) -> u64 {
+    let min_needed: u64 = match pool.required_limbs >= 64u64 {
+        true -> pool.required_limbs,
+        _ -> 64u64
+    };
+    let doubled: u64 = match current_capacity <= 9223372036854775807u64 {
+        true -> current_capacity * 2u64,
+        _ -> current_capacity
+    };
+    match doubled >= min_needed {
+        true -> doubled,
+        _ -> min_needed
+    }
+}
+
+// Copies active spilled limbs from `old_storage` into a larger `new_storage`,
+// preserving all existing spilled `BigInt` handles transparently.
+public machine spill_pool_migrate(
+    old_storage: @[u64],
+    new_storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> bool {
+    let live_limbs: u64 = pool.used_limbs;
+    transition live_limbs <= old_storage.length && live_limbs <= new_storage.length {
+        true -> {
+            copy_limbs(old_storage, new_storage, 0u64, live_limbs);
+            match pool.required_limbs <= new_storage.length {
+                true -> {
+                    pool.capacity_exceeded = false;
+                },
+                _ -> {}
+            };
+            true
+        },
+        _ -> false
+    }
+
+    machine copy_limbs(
+        source: @[u64],
+        destination: @mutable [u64],
+        limb_index: u64,
+        limb_count: u64
+    )
+        requires limb_count <= source.length && limb_count <= destination.length && limb_index <= limb_count
+        terminates by limb_count - limb_index
+    {
+        transition limb_index < limb_count {
+            true -> {
+                destination[limb_index] = source[limb_index];
+                copy_limbs(source, destination, limb_index + 1u64, limb_count)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine reserve_limbs(
+    storage_len: u64,
+    pool: @mutable BigIntSpillPool,
+    needed_limbs: u64
+) -> SpillReserve {
+    let start_offset: u64 = pool.used_limbs;
+    transition start_offset <= storage_len && needed_limbs <= storage_len - start_offset {
+        true -> {
+            let next_used: u64 = start_offset + needed_limbs;
+            pool.used_limbs = next_used;
+            match next_used > pool.required_limbs {
+                true -> {
+                    pool.required_limbs = next_used;
+                },
+                _ -> {}
+            };
+            SpillReserve { ok: true, offset: start_offset }
+        },
+        _ -> {
+            let needed_total: u64 = match needed_limbs <= 18446744073709551615u64 - start_offset {
+                true -> start_offset + needed_limbs,
+                _ -> 18446744073709551615u64
+            };
+            match needed_total > pool.required_limbs {
+                true -> {
+                    pool.required_limbs = needed_total;
+                },
+                _ -> {}
+            };
+            pool.capacity_exceeded = true;
+            SpillReserve { ok: false, offset: start_offset }
+        }
+    }
+}
+
+machine storage_read(
+    storage: @mutable [u64],
+    offset: u64,
+    limb_index: u64
+) -> u64 {
+    match offset <= storage.length && limb_index < storage.length - offset {
+        true -> storage[offset + limb_index],
+        _ -> 0u64
+    }
+}
+
+machine storage_write(
+    storage: @mutable [u64],
+    offset: u64,
+    limb_index: u64,
+    value: u64
+) {
+    match offset <= storage.length && limb_index < storage.length - offset {
+        true -> {
+            storage[offset + limb_index] = value;
+        },
+        _ -> {}
+    }
+}
+
+machine zero_slice_range(
+    storage: @mutable [u64],
+    start_offset: u64,
+    limb_index: u64,
+    limb_count: u64
+)
+    requires start_offset <= storage.length && limb_count <= storage.length - start_offset
+    requires limb_index <= limb_count
+    terminates by limb_count - limb_index
+{
+    transition limb_index < limb_count {
+        true -> {
+            storage_write(storage, start_offset, limb_index, 0u64);
+            zero_slice_range(storage, start_offset, limb_index + 1u64, limb_count)
+        },
+        _ -> {}
+    }
+}
+
+// --- BigInt inline/spilled inspection helpers ---
+
+public machine bi_is_inline(
+    value: |bn|::BigInt
+) -> bool {
+    value.overflow == |bn|::BI_STORAGE_INLINE
+}
+
+public machine bi_is_spilled(
+    value: |bn|::BigInt
+) -> bool {
+    value.overflow == |bn|::BI_STORAGE_SPILLED
+}
+
+public machine bi_is_valid(
+    value: |bn|::BigInt
+) -> bool {
+    value.overflow == |bn|::BI_STORAGE_INLINE || value.overflow == |bn|::BI_STORAGE_SPILLED
+}
+
+public machine bi_limb_count(
+    value: |bn|::BigInt
+) -> u64 {
+    match value.overflow {
+        0u8 ->
+            match (value.len as u64) <= 16u64 {
+                true -> value.len as u64,
+                _ -> 16u64
+            },
+        2u8 -> value.limbs[1u64],
+        _ -> 0u64
+    }
+}
+
+public machine bi_spill_offset(
+    value: |bn|::BigInt
+) -> u64 {
+    match value.overflow == |bn|::BI_STORAGE_SPILLED {
+        true -> value.limbs[0u64],
+        _ -> 0u64
+    }
+}
+
+public machine bi_spill_is_zero(
+    value: |bn|::BigInt
+) -> bool {
+    value.overflow == |bn|::BI_STORAGE_INLINE && value.len == 0u16
+}
+
+public machine bi_spill_is_one(
+    value: |bn|::BigInt
+) -> bool {
+    |bn|::bi_is_one(value)
+}
+
+public machine bi_spill_is_neg(
+    value: |bn|::BigInt
+) -> bool {
+    bi_is_valid(value) && bi_limb_count(value) > 0u64 && value.neg != 0u8
+}
+
+public machine bi_spill_negate(
+    value: |bn|::BigInt
+) -> |bn|::BigInt {
+    mutable result: |bn|::BigInt = value;
+    match bi_is_valid(result) && bi_limb_count(result) > 0u64 {
+        true -> {
+            result.neg = match result.neg != 0u8 {
+                true -> 0u8,
+                _ -> 1u8
+            };
+        },
+        _ -> {}
+    };
+    result
+}
+
+public machine bi_spill_abs(
+    value: |bn|::BigInt
+) -> |bn|::BigInt {
+    mutable result: |bn|::BigInt = value;
+    result.neg = 0u8;
+    result
+}
+
+public machine bi_get_limb(
+    value: |bn|::BigInt,
+    storage: @[u64],
+    limb_index: u64
+) -> u64 {
+    match value.overflow {
+        0u8 ->
+            match limb_index < (value.len as u64) && limb_index < 16u64 {
+                true -> value.limbs[limb_index],
+                _ -> 0u64
+            },
+        2u8 -> {
+            let offset: u64 = value.limbs[0u64];
+            let count: u64 = value.limbs[1u64];
+            match limb_index < count && offset <= storage.length && limb_index < storage.length - offset {
+                true -> storage[offset + limb_index],
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine bi_get_limb_mut(
+    value: |bn|::BigInt,
+    storage: @mutable [u64],
+    limb_index: u64
+) -> u64 {
+    match value.overflow {
+        0u8 ->
+            match limb_index < (value.len as u64) && limb_index < 16u64 {
+                true -> value.limbs[limb_index],
+                _ -> 0u64
+            },
+        2u8 -> {
+            let offset: u64 = value.limbs[0u64];
+            let count: u64 = value.limbs[1u64];
+            match limb_index < count && offset <= storage.length && limb_index < storage.length - offset {
+                true -> storage[offset + limb_index],
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine make_spilled_handle(
+    offset: u64,
+    limb_count: u64,
+    negative: bool
+) -> |bn|::BigInt {
+    mutable result: |bn|::BigInt = |bn|::bi_zero();
+    result.limbs[0u64] = offset;
+    result.limbs[1u64] = limb_count;
+    result.len = 0u16;
+    result.neg = match negative {
+        true -> 1u8,
+        _ -> 0u8
+    };
+    result.overflow = |bn|::BI_STORAGE_SPILLED;
+    result
+}
+
+// Trim trailing zero limbs in `storage[start_offset..start_offset + raw_len]` and
+// either demote to inline `BigInt` (`<= 16` limbs, rewinding `pool.used_limbs`)
+// or publish a spilled handle (`> 16` limbs, compacting `pool.used_limbs`).
+machine finalize_window(
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool,
+    start_offset: u64,
+    raw_len: u64,
+    negative: bool
+) -> |bn|::BigInt
+    requires start_offset <= storage.length && raw_len <= storage.length - start_offset
+{
+    let trimmed_len: u64 = trim_window(storage, start_offset, raw_len);
+    transition trimmed_len == 0u64 {
+        true -> {
+            pool.used_limbs = start_offset;
+            |bn|::bi_zero()
+        },
+        _ ->
+            match trimmed_len <= 16u64 {
+                true -> {
+                    mutable inline_val: |bn|::BigInt = |bn|::bi_zero();
+                    copy_to_inline(storage, start_offset, 0u64, trimmed_len, @mutable inline_val);
+                    inline_val.len = trimmed_len as u16;
+                    inline_val.neg = match negative {
+                        true -> 1u8,
+                        _ -> 0u8
+                    };
+                    pool.used_limbs = start_offset;
+                    inline_val
+                },
+                _ -> {
+                    pool.used_limbs = start_offset + trimmed_len;
+                    match pool.spill_count < 18446744073709551615u64 {
+                        true -> {
+                            pool.spill_count = pool.spill_count + 1u64;
+                        },
+                        _ -> {}
+                    };
+                    make_spilled_handle(start_offset, trimmed_len, negative)
+                }
+            }
+    }
+
+    machine trim_window(
+        storage: @mutable [u64],
+        start_offset: u64,
+        remaining: u64
+    ) -> u64
+        ensures result <= remaining
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> 0u64,
+            _ ->
+                match storage_read(storage, start_offset, remaining - 1u64) != 0u64 {
+                    true -> remaining,
+                    _ -> trim_window(storage, start_offset, remaining - 1u64)
+                }
+        }
+    }
+
+    machine copy_to_inline(
+        storage: @mutable [u64],
+        start_offset: u64,
+        limb_index: u64,
+        limb_count: u64,
+        out_val: @mutable |bn|::BigInt
+    )
+        requires limb_count <= 16u64 && limb_index <= limb_count
+        terminates by limb_count - limb_index
+    {
+        transition limb_index < limb_count {
+            true -> {
+                out_val.limbs[limb_index] = storage_read(storage, start_offset, limb_index);
+                copy_to_inline(storage, start_offset, limb_index + 1u64, limb_count, out_val)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine bi_spill_bit_length(
+    value: |bn|::BigInt,
+    storage: @[u64]
+) -> u64 {
+    match value.overflow {
+        0u8 -> |bn|::bi_bit_length(value),
+        2u8 -> {
+            let count: u64 = value.limbs[1u64];
+            match count >= 1u64 && count <= MAX_BITLEN_LIMBS {
+                true -> {
+                    let top_limb: u64 = bi_get_limb(value, storage, count - 1u64);
+                    let leading_zeros: u64 = |bn|::clz64(top_limb);
+                    let top_bits: u64 = 64u64 - leading_zeros;
+                    (count - 1u64) * 64u64 + top_bits
+                },
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+machine bi_spill_bit_length_mut(
+    value: |bn|::BigInt,
+    storage: @mutable [u64]
+) -> u64 {
+    match value.overflow {
+        0u8 -> |bn|::bi_bit_length(value),
+        2u8 -> {
+            let count: u64 = value.limbs[1u64];
+            match count >= 1u64 && count <= MAX_BITLEN_LIMBS {
+                true -> {
+                    let top_limb: u64 = bi_get_limb_mut(value, storage, count - 1u64);
+                    let leading_zeros: u64 = |bn|::clz64(top_limb);
+                    let top_bits: u64 = 64u64 - leading_zeros;
+                    (count - 1u64) * 64u64 + top_bits
+                },
+                _ -> 0u64
+            }
+        },
+        _ -> 0u64
+    }
+}
+
+// Construct from canonical little-endian words with zero hard cap:
+// <= 16 words stay inline (0 spill writes), > 16 words spill into `storage`.
+public machine bi_spill_from_canonical_words(
+    negative: bool,
+    words: @[u64],
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition words.length <= 16u64 {
+        true -> |bn|::bi_from_canonical_words(negative, words),
+        _ -> spill_words(negative, words, storage, pool)
+    }
+
+    machine spill_words(
+        negative: bool,
+        words: @[u64],
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt
+        requires words.length > 16u64
+    {
+        let top_idx: u64 = words.length - 1u64;
+        transition words[top_idx] == 0u64 {
+            true -> |bn|::bi_overflow(),
+            _ -> {
+                let res: SpillReserve = reserve_limbs(storage.length, pool, words.length);
+                transition res.ok && res.offset <= storage.length && words.length <= storage.length - res.offset {
+                    true -> {
+                        copy_words(words, storage, res.offset, 0u64);
+                        match pool.spill_count < 18446744073709551615u64 {
+                            true -> {
+                                pool.spill_count = pool.spill_count + 1u64;
+                            },
+                            _ -> {}
+                        };
+                        make_spilled_handle(res.offset, words.length, negative)
+                    },
+                    _ -> |bn|::bi_overflow()
+                }
+            }
+        }
+    }
+
+    machine copy_words(
+        words: @[u64],
+        storage: @mutable [u64],
+        start_offset: u64,
+        limb_index: u64
+    )
+        requires start_offset <= storage.length && words.length <= storage.length - start_offset
+        requires limb_index <= words.length
+        terminates by words.length - limb_index
+    {
+        transition limb_index < words.length {
+            true -> {
+                storage[start_offset + limb_index] = words[limb_index];
+                copy_words(words, storage, start_offset, limb_index + 1u64)
+            },
+            _ -> {}
+        }
+    }
+}
+
+// --- BigInt comparison (inline fast path + spilled) ---
+
+public machine bi_spill_cmp_mag(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    storage: @[u64]
+) -> u8 {
+    transition bi_is_inline(left) && bi_is_inline(right) {
+        true -> |bn|::bi_cmp_mag(left, right),
+        _ -> {
+            let left_len: u64 = bi_limb_count(left);
+            let right_len: u64 = bi_limb_count(right);
+            match left_len < right_len {
+                true -> |bn|::CMP_LT,
+                _ ->
+                    match left_len > right_len {
+                        true -> |bn|::CMP_GT,
+                        _ -> cmp_down(left, right, storage, left_len)
+                    }
+            }
+        }
+    }
+
+    machine cmp_down(
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        storage: @[u64],
+        remaining: u64
+    ) -> u8
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |bn|::CMP_EQ,
+            _ -> {
+                let limb_index: u64 = remaining - 1u64;
+                let left_limb: u64 = bi_get_limb(left, storage, limb_index);
+                let right_limb: u64 = bi_get_limb(right, storage, limb_index);
+                match left_limb < right_limb {
+                    true -> |bn|::CMP_LT,
+                    _ ->
+                        match left_limb > right_limb {
+                            true -> |bn|::CMP_GT,
+                            _ -> cmp_down(left, right, storage, limb_index)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine bi_spill_cmp_mag_mut(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    storage: @mutable [u64]
+) -> u8 {
+    transition bi_is_inline(left) && bi_is_inline(right) {
+        true -> |bn|::bi_cmp_mag(left, right),
+        _ -> {
+            let left_len: u64 = bi_limb_count(left);
+            let right_len: u64 = bi_limb_count(right);
+            match left_len < right_len {
+                true -> |bn|::CMP_LT,
+                _ ->
+                    match left_len > right_len {
+                        true -> |bn|::CMP_GT,
+                        _ -> cmp_down(left, right, storage, left_len)
+                    }
+            }
+        }
+    }
+
+    machine cmp_down(
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        storage: @mutable [u64],
+        remaining: u64
+    ) -> u8
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> |bn|::CMP_EQ,
+            _ -> {
+                let limb_index: u64 = remaining - 1u64;
+                let left_limb: u64 = bi_get_limb_mut(left, storage, limb_index);
+                let right_limb: u64 = bi_get_limb_mut(right, storage, limb_index);
+                match left_limb < right_limb {
+                    true -> |bn|::CMP_LT,
+                    _ ->
+                        match left_limb > right_limb {
+                            true -> |bn|::CMP_GT,
+                            _ -> cmp_down(left, right, storage, limb_index)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine bi_spill_cmp(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    storage: @[u64]
+) -> u8 {
+    transition !bi_is_valid(left) || !bi_is_valid(right) {
+        true -> |bn|::CMP_UNORDERED,
+        _ ->
+            match bi_is_inline(left) && bi_is_inline(right) {
+                true -> |bn|::bi_cmp(left, right),
+                _ -> {
+                    let left_neg: bool = bi_spill_is_neg(left);
+                    let right_neg: bool = bi_spill_is_neg(right);
+                    match left_neg && !right_neg {
+                        true -> |bn|::CMP_LT,
+                        _ ->
+                            match !left_neg && right_neg {
+                                true -> |bn|::CMP_GT,
+                                _ -> {
+                                    let mag_ord: u8 = bi_spill_cmp_mag(left, right, storage);
+                                    match left_neg {
+                                        true ->
+                                            match mag_ord {
+                                                0u8 -> |bn|::CMP_GT,
+                                                2u8 -> |bn|::CMP_LT,
+                                                _ -> |bn|::CMP_EQ
+                                            },
+                                        _ -> mag_ord
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine bi_spill_eq(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    storage: @[u64]
+) -> bool {
+    bi_spill_cmp(left, right, storage) == |bn|::CMP_EQ
+}
+
+machine bi_spill_cmp_mut(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    storage: @mutable [u64]
+) -> u8 {
+    transition !bi_is_valid(left) || !bi_is_valid(right) {
+        true -> |bn|::CMP_UNORDERED,
+        _ ->
+            match bi_is_inline(left) && bi_is_inline(right) {
+                true -> |bn|::bi_cmp(left, right),
+                _ -> {
+                    let left_neg: bool = bi_spill_is_neg(left);
+                    let right_neg: bool = bi_spill_is_neg(right);
+                    match left_neg && !right_neg {
+                        true -> |bn|::CMP_LT,
+                        _ ->
+                            match !left_neg && right_neg {
+                                true -> |bn|::CMP_GT,
+                                _ -> {
+                                    let mag_ord: u8 = bi_spill_cmp_mag_mut(left, right, storage);
+                                    match left_neg {
+                                        true ->
+                                            match mag_ord {
+                                                0u8 -> |bn|::CMP_GT,
+                                                2u8 -> |bn|::CMP_LT,
+                                                _ -> |bn|::CMP_EQ
+                                            },
+                                        _ -> mag_ord
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+// --- BigInt add & sub (inline fast path + transparent spill/demote) ---
+
+machine spill_add_mag(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    negative: bool,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    let left_len: u64 = bi_limb_count(left);
+    let right_len: u64 = bi_limb_count(right);
+    let max_len: u64 = match left_len >= right_len {
+        true -> left_len,
+        _ -> right_len
+    };
+    transition max_len < 18446744073709551615u64 {
+        true -> {
+            let alloc_len: u64 = max_len + 1u64;
+            let res: SpillReserve = reserve_limbs(storage.length, pool, alloc_len);
+            transition res.ok && res.offset <= storage.length && alloc_len <= storage.length - res.offset {
+                true -> {
+                    let final_carry: u64 = add_loop(left, right, storage, res.offset, 0u64, max_len, 0u64);
+                    storage_write(storage, res.offset, max_len, final_carry);
+                    finalize_window(storage, pool, res.offset, alloc_len, negative)
+                },
+                _ -> |bn|::bi_overflow()
+            }
+        },
+        _ -> |bn|::bi_overflow()
+    }
+
+    machine add_loop(
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        storage: @mutable [u64],
+        start_offset: u64,
+        limb_index: u64,
+        limit: u64,
+        carry: u64
+    ) -> u64
+        requires start_offset <= storage.length && limit <= storage.length - start_offset
+        requires limb_index <= limit
+        terminates by limit - limb_index
+    {
+        transition limb_index < limit {
+            true -> {
+                let left_limb: u64 = bi_get_limb_mut(left, storage, limb_index);
+                let right_limb: u64 = bi_get_limb_mut(right, storage, limb_index);
+                let sum1: u64 = u64_wrap_add(left_limb, right_limb);
+                let carry1: u64 = match sum1 < left_limb {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let sum2: u64 = u64_wrap_add(sum1, carry);
+                let carry2: u64 = match sum2 < sum1 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                storage[start_offset + limb_index] = sum2;
+                add_loop(left, right, storage, start_offset, limb_index + 1u64, limit, carry1 + carry2)
+            },
+            _ -> carry
+        }
+    }
+}
+
+// Precondition: |larger| >= |smaller|
+machine spill_sub_mag(
+    larger: |bn|::BigInt,
+    smaller: |bn|::BigInt,
+    negative: bool,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    let larger_len: u64 = bi_limb_count(larger);
+    let res: SpillReserve = reserve_limbs(storage.length, pool, larger_len);
+    transition res.ok && res.offset <= storage.length && larger_len <= storage.length - res.offset {
+        true -> {
+            sub_loop(larger, smaller, storage, res.offset, 0u64, larger_len, 0u64);
+            finalize_window(storage, pool, res.offset, larger_len, negative)
+        },
+        _ -> |bn|::bi_overflow()
+    }
+
+    machine sub_loop(
+        larger: |bn|::BigInt,
+        smaller: |bn|::BigInt,
+        storage: @mutable [u64],
+        start_offset: u64,
+        limb_index: u64,
+        limit: u64,
+        borrow: u64
+    )
+        requires start_offset <= storage.length && limit <= storage.length - start_offset
+        requires limb_index <= limit
+        terminates by limit - limb_index
+    {
+        transition limb_index < limit {
+            true -> {
+                let larger_limb: u64 = bi_get_limb_mut(larger, storage, limb_index);
+                let smaller_limb: u64 = bi_get_limb_mut(smaller, storage, limb_index);
+                let diff1: u64 = u64_wrap_sub(larger_limb, smaller_limb);
+                let borrow1: u64 = match larger_limb < smaller_limb {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let diff2: u64 = u64_wrap_sub(diff1, borrow);
+                let borrow2: u64 = match diff1 < borrow {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                storage[start_offset + limb_index] = diff2;
+                sub_loop(larger, smaller, storage, start_offset, limb_index + 1u64, limit, borrow1 + borrow2)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine bi_spill_add(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition !bi_is_valid(left) || !bi_is_valid(right) {
+        true -> |bn|::bi_overflow(),
+        _ ->
+            match bi_spill_is_zero(left) {
+                true -> right,
+                _ ->
+                    match bi_spill_is_zero(right) {
+                        true -> left,
+                        _ ->
+                            match bi_is_inline(left) && bi_is_inline(right) {
+                                true -> {
+                                    let fast: |bn|::BigInt = |bn|::bi_add(left, right);
+                                    match fast.overflow == |bn|::BI_STORAGE_INLINE {
+                                        true -> fast,
+                                        _ -> add_spilled(left, right, storage, pool)
+                                    }
+                                },
+                                _ -> add_spilled(left, right, storage, pool)
+                            }
+                    }
+            }
+    }
+
+    machine add_spilled(
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt {
+        let left_neg: bool = bi_spill_is_neg(left);
+        let right_neg: bool = bi_spill_is_neg(right);
+        match left_neg == right_neg {
+            true -> spill_add_mag(left, right, left_neg, storage, pool),
+            _ -> {
+                let mag_ord: u8 = bi_spill_cmp_mag_mut(left, right, storage);
+                match mag_ord {
+                    1u8 -> |bn|::bi_zero(),
+                    2u8 -> spill_sub_mag(left, right, left_neg, storage, pool),
+                    _ -> spill_sub_mag(right, left, right_neg, storage, pool)
+                }
+            }
+        }
+    }
+}
+
+public machine bi_spill_sub(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    bi_spill_add(left, bi_spill_negate(right), storage, pool)
+}
+
+// --- BigInt multiply (inline fast path + transparent spill) ---
+
+public machine bi_spill_mul(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition !bi_is_valid(left) || !bi_is_valid(right) {
+        true -> |bn|::bi_overflow(),
+        _ ->
+            match bi_spill_is_zero(left) || bi_spill_is_zero(right) {
+                true -> |bn|::bi_zero(),
+                _ ->
+                    match bi_is_inline(left) && bi_is_inline(right) {
+                        true -> {
+                            let fast: |bn|::BigInt = |bn|::bi_mul(left, right);
+                            match fast.overflow == |bn|::BI_STORAGE_INLINE {
+                                true -> fast,
+                                _ -> mul_spilled(left, right, storage, pool)
+                            }
+                        },
+                        _ -> mul_spilled(left, right, storage, pool)
+                    }
+            }
+    }
+
+    machine mul_spilled(
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt {
+        let left_len: u64 = bi_limb_count(left);
+        let right_len: u64 = bi_limb_count(right);
+        let result_neg: bool = bi_spill_is_neg(left) != bi_spill_is_neg(right);
+        transition right_len <= 18446744073709551615u64 - left_len {
+            true -> {
+                let prod_len: u64 = left_len + right_len;
+                let res: SpillReserve = reserve_limbs(storage.length, pool, prod_len);
+                transition res.ok && res.offset <= storage.length && prod_len <= storage.length - res.offset {
+                    true -> {
+                        zero_slice_range(storage, res.offset, 0u64, prod_len);
+                        outer_loop(left, right, storage, res.offset, 0u64, left_len, right_len, prod_len);
+                        finalize_window(storage, pool, res.offset, prod_len, result_neg)
+                    },
+                    _ -> |bn|::bi_overflow()
+                }
+            },
+            _ -> |bn|::bi_overflow()
+        }
+    }
+
+    machine outer_loop(
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        storage: @mutable [u64],
+        start_offset: u64,
+        left_index: u64,
+        left_len: u64,
+        right_len: u64,
+        prod_len: u64
+    )
+        requires left_index <= left_len && right_len <= prod_len && left_len == prod_len - right_len
+        requires start_offset <= storage.length && prod_len <= storage.length - start_offset
+        terminates by left_len - left_index
+    {
+        transition left_index < left_len {
+            true -> {
+                let left_limb: u64 = bi_get_limb_mut(left, storage, left_index);
+                match left_limb != 0u64 {
+                    true -> {
+                        let final_carry: u64 = inner_loop(left_limb, right, storage, start_offset, left_index, 0u64, right_len, prod_len, 0u64);
+                        match final_carry != 0u64 && left_index + right_len < prod_len {
+                            true -> {
+                                add_carry(storage, start_offset, left_index + right_len, prod_len, final_carry);
+                            },
+                            _ -> {}
+                        };
+                    },
+                    _ -> {}
+                };
+                outer_loop(left, right, storage, start_offset, left_index + 1u64, left_len, right_len, prod_len)
+            },
+            _ -> {}
+        }
+    }
+
+    machine inner_loop(
+        left_limb: u64,
+        right: |bn|::BigInt,
+        storage: @mutable [u64],
+        start_offset: u64,
+        left_index: u64,
+        right_index: u64,
+        right_len: u64,
+        prod_len: u64,
+        carry: u64
+    ) -> u64
+        requires right_index <= right_len && right_len <= prod_len && left_index <= prod_len - right_len
+        requires start_offset <= storage.length && prod_len <= storage.length - start_offset
+        terminates by right_len - right_index
+    {
+        transition right_index < right_len {
+            true -> {
+                let right_limb: u64 = bi_get_limb_mut(right, storage, right_index);
+                let prod: Mul64Pair = u64_mul_wide(left_limb, right_limb);
+                let dst_pos: u64 = u64_wrap_add(left_index, right_index);
+                let cur: u64 = storage_read(storage, start_offset, dst_pos);
+                let sum1: u64 = u64_wrap_add(cur, prod.lo);
+                let carry1: u64 = match sum1 < cur {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                let sum2: u64 = u64_wrap_add(sum1, carry);
+                let carry2: u64 = match sum2 < sum1 {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                storage_write(storage, start_offset, dst_pos, sum2);
+                let next_carry: u64 = u64_wrap_add(prod.hi, carry1 + carry2);
+                inner_loop(left_limb, right, storage, start_offset, left_index, right_index + 1u64, right_len, prod_len, next_carry)
+            },
+            _ -> carry
+        }
+    }
+
+    machine add_carry(
+        storage: @mutable [u64],
+        start_offset: u64,
+        position: u64,
+        prod_len: u64,
+        carry: u64
+    )
+        requires position <= prod_len
+        requires start_offset <= storage.length && prod_len <= storage.length - start_offset
+        terminates by prod_len - position
+    {
+        transition carry != 0u64 && position < prod_len {
+            true -> {
+                let cur: u64 = storage[start_offset + position];
+                let sum: u64 = u64_wrap_add(cur, carry);
+                storage[start_offset + position] = sum;
+                match sum < cur {
+                    true -> add_carry(storage, start_offset, position + 1u64, prod_len, 1u64),
+                    _ -> {}
+                }
+            },
+            _ -> {}
+        }
+    }
+}
+
+// --- BigInt shifts (inline fast path + transparent spill/demote) ---
+
+public machine bi_spill_shl_bits(
+    value: |bn|::BigInt,
+    shift_bits: u64,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition !bi_is_valid(value) {
+        true -> |bn|::bi_overflow(),
+        _ ->
+            match bi_spill_is_zero(value) || shift_bits == 0u64 {
+                true -> value,
+                _ ->
+                    match bi_is_inline(value) {
+                        true -> {
+                            let fast: |bn|::BigInt = |bn|::bi_shl_bits(value, shift_bits);
+                            match fast.overflow == |bn|::BI_STORAGE_INLINE {
+                                true -> fast,
+                                _ -> shl_spilled(value, shift_bits, storage, pool)
+                            }
+                        },
+                        _ -> shl_spilled(value, shift_bits, storage, pool)
+                    }
+            }
+    }
+
+    machine shl_spilled(
+        value: |bn|::BigInt,
+        shift_bits: u64,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt {
+        let word_shift: u64 = shift_bits / 64u64;
+        let bit_shift: u64 = shift_bits % 64u64;
+        let source_len: u64 = bi_limb_count(value);
+        let negative: bool = bi_spill_is_neg(value);
+        transition word_shift <= 18446744073709551614u64 && source_len <= 18446744073709551614u64 - word_shift {
+            true -> {
+                let raw_len: u64 = word_shift + source_len + 1u64;
+                let res: SpillReserve = reserve_limbs(storage.length, pool, raw_len);
+                transition res.ok && res.offset <= storage.length && raw_len <= storage.length - res.offset {
+                    true -> {
+                        zero_slice_range(storage, res.offset, 0u64, word_shift);
+                        let top_carry: u64 = shift_loop(value, storage, res.offset, 0u64, source_len, word_shift, bit_shift, raw_len, 0u64);
+                        storage_write(storage, res.offset, u64_wrap_add(word_shift, source_len), top_carry);
+                        finalize_window(storage, pool, res.offset, raw_len, negative)
+                    },
+                    _ -> |bn|::bi_overflow()
+                }
+            },
+            _ -> |bn|::bi_overflow()
+        }
+    }
+
+    machine shift_loop(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        start_offset: u64,
+        limb_index: u64,
+        source_len: u64,
+        word_shift: u64,
+        bit_shift: u64,
+        raw_len: u64,
+        carry: u64
+    ) -> u64
+        requires limb_index <= source_len && raw_len >= 1u64 && word_shift <= raw_len - 1u64 && source_len == (raw_len - 1u64) - word_shift && bit_shift < 64u64
+        requires start_offset <= storage.length && raw_len <= storage.length - start_offset
+        terminates by source_len - limb_index
+    {
+        transition limb_index < source_len {
+            true -> {
+                let limb: u64 = bi_get_limb_mut(value, storage, limb_index);
+                let shifted_word: u64 = match bit_shift == 0u64 {
+                    true -> limb,
+                    _ -> u64_wrap_shl(limb, bit_shift) | carry
+                };
+                let next_carry: u64 = match bit_shift == 0u64 {
+                    true -> 0u64,
+                    _ -> limb >>((64u64 - bit_shift) as u8)
+                };
+                storage_write(storage, start_offset, u64_wrap_add(word_shift, limb_index), shifted_word);
+                shift_loop(value, storage, start_offset, limb_index + 1u64, source_len, word_shift, bit_shift, raw_len, next_carry)
+            },
+            _ -> carry
+        }
+    }
+}
+
+public machine bi_spill_shr_bits_mag(
+    value: |bn|::BigInt,
+    shift_bits: u64,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition !bi_is_valid(value) {
+        true -> |bn|::bi_overflow(),
+        _ ->
+            match bi_spill_is_zero(value) || shift_bits == 0u64 {
+                true -> bi_spill_abs(value),
+                _ ->
+                    match bi_is_inline(value) {
+                        true -> |bn|::bi_shr_bits_mag(value, shift_bits),
+                        _ -> shr_spilled(value, shift_bits, storage, pool)
+                    }
+            }
+    }
+
+    machine shr_spilled(
+        value: |bn|::BigInt,
+        shift_bits: u64,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt {
+        let word_shift: u64 = shift_bits / 64u64;
+        let bit_shift: u64 = shift_bits % 64u64;
+        let source_len: u64 = bi_limb_count(value);
+        transition word_shift >= source_len {
+            true -> |bn|::bi_zero(),
+            _ -> {
+                let out_len: u64 = source_len - word_shift;
+                let res: SpillReserve = reserve_limbs(storage.length, pool, out_len);
+                transition res.ok && res.offset <= storage.length && out_len <= storage.length - res.offset {
+                    true -> {
+                        shift_loop(value, storage, res.offset, 0u64, out_len, word_shift, bit_shift, source_len);
+                        finalize_window(storage, pool, res.offset, out_len, false)
+                    },
+                    _ -> |bn|::bi_overflow()
+                }
+            }
+        }
+    }
+
+    machine shift_loop(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        start_offset: u64,
+        limb_index: u64,
+        out_len: u64,
+        word_shift: u64,
+        bit_shift: u64,
+        source_len: u64
+    )
+        requires limb_index <= out_len && word_shift <= source_len && out_len == source_len - word_shift && bit_shift < 64u64
+        requires start_offset <= storage.length && out_len <= storage.length - start_offset
+        terminates by out_len - limb_index
+    {
+        transition limb_index < out_len {
+            true -> {
+                let src_idx: u64 = word_shift + limb_index;
+                let low_part: u64 = bi_get_limb_mut(value, storage, src_idx) >>(bit_shift as u8);
+                let high_part: u64 = match bit_shift != 0u64 && src_idx + 1u64 < source_len {
+                    true -> u64_wrap_shl(bi_get_limb_mut(value, storage, src_idx + 1u64), 64u64 - bit_shift),
+                    _ -> 0u64
+                };
+                storage[start_offset + limb_index] = low_part | high_part;
+                shift_loop(value, storage, start_offset, limb_index + 1u64, out_len, word_shift, bit_shift, source_len)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine bi_spill_shr_bits(
+    value: |bn|::BigInt,
+    shift_bits: u64,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition !bi_is_valid(value) {
+        true -> |bn|::bi_overflow(),
+        _ ->
+            match bi_spill_is_zero(value) || shift_bits == 0u64 {
+                true -> value,
+                _ ->
+                    match bi_is_inline(value) {
+                        true -> |bo|::bi_shr_bits(value, shift_bits),
+                        _ -> shr_signed_spilled(value, shift_bits, storage, pool)
+                    }
+            }
+    }
+
+    machine shr_signed_spilled(
+        value: |bn|::BigInt,
+        shift_bits: u64,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt {
+        let word_shift: u64 = shift_bits / 64u64;
+        let bit_shift: u64 = shift_bits % 64u64;
+        let source_len: u64 = bi_limb_count(value);
+        let negative: bool = bi_spill_is_neg(value);
+        transition word_shift >= source_len {
+            true ->
+                match negative {
+                    true -> |bn|::bi_from_i64(-1i64),
+                    _ -> |bn|::bi_zero()
+                },
+            _ -> {
+                let discarded: bool = negative && (has_low_words(value, storage, 0u64, word_shift) || has_low_bits(value, storage, word_shift, bit_shift));
+                let mag: |bn|::BigInt = bi_spill_shr_bits_mag(value, shift_bits, storage, pool);
+                let signed: |bn|::BigInt = match negative {
+                    true -> bi_spill_negate(mag),
+                    _ -> mag
+                };
+                match discarded {
+                    true -> bi_spill_sub(signed, |bn|::bi_one(), storage, pool),
+                    _ -> signed
+                }
+            }
+        }
+    }
+
+    machine has_low_words(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        limb_index: u64,
+        word_shift: u64
+    ) -> bool
+        requires limb_index <= word_shift
+        terminates by word_shift - limb_index
+    {
+        transition limb_index < word_shift {
+            true ->
+                match bi_get_limb_mut(value, storage, limb_index) != 0u64 {
+                    true -> true,
+                    _ -> has_low_words(value, storage, limb_index + 1u64, word_shift)
+                },
+            _ -> false
+        }
+    }
+
+    machine has_low_bits(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        word_shift: u64,
+        bit_shift: u64
+    ) -> bool
+        requires bit_shift < 64u64
+    {
+        match bit_shift != 0u64 {
+            true -> {
+                let mask: u64 = (1u64 << (bit_shift as u8)) - 1u64;
+                (bi_get_limb_mut(value, storage, word_shift) & mask) != 0u64
+            },
+            _ -> false
+        }
+    }
+}
+
+// --- BigInt multiply-accumulate & pow10 (inline fast path + transparent spill) ---
+
+public machine bi_spill_mul_add_u64(
+    value: |bn|::BigInt,
+    factor: u64,
+    addend: u64,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition !bi_is_valid(value) {
+        true -> |bn|::bi_overflow(),
+        _ ->
+            match factor == 0u64 || bi_spill_is_zero(value) {
+                true -> |bn|::bi_from_u64(addend),
+                _ ->
+                    match bi_is_inline(value) {
+                        true -> {
+                            let fast: |bn|::BigInt = |bo|::bi_mul_add_u64(value, factor, addend);
+                            match fast.overflow == |bn|::BI_STORAGE_INLINE {
+                                true -> fast,
+                                _ -> mul_add_spilled(value, factor, addend, storage, pool)
+                            }
+                        },
+                        _ -> mul_add_spilled(value, factor, addend, storage, pool)
+                    }
+            }
+    }
+
+    machine mul_add_spilled(
+        value: |bn|::BigInt,
+        factor: u64,
+        addend: u64,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt {
+        let source_len: u64 = bi_limb_count(value);
+        transition source_len < 18446744073709551615u64 {
+            true -> {
+                let alloc_len: u64 = source_len + 1u64;
+                let res: SpillReserve = reserve_limbs(storage.length, pool, alloc_len);
+                transition res.ok && res.offset <= storage.length && alloc_len <= storage.length - res.offset {
+                    true -> {
+                        let top_carry: u64 = step_loop(value, storage, res.offset, 0u64, source_len, factor, addend);
+                        storage_write(storage, res.offset, source_len, top_carry);
+                        finalize_window(storage, pool, res.offset, alloc_len, false)
+                    },
+                    _ -> |bn|::bi_overflow()
+                }
+            },
+            _ -> |bn|::bi_overflow()
+        }
+    }
+
+    machine step_loop(
+        value: |bn|::BigInt,
+        storage: @mutable [u64],
+        start_offset: u64,
+        limb_index: u64,
+        source_len: u64,
+        factor: u64,
+        carry: u64
+    ) -> u64
+        requires limb_index <= source_len
+        requires start_offset <= storage.length && source_len <= storage.length - start_offset
+        terminates by source_len - limb_index
+    {
+        transition limb_index < source_len {
+            true -> {
+                let prod: Mul64Pair = u64_mul_wide(bi_get_limb_mut(value, storage, limb_index), factor);
+                let lo: u64 = u64_wrap_add(prod.lo, carry);
+                let carry1: u64 = match lo < prod.lo {
+                    true -> 1u64,
+                    _ -> 0u64
+                };
+                storage[start_offset + limb_index] = lo;
+                step_loop(value, storage, start_offset, limb_index + 1u64, source_len, factor, u64_wrap_add(prod.hi, carry1))
+            },
+            _ -> carry
+        }
+    }
+}
+
+public machine bi_spill_pow10(
+    exponent: u64,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition exponent <= 308u64 {
+        true -> |bo|::bi_pow10(exponent),
+        _ -> loop_pow(|bn|::bi_one(), |bn|::bi_from_u64(10u64), exponent, storage, pool)
+    }
+
+    machine loop_pow(
+        result: |bn|::BigInt,
+        base: |bn|::BigInt,
+        remaining_exp: u64,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt
+        terminates by remaining_exp
+    {
+        transition remaining_exp == 0u64 || !bi_is_valid(result) || !bi_is_valid(base) {
+            true ->
+                match !bi_is_valid(result) || !bi_is_valid(base) {
+                    true -> |bn|::bi_overflow(),
+                    _ -> result
+                },
+            _ -> {
+                let next_result: |bn|::BigInt = match (remaining_exp & 1u64) != 0u64 {
+                    true -> bi_spill_mul(result, base, storage, pool),
+                    _ -> result
+                };
+                let next_exp: u64 = remaining_exp / 2u64;
+                let next_base: |bn|::BigInt = match next_exp != 0u64 {
+                    true -> bi_spill_mul(base, base, storage, pool),
+                    _ -> base
+                };
+                loop_pow(next_result, next_base, next_exp, storage, pool)
+            }
+        }
+    }
+}
+
+// --- Arbitrary-width exact division & GCD (inline fast path + single-scratch spill) ---
+
+public machine bi_spill_div_rem(
+    dividend: |bn|::BigInt,
+    divisor: |bn|::BigInt,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigDivRem {
+    transition !bi_is_valid(dividend) || !bi_is_valid(divisor) || bi_spill_is_zero(divisor) {
+        true -> |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: false },
+        _ ->
+            match bi_is_inline(dividend) && bi_is_inline(divisor) {
+                true -> |bn|::bi_div_rem(dividend, divisor),
+                _ -> check_trivial(dividend, divisor, storage, pool)
+            }
+    }
+
+    machine check_trivial(
+        dividend: |bn|::BigInt,
+        divisor: |bn|::BigInt,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigDivRem {
+        match bi_spill_is_zero(dividend) {
+            true -> |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: true },
+            _ -> {
+                let mag_ord: u8 = bi_spill_cmp_mag_mut(dividend, divisor, storage);
+                match mag_ord == |bn|::CMP_LT {
+                    true -> |bn|::BigDivRem { q: |bn|::bi_zero(), r: dividend, ok: true },
+                    _ ->
+                        match mag_ord == |bn|::CMP_EQ {
+                            true -> {
+                                let quot_val: |bn|::BigInt = match bi_spill_is_neg(dividend) != bi_spill_is_neg(divisor) {
+                                    true -> |bn|::bi_from_i64(-1i64),
+                                    _ -> |bn|::bi_one()
+                                };
+                                |bn|::BigDivRem { q: quot_val, r: |bn|::bi_zero(), ok: true }
+                            },
+                            _ -> run_spilled_div(dividend, divisor, storage, pool)
+                        }
+                }
+            }
+        }
+    }
+
+    machine run_spilled_div(
+        dividend: |bn|::BigInt,
+        divisor: |bn|::BigInt,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigDivRem {
+        let dividend_len: u64 = bi_limb_count(dividend);
+        let divisor_len: u64 = bi_limb_count(divisor);
+        let dividend_bits: u64 = bi_spill_bit_length_mut(dividend, storage);
+        let quot_neg: bool = bi_spill_is_neg(dividend) != bi_spill_is_neg(divisor);
+        let rem_neg: bool = bi_spill_is_neg(dividend);
+        transition dividend_len >= 1u64 && divisor_len >= 1u64 && dividend_bits >= 1u64 && divisor_len <= 18446744073709551614u64 && dividend_len <= 18446744073709551614u64 - divisor_len {
+            true -> {
+                let rem_cap: u64 = divisor_len + 1u64;
+                let total_scratch: u64 = dividend_len + rem_cap;
+                let res: SpillReserve = reserve_limbs(storage.length, pool, total_scratch);
+                transition res.ok && res.offset <= storage.length && total_scratch <= storage.length - res.offset && dividend_len <= storage.length - res.offset {
+                    true -> {
+                        let quot_offset: u64 = res.offset;
+                        let rem_offset: u64 = res.offset + dividend_len;
+                        zero_slice_range(storage, quot_offset, 0u64, total_scratch);
+                        let rem_len: u64 = div_bit_loop(
+                            dividend,
+                            divisor,
+                            divisor_len,
+                            storage,
+                            quot_offset,
+                            dividend_len,
+                            rem_offset,
+                            rem_cap,
+                            0u64,
+                            dividend_bits
+                        );
+                        finish_div_windows(storage, pool, quot_offset, dividend_len, rem_offset, rem_len, quot_neg, rem_neg)
+                    },
+                    _ -> |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: false }
+                }
+            },
+            _ -> |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: false }
+        }
+    }
+
+    machine div_bit_loop(
+        dividend: |bn|::BigInt,
+        divisor: |bn|::BigInt,
+        divisor_len: u64,
+        storage: @mutable [u64],
+        quot_offset: u64,
+        quot_len: u64,
+        rem_offset: u64,
+        rem_cap: u64,
+        rem_len: u64,
+        remaining_bits: u64
+    ) -> u64
+        requires divisor_len >= 1u64 && rem_cap >= 1u64 && divisor_len == rem_cap - 1u64 && rem_len <= rem_cap
+        requires quot_offset <= storage.length && quot_len <= storage.length - quot_offset
+        requires rem_offset <= storage.length && rem_cap <= storage.length - rem_offset
+        ensures result <= rem_cap
+        terminates by remaining_bits
+    {
+        transition remaining_bits == 0u64 {
+            true -> rem_len,
+            _ -> {
+                let bit_index: u64 = remaining_bits - 1u64;
+                let word_index: u64 = bit_index / 64u64;
+                let bit_in_word: u64 = bit_index % 64u64;
+                let bit_val: u64 = (bi_get_limb_mut(dividend, storage, word_index) >>(bit_in_word as u8)) & 1u64;
+                let shifted_len: u64 = shl1_in_place(storage, rem_offset, rem_cap, rem_len, bit_val);
+                let ge: bool = cmp_window_ge_divisor(storage, rem_offset, shifted_len, divisor, divisor_len);
+                let next_rem_len: u64 = match ge {
+                    true -> {
+                        match word_index < quot_len {
+                            true -> {
+                                let cur_q: u64 = storage_read(storage, quot_offset, word_index);
+                                storage_write(storage, quot_offset, word_index, cur_q | (1u64 << (bit_in_word as u8)));
+                            },
+                            _ -> {}
+                        };
+                        sub_divisor_in_place(storage, rem_offset, shifted_len, divisor, divisor_len)
+                    },
+                    _ -> shifted_len
+                };
+                div_bit_loop(dividend, divisor, divisor_len, storage, quot_offset, quot_len, rem_offset, rem_cap, next_rem_len, bit_index)
+            }
+        }
+    }
+
+    machine shl1_in_place(
+        storage: @mutable [u64],
+        rem_offset: u64,
+        rem_cap: u64,
+        rem_len: u64,
+        low_bit: u64
+    ) -> u64
+        requires rem_cap >= 1u64 && rem_len <= rem_cap
+        ensures result <= rem_cap
+    {
+        transition rem_len == 0u64 {
+            true ->
+                match low_bit != 0u64 {
+                    true -> {
+                        storage_write(storage, rem_offset, 0u64, 1u64);
+                        1u64
+                    },
+                    _ -> 0u64
+                },
+            _ -> {
+                let carry: u64 = shift_up(storage, rem_offset, 0u64, rem_len, low_bit);
+                match carry != 0u64 && rem_len < rem_cap {
+                    true -> {
+                        storage_write(storage, rem_offset, rem_len, carry);
+                        rem_len + 1u64
+                    },
+                    _ -> rem_len
+                }
+            }
+        }
+    }
+
+    machine shift_up(
+        storage: @mutable [u64],
+        rem_offset: u64,
+        limb_index: u64,
+        rem_len: u64,
+        carry_in: u64
+    ) -> u64
+        requires limb_index <= rem_len
+        terminates by rem_len - limb_index
+    {
+        transition limb_index < rem_len {
+            true -> {
+                let cur: u64 = storage_read(storage, rem_offset, limb_index);
+                let next_carry: u64 = cur >> 63u8;
+                storage_write(storage, rem_offset, limb_index, u64_wrap_shl(cur, 1u64) | carry_in);
+                shift_up(storage, rem_offset, limb_index + 1u64, rem_len, next_carry)
+            },
+            _ -> carry_in
+        }
+    }
+
+    machine cmp_window_ge_divisor(
+        storage: @mutable [u64],
+        rem_offset: u64,
+        rem_len: u64,
+        divisor: |bn|::BigInt,
+        divisor_len: u64
+    ) -> bool {
+        match rem_len < divisor_len {
+            true -> false,
+            _ ->
+                match rem_len > divisor_len {
+                    true -> true,
+                    _ -> cmp_down(storage, rem_offset, divisor, rem_len)
+                }
+        }
+
+        machine cmp_down(
+            storage: @mutable [u64],
+            rem_offset: u64,
+            divisor: |bn|::BigInt,
+            remaining: u64
+        ) -> bool
+            terminates by remaining
+        {
+            transition remaining == 0u64 {
+                true -> true,
+                _ -> {
+                    let limb_index: u64 = remaining - 1u64;
+                    let rem_limb: u64 = storage_read(storage, rem_offset, limb_index);
+                    let div_limb: u64 = bi_get_limb_mut(divisor, storage, limb_index);
+                    match rem_limb > div_limb {
+                        true -> true,
+                        _ ->
+                            match rem_limb < div_limb {
+                                true -> false,
+                                _ -> cmp_down(storage, rem_offset, divisor, limb_index)
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sub_divisor_in_place(
+        storage: @mutable [u64],
+        rem_offset: u64,
+        rem_len: u64,
+        divisor: |bn|::BigInt,
+        divisor_len: u64
+    ) -> u64
+        ensures result <= rem_len
+    {
+        sub_loop(storage, rem_offset, 0u64, rem_len, divisor, divisor_len, 0u64);
+        trim_rem(storage, rem_offset, rem_len)
+
+        machine sub_loop(
+            storage: @mutable [u64],
+            rem_offset: u64,
+            limb_index: u64,
+            rem_len: u64,
+            divisor: |bn|::BigInt,
+            divisor_len: u64,
+            borrow: u64
+        )
+            requires limb_index <= rem_len
+            terminates by rem_len - limb_index
+        {
+            transition limb_index < rem_len {
+                true -> {
+                    let rem_limb: u64 = storage_read(storage, rem_offset, limb_index);
+                    let div_limb: u64 = match limb_index < divisor_len {
+                        true -> bi_get_limb_mut(divisor, storage, limb_index),
+                        _ -> 0u64
+                    };
+                    let diff1: u64 = u64_wrap_sub(rem_limb, div_limb);
+                    let borrow1: u64 = match rem_limb < div_limb {
+                        true -> 1u64,
+                        _ -> 0u64
+                    };
+                    let diff2: u64 = u64_wrap_sub(diff1, borrow);
+                    let borrow2: u64 = match diff1 < borrow {
+                        true -> 1u64,
+                        _ -> 0u64
+                    };
+                    storage_write(storage, rem_offset, limb_index, diff2);
+                    sub_loop(storage, rem_offset, limb_index + 1u64, rem_len, divisor, divisor_len, borrow1 + borrow2)
+                },
+                _ -> {}
+            }
+        }
+
+        machine trim_rem(
+            storage: @mutable [u64],
+            rem_offset: u64,
+            remaining: u64
+        ) -> u64
+            ensures result <= remaining
+            terminates by remaining
+        {
+            transition remaining == 0u64 {
+                true -> 0u64,
+                _ ->
+                    match storage_read(storage, rem_offset, remaining - 1u64) != 0u64 {
+                        true -> remaining,
+                        _ -> trim_rem(storage, rem_offset, remaining - 1u64)
+                    }
+            }
+        }
+    }
+
+    machine finish_div_windows(
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool,
+        quot_offset: u64,
+        quot_raw_len: u64,
+        rem_offset: u64,
+        rem_len: u64,
+        quot_neg: bool,
+        rem_neg: bool
+    ) -> |bn|::BigDivRem
+        requires quot_offset <= storage.length && quot_raw_len <= storage.length - quot_offset
+        requires quot_offset <= rem_offset && quot_raw_len == rem_offset - quot_offset
+    {
+        let quot_val: |bn|::BigInt = finalize_window(storage, pool, quot_offset, quot_raw_len, quot_neg);
+        let compact_rem_offset: u64 = pool.used_limbs;
+        transition compact_rem_offset <= rem_offset && rem_offset <= storage.length && rem_len <= storage.length - rem_offset && compact_rem_offset <= storage.length
+                && rem_len <= storage.length - compact_rem_offset {
+            true -> {
+                match compact_rem_offset < rem_offset && rem_len > 0u64 {
+                    true -> {
+                        compact_copy(storage, rem_offset, compact_rem_offset, 0u64, rem_len);
+                    },
+                    _ -> {}
+                };
+                let rem_val: |bn|::BigInt = finalize_window(storage, pool, compact_rem_offset, rem_len, rem_neg);
+                |bn|::BigDivRem { q: quot_val, r: rem_val, ok: true }
+            },
+            _ -> |bn|::BigDivRem { q: |bn|::bi_zero(), r: |bn|::bi_zero(), ok: false }
+        }
+    }
+
+    machine compact_copy(
+        storage: @mutable [u64],
+        src_offset: u64,
+        dst_offset: u64,
+        limb_index: u64,
+        limb_count: u64
+    )
+        requires dst_offset <= src_offset
+        requires src_offset <= storage.length && limb_count <= storage.length - src_offset
+        requires dst_offset <= storage.length && limb_count <= storage.length - dst_offset
+        requires limb_index <= limb_count
+        terminates by limb_count - limb_index
+    {
+        transition limb_index < limb_count {
+            true -> {
+                storage[dst_offset + limb_index] = storage[src_offset + limb_index];
+                compact_copy(storage, src_offset, dst_offset, limb_index + 1u64, limb_count)
+            },
+            _ -> {}
+        }
+    }
+}
+
+public machine bi_spill_gcd(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition !bi_is_valid(left) || !bi_is_valid(right) {
+        true -> |bn|::bi_overflow(),
+        _ ->
+            match bi_is_inline(left) && bi_is_inline(right) {
+                true -> |bn|::bi_gcd(left, right),
+                _ -> {
+                    let abs_left: |bn|::BigInt = bi_spill_abs(left);
+                    let abs_right: |bn|::BigInt = bi_spill_abs(right);
+                    let left_bits: u64 = bi_spill_bit_length_mut(abs_left, storage);
+                    let right_bits: u64 = bi_spill_bit_length_mut(abs_right, storage);
+                    let max_bits: u64 = match left_bits >= right_bits {
+                        true -> left_bits,
+                        _ -> right_bits
+                    };
+                    let budget: u64 = match max_bits <= 4611686018427387890u64 {
+                        true -> max_bits * 4u64 + 32u64,
+                        _ -> 18446744073709551615u64
+                    };
+                    euclid_step(abs_left, abs_right, storage, pool, budget)
+                }
+            }
+    }
+
+    machine euclid_step(
+        current_a: |bn|::BigInt,
+        current_b: |bn|::BigInt,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool,
+        remaining_steps: u64
+    ) -> |bn|::BigInt
+        terminates by remaining_steps
+    {
+        transition bi_spill_is_zero(current_b) || remaining_steps == 0u64 {
+            true -> current_a,
+            _ ->
+                match bi_is_inline(current_a) && bi_is_inline(current_b) {
+                    true -> |bn|::bi_gcd(current_a, current_b),
+                    _ -> {
+                        let div_res: |bn|::BigDivRem = bi_spill_div_rem(current_a, current_b, storage, pool);
+                        transition div_res.ok {
+                            true -> euclid_step(current_b, div_res.r, storage, pool, remaining_steps - 1u64),
+                            _ -> |bn|::bi_overflow()
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// --- Arbitrary-width decimal parsing (inline fast path + transparent spill) ---
+
+data DecimalChunkRes [copy] {
+    ok: bool;
+    val: u64;
+    scale: u64;
+}
+
+machine parse_decimal_range_spill(
+    text: @[u8],
+    start: u64,
+    length: u64,
+    acc: |bn|::BigInt,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt
+    requires start <= text.length && length <= text.length - start
+{
+    step(text, start, start + length, acc, storage, pool)
+
+    machine step(
+        text: @[u8],
+        position: u64,
+        end_pos: u64,
+        acc: |bn|::BigInt,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt
+        requires position <= end_pos && end_pos <= text.length
+        terminates by end_pos - position
+    {
+        transition !bi_is_valid(acc) {
+            true -> |bn|::bi_overflow(),
+            _ -> {
+                transition position < end_pos {
+                    true -> {
+                        let remaining: u64 = end_pos - position;
+                        transition remaining > 18u64 {
+                            true -> {
+                                let chunk: DecimalChunkRes = read_chunk(text, position, position + 18u64, 0u64, 1u64);
+                                transition chunk.ok {
+                                    true -> {
+                                        let next_acc: |bn|::BigInt = bi_spill_mul_add_u64(acc, chunk.scale, chunk.val, storage, pool);
+                                        step(text, position + 18u64, end_pos, next_acc, storage, pool)
+                                    },
+                                    _ -> |bn|::bi_overflow()
+                                }
+                            },
+                            _ -> {
+                                let chunk: DecimalChunkRes = read_chunk(text, position, end_pos, 0u64, 1u64);
+                                transition chunk.ok {
+                                    true -> bi_spill_mul_add_u64(acc, chunk.scale, chunk.val, storage, pool),
+                                    _ -> |bn|::bi_overflow()
+                                }
+                            }
+                        }
+                    },
+                    _ -> acc
+                }
+            }
+        }
+    }
+
+    machine read_chunk(
+        text: @[u8],
+        position: u64,
+        chunk_end: u64,
+        val: u64,
+        scale: u64
+    ) -> DecimalChunkRes
+        requires position <= chunk_end && chunk_end <= text.length
+        requires val < 1000000000000000000u64
+        requires scale <= 1000000000000000000u64
+        terminates by chunk_end - position
+    {
+        transition position < chunk_end {
+            true -> {
+                let byte_val: u8 = text[position];
+                match byte_val >= 48u8 && byte_val <= 57u8 {
+                    true -> {
+                        let digit: u64 = (byte_val - 48u8) as u64;
+                        match scale <= 100000000000000000u64 && val < 100000000000000000u64 {
+                            true -> read_chunk(text, position + 1u64, chunk_end, val * 10u64 + digit, scale * 10u64),
+                            _ -> DecimalChunkRes { ok: false, val: 0u64, scale: 1u64 }
+                        }
+                    },
+                    _ -> DecimalChunkRes { ok: false, val: 0u64, scale: 1u64 }
+                }
+            },
+            _ -> DecimalChunkRes { ok: true, val: val, scale: scale }
+        }
+    }
+}
+
+public machine bi_spill_from_decimal(
+    text: @[u8],
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigInt {
+    transition text.length == 0u64 {
+        true -> |bn|::bi_overflow(),
+        _ -> check_sign(text, storage, pool)
+    }
+
+    machine check_sign(
+        text: @[u8],
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigInt
+        requires text.length >= 1u64
+    {
+        let negative: bool = text[0u64] == 45u8;
+        let start: u64 = match negative {
+            true -> 1u64,
+            _ -> 0u64
+        };
+        let digit_len: u64 = text.length - start;
+        transition digit_len == 0u64 {
+            true -> |bn|::bi_overflow(),
+            _ -> {
+                let mag: |bn|::BigInt = parse_decimal_range_spill(text, start, digit_len, |bn|::bi_zero(), storage, pool);
+                match !bi_is_valid(mag) {
+                    true -> |bn|::bi_overflow(),
+                    _ ->
+                        match negative {
+                            true -> bi_spill_negate(mag),
+                            _ -> mag
+                        }
+                }
+            }
+        }
+    }
+}
+
+// --- BigRational with transparent spill (>1024-bit numerator/denominator) ---
+
+public machine br_spill_is_zero(
+    rational: |bn|::BigRational
+) -> bool {
+    rational.valid != 0u8 && bi_spill_is_zero(rational.num)
+}
+
+public machine br_spill_is_neg(
+    rational: |bn|::BigRational
+) -> bool {
+    rational.valid != 0u8 && (bi_spill_is_neg(rational.num) || (bi_spill_is_zero(rational.num) && rational.neg_zero != 0u8))
+}
+
+public machine br_spill_negate(
+    rational: |bn|::BigRational
+) -> |bn|::BigRational {
+    transition rational.valid == 0u8 {
+        true -> |bn|::br_invalid(),
+        _ ->
+            match bi_spill_is_zero(rational.num) {
+                true -> |bn|::br_signed_zero(rational.neg_zero == 0u8),
+                _ -> |bn|::BigRational {
+                        num: bi_spill_negate(rational.num),
+                        den: rational.den,
+                        neg_zero: 0u8,
+                        valid: 1u8,
+                        _pad: 0u16
+                    }
+            }
+    }
+}
+
+public machine br_spill_new(
+    numerator: |bn|::BigInt,
+    denominator: |bn|::BigInt,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigRational {
+    transition !bi_is_valid(numerator) || !bi_is_valid(denominator) || bi_spill_is_zero(denominator) {
+        true -> |bn|::br_invalid(),
+        _ ->
+            match bi_is_inline(numerator) && bi_is_inline(denominator) {
+                true -> |bn|::br_new(numerator, denominator),
+                _ ->
+                    match bi_spill_is_zero(numerator) {
+                        true -> |bn|::br_zero(),
+                        _ -> reduce_spilled(numerator, denominator, storage, pool)
+                    }
+            }
+    }
+
+    machine reduce_spilled(
+        numerator: |bn|::BigInt,
+        denominator: |bn|::BigInt,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigRational {
+        let norm_num: |bn|::BigInt = match bi_spill_is_neg(denominator) {
+            true -> bi_spill_negate(numerator),
+            _ -> numerator
+        };
+        let norm_den: |bn|::BigInt = bi_spill_abs(denominator);
+        match bi_spill_is_one(norm_den) {
+            true -> |bn|::BigRational {
+                    num: norm_num,
+                    den: norm_den,
+                    neg_zero: 0u8,
+                    valid: 1u8,
+                    _pad: 0u16
+                },
+            _ -> {
+                let gcd_val: |bn|::BigInt = bi_spill_gcd(norm_num, norm_den, storage, pool);
+                match !bi_is_valid(gcd_val) || bi_spill_is_zero(gcd_val) {
+                    true -> |bn|::br_invalid(),
+                    _ ->
+                        match bi_spill_is_one(gcd_val) {
+                            true -> |bn|::BigRational {
+                                    num: norm_num,
+                                    den: norm_den,
+                                    neg_zero: 0u8,
+                                    valid: 1u8,
+                                    _pad: 0u16
+                                },
+                            _ -> {
+                                let red_num: |bn|::BigDivRem = bi_spill_div_rem(norm_num, gcd_val, storage, pool);
+                                let red_den: |bn|::BigDivRem = bi_spill_div_rem(norm_den, gcd_val, storage, pool);
+                                match red_num.ok && red_den.ok {
+                                    true -> |bn|::BigRational {
+                                            num: red_num.q,
+                                            den: red_den.q,
+                                            neg_zero: 0u8,
+                                            valid: 1u8,
+                                            _pad: 0u16
+                                        },
+                                    _ -> |bn|::br_invalid()
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine br_spill_cmp(
+    left: |bn|::BigRational,
+    right: |bn|::BigRational,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> u8 {
+    transition left.valid == 0u8 || right.valid == 0u8 {
+        true -> |bn|::CMP_UNORDERED,
+        _ ->
+            match bi_is_inline(left.num) && bi_is_inline(left.den) && bi_is_inline(right.num) && bi_is_inline(right.den) {
+                true -> {
+                    let fast: u8 = |bn|::br_cmp(left, right);
+                    match fast != |bn|::CMP_UNORDERED {
+                        true -> fast,
+                        _ -> cmp_cross(left, right, storage, pool)
+                    }
+                },
+                _ -> cmp_cross(left, right, storage, pool)
+            }
+    }
+
+    machine cmp_cross(
+        left: |bn|::BigRational,
+        right: |bn|::BigRational,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> u8 {
+        match bi_spill_cmp_mut(left.den, right.den, storage) == |bn|::CMP_EQ {
+            true -> bi_spill_cmp_mut(left.num, right.num, storage),
+            _ -> {
+                let saved_used: u64 = pool.used_limbs;
+                let lhs: |bn|::BigInt = bi_spill_mul(left.num, right.den, storage, pool);
+                let rhs: |bn|::BigInt = bi_spill_mul(right.num, left.den, storage, pool);
+                let ord: u8 = bi_spill_cmp_mut(lhs, rhs, storage);
+                pool.used_limbs = saved_used;
+                ord
+            }
+        }
+    }
+}
+
+public machine br_spill_eq(
+    left: |bn|::BigRational,
+    right: |bn|::BigRational,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> bool {
+    br_spill_cmp(left, right, storage, pool) == |bn|::CMP_EQ
+}
+
+public machine br_spill_add(
+    left: |bn|::BigRational,
+    right: |bn|::BigRational,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigRational {
+    transition left.valid == 0u8 || right.valid == 0u8 {
+        true -> |bn|::br_invalid(),
+        _ ->
+            match bi_spill_is_zero(left.num) {
+                true ->
+                    match bi_spill_is_zero(right.num) {
+                        true -> |bn|::br_zero(),
+                        _ -> right
+                    },
+                _ ->
+                    match bi_spill_is_zero(right.num) {
+                        true -> left,
+                        _ ->
+                            match bi_is_inline(left.num) && bi_is_inline(left.den) && bi_is_inline(right.num) && bi_is_inline(right.den) {
+                                true -> {
+                                    let fast: |bn|::BigRational = |bn|::br_add(left, right);
+                                    match fast.valid != 0u8 {
+                                        true -> fast,
+                                        _ -> add_spilled(left, right, storage, pool)
+                                    }
+                                },
+                                _ -> add_spilled(left, right, storage, pool)
+                            }
+                    }
+            }
+    }
+
+    machine add_spilled(
+        left: |bn|::BigRational,
+        right: |bn|::BigRational,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigRational {
+        match bi_spill_cmp_mut(left.den, right.den, storage) == |bn|::CMP_EQ {
+            true -> br_spill_new(bi_spill_add(left.num, right.num, storage, pool), left.den, storage, pool),
+            _ -> {
+                let gcd_den: |bn|::BigInt = bi_spill_gcd(left.den, right.den, storage, pool);
+                match !bi_is_valid(gcd_den) || bi_spill_is_zero(gcd_den) {
+                    true -> |bn|::br_invalid(),
+                    _ ->
+                        match bi_spill_is_one(gcd_den) {
+                            true -> {
+                                let term1: |bn|::BigInt = bi_spill_mul(left.num, right.den, storage, pool);
+                                let term2: |bn|::BigInt = bi_spill_mul(right.num, left.den, storage, pool);
+                                let num: |bn|::BigInt = bi_spill_add(term1, term2, storage, pool);
+                                let den: |bn|::BigInt = bi_spill_mul(left.den, right.den, storage, pool);
+                                match !bi_is_valid(num) || !bi_is_valid(den) {
+                                    true -> |bn|::br_invalid(),
+                                    _ ->
+                                        match bi_spill_is_zero(num) {
+                                            true -> |bn|::br_zero(),
+                                            _ -> |bn|::BigRational { num: num, den: den, neg_zero: 0u8, valid: 1u8, _pad: 0u16 }
+                                        }
+                                }
+                            },
+                            _ -> {
+                                let left_den_r: |bn|::BigDivRem = bi_spill_div_rem(left.den, gcd_den, storage, pool);
+                                let right_den_r: |bn|::BigDivRem = bi_spill_div_rem(right.den, gcd_den, storage, pool);
+                                match left_den_r.ok && right_den_r.ok {
+                                    true -> {
+                                        let term1: |bn|::BigInt = bi_spill_mul(left.num, right_den_r.q, storage, pool);
+                                        let term2: |bn|::BigInt = bi_spill_mul(right.num, left_den_r.q, storage, pool);
+                                        let comb: |bn|::BigInt = bi_spill_add(term1, term2, storage, pool);
+                                        match !bi_is_valid(comb) {
+                                            true -> |bn|::br_invalid(),
+                                            _ ->
+                                                match bi_spill_is_zero(comb) {
+                                                    true -> |bn|::br_zero(),
+                                                    _ -> {
+                                                        let gcd2: |bn|::BigInt = bi_spill_gcd(comb, gcd_den, storage, pool);
+                                                        match !bi_is_valid(gcd2) || bi_spill_is_zero(gcd2) {
+                                                            true -> |bn|::br_invalid(),
+                                                            _ ->
+                                                                match bi_spill_is_one(gcd2) {
+                                                                    true -> {
+                                                                        let den: |bn|::BigInt = bi_spill_mul(left_den_r.q, right.den, storage, pool);
+                                                                        match bi_is_valid(den) {
+                                                                            true ->
+                                                                                |bn|::BigRational { num: comb, den: den, neg_zero: 0u8, valid: 1u8, _pad: 0u16 },
+                                                                            _ -> |bn|::br_invalid()
+                                                                        }
+                                                                    },
+                                                                    _ -> {
+                                                                        let num_div: |bn|::BigDivRem = bi_spill_div_rem(comb, gcd2, storage, pool);
+                                                                        let right_den_f: |bn|::BigDivRem = bi_spill_div_rem(right.den, gcd2, storage, pool);
+                                                                        match num_div.ok && right_den_f.ok {
+                                                                            true -> {
+                                                                                let den: |bn|::BigInt = bi_spill_mul(left_den_r.q, right_den_f.q, storage, pool);
+                                                                                match bi_is_valid(den) {
+                                                                                    true ->
+                                                                                        |bn|::BigRational {
+                                                                                            num: num_div.q,
+                                                                                            den: den,
+                                                                                            neg_zero: 0u8,
+                                                                                            valid: 1u8,
+                                                                                            _pad: 0u16
+                                                                                        },
+                                                                                    _ -> |bn|::br_invalid()
+                                                                                }
+                                                                            },
+                                                                            _ -> |bn|::br_invalid()
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    },
+                                    _ -> |bn|::br_invalid()
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine br_spill_sub(
+    left: |bn|::BigRational,
+    right: |bn|::BigRational,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigRational {
+    br_spill_add(left, br_spill_negate(right), storage, pool)
+}
+
+public machine br_spill_mul(
+    left: |bn|::BigRational,
+    right: |bn|::BigRational,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigRational {
+    transition left.valid == 0u8 || right.valid == 0u8 {
+        true -> |bn|::br_invalid(),
+        _ -> {
+            let neg_sign: bool = br_spill_is_neg(left) != br_spill_is_neg(right);
+            match bi_spill_is_zero(left.num) || bi_spill_is_zero(right.num) {
+                true -> |bn|::br_signed_zero(neg_sign),
+                _ ->
+                    match bi_is_inline(left.num) && bi_is_inline(left.den) && bi_is_inline(right.num) && bi_is_inline(right.den) {
+                        true -> {
+                            let fast: |bn|::BigRational = |bn|::br_mul(left, right);
+                            match fast.valid != 0u8 {
+                                true -> fast,
+                                _ -> mul_spilled(left, right, storage, pool)
+                            }
+                        },
+                        _ -> mul_spilled(left, right, storage, pool)
+                    }
+            }
+        }
+    }
+
+    machine mul_spilled(
+        left: |bn|::BigRational,
+        right: |bn|::BigRational,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigRational {
+        let gcd1: |bn|::BigInt = match bi_spill_is_one(right.den) {
+            true -> |bn|::bi_one(),
+            _ -> bi_spill_gcd(left.num, right.den, storage, pool)
+        };
+        let gcd2: |bn|::BigInt = match bi_spill_is_one(left.den) {
+            true -> |bn|::bi_one(),
+            _ -> bi_spill_gcd(right.num, left.den, storage, pool)
+        };
+        match !bi_is_valid(gcd1) || !bi_is_valid(gcd2) || bi_spill_is_zero(gcd1) || bi_spill_is_zero(gcd2) {
+            true -> |bn|::br_invalid(),
+            _ -> {
+                let left_num_r: |bn|::BigInt = match bi_spill_is_one(gcd1) {
+                    true -> left.num,
+                    _ -> bi_spill_div_rem(left.num, gcd1, storage, pool).q
+                };
+                let right_den_r: |bn|::BigInt = match bi_spill_is_one(gcd1) {
+                    true -> right.den,
+                    _ -> bi_spill_div_rem(right.den, gcd1, storage, pool).q
+                };
+                let right_num_r: |bn|::BigInt = match bi_spill_is_one(gcd2) {
+                    true -> right.num,
+                    _ -> bi_spill_div_rem(right.num, gcd2, storage, pool).q
+                };
+                let left_den_r: |bn|::BigInt = match bi_spill_is_one(gcd2) {
+                    true -> left.den,
+                    _ -> bi_spill_div_rem(left.den, gcd2, storage, pool).q
+                };
+                let num: |bn|::BigInt = bi_spill_mul(left_num_r, right_num_r, storage, pool);
+                let den: |bn|::BigInt = bi_spill_mul(left_den_r, right_den_r, storage, pool);
+                match bi_is_valid(num) && bi_is_valid(den) {
+                    true -> |bn|::BigRational { num: num, den: den, neg_zero: 0u8, valid: 1u8, _pad: 0u16 },
+                    _ -> |bn|::br_invalid()
+                }
+            }
+        }
+    }
+}
+
+public machine br_spill_div(
+    left: |bn|::BigRational,
+    right: |bn|::BigRational,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::BigRational {
+    transition left.valid == 0u8 || right.valid == 0u8 || bi_spill_is_zero(right.num) {
+        true -> |bn|::br_invalid(),
+        _ -> {
+            let neg_sign: bool = br_spill_is_neg(left) != br_spill_is_neg(right);
+            match bi_spill_is_zero(left.num) {
+                true -> |bn|::br_signed_zero(neg_sign),
+                _ ->
+                    match bi_is_inline(left.num) && bi_is_inline(left.den) && bi_is_inline(right.num) && bi_is_inline(right.den) {
+                        true -> {
+                            let fast: |bn|::BigRational = |bn|::br_div(left, right);
+                            match fast.valid != 0u8 {
+                                true -> fast,
+                                _ -> div_spilled(left, right, neg_sign, storage, pool)
+                            }
+                        },
+                        _ -> div_spilled(left, right, neg_sign, storage, pool)
+                    }
+            }
+        }
+    }
+
+    machine div_spilled(
+        left: |bn|::BigRational,
+        right: |bn|::BigRational,
+        neg_sign: bool,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::BigRational {
+        let gcd1: |bn|::BigInt = bi_spill_gcd(left.num, right.num, storage, pool);
+        let gcd2: |bn|::BigInt = match bi_spill_is_one(left.den) || bi_spill_is_one(right.den) {
+            true -> |bn|::bi_one(),
+            _ -> bi_spill_gcd(left.den, right.den, storage, pool)
+        };
+        match !bi_is_valid(gcd1) || !bi_is_valid(gcd2) || bi_spill_is_zero(gcd1) || bi_spill_is_zero(gcd2) {
+            true -> |bn|::br_invalid(),
+            _ -> {
+                let left_num_r: |bn|::BigInt = match bi_spill_is_one(gcd1) {
+                    true -> bi_spill_abs(left.num),
+                    _ -> bi_spill_div_rem(bi_spill_abs(left.num), gcd1, storage, pool).q
+                };
+                let right_num_r: |bn|::BigInt = match bi_spill_is_one(gcd1) {
+                    true -> bi_spill_abs(right.num),
+                    _ -> bi_spill_div_rem(bi_spill_abs(right.num), gcd1, storage, pool).q
+                };
+                let left_den_r: |bn|::BigInt = match bi_spill_is_one(gcd2) {
+                    true -> left.den,
+                    _ -> bi_spill_div_rem(left.den, gcd2, storage, pool).q
+                };
+                let right_den_r: |bn|::BigInt = match bi_spill_is_one(gcd2) {
+                    true -> right.den,
+                    _ -> bi_spill_div_rem(right.den, gcd2, storage, pool).q
+                };
+                let raw_num: |bn|::BigInt = bi_spill_mul(left_num_r, right_den_r, storage, pool);
+                let den: |bn|::BigInt = bi_spill_mul(left_den_r, right_num_r, storage, pool);
+                match bi_is_valid(raw_num) && bi_is_valid(den) {
+                    true -> {
+                        let num: |bn|::BigInt = match neg_sign {
+                            true -> bi_spill_negate(raw_num),
+                            _ -> raw_num
+                        };
+                        |bn|::BigRational { num: num, den: den, neg_zero: 0u8, valid: 1u8, _pad: 0u16 }
+                    },
+                    _ -> |bn|::br_invalid()
+                }
+            }
+        }
+    }
+}
+
+// --- Spill-capable ExactFloat binary64 decode & IEEE rounding (handles subnormals down to 2^-1074) ---
+
+public machine ef_spill_from_f64_bits(
+    bits: u64,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> |bn|::ExactFloat {
+    let neg: bool = ((bits >> 63u8) & 1u64) != 0u64;
+    let exp_field: u64 = (bits >> 52u8) & 2047u64;
+    let frac: u64 = bits & 4503599627370495u64;
+    transition exp_field == 2047u64 {
+        true ->
+            match frac == 0u64 {
+                true -> |bn|::ef_inf(neg),
+                _ -> |bn|::ef_nan()
+            },
+        _ ->
+            match exp_field == 0u64 && frac == 0u64 {
+                true -> |bn|::ef_finite(|bn|::br_signed_zero(neg)),
+                _ -> decode_finite(exp_field, frac, neg, storage, pool)
+            }
+    }
+
+    machine decode_finite(
+        exp_field: u64,
+        frac: u64,
+        neg: bool,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> |bn|::ExactFloat
+        requires exp_field < 2047u64
+    {
+        let sig: u64 = match exp_field == 0u64 {
+            true -> frac,
+            _ -> (1u64 << 52u8) | frac
+        };
+        let bin_exp: i64 = match exp_field == 0u64 {
+            true -> -1074i64,
+            _ -> (exp_field as i64) - 1075i64
+        };
+        let sig_bi: |bn|::BigInt = match neg {
+            true -> |bn|::bi_negate(|bn|::bi_from_u64(sig)),
+            _ -> |bn|::bi_from_u64(sig)
+        };
+        let num: |bn|::BigInt = match bin_exp >= 0i64 {
+            true -> bi_spill_shl_bits(sig_bi, bin_exp as u64, storage, pool),
+            _ -> sig_bi
+        };
+        let den: |bn|::BigInt = match bin_exp < 0i64 {
+            true -> bi_spill_shl_bits(|bn|::bi_one(), (0i64 - bin_exp) as u64, storage, pool),
+            _ -> |bn|::bi_one()
+        };
+        |bn|::ef_finite(br_spill_new(num, den, storage, pool))
+    }
+}
+
+machine spill_rounding_overflows_to_inf(
+    negative: bool,
+    rounding: u8
+) -> bool {
+    match rounding {
+        0u8 -> true,
+        1u8 -> false,
+        2u8 -> (!negative),
+        _ -> negative
+    }
+}
+
+machine spill_rounded_scaled_quotient(
+    num: |bn|::BigInt,
+    den: |bn|::BigInt,
+    bin_shift: i64,
+    negative: bool,
+    rounding: u8,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> u64 {
+    let saved_used: u64 = pool.used_limbs;
+    let shifted_num: |bn|::BigInt = match bin_shift >= 0i64 {
+        true -> bi_spill_shl_bits(num, bin_shift as u64, storage, pool),
+        _ -> num
+    };
+    let shifted_den: |bn|::BigInt = match bin_shift < 0i64 && bin_shift >= -1000000i64 {
+        true -> bi_spill_shl_bits(den, (0i64 - bin_shift) as u64, storage, pool),
+        _ -> den
+    };
+    let div_res: |bn|::BigDivRem = bi_spill_div_rem(shifted_num, shifted_den, storage, pool);
+    mutable quot_u64: u64 = 0u64;
+    let _ok: bool = |bn|::bi_to_u64(div_res.q, @mutable quot_u64);
+    let twice_rem: |bn|::BigInt = bi_spill_add(div_res.r, div_res.r, storage, pool);
+    let rem_nonzero: bool = !bi_spill_is_zero(div_res.r);
+    let cmp_twice: u8 = bi_spill_cmp_mut(twice_rem, shifted_den, storage);
+    pool.used_limbs = saved_used;
+    let increment: bool = match rounding {
+        0u8 -> (cmp_twice == |bn|::CMP_GT || (cmp_twice == |bn|::CMP_EQ && (quot_u64 & 1u64) == 1u64)),
+        1u8 -> false,
+        2u8 -> (!negative && rem_nonzero),
+        _ -> (negative && rem_nonzero)
+    };
+    match increment && quot_u64 < 18446744073709551615u64 {
+        true -> quot_u64 + 1u64,
+        _ -> quot_u64
+    }
+}
+
+machine spill_floor_log2(
+    num: |bn|::BigInt,
+    den: |bn|::BigInt,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> i64 {
+    let num_bits_u: u64 = bi_spill_bit_length_mut(num, storage);
+    let den_bits_u: u64 = bi_spill_bit_length_mut(den, storage);
+    let num_bits: i64 = match num_bits_u <= 1000000000u64 {
+        true -> num_bits_u as i64,
+        _ -> 1000000000i64
+    };
+    let den_bits: i64 = match den_bits_u <= 1000000000u64 {
+        true -> den_bits_u as i64,
+        _ -> 1000000000i64
+    };
+    let est: i64 = num_bits - den_bits;
+    let saved_used: u64 = pool.used_limbs;
+    let lhs: |bn|::BigInt = match est < 0i64 {
+        true -> bi_spill_shl_bits(num, (0i64 - est) as u64, storage, pool),
+        _ -> num
+    };
+    let rhs: |bn|::BigInt = match est > 0i64 {
+        true -> bi_spill_shl_bits(den, est as u64, storage, pool),
+        _ -> den
+    };
+    let cmp_res: u8 = bi_spill_cmp_mag_mut(lhs, rhs, storage);
+    pool.used_limbs = saved_used;
+    match cmp_res == |bn|::CMP_LT {
+        true -> est - 1i64,
+        _ -> est
+    }
+}
+
+public machine br_spill_to_f64_bits(
+    rational: |bn|::BigRational,
+    rounding: u8,
+    storage: @mutable [u64],
+    pool: @mutable BigIntSpillPool
+) -> u64 {
+    let neg: bool = br_spill_is_neg(rational);
+    let sign: u64 = match neg {
+        true -> 9223372036854775808u64,
+        _ -> 0u64
+    };
+    transition rational.valid == 0u8 {
+        true -> 9221120237041090560u64, // canonical qNaN
+        _ ->
+            match bi_spill_is_zero(rational.num) {
+                true -> sign,
+                _ -> convert(rational, rounding, neg, sign, storage, pool)
+            }
+    }
+
+    machine convert(
+        rational: |bn|::BigRational,
+        rounding: u8,
+        neg: bool,
+        sign: u64,
+        storage: @mutable [u64],
+        pool: @mutable BigIntSpillPool
+    ) -> u64 {
+        let abs_num: |bn|::BigInt = bi_spill_abs(rational.num);
+        let exp0: i64 = spill_floor_log2(abs_num, rational.den, storage, pool);
+        transition exp0 > 1024i64 {
+            true ->
+                match spill_rounding_overflows_to_inf(neg, rounding) {
+                    true -> sign | 9218868437227405312u64,
+                    _ -> sign | 9218868437227405311u64
+                },
+            _ -> {
+                transition exp0 < -1076i64 {
+                    true ->
+                        match (rounding == |bn|::IEEE_RTP && !neg) || (rounding == |bn|::IEEE_RTN && neg) {
+                            true -> sign | 1u64,
+                            _ -> sign
+                        },
+                    _ -> {
+                        let subnormal: bool = exp0 < -1022i64;
+                        let shift: i64 = match subnormal {
+                            true -> 1074i64,
+                            _ -> 52i64 - exp0
+                        };
+                        let sig0: u64 = spill_rounded_scaled_quotient(abs_num, rational.den, shift, neg, rounding, storage, pool);
+                        match subnormal {
+                            true -> {
+                                let min_norm: u64 = 4503599627370496u64; // 1 << 52
+                                match sig0 == 0u64 {
+                                    true -> sign,
+                                    _ ->
+                                        match sig0 >= min_norm {
+                                            true -> sign | min_norm,
+                                            _ -> sign | sig0
+                                        }
+                                }
+                            },
+                            _ -> {
+                                let carry_bit: u64 = 9007199254740992u64; // 1 << 53
+                                let sig: u64 = match sig0 == carry_bit {
+                                    true -> sig0 >> 1u8,
+                                    _ -> sig0
+                                };
+                                let exp: i64 = match sig0 == carry_bit {
+                                    true -> exp0 + 1i64,
+                                    _ -> exp0
+                                };
+                                match exp > 1023i64 {
+                                    true ->
+                                        match spill_rounding_overflows_to_inf(neg, rounding) {
+                                            true -> sign | 9218868437227405312u64,
+                                            _ -> sign | 9218868437227405311u64
+                                        },
+                                    _ -> {
+                                        let exp_field: u64 = (exp + 1023i64) as u64;
+                                        let implicit_bit: u64 = 4503599627370496u64;
+                                        let frac: u64 = match sig >= implicit_bit {
+                                            true -> sig - implicit_bit,
+                                            _ -> 0u64
+                                        };
+                                        sign | u64_wrap_shl(exp_field, 52u64) | frac
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -15,6 +15,10 @@ Zero-heap `[copy]` arbitrary-precision numerics (`omega_bignum`) matching
 
 public const BI_MAX_LIMBS: u64 = 16;
 
+public const BI_STORAGE_INLINE: u8 = 0;
+public const BI_STORAGE_OVERFLOW: u8 = 1;
+public const BI_STORAGE_SPILLED: u8 = 2;
+
 public const IEEE_RNE: u8 = 0; // NearestTiesToEven
 public const IEEE_RTZ: u8 = 1; // TowardZero
 public const IEEE_RTP: u8 = 2; // TowardPositive
@@ -1253,7 +1257,11 @@ public machine bi_mul(
         let prod: Mul64Pair = u64_mul_wide(ai, b.limbs[j]);
         let pos: u64 = i + j;
         transition pos >= 16 {
-            true -> (prod.lo != 0 || prod.hi != 0 || carry != 0),
+            true ->
+                match prod.lo != 0 || prod.hi != 0 || carry != 0 {
+                    true -> true,
+                    _ -> inner(ai, b, r, i, j + 1, lb, 0)
+                },
             _ -> acc(ai, b, r, i, j, lb, pos, prod.lo, prod.hi, carry)
         }
     }
