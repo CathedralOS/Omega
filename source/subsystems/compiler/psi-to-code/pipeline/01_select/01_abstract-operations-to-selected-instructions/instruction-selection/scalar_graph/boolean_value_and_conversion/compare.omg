@@ -106,7 +106,7 @@ machine mixed_integer(
     )
 }
 
-machine
+public machine
     registers(program: @mutable |selected|::SelectedInstructionProgram, result: u64, left: u64, right: u64, pred: u64, signed: bool)
     -> bool
 {

@@ -407,51 +407,26 @@ public machine test_saved_psi_to_native_fail_closed_negative_twins(
     require_true(!missing_entry.admitted && missing_entry.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && missing_entry.status_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY
         && missing_entry.image_byte_length == 0u64);
 
-    // Negative twin 6: unsupported non-standard saturating carrier (`u24`) must fail closed.
-    let u24_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(24u16);
-    let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
-    |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
+    // Negative twin 6. Reuse the constant-add body with a saturating
+    // sum. The published scalar signature must fit in a word.
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
-    let bad_op_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
-    buffers.publish_input.ops[0u64] = literal(1, u24_ty, 5u64);
-    buffers.publish_input.ops[1u64] = literal(2, u24_ty, 6u64);
-    buffers.publish_input.ops[2u64] = operation(3, u24_ty, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
-    buffers.publish_input.ops[3u64] = operation(4, u64_ty, |scalar_body|::INTEGER_WIDEN, 3, 0);
-    buffers.publish_input.op_count = 4u64;
-    buffers.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
-        id: 1u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_op: 0u64,
-        op_count: 4u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 4u64 }
-    };
-    buffers.publish_input.blocks.count = 1u64;
-    buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
-        package_key: sample_package_key(28u8),
-        promises: |canonical_publish|::ScalarPromises {
-            termination: true,
-            authored_reaches: false,
-            authored_invokes: false,
-            crash_mask: 0u8
-        },
-        id: 1u64,
-        name_start: bad_op_name,
-        name_len: 10u64,
-        first_param: 0u64,
-        param_count: 0u64,
-        first_block: 0u64,
-        block_count: 1u64,
-        entry_block: 1u64,
-        result: |scalar_body|::ScalarValue { id: 4u64, scalar_type: u64_ty },
-        ..
-    };
-    buffers.publish_input.machine_count = 1u64;
-    let sat_repub: |canonical_publish|::CanonicalPublishResult = publish(buffers);
-    require_true(sat_repub.ok && sat_repub.written > 0u64 && sat_repub.written <= 16384u64);
-    let unsupported_op: |pipeline|::CanonicalNativeResult = compile_image(buffers, sat_repub.written, load_limits, |target_profile_mod|::PROFILE_WINDOWS_X64);
-    require_true(!unsupported_op.admitted && unsupported_op.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && unsupported_op.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_OP
-        && unsupported_op.image_byte_length == 0u64);
+    let narrow: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(24u16);
+    buffers.publish_input.ops[0u64] = literal(1, narrow, 16777215u64);
+    buffers.publish_input.ops[1u64] = literal(2, narrow, 2u64);
+    buffers.publish_input.ops[2u64] = operation(3, narrow, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
+    buffers.publish_input.machines[0u64].result.scalar_type = narrow;
+    let sum: |canonical_publish|::CanonicalPublishResult = publish(buffers);
+    require_true(sum.ok && sum.written > 0u64 && sum.written <= 16384u64);
+    let compiled: |pipeline|::CanonicalNativeResult = compile_image(buffers, sum.written, load_limits, |target_profile_mod|::PROFILE_WINDOWS_X64);
+    require_true(compiled.admitted && compiled.abstract_operation_count == 3u64 && compiled.image_byte_length > 0u64);
+
+    let wide: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(128u16);
+    buffers.publish_input.ops[0u64].result.scalar_type = wide;
+    buffers.publish_input.ops[1u64].result.scalar_type = wide;
+    buffers.publish_input.ops[2u64].result.scalar_type = wide;
+    buffers.publish_input.machines[0u64].result.scalar_type = wide;
+    let unsupported: |canonical_publish|::CanonicalPublishResult = publish(buffers);
+    require_true(!unsupported.ok && unsupported.written == 0u64);
 
     // Negative twin 7: parameterized entry machine must fail closed cleanly.
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
@@ -673,8 +648,7 @@ public machine test_saved_psi_arithmetic_bitwise_and_unit_return(
     require_true(read_u32_le(@buffers.image_output[..], 4108) == 0xf1003c1fu32);
     require_true(read_u32_le(@buffers.image_output[..], 4160) == 0xd2800000u32);
 
-    // 4. Narrow (`u32`) integer comparison and shift now lower on both architectures,
-    // while non-power-of-two (`u24`) wrapping shift fails closed.
+    // 4. Compare and shift narrow integers on both architectures.
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let narrow_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::nrw0");
@@ -738,20 +712,19 @@ public machine test_saved_psi_arithmetic_bitwise_and_unit_return(
     );
     require_true(arm64_narrow_shl.admitted && arm64_narrow_shl.abstract_operation_count == 3u64);
 
-    // Negative twin: non-power-of-two (`u24`) wrapping shift must fail closed on both architectures.
+    // The count 29 wraps to five at width 24. A host word mask would leave it at 29.
     let u24_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(24u16);
     buffers.publish_input.ops[0u64].result.scalar_type = u24_type;
-    buffers.publish_input.ops[1u64].result.scalar_type = u24_type;
+    buffers.publish_input.ops[1u64] = literal(2, u24_type, 29u64);
     buffers.publish_input.ops[2u64].result.scalar_type = u24_type;
     buffers.publish_input.machines[0u64].result = |scalar_body|::ScalarValue { id: 3u64, scalar_type: u24_type };
     let u24_shl_pub: |canonical_publish|::CanonicalPublishResult = publish(buffers);
     require_true(u24_shl_pub.ok && u24_shl_pub.written > 0u64 && u24_shl_pub.written <= 16384u64);
-    let x64_u24_shl: |pipeline|::CanonicalNativeResult = compile_image(buffers, u24_shl_pub.written, load_limits, |target_profile_mod|::PROFILE_LINUX_X64);
-    require_true(!x64_u24_shl.admitted && x64_u24_shl.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && x64_u24_shl.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_OP
-        && x64_u24_shl.image_byte_length == 0u64);
-    let arm64_u24_shl: |pipeline|::CanonicalNativeResult = compile_image(buffers, u24_shl_pub.written, load_limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-    require_true(!arm64_u24_shl.admitted && arm64_u24_shl.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && arm64_u24_shl.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_OP
-        && arm64_u24_shl.image_byte_length == 0u64);
+    let targets: [u8; 2] = [
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        |target_profile_mod|::PROFILE_LINUX_ARM64
+    ];
+    verify_profiles(buffers, @targets[..], u24_shl_pub.written, load_limits, 3, 0);
 }
 
 public machine test_saved_psi_six_targets_and_register_recycling(
@@ -2020,11 +1993,11 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     // Match the -128 clamp independently of its assigned register.
     require_true(text_contains_arm64_word(@bufs.image_output[4096..], i8_arm64.text_byte_length, 4294967264u32, 2994332640u32, 0u64));
 
-    // 4. Negative twin: non-standard integer carrier (u24) fails closed on both architectures.
+    // 4. Saturate at the u24 maximum before widening the result to u64.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let u24_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::sat_u24");
-    bufs.publish_input.ops[0u64] = literal(1, u24_ty, 10u64);
+    bufs.publish_input.ops[0u64] = literal(1, u24_ty, 16777210u64);
     bufs.publish_input.ops[1u64] = literal(2, u24_ty, 20u64);
     bufs.publish_input.ops[2u64] = operation(3, u24_ty, |scalar_body|::SATURATING_INTEGER_ADD, 1, 2);
     bufs.publish_input.ops[3u64] = operation(4, u64_ty, |scalar_body|::INTEGER_WIDEN, 3, 0);
@@ -2060,12 +2033,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
     bufs.publish_input.machine_count = 1u64;
     let u24_pub: |canonical_publish|::CanonicalPublishResult = publish(bufs);
     require_true(u24_pub.ok && u24_pub.written > 0u64 && u24_pub.written <= 16384u64);
-    let u24_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u24_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
-    require_true(!u24_x64.admitted && u24_x64.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && u24_x64.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_OP
-        && u24_x64.image_byte_length == 0u64);
-    let u24_arm64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u24_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-    require_true(!u24_arm64.admitted && u24_arm64.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && u24_arm64.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_OP
-        && u24_arm64.image_byte_length == 0u64);
+    verify_profiles(bufs, @all_targets[..], u24_pub.written, limits, 4, 0);
     verify_narrow_integer_semantics(bufs);
 
     machine text_contains_arm64_word(
@@ -2275,12 +2243,12 @@ machine verify_narrow_integer_semantics(
     ];
     require_true(text_contains(@bufs.image_output[4096..4096 + i16_arm64.text_byte_length], @compare_i16_arm64[..], true, 0));
 
-    // 3. Negative twin: non-power-of-two width (`u24`) wrapping right shift fails closed on both architectures.
+    // 3. The right shift count also wraps modulo the declared width.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
     let u24_name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::nrw_u24");
     bufs.publish_input.ops[0u64] = literal(1, u24_ty, 64u64);
-    bufs.publish_input.ops[1u64] = literal(2, u24_ty, 2u64);
+    bufs.publish_input.ops[1u64] = literal(2, u24_ty, 26u64);
     bufs.publish_input.ops[2u64] = operation(3, u24_ty, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, 1, 2);
     bufs.publish_input.op_count = 3u64;
     bufs.publish_input.blocks.rows[0u64] = |scalar_body|::ScalarBlock {
@@ -2314,12 +2282,7 @@ machine verify_narrow_integer_semantics(
     bufs.publish_input.machine_count = 1u64;
     let u24_pub: |canonical_publish|::CanonicalPublishResult = publish(bufs);
     require_true(u24_pub.ok && u24_pub.written > 0u64 && u24_pub.written <= 16384u64);
-    let u24_x64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u24_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_X64);
-    require_true(!u24_x64.admitted && u24_x64.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && u24_x64.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_OP
-        && u24_x64.image_byte_length == 0u64);
-    let u24_arm64: |pipeline|::CanonicalNativeResult = compile_image(bufs, u24_pub.written, limits, |target_profile_mod|::PROFILE_LINUX_ARM64);
-    require_true(!u24_arm64.admitted && u24_arm64.failed_stage == |bridge|::BRIDGE_STAGE_DECODE && u24_arm64.status_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_OP
-        && u24_arm64.image_byte_length == 0u64);
+    verify_profiles(bufs, @all_targets[..], u24_pub.written, limits, 3, 0);
 }
 
 machine verify_profiles(

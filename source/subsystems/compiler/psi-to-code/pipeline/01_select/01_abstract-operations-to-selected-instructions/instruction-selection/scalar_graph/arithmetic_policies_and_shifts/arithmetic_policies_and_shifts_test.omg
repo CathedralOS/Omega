@@ -104,6 +104,9 @@ public machine test_saturation_clamp()
     satisfies ArithmeticPoliciesAndShiftsTests::run
     crashes? Trap
 {
+    assert_true(|aps|::clamp_saturating_word(1, true, 1) == 0);
+    assert_true(|aps|::clamp_saturating_word(18446744073709551614u64, true, 1) == 18446744073709551615u64);
+    assert_true(|aps|::clamp_saturating_word(16777230, false, 24) == 16777215);
     // Unsigned u8 clamp: [0, 255].
     assert_true(|aps|::clamp_saturating_word(120u64, false, 8u64) == 120u64);
     assert_true(|aps|::clamp_saturating_word(300u64, false, 8u64) == 255u64);

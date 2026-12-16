@@ -400,6 +400,18 @@ public machine test_select_saturating_arithmetic_and_signed_div(
     require_ok(narrow_sat == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[1].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER);
     require_ok(bufs.selected_program.instructions[1].saturating.carrier == |arithmetic|::SAT_U32);
+    // A nonstandard integer uses the word operation, followed by a
+    // branchless clamp to the exact source interval.
+    bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::integer_type(24, false);
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[3].opcode == |selected_ir|::SEL_OP_SATURATING_INTEGER && bufs.selected_program.instructions[3].saturating.carrier == |arithmetic|::SAT_U64);
+    require_ok(bufs.selected_program.instructions[5].immediate_value == 16777215);
+    require_ok(bufs.selected_program.instructions[11].opcode == |selected_ir|::SEL_OP_XOR_RR && bufs.selected_program.instructions[11].destination_vreg == 3);
+    bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::integer_type(7, true);
+    require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.instructions[3].saturating.carrier == |arithmetic|::SAT_I64);
+    require_ok(bufs.selected_program.instructions[5].immediate_value == 18446744073709551552u64 && bufs.selected_program.instructions[12].immediate_value == 63);
+    require_ok(bufs.selected_program.instructions[18].opcode == |selected_ir|::SEL_OP_XOR_RR && bufs.selected_program.instructions[18].destination_vreg == 3);
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_BOOL;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP);
 

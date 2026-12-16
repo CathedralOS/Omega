@@ -3,6 +3,7 @@
 // and `slp_vectorize` to lower `representations/abstract-operations` into
 // `representations/selected-instructions` for register targets.
 
+use saturation.omg;
 use {edge_transfer_construction}/scalar_bindings.omg as transfers;
 use {backend_target_lowering_preparation}/legalization_and_projection.omg as legal;
 use {backend_target_lowering_preparation}/native_geometry_and_bindings.omg as geometry;
@@ -654,7 +655,7 @@ machine select_integer_arithmetic(
     let use_imm: bool = inline_imm || (immediate && operation.right_value_id == 0 && !operation.immediate_negative);
     let pos: u64 = out_selected.instruction_count;
     transition {
-        !|abstract_ir|::is_integer(operation.result_scalar_type) || (sat && (!carrier.some || operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64)) ->
+        !|abstract_ir|::is_integer(operation.result_scalar_type) || (sat && (operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64)) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
         !note_vreg_use(state, operation.left_value_id, block_id, pos) || (!use_imm && !note_vreg_use(state, operation.right_value_id, block_id, pos)) ->
             record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
@@ -675,42 +676,51 @@ machine select_integer_arithmetic(
                 },
                 false -> {}
             };
-            let emitted: bool = |word|::normalized_result(
-                out_selected,
-                |selected_ir|::SelectedInstructionEntry {
-                    opcode: opcode,
-                    register_class: operation.register_class,
-                    destination_vreg: operation.result_value_id,
-                    source_left_vreg: operation.left_value_id,
-                    source_right_vreg: operation.right_value_id,
-                    immediate_value: operation.immediate_magnitude,
-                    auxiliary_kind: match {
-                        sat || add_sub || op == |integer|::OP_MULTIPLY -> |selected_ir|::SEL_ARITH_WRAPPING,
-                        !|abstract_ir|::signed_integer(operation.result_scalar_type) -> |selected_ir|::SEL_DIV_UNSIGNED,
-                        arith.policy == |integer|::OVERFLOW_WRAPPING -> |selected_ir|::SEL_DIV_WRAPPING_SIGNED,
-                        _ -> |selected_ir|::SEL_DIV_SIGNED
-                    },
-                    saturating: match sat {
-                        true ->
-                            |arithmetic|::SaturatingForm {
-                                operation: match op {
-                                    |integer|::OP_ADD -> |arithmetic|::SAT_OP_ADD,
-                                    |integer|::OP_SUBTRACT -> |arithmetic|::SAT_OP_SUBTRACT,
-                                    |integer|::OP_MULTIPLY -> |arithmetic|::SAT_OP_MULTIPLY,
-                                    |integer|::OP_DIVIDE -> |arithmetic|::SAT_OP_DIVIDE,
-                                    _ -> |arithmetic|::SAT_OP_REMAINDER
-                                },
-                                carrier: carrier.carrier
-                            },
-                        false -> |arithmetic|::SaturatingForm { .. }
-                    },
-                    writes_flags: sat && target_arch != |abstract_ir|::TARGET_ARCH_ALPHA,
-                    ..
+            let instruction: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                opcode: opcode,
+                register_class: operation.register_class,
+                destination_vreg: operation.result_value_id,
+                source_left_vreg: operation.left_value_id,
+                source_right_vreg: operation.right_value_id,
+                immediate_value: operation.immediate_magnitude,
+                auxiliary_kind: match {
+                    sat || add_sub || op == |integer|::OP_MULTIPLY -> |selected_ir|::SEL_ARITH_WRAPPING,
+                    !|abstract_ir|::signed_integer(operation.result_scalar_type) -> |selected_ir|::SEL_DIV_UNSIGNED,
+                    arith.policy == |integer|::OVERFLOW_WRAPPING -> |selected_ir|::SEL_DIV_WRAPPING_SIGNED,
+                    _ -> |selected_ir|::SEL_DIV_SIGNED
                 },
-                operation.result_scalar_type,
-                arith.policy == |integer|::OVERFLOW_WRAPPING,
-                state.highest_vreg
-            );
+                saturating: match sat {
+                    true ->
+                        |arithmetic|::SaturatingForm {
+                            operation: match op {
+                                |integer|::OP_ADD -> |arithmetic|::SAT_OP_ADD,
+                                |integer|::OP_SUBTRACT -> |arithmetic|::SAT_OP_SUBTRACT,
+                                |integer|::OP_MULTIPLY -> |arithmetic|::SAT_OP_MULTIPLY,
+                                |integer|::OP_DIVIDE -> |arithmetic|::SAT_OP_DIVIDE,
+                                _ -> |arithmetic|::SAT_OP_REMAINDER
+                            },
+                            carrier: match {
+                                carrier.some -> carrier.carrier,
+                                |abstract_ir|::signed_integer(operation.result_scalar_type) -> |arithmetic|::SAT_I64,
+                                _ -> |arithmetic|::SAT_U64
+                            }
+                        },
+                    false -> |arithmetic|::SaturatingForm { .. }
+                },
+                writes_flags: sat && target_arch != |abstract_ir|::TARGET_ARCH_ALPHA,
+                ..
+            };
+            let emitted: bool = match sat && !carrier.some {
+                true -> |saturation|::clamp_saturating_word(out_selected, instruction, operation.result_scalar_type, state.highest_vreg),
+                false ->
+                    |word|::normalized_result(
+                        out_selected,
+                        instruction,
+                        operation.result_scalar_type,
+                        arith.policy == |integer|::OVERFLOW_WRAPPING,
+                        state.highest_vreg
+                    )
+            };
             match emitted && note_vreg_defined(state, operation.result_value_id, false, false, 0) {
                 true -> |selected_ir|::SELECT_OK,
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, operation_index)
