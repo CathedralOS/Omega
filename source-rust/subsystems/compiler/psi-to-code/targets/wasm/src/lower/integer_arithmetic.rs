@@ -6,7 +6,7 @@ use abstract_operations::{IntegerArithmeticOperator as Op, IntegerOverflowPolicy
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{IntegerSign, IntegerType};
 
-use super::scalar::{emit_trap_if_true, integer_bit_width, integer_to_val_type};
+use super::scalar::{checked_width, emit_trap_if_true, integer_to_val_type};
 use crate::wasm::codec::{Instruction, ValType};
 
 pub(super) struct Arithmetic {
@@ -27,12 +27,7 @@ impl Arithmetic {
         left: u32,
         right: u32,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let bits = integer_bit_width(ty, memory64);
-        if !(1..=64).contains(&bits) || (!ty.is_address() && ty.bits().is_none()) {
-            return Err(vec![Diagnostic::error(
-                "Wasm integer arithmetic requires a closed width of 1 through 64 bits",
-            )]);
-        }
+        let bits = checked_width(ty, memory64)?;
         let signed = ty.sign() == IntegerSign::Signed;
         let top = 1_u64 << (bits - 1);
         let (low, high) = if signed {

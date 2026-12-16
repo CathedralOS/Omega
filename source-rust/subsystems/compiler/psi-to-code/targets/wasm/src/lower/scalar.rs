@@ -2,10 +2,9 @@
 //! floating-point operations, and signed/unsigned/saturating conversions for Wasm.
 
 use super::integer_arithmetic::Arithmetic;
-use abstract_operations::IntegerArithmeticOperator;
+use abstract_operations::{IntegerArithmeticOperator, IntegerShiftDirection};
 use diagnostics::Diagnostic;
 use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerType, ScalarType};
-use terminal_psi::TrappingIntegerPrimitive;
 
 use crate::wasm::codec::{BlockType, Instruction, ValType};
 
@@ -47,112 +46,16 @@ pub fn integer_bit_width(int: IntegerType, is_memory64: bool) -> u32 {
     }
 }
 
-/// Emits checked trapping integer operation assuming operands `[lhs, rhs]` (or `[operand]`)
-/// are stored in `lhs_local` / `rhs_local` (`I32` for <=32 bits, `I64` for 64 bits), pushing the
-/// result onto the Wasm stack (or executing `unreachable` on overflow / div-by-zero / out-of-range).
-pub fn emit_trapping_integer_op(
-    prim: TrappingIntegerPrimitive,
-    int_ty: IntegerType,
-    is_memory64: bool,
-    lhs_local: u32,
-    rhs_local: Option<u32>,
+pub fn emit_trapping_arithmetic(
+    op: IntegerArithmeticOperator,
+    ty: IntegerType,
+    memory64: bool,
+    left: u32,
+    right: u32,
     out: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let bits = integer_bit_width(int_ty, is_memory64);
-    let signed = int_ty.sign() == IntegerSign::Signed;
-    let wasm_ty = integer_to_val_type(int_ty, is_memory64);
-
-    let op = match prim {
-        TrappingIntegerPrimitive::Add => IntegerArithmeticOperator::Add,
-        TrappingIntegerPrimitive::Subtract => IntegerArithmeticOperator::Subtract,
-        TrappingIntegerPrimitive::Multiply => IntegerArithmeticOperator::Multiply,
-        TrappingIntegerPrimitive::Divide => IntegerArithmeticOperator::Divide,
-        TrappingIntegerPrimitive::Remainder => IntegerArithmeticOperator::Remainder,
-        TrappingIntegerPrimitive::ShiftLeft => {
-            let rhs = rhs_local.expect("shl count");
-            out.push(Instruction::LocalGet(rhs));
-            out.push(if wasm_ty == ValType::I32 {
-                Instruction::I32Const(bits as i32)
-            } else {
-                Instruction::I64Const(i64::from(bits))
-            });
-            out.push(if wasm_ty == ValType::I32 {
-                Instruction::I32GeU
-            } else {
-                Instruction::I64GeU
-            });
-            emit_trap_if_true(out);
-
-            out.push(Instruction::LocalGet(lhs_local));
-            out.push(Instruction::LocalGet(rhs));
-            out.push(if wasm_ty == ValType::I32 {
-                Instruction::I32Shl
-            } else {
-                Instruction::I64Shl
-            });
-            emit_integer_carrier(int_ty, is_memory64, out);
-            return Ok(());
-        }
-        TrappingIntegerPrimitive::ShiftRight => {
-            let rhs = rhs_local.expect("shr count");
-            out.push(Instruction::LocalGet(rhs));
-            out.push(if wasm_ty == ValType::I32 {
-                Instruction::I32Const(bits as i32)
-            } else {
-                Instruction::I64Const(i64::from(bits))
-            });
-            out.push(if wasm_ty == ValType::I32 {
-                Instruction::I32GeU
-            } else {
-                Instruction::I64GeU
-            });
-            emit_trap_if_true(out);
-
-            out.push(Instruction::LocalGet(lhs_local));
-            out.push(Instruction::LocalGet(rhs));
-            out.push(match (wasm_ty, signed) {
-                (ValType::I32, true) => Instruction::I32ShrS,
-                (ValType::I32, false) => Instruction::I32ShrU,
-                (_, true) => Instruction::I64ShrS,
-                (_, false) => Instruction::I64ShrU,
-            });
-            return Ok(());
-        }
-        TrappingIntegerPrimitive::Convert => {
-            out.push(Instruction::LocalGet(lhs_local));
-            return Ok(());
-        }
-    };
-    Arithmetic::new(
-        op,
-        int_ty,
-        is_memory64,
-        lhs_local,
-        rhs_local.expect("binary arithmetic rhs"),
-    )?
-    .emit_trapping(out);
+    Arithmetic::new(op, ty, memory64, left, right)?.emit_trapping(out);
     Ok(())
-}
-
-pub fn emit_trap_if_out_of_range_i64(bits: u32, signed: bool, out: &mut Vec<Instruction>) {
-    if bits >= 64 {
-        out.push(Instruction::Drop);
-        return;
-    }
-    if signed {
-        let min_val = -(1i64 << (bits - 1));
-        let max_val = (1i64 << (bits - 1)) - 1;
-        out.push(Instruction::I64Const(min_val));
-        out.push(Instruction::I64Sub);
-        out.push(Instruction::I64Const(max_val - min_val));
-        out.push(Instruction::I64GtU);
-        emit_trap_if_true(out);
-    } else {
-        let max_val = (1u64 << bits) - 1;
-        out.push(Instruction::I64Const(max_val as i64));
-        out.push(Instruction::I64GtU);
-        emit_trap_if_true(out);
-    }
 }
 
 pub fn emit_trap_if_true(out: &mut Vec<Instruction>) {
@@ -199,9 +102,87 @@ pub(super) fn emit_integer_carrier(ty: IntegerType, memory64: bool, out: &mut Ve
     }
 }
 
+pub(super) fn checked_width(ty: IntegerType, memory64: bool) -> Result<u32, Vec<Diagnostic>> {
+    let bits = integer_bit_width(ty, memory64);
+    if (1..=64).contains(&bits) && (ty.is_address() || ty.bits().is_some()) {
+        Ok(bits)
+    } else {
+        Err(vec![Diagnostic::error(
+            "Wasm integer operands require a closed width of 1 through 64 bits",
+        )])
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct IntegerLocal {
+    pub ty: IntegerType,
+    pub index: u32,
+}
+
+impl IntegerLocal {
+    fn load(self, memory64: bool, into: ValType, out: &mut Vec<Instruction>) {
+        use Instruction::*;
+        out.push(LocalGet(self.index));
+        match (integer_to_val_type(self.ty, memory64), into) {
+            (ValType::I32, ValType::I64) if self.ty.sign() == IntegerSign::Signed => {
+                out.push(I64ExtendI32S)
+            }
+            (ValType::I32, ValType::I64) => out.push(I64ExtendI32U),
+            (ValType::I64, ValType::I32) => out.push(I32WrapI64),
+            _ => {}
+        }
+    }
+}
+
+pub fn emit_integer_shift(
+    value: IntegerLocal,
+    count: IntegerLocal,
+    direction: IntegerShiftDirection,
+    wrapping: bool,
+    memory64: bool,
+    out: &mut Vec<Instruction>,
+) -> Result<(), Vec<Diagnostic>> {
+    use Instruction::*;
+    let bits = checked_width(value.ty, memory64)?;
+    checked_width(count.ty, memory64)?;
+    let vt = integer_to_val_type(value.ty, memory64);
+    if !wrapping {
+        // Compare the original count before changing register widths.
+        // An unsigned comparison also rejects every negative count.
+        out.push(LocalGet(count.index));
+        if integer_to_val_type(count.ty, memory64) == ValType::I32 {
+            out.extend([I32Const(bits as i32), I32GeU]);
+        } else {
+            out.extend([I64Const(i64::from(bits)), I64GeU]);
+        }
+        emit_trap_if_true(out);
+    }
+    out.push(LocalGet(value.index));
+    if wrapping {
+        out.push(LocalGet(count.index));
+        emit_wrapping_count(value.ty, count.ty, memory64, out);
+    } else {
+        count.load(memory64, vt, out);
+    }
+    let signed = value.ty.sign() == IntegerSign::Signed;
+    let left = direction == IntegerShiftDirection::Left;
+    out.push(match (vt, left, signed) {
+        (ValType::I32, true, _) => I32Shl,
+        (ValType::I32, false, true) => I32ShrS,
+        (ValType::I32, false, false) => I32ShrU,
+        (_, true, _) => I64Shl,
+        (_, false, true) => I64ShrS,
+        (_, false, false) => I64ShrU,
+    });
+    if left {
+        emit_integer_carrier(value.ty, memory64, out);
+    }
+    Ok(())
+}
+
 /// Reduce the count modulo the shifted value's width. Keep the full count
 /// until reduction, including negative counts and high bits of i64 operands.
-pub(super) fn emit_wrapping_count(
+fn emit_wrapping_count(
     value: IntegerType,
     count: IntegerType,
     memory64: bool,
@@ -249,58 +230,41 @@ pub(super) fn emit_wrapping_count(
     }
 }
 
+/// Intersect the target interval with the source sign domain. Subtract
+/// the lower bound modulo 2^64 so one unsigned comparison checks both ends.
 pub fn emit_checked_int_conversion(
-    src_ty: IntegerType,
-    dst_ty: IntegerType,
-    is_memory64: bool,
-    src_local: u32,
-    tmp_i64: u32,
+    source: IntegerLocal,
+    target: IntegerType,
+    memory64: bool,
     out: &mut Vec<Instruction>,
-) {
-    let src_wasm = integer_to_val_type(src_ty, is_memory64);
-    let dst_wasm = integer_to_val_type(dst_ty, is_memory64);
-    let dst_bits = integer_bit_width(dst_ty, is_memory64);
-    let src_signed = src_ty.sign() == IntegerSign::Signed;
-    let dst_signed = dst_ty.sign() == IntegerSign::Signed;
-
-    out.push(Instruction::LocalGet(src_local));
-    if src_wasm == ValType::I32 {
-        out.push(if src_signed {
-            Instruction::I64ExtendI32S
-        } else {
-            Instruction::I64ExtendI32U
-        });
-    }
-    out.push(Instruction::LocalSet(tmp_i64));
-
-    if src_signed && !dst_signed {
-        out.push(Instruction::LocalGet(tmp_i64));
-        out.push(Instruction::I64Const(0));
-        out.push(Instruction::I64LtS);
-        emit_trap_if_true(out);
-    }
-    if !src_signed && dst_signed && integer_bit_width(src_ty, is_memory64) >= 64 && dst_bits == 64 {
-        out.push(Instruction::LocalGet(tmp_i64));
-        out.push(Instruction::I64Const(0));
-        out.push(Instruction::I64LtS);
-        emit_trap_if_true(out);
-    }
-
-    if dst_bits < 64 {
-        if src_signed || !dst_signed {
-            out.push(Instruction::LocalGet(tmp_i64));
-            emit_trap_if_out_of_range_i64(dst_bits, dst_signed, out);
-        } else {
-            let max_pos = (1u64 << (dst_bits - 1)) - 1;
-            out.push(Instruction::LocalGet(tmp_i64));
-            out.push(Instruction::I64Const(max_pos as i64));
-            out.push(Instruction::I64GtU);
-            emit_trap_if_true(out);
+) -> Result<(), Vec<Diagnostic>> {
+    use Instruction::*;
+    checked_width(source.ty, memory64)?;
+    let bits = checked_width(target, memory64)?;
+    let signed = source.ty.sign() == IntegerSign::Signed;
+    let target_signed = target.sign() == IntegerSign::Signed;
+    let top = 1u64 << (bits - 1);
+    let low = if signed && target_signed {
+        top.wrapping_neg()
+    } else {
+        0
+    };
+    let high = if target_signed {
+        top - 1
+    } else if signed && bits == 64 {
+        i64::MAX as u64
+    } else {
+        top | (top - 1)
+    };
+    let span = high.wrapping_sub(low);
+    if span != u64::MAX {
+        source.load(memory64, ValType::I64, out);
+        if low != 0 {
+            out.extend([I64Const(low as i64), I64Sub]);
         }
+        out.extend([I64Const(span as i64), I64GtU]);
+        emit_trap_if_true(out);
     }
-
-    out.push(Instruction::LocalGet(tmp_i64));
-    if dst_wasm == ValType::I32 {
-        out.push(Instruction::I32WrapI64);
-    }
+    source.load(memory64, integer_to_val_type(target, memory64), out);
+    Ok(())
 }

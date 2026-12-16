@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use abstract_operations::{IntegerArithmeticOperator, IntegerShiftDirection};
 use native_compiler::wasm::cfg::{
     CfgBlock, CfgBlockId, CfgEdge, CfgTerminator, StructuringStrategy, emit_structured_cfg,
     structure_cfg,
@@ -21,7 +22,9 @@ use native_compiler::wasm::lower::activation::{
     STATE_INITIAL, emit_establish_activation_claim, emit_fixed_activation_call,
     emit_merge_activation_claim, emit_split_activation_claim,
 };
-use native_compiler::wasm::lower::scalar::{emit_checked_int_conversion, emit_trapping_integer_op};
+use native_compiler::wasm::lower::scalar::{
+    IntegerLocal, emit_checked_int_conversion, emit_integer_shift, emit_trapping_arithmetic,
+};
 use native_compiler::wasm::memory::{
     GLOBAL_HEAP_CURSOR, GLOBAL_STACK_POINTER, MemoryArena, NULL_GUARD_END, WASM_PAGE_BYTES,
 };
@@ -31,7 +34,7 @@ use native_compiler::wasm::validate::{
 use semantic_vocabulary::{IntegerSign, IntegerType};
 use target::TargetProfile;
 use target_vocabulary::{FixedActivationAction, FixedActivationCall, FixedCase, FixedField};
-use terminal_psi::{TerminalActivationStorage, TerminalIdentityIndex, TrappingIntegerPrimitive};
+use terminal_psi::{TerminalActivationStorage, TerminalIdentityIndex};
 
 #[path = "support/wasmtime.rs"]
 mod wasmtime;
@@ -678,7 +681,7 @@ fn irreducible_two_entry_loop_uses_dispatch_fallback_and_runs_in_wasmtime() {
 
 #[test]
 fn checked_integer_bounds_follow_the_declared_width() {
-    use TrappingIntegerPrimitive::{Add, Multiply, Remainder, Subtract};
+    use IntegerArithmeticOperator::{Add, Multiply, Remainder, Subtract};
     let mut module = WasmModule {
         types: vec![FuncType {
             params: vec![ValType::I64, ValType::I64],
@@ -697,7 +700,7 @@ fn checked_integer_bounds_follow_the_declared_width() {
     for (name, op, bits, ..) in cases {
         let mut body = Vec::new();
         let ty = IntegerType::new(IntegerSign::Signed, bits).unwrap();
-        emit_trapping_integer_op(op, ty, false, 0, Some(1), &mut body).unwrap();
+        emit_trapping_arithmetic(op, ty, false, 0, 1, &mut body).unwrap();
         module.exports.push(Export {
             name: name.into(),
             kind: ExportKind::Func,
@@ -733,30 +736,134 @@ fn checked_integer_bounds_follow_the_declared_width() {
 }
 
 #[test]
+fn shifts_check_original_counts_and_casts_check_both_signs_without_scratch() {
+    use IntegerShiftDirection::{Left, Right};
+    use IntegerSign::{Signed, Unsigned};
+    use native_compiler::wasm::lower::scalar::integer_to_val_type;
+    let ty = |sign, width| IntegerType::new(sign, width).unwrap();
+    let i8 = ty(Signed, 8);
+    let u8 = ty(Unsigned, 8);
+    let i64 = ty(Signed, 64);
+    let u64 = ty(Unsigned, 64);
+    let mut module = WasmModule::default();
+    let mut push = |name: &str, params: Vec<ValType>, result, body| {
+        let index = module.functions.len() as u32;
+        module.types.push(FuncType {
+            params,
+            results: vec![integer_to_val_type(result, false)],
+        });
+        module.exports.push(Export {
+            name: name.into(),
+            kind: ExportKind::Func,
+            index,
+        });
+        module.functions.push(DefinedFunction {
+            type_idx: index,
+            name: Some(name.into()),
+            locals: vec![],
+            body,
+        });
+    };
+    for (name, value, count, direction) in [
+        ("left", u8, u64, Left),
+        ("right", ty(Signed, 47), i8, Right),
+    ] {
+        let mut body = Vec::new();
+        emit_integer_shift(
+            IntegerLocal {
+                ty: value,
+                index: 0,
+            },
+            IntegerLocal {
+                ty: count,
+                index: 1,
+            },
+            direction,
+            false,
+            false,
+            &mut body,
+        )
+        .unwrap();
+        push(
+            name,
+            vec![
+                integer_to_val_type(value, false),
+                integer_to_val_type(count, false),
+            ],
+            value,
+            body,
+        );
+    }
+    for (name, src, dst) in [
+        ("signed", i64, i8),
+        ("unsigned", u64, i8),
+        ("to_word", i8, u64),
+        ("to_signed", u64, i64),
+    ] {
+        let mut body = Vec::new();
+        emit_checked_int_conversion(IntegerLocal { ty: src, index: 0 }, dst, false, &mut body)
+            .unwrap();
+        assert_eq!(
+            body.iter()
+                .filter(|i| matches!(i, Instruction::Unreachable))
+                .count(),
+            1
+        );
+        push(name, vec![integer_to_val_type(src, false)], dst, body);
+    }
+    let bytes = module.encode();
+    let dir = TempDirGuard::new("typed_integer_operands");
+    wasmtime_compile(dir.path(), &bytes, false);
+    if wasmtime_available() {
+        for (name, good, bad, expected) in [
+            ("left", &["3", "7"][..], &["3", "4294967296"][..], "128"),
+            ("right", &["-66", "1"], &["-66", "-1"], "-33"),
+            ("right", &["-66", "46"], &["-66", "47"], "-1"),
+            ("signed", &["-128"], &["-129"], "-128"),
+            ("signed", &["127"], &["128"], "127"),
+            ("unsigned", &["127"], &["-1"], "127"),
+            ("to_word", &["0"], &["-1"], "0"),
+            (
+                "to_signed",
+                &["9223372036854775807"],
+                &["-9223372036854775808"],
+                "9223372036854775807",
+            ),
+        ] {
+            let (ok, value, err) = wasmtime_invoke(dir.path(), &bytes, name, good);
+            assert!(ok, "{name} {err}");
+            assert_eq!(value.trim(), expected);
+            let (ok, _, err) = wasmtime_invoke(dir.path(), &bytes, name, bad);
+            assert!(!ok && err.contains("unreachable"), "{name} {err}");
+        }
+    }
+}
+
+#[test]
 fn checked_overflow_and_indirect_dispatch_and_fixed_activation_execute_in_wasmtime() {
     // Tests:
-    // 1) Checked i32.add positive vs overflow trap (`unreachable` via emit_trapping_integer_op)
+    // 1) Checked i32.add positive vs overflow trap (`unreachable` via emit_trapping_arithmetic)
     // 2) `table 0 funcref` 1-based `call_indirect` dispatch + null trap
     // 3) FixedActivation `EstablishActivationClaim`, `Split`, `Merge`, `Prepare`, `Park`, `Resume`, `LeaseGet`
     let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
     let mut add_body = Vec::new();
-    emit_trapping_integer_op(
-        TrappingIntegerPrimitive::Add,
+    emit_trapping_arithmetic(
+        IntegerArithmeticOperator::Add,
         i32_ty,
         false,
         0,
-        Some(1),
+        1,
         &mut add_body,
     )
     .unwrap();
     let mut too_wide = Vec::new();
     assert!(
-        emit_trapping_integer_op(
-            TrappingIntegerPrimitive::Add,
+        emit_trapping_arithmetic(
+            IntegerArithmeticOperator::Add,
             IntegerType::new(IntegerSign::Unsigned, 65).unwrap(),
             false,
             0,
-            Some(1),
+            1,
             &mut too_wide,
         )
         .is_err()
@@ -766,7 +873,16 @@ fn checked_overflow_and_indirect_dispatch_and_fixed_activation_execute_in_wasmti
     // Checked i64 -> i32 exact conversion
     let i64_ty = IntegerType::new(IntegerSign::Signed, 64).unwrap();
     let mut conv_body = Vec::new();
-    emit_checked_int_conversion(i64_ty, i32_ty, false, 0, 1, &mut conv_body);
+    emit_checked_int_conversion(
+        IntegerLocal {
+            ty: i64_ty,
+            index: 0,
+        },
+        i32_ty,
+        false,
+        &mut conv_body,
+    )
+    .unwrap();
 
     // Call indirect helper: fn 2 = double(x) -> 2*x, fn 3 = dispatch(slot, x)
     let dispatch_body = vec![
@@ -914,7 +1030,7 @@ fn checked_overflow_and_indirect_dispatch_and_fixed_activation_execute_in_wasmti
             DefinedFunction {
                 type_idx: 1,
                 name: Some("checked_narrow".into()),
-                locals: vec![ValType::I64],
+                locals: vec![],
                 body: conv_body,
             },
             DefinedFunction {
