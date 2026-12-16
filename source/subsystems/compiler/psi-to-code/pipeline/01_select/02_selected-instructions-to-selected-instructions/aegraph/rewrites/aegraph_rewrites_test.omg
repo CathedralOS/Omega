@@ -1245,3 +1245,111 @@ public machine test_shifted_alu_constant_results(
     check_shifted_fold(bufs, 5, 0, 1, 0);
     check_shifted_fold(bufs, 0, 3, 1, 0);
 }
+
+machine check_nested_shift(
+    bufs: @mutable TestBufs,
+    kind: u8,
+    inner: u64,
+    outer: u64
+)
+    crashes? Trap
+{
+    bufs.nodes[4] = |cap|::enode_unary(kind, 2, inner);
+    let result: |rw|::EmitCounts = |rw|::collect_node_rewrites(
+        5,
+        |cap|::enode_unary(kind, 4, outer),
+        |cap|::caps_aarch64(|cap|::known_flags_none()),
+        @bufs.nodes[..],
+        @bufs.class_head[..],
+        @bufs.node_next[..],
+        @bufs.const_has[..],
+        @bufs.const_val[..],
+        @bufs.is_vec_zero[..],
+        @bufs.ranges[..],
+        @mutable bufs.equivs[..],
+        @mutable bufs.unions[..],
+        |rw|::EmitCounts { equiv_len: 0, union_len: 0 }
+    );
+    require_true(result.union_len == 0);
+    transition inner >= 64 || outer >= 64 {
+        true -> {
+            require_true(result.equiv_len == 0);
+        },
+        false -> {
+            require_true(result.equiv_len == 1 && bufs.equivs[0].class_id == 5);
+            let node: |cap|::ENode = bufs.equivs[0].node;
+            transition {
+                outer < 64 - inner -> {
+                    require_true(node.kind == kind && node.a == 2 && node.imm == inner + outer);
+                },
+                kind == |cap|::ENODE_SHR_S_IMM -> {
+                    require_true(node.kind == kind && node.a == 2 && node.imm == 63);
+                },
+                _ -> {
+                    require_true(node.kind == |cap|::ENODE_CONST && node.imm == 0);
+                }
+            }
+        }
+    }
+}
+
+// Include values that would become legal counts if narrowed to a byte.
+machine nested_count(
+    index: u64
+) -> u64 {
+    transition index {
+        65 -> 255,
+        66 -> 256,
+        67 -> 0xFFFFFFFFFFFFFFFFu64,
+        _ -> index
+    }
+}
+
+machine check_outer_counts(
+    bufs: @mutable TestBufs,
+    inner: u64,
+    index: u64
+)
+    requires index <= 68
+    terminates by 68 - index
+    crashes? Trap
+{
+    transition index < 68 {
+        true -> {
+            let outer: u64 = nested_count(index);
+            check_nested_shift(bufs, |cap|::ENODE_SHL_IMM, inner, outer);
+            check_nested_shift(bufs, |cap|::ENODE_SHR_U_IMM, inner, outer);
+            check_nested_shift(bufs, |cap|::ENODE_SHR_S_IMM, inner, outer);
+            check_outer_counts(bufs, inner, index + 1)
+        },
+        false -> {}
+    }
+}
+
+machine check_inner_counts(
+    bufs: @mutable TestBufs,
+    index: u64
+)
+    requires index <= 68
+    terminates by 68 - index
+    crashes? Trap
+{
+    transition index < 68 {
+        true -> {
+            check_outer_counts(bufs, nested_count(index), 0);
+            check_inner_counts(bufs, index + 1)
+        },
+        false -> {}
+    }
+}
+
+public machine test_nested_shift_counts(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphRewritesTests::run
+    crashes? Trap
+{
+    _ = reset_all(bufs);
+    bufs.class_head[4] = 4;
+    check_inner_counts(bufs, 0)
+}
