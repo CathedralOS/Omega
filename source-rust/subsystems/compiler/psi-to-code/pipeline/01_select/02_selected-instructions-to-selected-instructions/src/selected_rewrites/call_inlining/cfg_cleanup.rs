@@ -951,6 +951,116 @@ pub(crate) fn merge_single_predecessor_blocks(function: &mut SelectedFunction) {
     }
 }
 
+fn for_each_spill_referenced_vreg(
+    function: &SelectedFunction,
+    mut visit: impl FnMut(VirtualRegisterId),
+) {
+    use selected_instructions::{LocalStorageSlotId, SelectedMemoryAccessRole as R};
+    for reg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
+            visit(reg.id);
+            visit(register);
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let LocalStorageSlotId::Spill { register } = slot.id {
+            visit(register);
+        }
+    }
+    for access in &function.memory_accesses {
+        match access.role {
+            R::ReadLocal {
+                slot: LocalStorageSlotId::Spill { register },
+            }
+            | R::WriteLocal {
+                slot: LocalStorageSlotId::Spill { register },
+            }
+            | R::AddressLocal {
+                slot: LocalStorageSlotId::Spill { register },
+            } => visit(register),
+            R::ReadLocal { .. }
+            | R::WriteLocal { .. }
+            | R::AddressLocal { .. }
+            | R::ReadReturnedView { .. }
+            | R::ReadByteSpan { .. }
+            | R::WriteByteSpan { .. }
+            | R::WriteByteSequence { .. }
+            | R::ReadByteSequence { .. }
+            | R::ReadMeasuredSpan { .. }
+            | R::WriteIndexedPrimitive { .. }
+            | R::WriteIndexedStructural { .. }
+            | R::ReadIndexedPrimitive { .. }
+            | R::ReadElementView { .. }
+            | R::WriteElementView { .. }
+            | R::ReadPlace
+            | R::WritePlace
+            | R::ReadBacking
+            | R::WriteBacking
+            | R::ReadBackingSpan
+            | R::WriteBackingSpan
+            | R::WriteOutgoing { .. }
+            | R::AddressOutgoing { .. } => {}
+        }
+    }
+}
+
+fn compute_flags_live_on_entry(
+    blocks: &selected_instructions::SelectedBlocks,
+    flag_units: &[register_model::RegisterUnitId],
+) -> Vec<bool> {
+    let max_id = blocks.iter().map(|b| b.id.0 as usize).max().unwrap_or(0);
+    let mut live_in = vec![false; max_id + 1];
+    let mut transparent = vec![false; max_id + 1];
+    let mut pending = Vec::new();
+    let mut preds: Vec<Vec<usize>> = vec![Vec::new(); max_id + 1];
+
+    let touches_flags = |units: &[register_model::RegisterUnitId]| {
+        units.iter().any(|unit| flag_units.contains(unit))
+    };
+
+    for block in blocks {
+        let id = block.id.0 as usize;
+        let mut decided = false;
+        for inst in &block.instructions {
+            if touches_flags(&inst.implicit_uses) {
+                live_in[id] = true;
+                pending.push(id);
+                decided = true;
+                break;
+            }
+            if touches_flags(&inst.implicit_defs) || touches_flags(&inst.clobbers) {
+                decided = true;
+                break;
+            }
+        }
+        if !decided {
+            let term = terminator_instruction(&block.terminator);
+            if touches_flags(&term.implicit_uses) {
+                live_in[id] = true;
+                pending.push(id);
+            } else if !touches_flags(&term.implicit_defs) && !touches_flags(&term.clobbers) {
+                transparent[id] = true;
+            }
+        }
+        for succ in terminator_successors(&block.terminator) {
+            let succ_id = succ.block.0 as usize;
+            if succ_id < preds.len() {
+                preds[succ_id].push(id);
+            }
+        }
+    }
+
+    while let Some(id) = pending.pop() {
+        for &pred in &preds[id] {
+            if transparent[pred] && !live_in[pred] {
+                live_in[pred] = true;
+                pending.push(pred);
+            }
+        }
+    }
+    live_in
+}
+
 /// Folds 2-arm IEEE-754 float compare-and-select diamonds on x86-64 into branchless
 /// `NearestIeeeFloatArithmetic { Minimum | Maximum }` (`vminss`/`vmaxss`/`vminsd`/`vmaxsd`),
 /// which match `(src1 < src2) ? src1 : src2` and `(src1 > src2) ? src1 : src2` bit-for-bit
@@ -960,6 +1070,9 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
     environment: &ValidatedTargetRegisterEnvironment,
 ) -> bool {
     use selected_instructions::IeeeFloatArithmeticOperation as FloatOp;
+    use selected_instructions::compaction::{
+        EdgeRegister, OriginInstructionIndex, successor_registers,
+    };
     use semantic_vocabulary::{IeeeFloatComparisonOperation as FloatCmp, ValueId};
 
     if environment.physical().model().architecture != target::Architecture::X86_64 {
@@ -978,6 +1091,14 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
     if float_row.operands.len() != 3 {
         return false;
     }
+    let Some(flag_units) = environment
+        .physical()
+        .model()
+        .view_named("condition_flags")
+        .map(|view| view.units.as_slice())
+    else {
+        return false;
+    };
     let has_minmax_candidate = function.blocks.iter().any(|block| {
         if !matches!(block.origin, SelectedBlockOrigin::Source(_))
             || !matches!(block.terminator, SelectedTerminator::ConditionalBranch { .. })
@@ -999,6 +1120,11 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
         return false;
     }
     let gp_class = float_row.operands[2].class;
+
+    let mut settlement_blocks = StampSet::new();
+    for s in &function.boundary_settlements {
+        settlement_blocks.insert(s.block.0);
+    }
 
     let mut next_vreg_id = function
         .virtual_registers
@@ -1032,6 +1158,8 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
     let mut removed: Vec<bool> = Vec::new();
     let mut use_counts: StampMap<usize> = StampMap::new();
     for _ in 0..32 {
+        let flags_live_on_entry = compute_flags_live_on_entry(&function.blocks, flag_units);
+        let origin_index = OriginInstructionIndex::from_function(function);
         block_index.clear();
         for (i, b) in function.blocks.iter().enumerate() {
             block_index.insert(b.id.0, i);
@@ -1046,6 +1174,9 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
             }
         }
         use_counts.clear();
+        for_each_spill_referenced_vreg(function, |reg| {
+            *use_counts.get_or_insert_with(reg.0, || 0) += 1;
+        });
         for b in &function.blocks {
             for inst in &b.instructions {
                 for op in &inst.operands {
@@ -1061,11 +1192,14 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
                 *use_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
             }
             for succ in terminator_successors(&b.terminator) {
-                for binding in &succ.bindings {
-                    if let SelectedValueTransport::Registers { argument, .. } = binding.transport {
-                        *use_counts.get_or_insert_with(argument.0, || 0) += 1;
+                successor_registers(succ, |role, reg| {
+                    if matches!(
+                        role,
+                        EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                    ) {
+                        *use_counts.get_or_insert_with(reg.0, || 0) += 1;
                     }
-                }
+                });
             }
         }
 
@@ -1085,77 +1219,86 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
         // Follow 0 or 1 single-predecessor Jump blocks (e.g., `ArmBlock -> EdgeTransfer -> Join`).
         // `EdgeTransfer` blocks may contain pure `Copy` chains (snapshot + transfer); trace those
         // copies back to their source virtual registers.
-        let resolve_arm =
-            |start_idx: usize| -> Option<(
-                Vec<usize>,
-                &selected_instructions::SelectedSuccessor,
-                Vec<(VirtualRegisterId, VirtualRegisterId)>,
-            )> {
-                let mut chain = Vec::new();
-                let mut copy_map: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
-                let mut cur = start_idx;
-                for _ in 0..2 {
-                    if pred_counts[cur] != 1 {
+        let resolve_arm = |start_idx: usize| -> Option<(
+            Vec<usize>,
+            &selected_instructions::SelectedSuccessor,
+            Vec<(VirtualRegisterId, VirtualRegisterId)>,
+        )> {
+            let mut chain = Vec::new();
+            let mut copy_map: Vec<(VirtualRegisterId, VirtualRegisterId)> = Vec::new();
+            let mut cur = start_idx;
+            for _ in 0..2 {
+                if pred_counts[cur] != 1 || settlement_blocks.contains(function.blocks[cur].id.0) {
+                    return None;
+                }
+                let is_edge_transfer = matches!(
+                    function.blocks[cur].origin,
+                    SelectedBlockOrigin::EdgeTransfer { .. }
+                );
+                if !function.blocks[cur].instructions.is_empty() {
+                    if !is_edge_transfer {
                         return None;
                     }
-                    let is_edge_transfer = matches!(
-                        function.blocks[cur].origin,
-                        SelectedBlockOrigin::EdgeTransfer { .. }
-                    );
-                    if !function.blocks[cur].instructions.is_empty() {
-                        if !is_edge_transfer {
+                    for inst in &function.blocks[cur].instructions {
+                        if !matches!(inst.kind, SelectedInstructionKind::CopyI64)
+                            || inst.operands.len() != 2
+                            || inst
+                                .operands
+                                .iter()
+                                .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                            || !inst.provenance.obligations.is_empty()
+                            || origin_index.has_other(inst.id, inst.operands[1].virtual_register)
+                        {
                             return None;
                         }
-                        for inst in &function.blocks[cur].instructions {
-                            if !matches!(inst.kind, SelectedInstructionKind::CopyI64)
-                                || inst.operands.len() != 2
-                                || !inst.provenance.obligations.is_empty()
-                            {
-                                return None;
-                            }
-                            let src = inst.operands[0].virtual_register;
-                            let dst = inst.operands[1].virtual_register;
-                            let root = copy_map
-                                .iter()
-                                .rev()
-                                .find(|&&(k, _)| k == src)
-                                .map_or(src, |&(_, v)| v);
-                            copy_map.push((dst, root));
-                        }
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        let root = copy_map
+                            .iter()
+                            .rev()
+                            .find(|&&(k, _)| k == src)
+                            .map_or(src, |&(_, v)| v);
+                        copy_map.push((dst, root));
                     }
-                    let SelectedTerminator::Jump {
-                        instruction: j_inst,
-                        successor,
-                    } = &function.blocks[cur].terminator
-                    else {
-                        return None;
-                    };
-                    if !j_inst.provenance.obligations.is_empty()
-                        || successor.structural_case.is_some()
-                        || !successor.structural_bindings.is_empty()
-                    {
-                        return None;
-                    }
-                    chain.push(cur);
-                    let &next_idx = block_index.get(successor.block.0)?;
-                    if matches!(
-                        function.blocks[next_idx].origin,
-                        SelectedBlockOrigin::Source(_)
-                    ) {
-                        return Some((chain, successor, copy_map));
-                    }
-                    if successor.bindings.iter().any(|b| {
-                        b.transport != selected_instructions::SelectedValueTransport::Unused
-                    }) {
-                        return None;
-                    }
-                    cur = next_idx;
                 }
-                None
-            };
+                let SelectedTerminator::Jump {
+                    instruction: j_inst,
+                    successor,
+                } = &function.blocks[cur].terminator
+                else {
+                    return None;
+                };
+                if !j_inst.provenance.obligations.is_empty()
+                    || origin_index.has_any(j_inst.id)
+                    || successor.structural_case.is_some()
+                    || !successor.structural_bindings.is_empty()
+                {
+                    return None;
+                }
+                chain.push(cur);
+                let &next_idx = block_index.get(successor.block.0)?;
+                if matches!(
+                    function.blocks[next_idx].origin,
+                    SelectedBlockOrigin::Source(_)
+                ) {
+                    return Some((chain, successor, copy_map));
+                }
+                if successor
+                    .bindings
+                    .iter()
+                    .any(|b| b.transport != selected_instructions::SelectedValueTransport::Unused)
+                {
+                    return None;
+                }
+                cur = next_idx;
+            }
+            None
+        };
 
         for (c_idx, c_block) in function.blocks.iter().enumerate() {
-            if !matches!(c_block.origin, SelectedBlockOrigin::Source(_)) {
+            if !matches!(c_block.origin, SelectedBlockOrigin::Source(_))
+                || settlement_blocks.contains(c_block.id.0)
+            {
                 continue;
             }
             let SelectedTerminator::ConditionalBranch {
@@ -1196,6 +1339,14 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
                 continue;
             }
             let cmpz_inst = &c_block.instructions[n - 1];
+            if cmpz_inst
+                .operands
+                .iter()
+                .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                || origin_index.has_any(cmpz_inst.id)
+            {
+                continue;
+            }
             #[allow(clippy::wildcard_enum_match_arm)]
             // Targeted float-minmax compare peephole; other instructions skip folding.
             let (cmp_idx, pop_count, true_is_when_zero) = match cmpz_inst.kind {
@@ -1221,8 +1372,12 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
                                 | semantic_vocabulary::IntegerValue::Unsigned(1)
                         }
                     ) && mat_inst.operands.len() == 1
+                        && mat_inst.operands[0].fixed_view.is_none()
+                        && mat_inst.operands[0].tied_to.is_none()
                         && mat_inst.provenance.edges.is_empty()
                         && mat_inst.provenance.obligations.is_empty()
+                        && !origin_index
+                            .has_other(mat_inst.id, mat_inst.operands[0].virtual_register)
                         && cmpz_inst.operands[1].virtual_register
                             == mat_inst.operands[0].virtual_register
                         && use_counts
@@ -1245,6 +1400,10 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
             };
             if !matches!(cmp_op, FloatCmp::Less | FloatCmp::Greater)
                 || cmp_inst.operands.len() != 3
+                || cmp_inst
+                    .operands
+                    .iter()
+                    .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
                 || !cmp_inst.provenance.edges.is_empty()
                 || !cmp_inst.provenance.obligations.is_empty()
                 || !cmpz_inst.provenance.edges.is_empty()
@@ -1257,6 +1416,7 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
             let cmp_bool = cmp_inst.operands[2].virtual_register;
             if cmpz_inst.operands[0].virtual_register != cmp_bool
                 || use_counts.get(cmp_bool.0).copied() != Some(1)
+                || origin_index.has_other(cmp_inst.id, cmp_bool)
             {
                 continue;
             }
@@ -1283,6 +1443,10 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
                 || t_succ.source_target != f_succ.source_target
                 || t_succ.bindings.len() != f_succ.bindings.len()
                 || work_units(&t_succ.work) != work_units(&f_succ.work)
+                || flags_live_on_entry
+                    .get(t_succ.block.0 as usize)
+                    .copied()
+                    .unwrap_or(true)
             {
                 continue;
             }
@@ -1524,6 +1688,9 @@ pub(super) fn fold_branchless_float_minmax_diamonds(
 /// Cancels redundant intra-block `Float32ToBits(BitsToFloat32(g))` /
 /// `BitsToFloat32(Float32ToBits(f))` (and f64) roundtrips from nested float inlining.
 pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
+    use selected_instructions::compaction::{
+        EdgeRegister, OriginInstructionIndex, successor_registers,
+    };
     if !function.normalized_foreign_calls.is_empty() {
         return;
     }
@@ -1551,30 +1718,18 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
     if candidate_blocks.is_empty() {
         return;
     }
-    // Hoist loop-invariant `reg_class`, `origin_refs`, and initial `def_counts`
+    // Hoist loop-invariant `reg_class`, `origin_index`, and initial `def_counts`
     // (updated incrementally when dead transfers are deleted) outside the round loop.
     let mut def_counts: StampMap<usize> = StampMap::new();
     let mut reg_class: StampMap<RegisterClassId> = StampMap::new();
-    // `Some(v)` if all `InstructionScratch` vregs referencing an instruction equal `v`,
-    // `None` if two or more distinct scratch vregs reference that instruction.
-    let mut origin_refs: StampMap<Option<VirtualRegisterId>> = StampMap::new();
+    let origin_index = OriginInstructionIndex::from_function(function);
     for reg in &function.virtual_registers {
         reg_class.insert(reg.id.0, reg.class);
-        if matches!(
-            reg.origin,
-            VirtualRegisterOrigin::EntryParameter { .. }
-                | VirtualRegisterOrigin::StructuralParameter { .. }
-                | VirtualRegisterOrigin::BlockParameter { .. }
-        ) {
+        if reg.origin.is_entry_defined()
+            || reg.entry_fixed_view.is_some()
+            || matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
+        {
             *def_counts.get_or_insert_with(reg.id.0, || 0) += 1;
-        } else if let VirtualRegisterOrigin::InstructionScratch { instruction, .. } = reg.origin {
-            if let Some(slot) = origin_refs.get_mut(instruction.0) {
-                if slot.is_some_and(|existing| existing != reg.id) {
-                    *slot = None;
-                }
-            } else {
-                origin_refs.insert(instruction.0, Some(reg.id));
-            }
         }
     }
     for block in &function.blocks {
@@ -1592,6 +1747,13 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                 }
             }
         }
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, reg| {
+                if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
+                    *def_counts.get_or_insert_with(reg.0, || 0) += 1;
+                }
+            });
+        }
     }
 
     let mut aliases: StampMap<VirtualRegisterId> = StampMap::new();
@@ -1600,6 +1762,10 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
     let mut f64_to_bits: StampMap<VirtualRegisterId> = StampMap::new();
     let mut bits_to_f64: StampMap<VirtualRegisterId> = StampMap::new();
     let mut used = StampSet::new();
+    let mut spill_vregs = StampSet::new();
+    for_each_spill_referenced_vreg(function, |reg| {
+        spill_vregs.insert(reg.0);
+    });
     let mut settlement_blocks = StampSet::new();
     for s in &function.boundary_settlements {
         settlement_blocks.insert(s.block.0);
@@ -1624,6 +1790,8 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                     || inst.operands[1].access != RegisterOperandAccess::Def
                     || inst.operands[0].fixed_view.is_some()
                     || inst.operands[1].fixed_view.is_some()
+                    || inst.operands[0].tied_to.is_some()
+                    || inst.operands[1].tied_to.is_some()
                     || inst.operands[1].early_clobber
                 {
                     continue;
@@ -1709,8 +1877,8 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
             v
         };
 
-        // Fused pass: rewrite `Use` operands through `aliases` while collecting
-        // post-rewrite `used` virtual registers in a single walk of the CFG.
+        // Fused pass: rewrite untied `Use` operands through `aliases` while
+        // collecting post-rewrite `used` virtual registers in a single walk of the CFG.
         used.clear();
         let mut changed = false;
         for block in &mut function.blocks {
@@ -1718,10 +1886,12 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                 for op in &mut inst.operands {
                     match op.access {
                         RegisterOperandAccess::Use => {
-                            let r = resolve(op.virtual_register);
-                            if r != op.virtual_register {
-                                op.virtual_register = r;
-                                changed = true;
+                            if op.tied_to.is_none() {
+                                let r = resolve(op.virtual_register);
+                                if r != op.virtual_register {
+                                    op.virtual_register = r;
+                                    changed = true;
+                                }
                             }
                             used.insert(op.virtual_register.0);
                         }
@@ -1735,10 +1905,12 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
             for op in &mut terminator_instruction_mut(&mut block.terminator).operands {
                 match op.access {
                     RegisterOperandAccess::Use => {
-                        let r = resolve(op.virtual_register);
-                        if r != op.virtual_register {
-                            op.virtual_register = r;
-                            changed = true;
+                        if op.tied_to.is_none() {
+                            let r = resolve(op.virtual_register);
+                            if r != op.virtual_register {
+                                op.virtual_register = r;
+                                changed = true;
+                            }
                         }
                         used.insert(op.virtual_register.0);
                     }
@@ -1761,6 +1933,14 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                         used.insert(argument.0);
                     }
                 }
+                successor_registers(succ, |role, reg| {
+                    if matches!(
+                        role,
+                        EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
+                    ) {
+                        used.insert(reg.0);
+                    }
+                });
             }
         }
 
@@ -1773,22 +1953,26 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
             block.instructions.retain(|inst| {
                 let is_xfer = is_float_bit_xfer(inst.kind);
                 let dst = inst.operands.get(1).map(|o| o.virtual_register);
-                let origin_ok = dst.is_some_and(|d| {
-                    origin_refs
-                        .get(inst.id.0)
-                        .is_none_or(|only| *only == Some(d))
-                });
+                let origin_ok = dst.is_some_and(|d| !origin_index.has_other(inst.id, d));
+                let provenance_empty = inst.provenance.operations.is_empty()
+                    && inst.provenance.obligations.is_empty()
+                    && inst.provenance.work.is_empty()
+                    && inst.provenance.edges.is_empty();
                 let is_dead_xfer = is_xfer
                     && inst.operands.len() == 2
                     && inst.operands[0].fixed_view.is_none()
                     && inst.operands[1].fixed_view.is_none()
+                    && inst.operands[0].tied_to.is_none()
+                    && inst.operands[1].tied_to.is_none()
                     && origin_ok
+                    && provenance_empty
                     && def_counts
                         .get(inst.operands[1].virtual_register.0)
                         .copied()
                         .unwrap_or(0)
                         == 1
-                    && !used.contains(inst.operands[1].virtual_register.0);
+                    && !used.contains(inst.operands[1].virtual_register.0)
+                    && !spill_vregs.contains(inst.operands[1].virtual_register.0);
                 if is_dead_xfer {
                     if let Some(count) = def_counts.get_mut(inst.operands[1].virtual_register.0) {
                         *count = count.saturating_sub(1);
@@ -1812,6 +1996,9 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
 
     if any_deleted_total {
         let mut referenced_vregs = StampSet::new();
+        for_each_spill_referenced_vreg(function, |reg| {
+            referenced_vregs.insert(reg.0);
+        });
         for block in &function.blocks {
             for inst in block
                 .instructions
@@ -1823,16 +2010,9 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                 }
             }
             for succ in terminator_successors(&block.terminator) {
-                for binding in &succ.bindings {
-                    if let SelectedValueTransport::Registers {
-                        argument,
-                        parameter,
-                    } = binding.transport
-                    {
-                        referenced_vregs.insert(argument.0);
-                        referenced_vregs.insert(parameter.0);
-                    }
-                }
+                successor_registers(succ, |_role, reg| {
+                    referenced_vregs.insert(reg.0);
+                });
             }
         }
         function.virtual_registers.retain(|r| {
@@ -1845,5 +2025,674 @@ pub(super) fn cancel_float_bit_roundtrips(function: &mut SelectedFunction) {
                     if deleted_insts.contains(instruction.0)
             )
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_environment::baseline_target_register_environment;
+    use selected_instructions::{
+        IeeeFloatArithmeticForm, IeeeFloatArithmeticOperation as FloatOp, SelectedBlock,
+        SelectedBlockId, SelectedBlockOrigin, SelectedBoundarySettlement,
+        SelectedFunctionContracts, SelectedInstructionProvenance, SelectedLocalStorageSlot,
+        SelectedOperand, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+        SelectedValueBinding, SelectedValueTransport, VirtualRegister,
+    };
+    use semantic_vocabulary::{
+        BlockId, EdgeId, IeeeFloatComparisonOperation as FloatCmp, IeeeFloatFormat, IntegerSign,
+        IntegerType, MachineId, ScalarType, ValueId,
+    };
+    use target::NativeTarget;
+    use target_vocabulary::ValueBinding;
+
+    #[test]
+    fn cancel_float_bit_roundtrips_preserves_spill_and_origin_dependents() {
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let keys = env.selected_keys();
+        let f2b_key = keys.float64_to_bits.expect("float64_to_bits");
+        let b2f_key = keys.bits_to_float64.expect("bits_to_float64");
+        let copy_key = keys.copy_i64;
+        let f2b_row = env.constraint(f2b_key).unwrap();
+        let b2f_row = env.constraint(b2f_key).unwrap();
+        let gpr_class = f2b_row.operands[1].class;
+        let f64_class = f2b_row.operands[0].class;
+        let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let make_func = |spill_v2: bool, observe_b2f: bool, with_work: bool| {
+            let mut vregs = vec![
+                VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    class: f64_class,
+                    scalar_type: f64_ty,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(1),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(1),
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(2),
+                    class: f64_class,
+                    scalar_type: f64_ty,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(2),
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(3),
+                    class: f64_class,
+                    scalar_type: f64_ty,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(3),
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ];
+            if observe_b2f {
+                vregs.push(VirtualRegister {
+                    id: VirtualRegisterId(4),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::StructuralObservation {
+                        instruction: SelectedInstructionId(2),
+                        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                        byte_offset: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+            }
+            let mut b2f_prov = SelectedInstructionProvenance::default();
+            if with_work {
+                b2f_prov
+                    .work
+                    .push(operation_evidence::provenance::WorkSettlement {
+                        site: operation_evidence::provenance::PsiProvenance::Operation(
+                            semantic_vocabulary::OperationId::new(10).unwrap(),
+                        ),
+                        units: 3,
+                    });
+            }
+            let mut insts = vec![
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::Float64ToBits,
+                    constraint: f2b_key,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(0),
+                            access: RegisterOperandAccess::Use,
+                            class: f64_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: VirtualRegisterId(1),
+                            access: RegisterOperandAccess::Def,
+                            class: gpr_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ],
+                    implicit_uses: f2b_row.implicit_uses.clone(),
+                    implicit_defs: f2b_row.implicit_defs.clone(),
+                    clobbers: f2b_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::BitsToFloat64,
+                    constraint: b2f_key,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(1),
+                            access: RegisterOperandAccess::Use,
+                            class: gpr_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: VirtualRegisterId(2),
+                            access: RegisterOperandAccess::Def,
+                            class: f64_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ],
+                    implicit_uses: b2f_row.implicit_uses.clone(),
+                    implicit_defs: b2f_row.implicit_defs.clone(),
+                    clobbers: b2f_row.clobbers.clone(),
+                    provenance: b2f_prov,
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::CopyI64,
+                    constraint: copy_key,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(2),
+                            access: RegisterOperandAccess::Use,
+                            class: f64_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: VirtualRegisterId(3),
+                            access: RegisterOperandAccess::Def,
+                            class: f64_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ];
+            if observe_b2f {
+                insts.push(SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::CopyI64,
+                    constraint: copy_key,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(4),
+                            access: RegisterOperandAccess::Use,
+                            class: gpr_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: VirtualRegisterId(4),
+                            access: RegisterOperandAccess::Def,
+                            class: gpr_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+            }
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: if spill_v2 {
+                        vec![SelectedLocalStorageSlot {
+                            id: selected_instructions::LocalStorageSlotId::Spill {
+                                register: VirtualRegisterId(2),
+                            },
+                            byte_size: 8,
+                            alignment: 8,
+                        }]
+                    } else {
+                        vec![]
+                    },
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: vec![],
+                    structural_block_parameters: vec![],
+                    virtual_registers: vregs,
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                    instructions: insts,
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(4),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        let mut plain = make_func(false, false, false);
+        cancel_float_bit_roundtrips(&mut plain);
+        assert_eq!(plain.blocks[0].instructions.len(), 2);
+        assert!(
+            !plain.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.id == SelectedInstructionId(2)),
+            "redundant BitsToFloat64 should be eliminated in the plain twin"
+        );
+        assert_eq!(
+            plain.blocks[0].instructions[1].operands[0].virtual_register,
+            VirtualRegisterId(0)
+        );
+
+        let mut spilled = make_func(true, false, false);
+        cancel_float_bit_roundtrips(&mut spilled);
+        assert!(
+            spilled.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.id == SelectedInstructionId(2)),
+            "BitsToFloat64 defining a spill-referenced register must not be deleted"
+        );
+        assert!(
+            spilled
+                .virtual_registers
+                .iter()
+                .any(|r| r.id == VirtualRegisterId(2))
+        );
+
+        let mut observed = make_func(false, true, false);
+        cancel_float_bit_roundtrips(&mut observed);
+        assert!(
+            observed.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.id == SelectedInstructionId(2)),
+            "BitsToFloat64 referenced by StructuralObservation must not be deleted"
+        );
+
+        let mut with_work = make_func(false, false, true);
+        cancel_float_bit_roundtrips(&mut with_work);
+        assert!(
+            with_work.blocks[0]
+                .instructions
+                .iter()
+                .any(|inst| inst.id == SelectedInstructionId(2)),
+            "BitsToFloat64 carrying provenance work must not be deleted"
+        );
+    }
+
+    #[test]
+    fn fold_branchless_float_minmax_diamonds_guards_flags_and_settlements() {
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let keys = env.selected_keys();
+        let float_key = keys.ieee_float_arithmetic.expect("ieee_float_arithmetic");
+        let float_row = env.constraint(float_key).unwrap();
+        let cmpz_key = keys.compare_i64_zero;
+        let cmpz_row = env.constraint(cmpz_key).unwrap();
+        let br_key = keys.conditional_branch;
+        let br_row = env.constraint(br_key).unwrap();
+        let f64_class = float_row.operands[0].class;
+        let gpr_class = cmpz_row.operands[0].class;
+        let flag_units = env
+            .physical()
+            .model()
+            .view_named("condition_flags")
+            .unwrap()
+            .units
+            .clone();
+        let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let make_settlement = |block: SelectedBlockId| SelectedBoundarySettlement {
+            block,
+            instruction_index: 0,
+            settlement:
+                selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                    edge: EdgeId::new(1).unwrap(),
+                    execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                        target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                    ),
+                    boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                    source: ValueId::new(1).unwrap(),
+                },
+        };
+
+        let make_func = |join_reads_flags: bool, settled_block: Option<u32>| {
+            let join_insts = if join_reads_flags {
+                vec![SelectedInstruction {
+                    id: SelectedInstructionId(20),
+                    kind: SelectedInstructionKind::MaterializeBooleanEqual,
+                    constraint: keys.materialize_boolean,
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: VirtualRegisterId(4),
+                        access: RegisterOperandAccess::Def,
+                        class: gpr_class,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: flag_units.clone(),
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                }]
+            } else {
+                vec![]
+            };
+            let arm_binding = |arg_vreg: VirtualRegisterId, arg_val: u64| SelectedValueBinding {
+                semantic: ValueBinding {
+                    argument: ValueId::new(arg_val).unwrap(),
+                    parameter: ValueId::new(10).unwrap(),
+                    scalar_type: f64_ty,
+                },
+                transport: SelectedValueTransport::Registers {
+                    argument: arg_vreg,
+                    parameter: VirtualRegisterId(3),
+                },
+            };
+            SelectedFunction {
+                contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                    machine: MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: settled_block
+                        .into_iter()
+                        .map(|b| make_settlement(SelectedBlockId(b)))
+                        .collect(),
+                    structural_block_parameters: vec![],
+                    virtual_registers: vec![
+                        VirtualRegister {
+                            id: VirtualRegisterId(0),
+                            class: f64_class,
+                            scalar_type: f64_ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(1).unwrap(),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(1),
+                            class: f64_class,
+                            scalar_type: f64_ty,
+                            origin: VirtualRegisterOrigin::EntryParameter {
+                                source_value: ValueId::new(2).unwrap(),
+                                parameter_index: 1,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(2),
+                            class: gpr_class,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(1),
+                                operand: 2,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(3),
+                            class: f64_class,
+                            scalar_type: f64_ty,
+                            origin: VirtualRegisterOrigin::BlockParameter {
+                                source_value: ValueId::new(10).unwrap(),
+                                block: SelectedBlockId(3),
+                                parameter_index: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                        VirtualRegister {
+                            id: VirtualRegisterId(4),
+                            class: gpr_class,
+                            scalar_type: u64_ty,
+                            origin: VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(20),
+                                operand: 0,
+                            },
+                            definition_site: None,
+                            entry_fixed_view: None,
+                        },
+                    ],
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![
+                    SelectedBlock {
+                        id: SelectedBlockId(0),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                        instructions: vec![
+                            SelectedInstruction {
+                                id: SelectedInstructionId(1),
+                                kind: SelectedInstructionKind::NearestIeeeFloatArithmetic {
+                                    form: IeeeFloatArithmeticForm {
+                                        operation: FloatOp::Compare(FloatCmp::Less),
+                                        format: IeeeFloatFormat::Binary64,
+                                    },
+                                },
+                                constraint: float_key,
+                                operands: vec![
+                                    SelectedOperand {
+                                        operand: 0,
+                                        virtual_register: VirtualRegisterId(0),
+                                        access: RegisterOperandAccess::Use,
+                                        class: f64_class,
+                                        fixed_view: None,
+                                        tied_to: None,
+                                        early_clobber: false,
+                                    },
+                                    SelectedOperand {
+                                        operand: 1,
+                                        virtual_register: VirtualRegisterId(1),
+                                        access: RegisterOperandAccess::Use,
+                                        class: f64_class,
+                                        fixed_view: None,
+                                        tied_to: None,
+                                        early_clobber: false,
+                                    },
+                                    SelectedOperand {
+                                        operand: 2,
+                                        virtual_register: VirtualRegisterId(2),
+                                        access: RegisterOperandAccess::Def,
+                                        class: gpr_class,
+                                        fixed_view: None,
+                                        tied_to: None,
+                                        early_clobber: false,
+                                    },
+                                ],
+                                implicit_uses: vec![],
+                                implicit_defs: vec![],
+                                clobbers: vec![],
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            SelectedInstruction {
+                                id: SelectedInstructionId(2),
+                                kind: SelectedInstructionKind::CompareI64Zero,
+                                constraint: cmpz_key,
+                                operands: vec![SelectedOperand {
+                                    operand: 0,
+                                    virtual_register: VirtualRegisterId(2),
+                                    access: RegisterOperandAccess::Use,
+                                    class: gpr_class,
+                                    fixed_view: None,
+                                    tied_to: None,
+                                    early_clobber: false,
+                                }],
+                                implicit_uses: cmpz_row.implicit_uses.clone(),
+                                implicit_defs: cmpz_row.implicit_defs.clone(),
+                                clobbers: cmpz_row.clobbers.clone(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                        ],
+                        terminator: SelectedTerminator::ConditionalBranch {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(3),
+                                kind: SelectedInstructionKind::ConditionalBranchNonZero,
+                                constraint: br_key,
+                                operands: vec![],
+                                implicit_uses: br_row.implicit_uses.clone(),
+                                implicit_defs: br_row.implicit_defs.clone(),
+                                clobbers: br_row.clobbers.clone(),
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            when_nonzero: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(EdgeId::new(1).unwrap()),
+                                block: SelectedBlockId(1),
+                                source_target: BlockId::new(2).unwrap(),
+                                bindings: vec![],
+                                structural_bindings: vec![],
+                                structural_case: None,
+                                work: vec![],
+                            },
+                            when_zero: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(EdgeId::new(2).unwrap()),
+                                block: SelectedBlockId(2),
+                                source_target: BlockId::new(3).unwrap(),
+                                bindings: vec![],
+                                structural_bindings: vec![],
+                                structural_case: None,
+                                work: vec![],
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(1),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+                        instructions: vec![],
+                        terminator: SelectedTerminator::Jump {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(4),
+                                kind: SelectedInstructionKind::Jump,
+                                constraint: keys.jump,
+                                operands: vec![],
+                                implicit_uses: vec![],
+                                implicit_defs: vec![],
+                                clobbers: vec![],
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            successor: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(EdgeId::new(3).unwrap()),
+                                block: SelectedBlockId(3),
+                                source_target: BlockId::new(4).unwrap(),
+                                bindings: vec![arm_binding(VirtualRegisterId(0), 1)],
+                                structural_bindings: vec![],
+                                structural_case: None,
+                                work: vec![],
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(2),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(3).unwrap()),
+                        instructions: vec![],
+                        terminator: SelectedTerminator::Jump {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(5),
+                                kind: SelectedInstructionKind::Jump,
+                                constraint: keys.jump,
+                                operands: vec![],
+                                implicit_uses: vec![],
+                                implicit_defs: vec![],
+                                clobbers: vec![],
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            successor: SelectedSuccessor {
+                                role: SelectedSuccessorRole::Semantic,
+                                psi_edge: Some(EdgeId::new(4).unwrap()),
+                                block: SelectedBlockId(3),
+                                source_target: BlockId::new(4).unwrap(),
+                                bindings: vec![arm_binding(VirtualRegisterId(1), 2)],
+                                structural_bindings: vec![],
+                                structural_case: None,
+                                work: vec![],
+                            },
+                        },
+                    },
+                    SelectedBlock {
+                        id: SelectedBlockId(3),
+                        origin: SelectedBlockOrigin::Source(BlockId::new(4).unwrap()),
+                        instructions: join_insts,
+                        terminator: SelectedTerminator::Return {
+                            instruction: SelectedInstruction {
+                                id: SelectedInstructionId(6),
+                                kind: SelectedInstructionKind::ReturnUnit,
+                                constraint: keys.return_unit,
+                                operands: vec![],
+                                implicit_uses: vec![],
+                                implicit_defs: vec![],
+                                clobbers: vec![],
+                                provenance: SelectedInstructionProvenance::default(),
+                            },
+                            psi_return_edge: EdgeId::new(5).unwrap(),
+                        },
+                    },
+                ]
+                .into(),
+            }
+        };
+
+        let mut plain = make_func(false, None);
+        assert!(
+            fold_branchless_float_minmax_diamonds(&mut plain, &env),
+            "should fold float min diamond when flags are dead and blocks are unsettled"
+        );
+        assert_eq!(plain.blocks.len(), 2);
+
+        for (label, join_flags, settled_block) in [
+            ("join block reads flags", true, None),
+            ("condition block has settlement", false, Some(0)),
+            ("arm block has settlement", false, Some(1)),
+        ] {
+            let mut func = make_func(join_flags, settled_block);
+            assert!(
+                !fold_branchless_float_minmax_diamonds(&mut func, &env),
+                "must not fold float minmax diamond when {label}"
+            );
+            assert_eq!(func.blocks.len(), 4);
+        }
     }
 }
