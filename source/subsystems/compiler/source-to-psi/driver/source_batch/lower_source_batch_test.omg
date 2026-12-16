@@ -303,6 +303,90 @@ public machine test_runtime_call_keeps_the_loaded_callee_ahead_of_its_arguments(
     check(work.lowered.arg_count == 1 && work.lowered.args[0] == 4);
 }
 
+public machine test_named_local_call_checks_the_binding_and_scalar_operands()
+    satisfies MachineValueTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let local: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine fetch() -> i32 { let op: Read = read; op(next()) } machine read(x: i32) -> i32 { x } machine next() -> i32 { 7 }";
+    check(|envelope|::parse_through_check_text(local, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let call: |ir|::LoweredInst = work.lowered.insts[4];
+    check(call.op == |ir|::OP_INDIRECT_CALL && call.arg_a == 3 && work.lowered.args[0] == 4);
+    check(|ir|::stored_callee(@work.lowered, 0, 4) == work.lowered.insts[0].arg_a);
+    check(|ir|::stored_callee(@work.lowered, 1, 4) == 0);
+    let binding: u64 = work.lowered.locals[0].sym_id as u64;
+    check(binding > 0 && binding <= work.typed.callable_contracts.length);
+    check(work.typed.callable_contracts[binding - 1].plain_closed);
+
+    work.lowered.insts[4].arg_a = 4;
+    refuse(@mutable work);
+    work.lowered.insts[4] = call;
+    work.lowered.insts[4].type_id = |types|::TYPE_BOOL;
+    refuse(@mutable work);
+    work.lowered.insts[4] = call;
+    work.lowered.args[0] = 3;
+    refuse(@mutable work);
+    work.lowered.args[0] = 4;
+    work.lowered.locals[0].is_mutable = true;
+    check(|ir|::stored_callee(@work.lowered, 0, 4) == 0);
+
+    let unit: @[u8] = "data F = machine() reaches none; machine main() { let op: F = done; op(); } machine done() {}";
+    check(|envelope|::parse_through_check_text(unit, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+    let derived: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine fetch() -> i32 { let op: Read = read; op(1) } machine read(x: i32) -> i32 terminates? { x }";
+    check(|envelope|::parse_through_check_text(derived, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+
+    machine refuse(
+        state: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(!|envelope|::check_lowered(@state.lowered, @state.typed, @mutable state.verdict));
+        check(state.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    }
+}
+
+public machine test_local_call_requires_a_closed_target_and_contract()
+    satisfies MachineValueTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    refuse(
+        "data Read = machine(x: i32) -> i32 reaches none; machine fetch() -> i32 { let op: Read = read; op(1) } machine read(x: i32) -> i32 requires x > 0 { x }",
+        @mutable work
+    );
+    refuse(
+        "data Read = machine(x: i32) -> i32 reaches none; machine fetch() -> i32 crashes? Trap { let op: Read = read; op(0) } machine read(x: i32) -> i32 crashes? Trap { crash Trap; }",
+        @mutable work
+    );
+    refuse(
+        "data Read = machine(x: i32) -> i32 reaches none ensures result > 10; machine fetch() -> i32 { let op: Read = read; op(1) } machine read(x: i32) -> i32 { x }",
+        @mutable work
+    );
+    // A parameter uses its own signature and has no named target in this body.
+    let parameter: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine via(op: Read, x: i32) -> i32 { op(x) }";
+    check(|envelope|::parse_through_check_text(parameter, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    refuse(
+        "data Read = machine(x: u32) -> u32 reaches none; machine fetch() -> u32 { let op: Read = read; op(1) } machine read(x: u32) -> u32 requires x > 0 { x }",
+        @mutable work
+    );
+    // Public optional termination does not satisfy the alias guarantee.
+    refuse(
+        "data Read = machine(x: i32) -> i32 reaches none; machine fetch() -> i32 { let op: Read = read; op(1) } public machine read(x: i32) -> i32 terminates? { x }",
+        @mutable work
+    );
+
+    machine refuse(
+        source: @[u8],
+        state: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, state) in |envelope|::ParseThroughCheckResult::CheckRefused);
+        check(state.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    }
+}
+
 public machine test_stored_machine_has_a_value_and_a_checked_declaration()
     satisfies MachineValueTests::run
     crashes? Trap

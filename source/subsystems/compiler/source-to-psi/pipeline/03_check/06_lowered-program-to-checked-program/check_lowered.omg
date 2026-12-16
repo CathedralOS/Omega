@@ -28,6 +28,7 @@ use field_restoration.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
 use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
+use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {checked_program}/checked_program_verdict.omg as cverdict;
 use {stage06_control_flow_check}/graph.omg as s6_cf;
 use {stage06_effects}/crashes.omg as s6_crash;
@@ -4357,6 +4358,91 @@ machine fits_distance(
     }
 }
 
+// The signature and operand uses have already been checked. A named
+// selection must also fit the binding for every call, even when these
+// particular arguments happen to satisfy a stronger precondition.
+machine valid_stored_contract(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    workspace: @MachineCheckWorkspace,
+    id: u64,
+    operand: u64
+) -> bool {
+    transition {
+        id == 0 || id > program.machines.length || id > program.reach.counts.length || operand == 0 || operand > program.insts.length -> false,
+        _ -> {
+            let row: |lpir|::LoweredMachine = program.machines[id - 1];
+            let effects: CrashContract = workspace.contracts[id - 1];
+            let local: u64 = program.insts[operand - 1].arg_a as u64;
+            transition {
+                !closed_binding(program, typed, local) || program.reach.counts[id - 1] != 0 -> false,
+                !(program.guarantees[id - 1] in |lpir|::ScalarGuarantee::Absent) || program.residual_requires[id - 1] -> false,
+                program.comparison_count != 0 && (!|lpir|::comparison_index_ready(program) || |lpir|::first_comparison_for_owner(program, id - 1) != 0) -> false,
+                effects.trap.may_crash || effects.abort.may_crash || effects.guaranteed -> false,
+                // Private declarations may discharge optional termination in their bodies.
+                program.progress[id - 1].may_diverge || !nonwaiting(typed, row.sym_id as u64) -> false,
+                row.return_type != |tside|::TYPE_UNIT && !scalar(typed, row.return_type) -> false,
+                _ -> unrestricted(program, typed, row.param_start as u64, row.param_count as u64)
+            }
+        }
+    }
+
+    machine closed_binding(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        local: u64
+    ) -> bool {
+        transition {
+            local == 0 || local > program.locals.length -> false,
+            _ -> closed_symbol(typed, program.locals[local - 1].sym_id as u64)
+        }
+    }
+
+    machine closed_symbol(
+        typed: @|tside|::TypedSyntaxSideTable,
+        binding: u64
+    ) -> bool {
+        transition {
+            binding == 0 || binding > typed.callable_contracts.length -> false,
+            _ -> typed.callable_contracts[binding - 1].plain_closed
+        }
+    }
+
+    machine nonwaiting(
+        typed: @|tside|::TypedSyntaxSideTable,
+        symbol: u64
+    ) -> bool {
+        transition {
+            symbol == 0 || symbol > typed.waiting.length -> false,
+            _ ->
+                typed.waiting[symbol - 1].suspend_modality == |semantics|::MODALITY_NEVER && typed.waiting[symbol - 1].block_modality == |semantics|::MODALITY_NEVER
+        }
+    }
+
+    machine scalar(
+        typed: @|tside|::TypedSyntaxSideTable,
+        ty: u32
+    ) -> bool {
+        ty == |tside|::TYPE_BOOL || |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_INT
+    }
+
+    machine unrestricted(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        first: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 -> true,
+            first >= program.locals.length || first >= (program.local_count as u64) -> false,
+            !(program.locals[first].entry_range in |lpir|::EntryRange::Unrestricted) || !scalar(typed, program.locals[first].type_id) -> false,
+            _ -> unrestricted(program, typed, first + 1, remaining - 1)
+        }
+    }
+}
+
 machine check_instruction(
     program: @|lpir|::LoweredProgram,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -5454,6 +5540,8 @@ machine check_instruction(
             };
         },
         op == |lpir|::OP_INDIRECT_CALL -> {
+            // A reused workspace may have a direct call in this slot from a prior check.
+            workspace.calls.callees[inst_slot] = 0u16;
             check_ssa_use(inst.arg_a, inst_id, block_local_slot, machine_idx, block_idx, inst_id, workspace, verdict);
             match |cverdict|::is_ok(verdict) && inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < program.insts.length && inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS {
                 false -> {
@@ -5472,8 +5560,10 @@ machine check_instruction(
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
                         true -> {
                             check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict);
-                            match |cverdict|::is_ok(verdict) && !indirect_args_match(program, typed, param_start, inst.arg_b as u64, 0u64, param_count) {
-                                true ->
+                            let call_block: u64 = block_idx as u64;
+                            match {
+                                !|cverdict|::is_ok(verdict) -> {},
+                                call_block == 0 || call_block > program.blocks.length || !indirect_args_match(program, typed, param_start, inst.arg_b as u64, 0u64, param_count) ->
                                     |cverdict|::record_refusal(
                                         verdict,
                                         |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET,
@@ -5482,7 +5572,37 @@ machine check_instruction(
                                         inst_id,
                                         inst.arg_a
                                     ),
-                                false -> {}
+                                _ -> {
+                                    let stored_spec: u32 = |lpir|::stored_callee(program, program.blocks[call_block - 1].inst_start as u64, inst_slot);
+                                    match stored_spec != |lpir|::MACHINE_NONE {
+                                        true -> {
+                                            let stored_id: u32 = |lpir|::find_machine_by_spec(program, stored_spec);
+                                            match valid_stored_contract(program, typed, workspace, stored_id as u64, inst.arg_a as u64) {
+                                                false ->
+                                                    |cverdict|::record_refusal(
+                                                        verdict,
+                                                        |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET,
+                                                        machine_idx,
+                                                        block_idx,
+                                                        inst_id,
+                                                        inst.arg_a
+                                                    ),
+                                                true ->
+                                                    |call_progress|::record(
+                                                        @mutable workspace.calls,
+                                                        program,
+                                                        typed,
+                                                        machine_idx,
+                                                        stored_id,
+                                                        block_idx,
+                                                        inst_id,
+                                                        verdict
+                                                    )
+                                            };
+                                        },
+                                        false -> {}
+                                    };
+                                }
                             };
                         }
                     };

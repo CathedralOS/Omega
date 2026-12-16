@@ -281,7 +281,8 @@ machine body_mask(
     transition {
         remaining == 0 -> mask,
         at >= program.insts.length -> 4,
-        program.insts[at].op != |ir|::OP_CALL -> body_mask(program, graph, waits, at + 1, remaining - 1, mask),
+        program.insts[at].op != |ir|::OP_CALL && (program.insts[at].op != |ir|::OP_INDIRECT_CALL || graph.callees[at] == 0) ->
+            body_mask(program, graph, waits, at + 1, remaining - 1, mask),
         _ -> {
             let id: u64 = graph.callees[at] as u64;
             transition {

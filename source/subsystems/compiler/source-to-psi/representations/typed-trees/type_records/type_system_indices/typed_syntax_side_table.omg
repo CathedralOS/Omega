@@ -269,6 +269,9 @@ public data WaitingContract [copy] {
 public data CallableContract [copy] {
     signature: u32;
     service_reach_is_explicit: bool;
+    // True only for the closed signature fragment with no additional
+    // promises to prove when substituting a named machine.
+    plain_closed: bool;
 }
 
 // The receiver helper returns the Build loan. Registration borrows

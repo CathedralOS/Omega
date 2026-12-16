@@ -1203,7 +1203,12 @@ machine type_callable(
                         true -> {
                             typed.callable_contracts[(scope - 1) as u64] = |tside|::CallableContract {
                                 signature: scope,
-                                service_reach_is_explicit: declaration.service_reach_is_explicit
+                                service_reach_is_explicit: declaration.service_reach_is_explicit,
+                                // The explicit empty reach is itself one clause. Any
+                                // further clause needs its own substitution proof.
+                                plain_closed: declaration.service_reach_is_explicit && declaration.service_reaches.count == 0 && !declaration.service_reach_is_installation_bound
+                                    && declaration.clauses.count == 1 && declaration.terminates_guarantee && declaration.ranking_subjects.count == 0
+                                    && declaration.invokes.count == 0 && declaration.suspend_modality == |semantics|::MODALITY_NEVER && declaration.block_modality == |semantics|::MODALITY_NEVER
                             };
                         },
                         false -> {}
