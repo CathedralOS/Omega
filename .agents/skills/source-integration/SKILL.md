@@ -77,6 +77,9 @@ codec check found non-tail recursion in a Boolean chain at this step. Use
 a final transition arm for recursion, keep its decreasing measure and all
 refusal branches, then rerun the same checks. A passing check still needs
 execution through both Psi and native.
+For a one-based machine or block ID, guard both ends before subtracting
+one. A test assertion without an `ensures` clause does not transfer that
+range to the following access. Use a branch that exits on invalid input.
 
 When two checks fail creating package review sessions, check disk space
 and inode availability at the temporary path. Concurrent builds copy

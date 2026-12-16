@@ -1,8 +1,8 @@
-use {checked_program}/checked_program_verdict.omg as checked;
-use {lowered_program_to_checked_program}/check_lowered.omg as checker;
 // Resolve and type the selected inline forwarding call against its helper.
 // After the shared module imports are bound, finish the target helper body
 // and nested declarations using the parameters from that first demand.
+use {checked_program}/checked_program_verdict.omg as checked;
+use {lowered_program_to_checked_program}/check_lowered.omg as checker;
 use source-syntax/source_syntax.omg as syntax;
 use driver/source_batch/resolve_source_batch.omg as bindings;
 use driver/source_batch/type_source_batch.omg as pages;

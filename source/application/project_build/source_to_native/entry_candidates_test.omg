@@ -1319,14 +1319,29 @@ machine checked_helper(
     let source: u64 = storage.names.source_id;
     require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types));
     let entry: u64 = storage.shapes.policy.entry_id as u64;
-    require_true(entry > 0 && entry <= storage.shapes.policy.lowered.program.machines.length);
+    match entry > 0 && entry <= storage.shapes.policy.lowered.program.machines.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     require_true(storage.shapes.policy.lowered.program.machines[entry - 1].sym_id == owner.machine);
     require_true(storage.shapes.policy.verdict.admitted && storage.shapes.policy.verdict.checked_machine_count == storage.shapes.policy.lowered.program.machine_count);
     let spec: u32 = |prepared|::find_monomorphic_spec(@storage.shapes.policy.lowered.facts.specs, helper);
     let target: u64 = |lowered|::find_machine_by_spec(@storage.shapes.policy.lowered.program, spec) as u64;
-    require_true(target > 0 && target <= storage.shapes.policy.lowered.program.machines.length);
+    match target > 0 && target <= storage.shapes.policy.lowered.program.machines.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     let block: u64 = storage.shapes.policy.lowered.program.machines[target -1].entry_block as u64;
-    require_true(block > 0 && block <= storage.shapes.policy.lowered.program.blocks.length);
+    match block > 0 && block <= storage.shapes.policy.lowered.program.blocks.length {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
     let terminator: u8 = storage.shapes.policy.lowered.program.blocks[block - 1].terminator_kind;
     storage.shapes.policy.lowered.program.blocks[block - 1].terminator_kind = |lowered|::TERM_NONE;
     require_true(|plans|::forwards_to(@storage.shapes.policy, owner, helper, source));

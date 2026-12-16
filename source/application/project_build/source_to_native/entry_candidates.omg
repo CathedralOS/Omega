@@ -1,6 +1,6 @@
-use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 // The application owns the target slot and installed package inventory.
 // Keep target-specific tables out of the source-to-Psi frontend.
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed;
 use entry_identity.omg as identity;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_plan.omg as plans;
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_storage.omg as storage_parent;
