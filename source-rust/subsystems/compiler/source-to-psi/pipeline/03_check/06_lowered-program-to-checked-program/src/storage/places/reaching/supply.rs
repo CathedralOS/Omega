@@ -777,11 +777,31 @@ impl<'a> Storage<'a> {
                 if self.stored_at(*source, path, concerns)? != *sum {
                     return Ok(None);
                 }
-                let mut entering = cases.iter().filter(|edge| edge.target == into);
-                Ok(entering.next().map(|first| {
-                    entering.fold(case_selection(first.case, excluded), |reached, edge| {
-                        reached.merge(case_selection(edge.case, excluded))
-                    })
+                let mut tag_mask = SumTagMask::empty();
+                for edge in cases {
+                    if edge.target == into {
+                        tag_mask.insert_variant(index(edge.case.get()));
+                    }
+                }
+                if tag_mask.is_empty() {
+                    return Ok(None);
+                }
+                Ok(Some(match excluded {
+                    None => match tag_mask.exact_variant() {
+                        Some(only_slot) => {
+                            let case_id = StructuralCaseId::new((only_slot + 1) as u64)
+                                .expect("dense case identity");
+                            Reached::Case(case_id)
+                        }
+                        None => Reached::Unknown,
+                    },
+                    Some(excluded_case) => {
+                        if !tag_mask.contains(index(excluded_case.get())) {
+                            Reached::ExcludedCase
+                        } else {
+                            Reached::Unknown
+                        }
+                    }
                 }))
             }
             Terminator::Conditional {

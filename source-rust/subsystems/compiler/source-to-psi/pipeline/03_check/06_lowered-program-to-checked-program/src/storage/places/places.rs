@@ -117,7 +117,8 @@ use views::Backing;
 
 pub(crate) use bindings::{AtCall, InputPlaces, clause_input};
 use bindings::{Held, Observed, extended, position_of};
-use bitset::{CrossedEntries, InlineBitset};
+use bitset::CrossedEntries;
+pub(crate) use bitset::{InlineBitset, SumTagMask};
 pub(crate) use lineage::overlap;
 use lineage::{
     CallWriteAccess, StorageEffect, asked_root, is_shared_view, is_stored_view,

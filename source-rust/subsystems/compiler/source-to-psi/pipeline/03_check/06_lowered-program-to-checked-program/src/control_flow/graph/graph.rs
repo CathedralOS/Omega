@@ -5,6 +5,7 @@ operation positions for ordering within a block. Extra table edges participate
 even when no terminator owns them: they conservatively remove availability.
 */
 
+use crate::storage::places::InlineBitset;
 use semantic_vocabulary::{BlockId, EdgeId, MachineId};
 use terminal_check_tables::edges::Destination;
 use terminal_check_tables::{
@@ -33,7 +34,7 @@ pub(crate) struct Graph {
     tables_edges: Vec<(BlockId, Destination)>,
     cleanup_counts: Vec<usize>,
     block_ends: Vec<usize>,
-    cyclic_blocks: Vec<bool>,
+    cyclic_blocks: InlineBitset,
 }
 
 fn index(raw: u64) -> usize {
@@ -184,13 +185,8 @@ impl Graph {
             .collect();
         let dominance = dominance_forest(&incoming_positions, &ordered_positions, &roots)
             .ok_or_else(|| refuse("control graph has no complete dominance forest"))?;
-        let cyclic_blocks = cyclic_blocks(
-            &incoming_offsets,
-            &predecessor_blocks,
-            &succ_offsets,
-            &succ_targets,
-            &ordered,
-        );
+        let cyclic_blocks =
+            crate::control_flow::csr_scc::cyclic_blocks_csr(&succ_offsets, &succ_targets, &ordered);
         Ok(Self {
             machine,
             dominance,
@@ -225,10 +221,11 @@ impl Graph {
     }
     /// Whether `block` belongs to a control-flow cycle in the table-edge graph.
     pub(crate) fn in_cycle(&self, block: BlockId) -> Checked<bool> {
-        self.cyclic_blocks
-            .get(index(block.get()))
-            .copied()
-            .ok_or_else(|| self.refuse(Construct::Block(block)))
+        let slot = index(block.get());
+        if slot >= self.block_count() {
+            return Err(self.refuse(Construct::Block(block)));
+        }
+        Ok(self.cyclic_blocks.contains(slot))
     }
     /// One past the largest operation identity the machine holds.
     pub(crate) fn operation_count(&self) -> usize {
@@ -457,63 +454,4 @@ fn ordered_blocks(
     }
     postorder.reverse();
     postorder
-}
-
-fn cyclic_blocks(
-    pred_offsets: &[usize],
-    pred_blocks: &[BlockId],
-    succ_offsets: &[usize],
-    succ_targets: &[BlockId],
-    reverse_postorder: &[BlockId],
-) -> Vec<bool> {
-    let count = succ_offsets.len().saturating_sub(1);
-    let mut cyclic = vec![false; count];
-    if count == 0 || succ_targets.is_empty() {
-        return cyclic;
-    }
-    // A DFS forest reverse postorder is a strict topological order iff no edge
-    // points to an equal-or-earlier RPO rank; acyclic machines skip Kosaraju.
-    let mut rpo_rank = vec![0usize; count];
-    for (rank, &block) in reverse_postorder.iter().enumerate() {
-        rpo_rank[index(block.get())] = rank;
-    }
-    let has_backedge = (0..count).any(|source_slot| {
-        let source_rank = rpo_rank[source_slot];
-        succ_targets[succ_offsets[source_slot]..succ_offsets[source_slot + 1]]
-            .iter()
-            .any(|target| rpo_rank[index(target.get())] <= source_rank)
-    });
-    if !has_backedge {
-        return cyclic;
-    }
-    let mut assigned = vec![false; count];
-    let mut component = Vec::new();
-    let mut pending = Vec::new();
-    for &root in reverse_postorder {
-        let root_slot = index(root.get());
-        if std::mem::replace(&mut assigned[root_slot], true) {
-            continue;
-        }
-        component.clear();
-        component.push(root_slot);
-        pending.push(root);
-        while let Some(block) = pending.pop() {
-            let slot = index(block.get());
-            for &predecessor in &pred_blocks[pred_offsets[slot]..pred_offsets[slot + 1]] {
-                let pred_slot = index(predecessor.get());
-                if !std::mem::replace(&mut assigned[pred_slot], true) {
-                    component.push(pred_slot);
-                    pending.push(predecessor);
-                }
-            }
-        }
-        if component.len() > 1
-            || succ_targets[succ_offsets[root_slot]..succ_offsets[root_slot + 1]].contains(&root)
-        {
-            for &slot in &component {
-                cyclic[slot] = true;
-            }
-        }
-    }
-    cyclic
 }

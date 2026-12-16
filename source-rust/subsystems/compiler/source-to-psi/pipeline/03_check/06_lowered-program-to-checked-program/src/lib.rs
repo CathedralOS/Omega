@@ -85,6 +85,7 @@ mod effects {
 }
 mod control_flow {
     pub(crate) mod arrivals;
+    pub(crate) mod csr_scc;
     #[path = "graph/graph.rs"]
     pub(crate) mod graph;
     #[path = "joins/joins.rs"]
