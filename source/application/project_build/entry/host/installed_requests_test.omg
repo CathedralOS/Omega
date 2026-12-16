@@ -268,6 +268,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
             receiver_root: 2,
             site: buffers.session.calls[index],
             result_tag: tag,
+            aggregate: false,
             scalar_count: match prepare {
                 true -> 0,
                 false -> 1
