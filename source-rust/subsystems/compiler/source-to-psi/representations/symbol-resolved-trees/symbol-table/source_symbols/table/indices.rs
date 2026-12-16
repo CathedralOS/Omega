@@ -40,6 +40,10 @@ impl<'a, K: Hash + Eq, V: Default> FlatIndexEntry<'a, K, V> {
 }
 
 impl<K, V> FlatIndexMap<K, V> {
+    pub(super) fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
     pub(super) fn with_capacity(expected: usize) -> Self {
         if expected == 0 {
             return Self::default();
@@ -177,24 +181,167 @@ impl<K, V> FlatIndexMap<K, V> {
 
 #[derive(Clone, Default)]
 pub(super) struct RootNameRows {
+    pub(super) base: Option<Arc<RootNameRows>>,
     pub(super) root_count: u32,
     pub(super) by_name: FlatIndexMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
     pub(super) by_leaf: FlatIndexMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
-    /* Root children of kind `Domain`, in root roster order. */
+    /* Root children of kind `Domain` added in this layer, in root roster order. */
     pub(super) domains: Vec<SymbolHandle>,
-    /* Root children of kind `Domain` bucketed by leaf segment, in root roster order. */
-    pub(super) domains_by_leaf: FlatIndexMap<Arc<str>, Vec<SymbolHandle>>,
+    /* Complete root children of kind `Domain` bucketed by leaf segment, in root roster order. */
+    pub(super) domains_by_leaf: Arc<FlatIndexMap<Arc<str>, Vec<SymbolHandle>>>,
 }
 
 impl RootNameRows {
     pub(super) fn with_capacity(root_count: usize) -> Self {
         Self {
+            base: None,
             root_count: 0,
             by_name: FlatIndexMap::with_capacity(root_count),
             by_leaf: FlatIndexMap::default(),
             domains: Vec::new(),
-            domains_by_leaf: FlatIndexMap::default(),
+            domains_by_leaf: Arc::default(),
         }
+    }
+
+    /// Return a mutable overlay of `current` that keeps any large base map
+    /// frozen behind `base: Some(...)` at depth at most 1.
+    pub(super) fn make_overlay(current: &mut Arc<Self>, expected_appended: usize) -> &mut Self {
+        if current.base.is_none() && current.root_count > 0 {
+            let base = Arc::clone(current);
+            let root_count = base.root_count;
+            let domains_by_leaf = Arc::clone(&base.domains_by_leaf);
+            *current = Arc::new(Self {
+                base: Some(base),
+                root_count,
+                by_name: FlatIndexMap::with_capacity(expected_appended),
+                by_leaf: FlatIndexMap::default(),
+                domains: Vec::new(),
+                domains_by_leaf,
+            });
+            Arc::get_mut(current).expect("fresh root-name overlay has unique owner")
+        } else {
+            Arc::make_mut(current)
+        }
+    }
+
+    pub(super) fn interned_name_key(&self, name: &str) -> Option<Arc<str>> {
+        self.by_name
+            .get_key_value(name)
+            .or_else(|| {
+                self.base
+                    .as_deref()
+                    .and_then(|b| b.by_name.get_key_value(name))
+            })
+            .map(|(key, _)| Arc::clone(key))
+    }
+
+    pub(super) fn interned_leaf_key(&self, leaf: &str) -> Option<Arc<str>> {
+        self.by_leaf
+            .get_key_value(leaf)
+            .or_else(|| {
+                self.base
+                    .as_deref()
+                    .and_then(|b| b.by_leaf.get_key_value(leaf))
+            })
+            .map(|(key, _)| Arc::clone(key))
+    }
+
+    pub(super) fn by_name_entries<'a>(
+        &'a self,
+        name: &str,
+    ) -> impl Iterator<Item = (u32, SymbolHandle)> + 'a {
+        let base_slice = self
+            .base
+            .as_deref()
+            .and_then(|base| base.by_name.get(name))
+            .map_or(&[][..], Vec::as_slice);
+        let local_slice = self.by_name.get(name).map_or(&[][..], Vec::as_slice);
+        base_slice
+            .iter()
+            .copied()
+            .chain(local_slice.iter().copied())
+    }
+
+    pub(super) fn domains_iter(&self) -> impl Iterator<Item = SymbolHandle> + '_ {
+        let base_slice = self
+            .base
+            .as_deref()
+            .map_or(&[][..], |base| base.domains.as_slice());
+        base_slice
+            .iter()
+            .copied()
+            .chain(self.domains.iter().copied())
+    }
+
+    pub(super) fn domains_with_leaf(&self, leaf: &str) -> &[SymbolHandle] {
+        self.domains_by_leaf.get(leaf).map_or(&[], Vec::as_slice)
+    }
+
+    fn visit_layer_matching_name(
+        &self,
+        name: &str,
+        include_leaf: bool,
+        visit: &mut impl FnMut(SymbolHandle),
+    ) {
+        let exact = self.by_name.get(name).map(Vec::as_slice);
+        let leaves = if include_leaf {
+            self.by_leaf.get(name).map(Vec::as_slice)
+        } else {
+            None
+        };
+        match (exact, leaves) {
+            (None, None) => {}
+            (Some(rows), None) | (None, Some(rows)) => {
+                for &(_, symbol) in rows {
+                    visit(symbol);
+                }
+            }
+            (Some(exact), Some(leaves)) => {
+                let (mut left, mut right) = (0usize, 0usize);
+                while left < exact.len() && right < leaves.len() {
+                    let (left_pos, left_sym) = exact[left];
+                    let (right_pos, right_sym) = leaves[right];
+                    match left_pos.cmp(&right_pos) {
+                        std::cmp::Ordering::Less => {
+                            visit(left_sym);
+                            left += 1;
+                        }
+                        std::cmp::Ordering::Greater => {
+                            visit(right_sym);
+                            right += 1;
+                        }
+                        std::cmp::Ordering::Equal => {
+                            visit(left_sym);
+                            if right_sym != left_sym {
+                                visit(right_sym);
+                            }
+                            left += 1;
+                            right += 1;
+                        }
+                    }
+                }
+                for &(_, symbol) in &exact[left..] {
+                    visit(symbol);
+                }
+                for &(_, symbol) in &leaves[right..] {
+                    visit(symbol);
+                }
+            }
+        }
+    }
+
+    pub(super) fn visit_matching_name(
+        &self,
+        name: &str,
+        include_leaf: bool,
+        mut visit: impl FnMut(SymbolHandle),
+    ) {
+        // Base ordinals are strictly smaller than overlay ordinals, so visiting
+        // `base` then `self` preserves exact ascending root roster order.
+        if let Some(base) = self.base.as_deref() {
+            base.visit_layer_matching_name(name, include_leaf, &mut visit);
+        }
+        self.visit_layer_matching_name(name, include_leaf, &mut visit);
     }
 }
 
@@ -285,7 +432,29 @@ pub(super) struct PreparedModuleImport {
 
 #[derive(Clone, Default)]
 pub(super) struct ModulePathIndex {
+    pub(super) base: Option<Arc<ModulePathIndex>>,
     pub(super) paths: FlatIndexMap<SymbolHandle, Arc<str>>,
+}
+
+impl ModulePathIndex {
+    pub(super) fn get(&self, symbol: &SymbolHandle) -> Option<&Arc<str>> {
+        self.paths
+            .get(symbol)
+            .or_else(|| self.base.as_deref().and_then(|base| base.paths.get(symbol)))
+    }
+
+    pub(super) fn make_overlay(current: &mut Arc<Self>, expected_appended: usize) -> &mut Self {
+        if current.base.is_none() && !current.paths.is_empty() {
+            let base = Arc::clone(current);
+            *current = Arc::new(Self {
+                base: Some(base),
+                paths: FlatIndexMap::with_capacity(expected_appended),
+            });
+            Arc::get_mut(current).expect("fresh module-path overlay has unique owner")
+        } else {
+            Arc::make_mut(current)
+        }
+    }
 }
 
 /*
@@ -297,6 +466,7 @@ pub(super) struct ModulePathIndex {
 */
 #[derive(Clone, Default)]
 pub(super) struct ModuleScopeIndex {
+    pub(super) base: Option<Arc<ModuleScopeIndex>>,
     /* `name` → (order, handle). */
     pub(super) by_name: FlatIndexMap<Arc<str>, Vec<(u32, SymbolHandle)>>,
     /* `display_path("::")` → (order, handle). */
@@ -311,9 +481,58 @@ pub(super) struct ModuleScopeIndex {
 impl ModuleScopeIndex {
     pub(super) fn with_capacity(entry_count: usize) -> Self {
         Self {
+            base: None,
             by_name: FlatIndexMap::with_capacity(entry_count),
             by_path: FlatIndexMap::with_capacity(entry_count),
             domain_leaves: FlatIndexMap::default(),
+        }
+    }
+
+    pub(super) fn make_overlay(current: &mut Arc<Self>, expected_appended: usize) -> &mut Self {
+        if current.base.is_none() && !current.by_name.is_empty() {
+            let base = Arc::clone(current);
+            *current = Arc::new(Self {
+                base: Some(base),
+                by_name: FlatIndexMap::with_capacity(expected_appended),
+                by_path: FlatIndexMap::with_capacity(expected_appended),
+                domain_leaves: FlatIndexMap::default(),
+            });
+            Arc::get_mut(current).expect("fresh module-scope overlay has unique owner")
+        } else {
+            Arc::make_mut(current)
+        }
+    }
+
+    pub(super) fn extend_by_name(&self, name: &str, out: &mut Vec<(u32, SymbolHandle)>) {
+        if let Some(base) = self.base.as_deref()
+            && let Some(entries) = base.by_name.get(name)
+        {
+            out.extend_from_slice(entries);
+        }
+        if let Some(entries) = self.by_name.get(name) {
+            out.extend_from_slice(entries);
+        }
+    }
+
+    pub(super) fn extend_by_path(&self, path: &str, out: &mut Vec<(u32, SymbolHandle)>) {
+        if let Some(base) = self.base.as_deref()
+            && let Some(entries) = base.by_path.get(path)
+        {
+            out.extend_from_slice(entries);
+        }
+        if let Some(entries) = self.by_path.get(path) {
+            out.extend_from_slice(entries);
+        }
+    }
+
+    pub(super) fn extend_domain_leaves(&self, leaf: &str, out: &mut Vec<(u32, SymbolHandle)>) {
+        if let Some(base) = self.base.as_deref()
+            && let Some(entries) = base.domain_leaves.get(leaf)
+        {
+            out.extend_from_slice(entries);
+        }
+        if let Some(entries) = self.domain_leaves.get(leaf) {
+            out.extend_from_slice(entries);
         }
     }
 }

@@ -148,11 +148,8 @@ impl SymbolTable {
         }
         let name = atom.symbol_name();
         self.root_name_rows()
-            .by_name
-            .get(name.as_ref())
-            .into_iter()
-            .flatten()
-            .map(|&(_, symbol)| symbol)
+            .by_name_entries(name.as_ref())
+            .map(|(_, symbol)| symbol)
             .find(|symbol| self.builtin_type_atom(*symbol) == Some(atom))
     }
 
@@ -244,11 +241,8 @@ impl SymbolTable {
 
     pub fn integer_family_symbol(&self, sign: IntegerSign) -> Option<SymbolHandle> {
         self.root_name_rows()
-            .by_name
-            .get(integer_family_name(sign))
-            .into_iter()
-            .flatten()
-            .map(|&(_, symbol)| symbol)
+            .by_name_entries(integer_family_name(sign))
+            .map(|(_, symbol)| symbol)
             .find(|symbol| self.integer_family(*symbol) == Some(sign))
     }
 
@@ -275,7 +269,7 @@ impl SymbolTable {
         &self,
         symbol: SymbolHandle,
     ) -> std::borrow::Cow<'_, str> {
-        match self.module_path_index.paths.get(&symbol) {
+        match self.module_path_index.get(&symbol) {
             Some(path) => std::borrow::Cow::Borrowed(path.as_ref()),
             None => std::borrow::Cow::Owned(self.display_path(symbol, "::")),
         }

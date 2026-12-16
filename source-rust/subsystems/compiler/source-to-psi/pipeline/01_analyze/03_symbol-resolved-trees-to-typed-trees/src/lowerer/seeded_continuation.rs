@@ -47,7 +47,7 @@ impl ProjectedTypingBase {
     }
 
     pub fn activate(
-        mut self,
+        self,
         sources: Arc<SourceMap>,
         current_sources: Arc<SourceMap>,
         bindings: Vec<SourceScopedTopLevelBinding>,
@@ -66,9 +66,8 @@ impl ProjectedTypingBase {
                 .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
             ]);
         }
-        self.0.replace_sources(Arc::clone(&sources));
         self.0
-            .activate_projected(sources, current_sources, bindings)
+            .activate_projected(sources, current_sources, bindings, true)
     }
 }
 
@@ -160,8 +159,12 @@ impl SeededTypingBase {
         current_sources: Arc<SourceMap>,
         bindings: Vec<SourceScopedTopLevelBinding>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        self.project_sources(&sources)?
-            .activate_projected(sources, current_sources, bindings)
+        self.project_sources(&sources)?.activate_projected(
+            sources,
+            current_sources,
+            bindings,
+            false,
+        )
     }
 
     /// Form the projection on the base itself, before binding any extension.
@@ -245,11 +248,22 @@ impl SeededTypingBase {
         sources: Arc<SourceMap>,
         current_sources: Arc<SourceMap>,
         bindings: Vec<SourceScopedTopLevelBinding>,
+        rebind_projected_base: bool,
     ) -> Result<Self, Vec<Diagnostic>> {
         let mut typed = Arc::unwrap_or_clone(self.typed);
         let mut resolved = Arc::unwrap_or_clone(self.resolved);
         let previous_symbols = std::mem::take(&mut typed.symbols);
-        let symbols = if Arc::ptr_eq(&sources, &current_sources) || sources == current_sources {
+        let symbols = if rebind_projected_base {
+            previous_symbols
+                .begin_projected_source_activation(sources, current_sources, bindings)
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+                    ]
+                })?
+                .finish()
+        } else if Arc::ptr_eq(&sources, &current_sources) || sources == current_sources {
             previous_symbols
                 .begin_source_activation(current_sources, bindings)
                 .map_err(|reason| {
@@ -261,15 +275,7 @@ impl SeededTypingBase {
                 .finish()
         } else {
             previous_symbols
-                .begin_source_activation(sources, bindings.clone())
-                .map_err(|reason| {
-                    vec![
-                        Diagnostic::error(reason)
-                            .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
-                    ]
-                })?
-                .finish()
-                .begin_source_activation(current_sources, bindings)
+                .begin_two_step_source_activation(sources, current_sources, bindings)
                 .map_err(|reason| {
                     vec![
                         Diagnostic::error(reason)

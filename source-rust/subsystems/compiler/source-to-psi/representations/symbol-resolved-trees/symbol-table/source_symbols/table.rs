@@ -677,6 +677,8 @@ impl Iterator for SymbolChildHandles<'_> {
 
 pub struct SymbolTableExtension {
     table: SymbolTable,
+    appended_roots: Vec<HandleSpan<Symbol>>,
+    bindings_or_sources_changed: bool,
 }
 
 impl SymbolTableExtension {
@@ -685,16 +687,16 @@ impl SymbolTableExtension {
         declarations: impl IntoIterator<Item = (SymbolKind, SymbolNameRef<'name>)>,
     ) -> Vec<SymbolHandle> {
         let root = self.table.root;
-        self.table.namespace_indexes_current = false;
-        SymbolTableBuilder::child_handles(
-            self.table.append_children_raw(
-                root,
-                declarations
-                    .into_iter()
-                    .map(|(kind, name)| (SymbolHandle::invalid(), kind, name)),
-            ),
-        )
-        .collect()
+        let span = self.table.append_children_raw(
+            root,
+            declarations
+                .into_iter()
+                .map(|(kind, name)| (SymbolHandle::invalid(), kind, name)),
+        );
+        if self.table.namespace_indexes_current && !span.is_empty() {
+            self.appended_roots.push(span);
+        }
+        SymbolTableBuilder::child_handles(span).collect()
     }
 
     /* Append beneath an existing declaration while retaining its exact node. */
@@ -703,13 +705,16 @@ impl SymbolTableExtension {
         parent: SymbolHandle,
         children: impl IntoIterator<Item = (SymbolKind, SymbolNameRef<'name>)>,
     ) -> HandleSpan<Symbol> {
-        self.table.namespace_indexes_current &= parent != self.table.root;
-        self.table.append_children_raw(
+        let span = self.table.append_children_raw(
             parent,
             children
                 .into_iter()
                 .map(|(kind, name)| (SymbolHandle::invalid(), kind, name)),
-        )
+        );
+        if parent == self.table.root && self.table.namespace_indexes_current && !span.is_empty() {
+            self.appended_roots.push(span);
+        }
+        span
     }
 
     pub fn insert_children<'name>(
@@ -735,8 +740,13 @@ impl SymbolTableExtension {
 
     pub fn finish(mut self) -> SymbolTable {
         if self.table.namespace_indexes_current {
-            // Visibility and loader imports are specific to this activation.
-            self.table.rebuild_binding_source_index();
+            if !self.appended_roots.is_empty() {
+                self.table.record_root_children_spans(&self.appended_roots);
+            }
+            if self.bindings_or_sources_changed {
+                // Visibility and loader imports are specific to this activation.
+                self.table.rebuild_binding_source_index();
+            }
         } else {
             self.table.rebuild_all_indexes();
         }

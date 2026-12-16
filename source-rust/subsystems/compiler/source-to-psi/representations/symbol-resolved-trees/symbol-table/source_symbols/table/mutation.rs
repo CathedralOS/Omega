@@ -18,6 +18,12 @@ impl SymbolTable {
         this does not turn generated declarations into authored source roots.
     */
     pub fn is_generated_extension_of(&self, base: &Self) -> bool {
+        if self.symbols.len() == base.symbols.len()
+            && self.names.len() == base.names.len()
+            && self == base
+        {
+            return true;
+        }
         let Self {
             symbols,
             names,
@@ -35,14 +41,24 @@ impl SymbolTable {
             module_scope_index: _,
             namespace_indexes_current: _,
         } = self;
+        let sources_eq = match (sources, &base.sources) {
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right) || left == right,
+            (None, None) => true,
+            _ => false,
+        };
         if symbols.len() < base.symbols.len()
             || names.len() < base.names.len()
             || root != &base.root
-            || sources != &base.sources
-            || source_scoped_top_level_bindings != &base.source_scoped_top_level_bindings
-            || module_symbols != &base.module_symbols
-            || source_module_index != &base.source_module_index
-            || inherited_symbols != &base.inherited_symbols
+            || !sources_eq
+            || !(Arc::ptr_eq(
+                source_scoped_top_level_bindings,
+                &base.source_scoped_top_level_bindings,
+            ) || source_scoped_top_level_bindings == &base.source_scoped_top_level_bindings)
+            || !module_symbols.eq_shared(&base.module_symbols)
+            || !(Arc::ptr_eq(source_module_index, &base.source_module_index)
+                || source_module_index == &base.source_module_index)
+            || !(Arc::ptr_eq(inherited_symbols, &base.inherited_symbols)
+                || inherited_symbols == &base.inherited_symbols)
             || !symbols
                 .nodes()
                 .iter()
@@ -52,18 +68,20 @@ impl SymbolTable {
         {
             return false;
         }
-        for (parent, _) in symbols.nodes().iter() {
-            let mut children = supplemental_children.children(parent);
-            if base
-                .supplemental_children
-                .children(parent)
-                .any(|retained| children.next() != Some(retained))
-                || children.any(|child| {
-                    child.arena_index() as usize <= base.symbols.len()
-                        || symbols.get(child).parent != parent
-                })
-            {
-                return false;
+        if supplemental_children != &base.supplemental_children {
+            for (parent, _) in symbols.nodes().iter() {
+                let mut children = supplemental_children.children(parent);
+                if base
+                    .supplemental_children
+                    .children(parent)
+                    .any(|retained| children.next() != Some(retained))
+                    || children.any(|child| {
+                        child.arena_index() as usize <= base.symbols.len()
+                            || symbols.get(child).parent != parent
+                    })
+                {
+                    return false;
+                }
             }
         }
         for (handle, symbol) in symbols.nodes().iter().skip(base.symbols.len()) {
@@ -190,7 +208,6 @@ impl SymbolTable {
     ) -> HandleSpan<Symbol> {
         let appended = self.append_children_raw(parent, children);
         if parent == self.root && !appended.is_empty() {
-            self.namespace_indexes_current = false;
             self.record_root_children(appended);
         }
         appended
@@ -282,12 +299,14 @@ impl SymbolTable {
         sources: Option<Arc<SourceMap>>,
         additional_source_scoped_top_level_bindings: Vec<SourceScopedTopLevelBinding>,
     ) -> SymbolTableExtension {
-        self.namespace_indexes_current &= match (&self.sources, &sources) {
+        let same_sources = match (&self.sources, &sources) {
             (Some(previous), Some(current)) => Arc::ptr_eq(previous, current),
             (None, None) => true,
             _ => false,
         };
+        self.namespace_indexes_current &= same_sources;
         self.sources = sources;
+        let bindings_len_before = self.source_scoped_top_level_bindings.len();
         // A resolution pass that re-supplies its loader roster after an
         // earlier pass already bound it must not add a second copy: two equal
         // file-alias rows make every `|alias|::Name` lookup ambiguous.
@@ -341,7 +360,12 @@ impl SymbolTable {
                 }
             }
         }
-        SymbolTableExtension { table: self }
+        let bindings_changed = self.source_scoped_top_level_bindings.len() != bindings_len_before;
+        SymbolTableExtension {
+            table: self,
+            appended_roots: Vec::new(),
+            bindings_or_sources_changed: !same_sources || bindings_changed,
+        }
     }
 
     /*
@@ -369,11 +393,25 @@ impl SymbolTable {
         // A first attachment has no previous storage to compare.
         self.namespace_indexes_current &= self.sources.is_some();
         let mut inherited = vec![false; self.symbols.len() + 1];
-        for (handle, _) in self.symbols.nodes().iter() {
-            inherited[handle.arena_index() as usize] = self.symbol_source_is_selected(handle)
-                && self
-                    .provenance_source_span(handle)
-                    .is_none_or(|span| sources.source_is_selected(span.source_id));
+        for (handle, symbol) in self.symbols.nodes().iter() {
+            inherited[handle.arena_index() as usize] = if symbol.kind == SymbolKind::Module {
+                self.symbol_source_is_selected(handle)
+                    && self
+                        .provenance_source_span(handle)
+                        .is_none_or(|span| sources.source_is_selected(span.source_id))
+            } else if !self.inherited_symbol_is_selected_raw(handle) {
+                false
+            } else {
+                match self.provenance_source_span(handle) {
+                    None => true,
+                    Some(span) => {
+                        self.sources
+                            .as_deref()
+                            .is_none_or(|prev| prev.source_is_selected(span.source_id))
+                            && sources.source_is_selected(span.source_id)
+                    }
+                }
+            };
         }
         if let Some(previous) = self.sources.as_deref()
             && self
@@ -422,7 +460,169 @@ impl SymbolTable {
                 );
             }
         }
-        Ok(SymbolTableExtension { table: self })
+        Ok(SymbolTableExtension {
+            table: self,
+            appended_roots: Vec::new(),
+            bindings_or_sources_changed: true,
+        })
+    }
+
+    /// Activate a projected base whose selected files match `retained_sources`
+    /// onto `current_sources` and `source_scoped_top_level_bindings` in one
+    /// pass without invalidating retained namespace indexes.
+    pub fn begin_projected_source_activation(
+        self,
+        retained_sources: Arc<SourceMap>,
+        current_sources: Arc<SourceMap>,
+        source_scoped_top_level_bindings: Vec<SourceScopedTopLevelBinding>,
+    ) -> Result<SymbolTableExtension, String> {
+        if self.sources.as_deref().is_none_or(|previous| {
+            !previous
+                .selected_files()
+                .eq(retained_sources.selected_files())
+        }) {
+            return Err(String::from(
+                "projected base activation changed its selected source coordinates",
+            ));
+        }
+        if !current_sources.retains_source_storage(&retained_sources) {
+            return Err(String::from(
+                "source activation changed retained source coordinates",
+            ));
+        }
+        self.activate_selected_pair(
+            &retained_sources,
+            current_sources,
+            source_scoped_top_level_bindings,
+            false,
+        )
+    }
+
+    /// Activate a retained table narrowed to `retained_sources` and then
+    /// extended to `current_sources` in a single pass.
+    pub fn begin_two_step_source_activation(
+        self,
+        retained_sources: Arc<SourceMap>,
+        current_sources: Arc<SourceMap>,
+        source_scoped_top_level_bindings: Vec<SourceScopedTopLevelBinding>,
+    ) -> Result<SymbolTableExtension, String> {
+        if self
+            .sources
+            .as_deref()
+            .is_some_and(|previous| !retained_sources.retains_source_storage(previous))
+            || !current_sources.retains_source_storage(&retained_sources)
+        {
+            return Err(String::from(
+                "source activation changed retained source coordinates",
+            ));
+        }
+        self.activate_selected_pair(
+            &retained_sources,
+            current_sources,
+            source_scoped_top_level_bindings,
+            true,
+        )
+    }
+
+    fn activate_selected_pair(
+        mut self,
+        retained_sources: &SourceMap,
+        current_sources: Arc<SourceMap>,
+        source_scoped_top_level_bindings: Vec<SourceScopedTopLevelBinding>,
+        check_first_reselection: bool,
+    ) -> Result<SymbolTableExtension, String> {
+        self.namespace_indexes_current &= self.sources.is_some();
+        let mut inherited = vec![false; self.symbols.len() + 1];
+        for (handle, symbol) in self.symbols.nodes().iter() {
+            inherited[handle.arena_index() as usize] = if symbol.kind == SymbolKind::Module {
+                // `symbol_source_is_selected` never reads `inherited_symbols`
+                // for modules, so keep the exact provenance predicate.
+                self.provenance_source_span(handle).is_none_or(|span| {
+                    retained_sources.source_is_selected(span.source_id)
+                        && current_sources.source_is_selected(span.source_id)
+                })
+            } else if !self.inherited_symbol_is_selected_raw(handle) {
+                false
+            } else {
+                match self.provenance_source_span(handle) {
+                    None => true,
+                    Some(span) => {
+                        self.sources
+                            .as_deref()
+                            .is_none_or(|prev| prev.source_is_selected(span.source_id))
+                            && retained_sources.source_is_selected(span.source_id)
+                            && current_sources.source_is_selected(span.source_id)
+                    }
+                }
+            };
+        }
+        let clears_source = |source: SourceId| -> bool {
+            let first_reselected = check_first_reselection
+                && self.sources.as_deref().is_some_and(|previous| {
+                    retained_sources.source_is_selected(source)
+                        && !previous.source_is_selected(source)
+                });
+            let second_reselected = current_sources.source_is_selected(source)
+                && !retained_sources.source_is_selected(source);
+            first_reselected || second_reselected
+        };
+        if self
+            .source_module_index
+            .iter()
+            .enumerate()
+            .any(|(position, module)| module.is_valid() && clears_source(SourceId(position)))
+        {
+            self.namespace_indexes_current = false;
+            let clear_flags: Vec<bool> = (0..self.source_module_index.len())
+                .map(|position| clears_source(SourceId(position)))
+                .collect();
+            for (module, clear) in Arc::make_mut(&mut self.source_module_index)
+                .iter_mut()
+                .zip(clear_flags)
+            {
+                if clear {
+                    *module = SymbolHandle::invalid();
+                }
+            }
+        }
+        let authored_imports = self
+            .source_scoped_top_level_bindings
+            .iter()
+            .filter(|binding| {
+                matches!(binding.producer, BindingProducer::AuthoredFile { .. })
+                    && retained_sources.source_is_selected(binding.reference_source)
+                    && current_sources.source_is_selected(binding.reference_source)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        self.inherited_symbols = Arc::new(inherited);
+        self.sources = Some(current_sources);
+        self.source_scoped_top_level_bindings = Arc::new(source_scoped_top_level_bindings);
+        for binding in authored_imports {
+            if let (BindingProducer::AuthoredFile { root, path }, BindingTarget::FileAlias(alias)) =
+                (&binding.producer, &binding.target)
+            {
+                self.register_source_file_import_raw(
+                    binding.reference_source,
+                    root.as_deref(),
+                    path,
+                    alias,
+                );
+            }
+        }
+        Ok(SymbolTableExtension {
+            table: self,
+            appended_roots: Vec::new(),
+            bindings_or_sources_changed: true,
+        })
+    }
+
+    #[inline]
+    fn inherited_symbol_is_selected_raw(&self, symbol: SymbolHandle) -> bool {
+        self.inherited_symbols
+            .get(symbol.arena_index() as usize)
+            .copied()
+            .unwrap_or(true)
     }
 
     /*

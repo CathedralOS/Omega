@@ -374,4 +374,172 @@ mod source_name_storage_tests {
             assert_eq!(table.symbol_source_span(symbol), Some(source_span));
         }
     }
+
+    #[test]
+    fn root_extension_overlay_retains_base_arcs_and_matches_full_rebuild() {
+        use super::SymbolTable;
+        let mut sources = SourceMap::default();
+        let core_id = sources.add("core.omg".into(), "CoreDom".into()).source_id;
+        let ext_id = sources.add("ext.omg".into(), "ExtDom".into()).source_id;
+        let sources = Arc::new(sources);
+
+        let mut builder = SymbolTableBuilder::with_sources(Some(Arc::clone(&sources)));
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let base_children = SymbolTableBuilder::child_handles(builder.insert_children(
+            root,
+            [
+                (
+                    SymbolKind::Domain,
+                    SymbolNameRef::OwnedSource {
+                        value: "core::Even",
+                        source_span: SourceSpan::new(core_id, Span::new(0, 4)),
+                    },
+                ),
+                (SymbolKind::Machine, SymbolNameRef::Static("shared")),
+            ],
+        ))
+        .collect::<Vec<_>>();
+        let original = builder.finish();
+        assert!(original.is_generated_extension_of(&original));
+
+        let mut ext1 = original
+            .clone()
+            .begin_extension(Some(Arc::clone(&sources)), vec![]);
+        let ext1_sym = ext1.insert_top_level([(
+            SymbolKind::Domain,
+            SymbolNameRef::OwnedSource {
+                value: "ext::Even",
+                source_span: SourceSpan::new(ext_id, Span::new(0, 3)),
+            },
+        )])[0];
+        let after_ext1 = ext1.finish();
+        assert!(!Arc::ptr_eq(&original.root_names, &after_ext1.root_names));
+        assert!(Arc::ptr_eq(
+            &original.root_names,
+            after_ext1.root_names.base.as_ref().expect("base layer")
+        ));
+        assert!(Arc::ptr_eq(
+            &original.module_path_index,
+            after_ext1
+                .module_path_index
+                .base
+                .as_ref()
+                .expect("base path layer")
+        ));
+        assert!(Arc::ptr_eq(
+            &original.module_scope_index,
+            after_ext1
+                .module_scope_index
+                .base
+                .as_ref()
+                .expect("base scope layer")
+        ));
+        assert!(Arc::ptr_eq(
+            &original.binding_source_index,
+            &after_ext1.binding_source_index
+        ));
+
+        let mut ext2 = after_ext1
+            .clone()
+            .begin_extension(Some(Arc::clone(&sources)), vec![]);
+        let ext2_sym =
+            ext2.insert_top_level([(SymbolKind::Machine, SymbolNameRef::Static("shared"))])[0];
+        let after_ext2 = ext2.finish();
+        // Overlay depth never exceeds 1: repeated extensions stay anchored to `original`.
+        assert!(Arc::ptr_eq(
+            &original.root_names,
+            after_ext2.root_names.base.as_ref().expect("base layer")
+        ));
+        assert_eq!(
+            after_ext2.root_domain_children().collect::<Vec<_>>(),
+            [base_children[0], ext1_sym]
+        );
+        assert_eq!(
+            after_ext2.root_domain_children_with_leaf("Even"),
+            &[base_children[0], ext1_sym]
+        );
+        assert_eq!(
+            after_ext2.root_children_named("shared").collect::<Vec<_>>(),
+            [base_children[1], ext2_sym]
+        );
+        assert!(after_ext2.display_path_eq(base_children[0], "core::Even"));
+        assert!(after_ext2.display_path_eq(ext1_sym, "ext::Even"));
+        assert!(after_ext2.display_path_eq(ext2_sym, "shared"));
+
+        let mut rebuilt: SymbolTable = after_ext2.clone();
+        rebuilt.rebuild_all_indexes();
+        assert_eq!(
+            after_ext2.root_children_named("shared").collect::<Vec<_>>(),
+            rebuilt.root_children_named("shared").collect::<Vec<_>>()
+        );
+        assert_eq!(
+            after_ext2.root_domain_children().collect::<Vec<_>>(),
+            rebuilt.root_domain_children().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            after_ext2.root_domain_children_with_leaf("Even"),
+            rebuilt.root_domain_children_with_leaf("Even")
+        );
+    }
+
+    #[test]
+    fn projected_source_activation_keeps_namespace_indexes_and_matches_two_step() {
+        let mut full = SourceMap::default();
+        let base_id = full.add("base.omg".into(), "BaseFn".into()).source_id;
+        let _extra_id = full.add("extra.omg".into(), "Extra".into()).source_id;
+        let mut retained = full.clone();
+        retained.retain_selected_sources(|file| file.source_id == base_id);
+        let retained = Arc::new(retained);
+        let full = Arc::new(full);
+
+        let mut builder = SymbolTableBuilder::with_sources(Some(Arc::clone(&retained)));
+        let root = builder.insert_root(SymbolKind::Root, SymbolNameRef::Static("root"));
+        let base_fn = SymbolTableBuilder::child_handles(builder.insert_children(
+            root,
+            [(
+                SymbolKind::Machine,
+                SymbolNameRef::OwnedSource {
+                    value: "BaseFn",
+                    source_span: SourceSpan::new(base_id, Span::new(0, 6)),
+                },
+            )],
+        ))
+        .next()
+        .unwrap();
+        let base_table = builder.finish();
+
+        let projected = base_table
+            .clone()
+            .begin_projected_source_activation(Arc::clone(&retained), Arc::clone(&full), vec![])
+            .expect("projected activation")
+            .finish();
+        assert!(Arc::ptr_eq(&base_table.root_names, &projected.root_names));
+        assert!(Arc::ptr_eq(
+            &base_table.module_path_index,
+            &projected.module_path_index
+        ));
+        assert!(Arc::ptr_eq(
+            &base_table.module_scope_index,
+            &projected.module_scope_index
+        ));
+
+        let reference = base_table
+            .clone()
+            .begin_source_activation(Arc::clone(&retained), vec![])
+            .unwrap()
+            .finish()
+            .begin_source_activation(Arc::clone(&full), vec![])
+            .unwrap()
+            .finish();
+        assert_eq!(projected, reference);
+        assert!(projected.symbol_source_is_selected(base_fn));
+
+        // Mismatched retained selection must be refused.
+        let refused = base_table.begin_projected_source_activation(
+            Arc::clone(&full),
+            Arc::clone(&full),
+            vec![],
+        );
+        assert!(refused.is_err());
+    }
 }
