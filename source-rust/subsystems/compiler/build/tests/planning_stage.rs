@@ -1702,6 +1702,87 @@ fn cross_target_named_build_omg_publishes_via_side_table_checked_source() {
 }
 
 #[test]
+fn boundary_provider_and_float_comparison_publish_via_side_table_checked_source() {
+    let target = TargetProfile::host();
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
+        .unwrap()
+        .to_path_buf();
+    let _ = package_compilation::toolchain_library::configure(&root.join("source/library"));
+
+    for (rel_path, expect_provider_selections) in [
+        (
+            "samples/spec/language/boundary_zero_origin/local/build.omg",
+            true,
+        ),
+        (
+            "samples/spec/language/float_comparison_route/build.omg",
+            false,
+        ),
+    ] {
+        let path = root.join(rel_path);
+        let acquired =
+            package_manager::operations::begin_local_project_preparation(&path, &[target], true)
+                .unwrap()
+                .acquire_root()
+                .unwrap();
+        let prepared = prepare(
+            PlanningRequest {
+                root: &path,
+                sources: PlanningSources::Captured(acquired.source_capture()),
+                execution: Default::default(),
+                artifact_only: false,
+            },
+            Default::default(),
+            Default::default(),
+        )
+        .unwrap();
+        let mut stage = interpret(prepared, &mut ()).unwrap();
+        let declaration = acquired.declare_build(stage.returned()).unwrap();
+        let subject = declaration.identity();
+        let ExecutedSourceResolution::Complete(graph) = declaration.resolve().unwrap() else {
+            panic!("expected single-package sample graph for {rel_path}");
+        };
+        let mut sr = stage.source_result().unwrap();
+        let inputs = graph.join_source_result(subject, &mut sr).unwrap();
+        let product = stage.open_product(Some(&inputs)).unwrap();
+        let pstage = product.product_stage(&[target]).unwrap();
+        let mut pub_adv = Vec::new();
+        let mut pub_usage = source_compiler::DeclarationUsageAdvisories::default();
+        let mut pub_timings = source_compiler::CompileTimings::default();
+        let published = pstage
+            .publish(&mut pub_adv, &mut pub_usage, &mut pub_timings)
+            .unwrap_or_else(|diags| panic!("{rel_path} should publish: {diags:?}"));
+        let program = published
+            .program(target, Vec::new())
+            .unwrap_or_else(|diags| panic!("{rel_path} should build program: {diags:?}"));
+        let compiler::Program::SideTableCheckedSource { ref compiled, .. } = program else {
+            panic!(
+                "{rel_path} must publish live Program::SideTableCheckedSource without legacy fallback"
+            );
+        };
+        let module = compiled.psi.semantic_module();
+        if expect_provider_selections {
+            assert!(
+                !module.interfaces.provider_selections.is_empty(),
+                "{rel_path} must publish TerminalProviderSelection rows on side-table path"
+            );
+            assert!(
+                !module.interfaces.provider_candidates.is_empty(),
+                "{rel_path} must publish Stage-06-proved ProviderCandidateConformance rows on side-table path"
+            );
+        }
+        let mut target_timings = source_compiler::CompileTimings::default();
+        program
+            .check_target(None, &mut target_timings)
+            .unwrap_or_else(|diags| {
+                panic!("{rel_path} should pass Program::check_target on SideTableCheckedSource: {diags:?}")
+            });
+    }
+}
+
+#[test]
 #[ignore = "25-sample live Build+Product side-table hit-rate probe"]
 fn probe_25_samples_side_table_hit_rate() {
     let target = TargetProfile::host();

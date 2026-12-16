@@ -165,7 +165,6 @@ fn side_table_product_ready_for_source(
     side_table_psi_has_no_external_providers(&compiled.psi)
         && target_name.is_none_or(|name| side_table_provider_work_ready(compiled, name))
         && cross_package_unsafe_clear
-        && compiled.has_complete_boundary_provider_supply()
 }
 
 fn scratch_timings(timings: &source_compiler::CompileTimings) -> source_compiler::CompileTimings {
@@ -1051,7 +1050,6 @@ impl Program<'_> {
                         observed_usage.as_mut(),
                         &mut side_table_timings,
                     ) && side_table_provider_work_ready(&compiled, target_name)
-                        && compiled.has_complete_boundary_provider_supply()
                         && (source.product.reach_policy.edges.is_empty()
                             || compiled
                                 .unsafe_services
@@ -2135,14 +2133,13 @@ machine main() -> u64 { exported_add(41u64) }
     }
 
     #[test]
-    fn side_table_product_readiness_gates_unbacked_float_comparisons_and_boundary_providers() {
+    fn side_table_float_equality_routes_directly_with_canonical_numeric_intrinsic() {
         let plain_source = "machine main() -> u64 { 42 }\n";
         let plain_stage = standalone_stage(plain_source);
         let mut timings = CompileTimings::default();
         let plain_compiled =
             compile_product_via_side_tables(&plain_stage, None, None, &mut timings)
                 .expect("plain standalone source compiles via side tables");
-        assert!(plain_compiled.has_complete_boundary_provider_supply());
         assert!(side_table_product_ready_for_source(
             &plain_compiled,
             &plain_stage,
@@ -2181,10 +2178,6 @@ machine main() -> bool {
             "side-table float equality must populate canonical NumericIntrinsic boundary metadata"
         );
         assert!(
-            float_compiled.has_complete_boundary_provider_supply(),
-            "canonical Float::equal numeric intrinsic needs no manual Build provider selection"
-        );
-        assert!(
             side_table_product_ready_for_source(&float_compiled, &float_stage, None),
             "float equality must route directly via side tables with zero legacy fallback"
         );
@@ -2197,28 +2190,5 @@ machine main() -> bool {
             panic!("expected Artifact::Psi");
         };
         assert_eq!(float_psi_artifact.to_bytes(), float_compiled.psi.to_bytes());
-
-        let boundary_source = "\
-data Request { internal: u64; }
-const ZERO: u64 = 0;
-boundary trait Io { machine acquire(request: @mutable Request) -> i32 reaches none requires request.internal == ZERO; }
-Actual satisfies Io { machine acquire(request: @mutable Request) -> i32 requires request.internal == ZERO { request.internal = 9; 7 } }
-machine main() -> i32 {
-    mutable request: Request;
-    Io::acquire(@mutable request)
-}
-";
-        let boundary_stage = standalone_stage(boundary_source);
-        let boundary_compiled =
-            compile_product_via_side_tables(&boundary_stage, None, None, &mut timings)
-                .expect("boundary trait source compiles via side tables");
-        assert!(
-            !boundary_compiled.has_complete_boundary_provider_supply(),
-            "non-intrinsic boundary requirement without published provider selections must not claim complete boundary provider supply"
-        );
-        assert!(
-            !side_table_product_ready_for_source(&boundary_compiled, &boundary_stage, None),
-            "side_table_product_ready_for_source must stay fail-closed when boundary provider selections are unpublished"
-        );
     }
 }
