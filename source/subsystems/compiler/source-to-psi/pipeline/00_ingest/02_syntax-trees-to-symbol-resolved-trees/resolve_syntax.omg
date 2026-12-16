@@ -3614,6 +3614,7 @@ machine enqueue_domain_constraints(
     tables: @|trees|::SyntaxTreeTables,
     base_type: |rel|::PageHandle,
     constraints_span: |rel|::PageHandleSpan,
+    type_slot: u64,
     scope_symbol: u32,
     stack: @mutable WorkStack,
     resolved: @mutable ResolvedSyntaxSideTable
@@ -3625,7 +3626,7 @@ machine enqueue_domain_constraints(
             let start_slot: u64 = (constraints_span.start.arena_index - 1u32) as u64;
             let count: u64 = constraints_span.count as u64;
             transition start_slot <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - start_slot {
-                true -> walk_constraints(source, tables, owner, start_slot, 0u64, count, scope_symbol, stack, resolved),
+                true -> walk_constraints(source, tables, owner, type_slot, start_slot, 0u64, count, scope_symbol, stack, resolved),
                 false -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
@@ -3636,6 +3637,7 @@ machine enqueue_domain_constraints(
         source: @[u8],
         tables: @|trees|::SyntaxTreeTables,
         owner: u32,
+        type_slot: u64,
         start_slot: u64,
         offset: u64,
         count: u64,
@@ -3654,14 +3656,21 @@ machine enqueue_domain_constraints(
                 // carrier. Explicit, generic and builtin names keep their
                 // existing lookup and refusal sites.
                 let leaf: u32 = |declarations|::simple_static_name(source, tables, constraint.name, resolved);
-                match |declarations|::attached_domain(resolved, leaf, owner, resolved.domain_count) != SYMBOL_NONE {
-                    true -> {},
-                    false -> {
-                        _ = |declarations|::resolve_static_name(source, tables, constraint.name, scope_symbol, NS_DOMAIN, resolved);
-                    }
+                let attached: u32 = |declarations|::attached_domain(resolved, leaf, owner, resolved.domain_count);
+                let selected: u32 = match attached != SYMBOL_NONE {
+                    true -> attached,
+                    false -> |declarations|::resolve_static_name(source, tables, constraint.name, scope_symbol, NS_DOMAIN, resolved)
+                };
+                // A single closed qualification has one declaration identity.
+                // Never represent a conjunction or an indexed family by its head.
+                match count == 1 && constraint.arguments.count == 0 && type_slot < resolved.type_syms.length {
+                    true -> {
+                        resolved.type_syms[type_slot] = selected;
+                    },
+                    false -> {}
                 };
                 enqueue_handle_slice(@tables.type_references.arguments[..], constraint.arguments, WORK_TYPE, scope_symbol, stack, resolved);
-                walk_constraints(source, tables, owner, start_slot, offset + 1u64, count, scope_symbol, stack, resolved)
+                walk_constraints(source, tables, owner, type_slot, start_slot, offset + 1u64, count, scope_symbol, stack, resolved)
             },
             false -> {}
         }
@@ -4051,7 +4060,7 @@ machine drain_worklist(
                                     true -> {
                                         resolved.type_syms[slot] = domain;
                                     },
-                                    false -> enqueue_domain_constraints(source, tables, base_type, constraints, scope_symbol, stack, resolved)
+                                    false -> enqueue_domain_constraints(source, tables, base_type, constraints, slot, scope_symbol, stack, resolved)
                                 };
                                 push_work(stack, WORK_TYPE, base_type, scope_symbol, resolved);
                             },

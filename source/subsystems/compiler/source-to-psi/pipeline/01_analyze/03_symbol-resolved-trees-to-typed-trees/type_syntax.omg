@@ -830,6 +830,77 @@ machine push_condition(
     };
 }
 
+// Membership produces a boolean. Only an entry cast or reading a qualified
+// binding supplies the domain itself.
+machine supplied_domain(
+    expressions: @|exprs|::ExpressionTable,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @|tside|::TypedSyntaxSideTable
+) -> u32 {
+    let index: u64 = handle.arena_index as u64;
+    transition {
+        index == 0 || index > expressions.count || index > expressions.nodes.length || index > resolved.expr_syms.length || index > typed.membership_domains.length ->
+            0,
+        _ -> {
+            let slot: u64 = index - 1;
+            match expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Name { .. } -> {
+                    let symbol: u32 = resolved.expr_syms[slot];
+                    let row: u64 = (symbol -| 1) as u64;
+                    match symbol != 0 && row < typed.binding_domains.length {
+                        true -> typed.binding_domains[row],
+                        false -> 0
+                    }
+                },
+                |exprs|::ExpressionNode::Cast { expression } ->
+                    match |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD {
+                        true -> typed.membership_domains[slot],
+                        false -> 0
+                    },
+                _ -> 0
+            }
+        }
+    }
+}
+
+machine check_binding_domain(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    symbol: u32,
+    value: |rel|::PageHandle,
+    inferred: bool,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    let carrier: u32 = |type_declarations|::get_sym_type(typed, symbol);
+    let kind: u8 = |tside|::type_kind(@typed.pool, carrier);
+    let scalar: bool = kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_FLOAT;
+    match scalar && |tside|::is_ok(typed) && symbol > 0 && (symbol as u64) <= typed.binding_domains.length {
+        true -> {
+            let slot: u64 = (symbol - 1) as u64;
+            let actual: u32 = supplied_domain(@tables.expressions, resolved, value, typed);
+            let wanted: u32 = typed.binding_domains[slot];
+            let supplied: u32 = get_expr_type(typed, value);
+            match {
+                inferred -> {
+                    typed.binding_domains[slot] = actual;
+                },
+                actual != wanted ->
+                    |tside|::record_refusal(
+                        typed,
+                        |tside|::TYPE_REFUSAL_DOMAIN_CONSTRAINT,
+                        expr_span_start(tables, value),
+                        expr_span_end(tables, value),
+                        carrier,
+                        supplied
+                    ),
+                _ -> {}
+            };
+        },
+        false -> {}
+    }
+}
+
 machine domain_carrier_matches(
     pool: @|tside|::TypePool,
     domain_ty: u32,
@@ -4543,6 +4614,8 @@ machine drain_expr_worklist(
                                                         true -> |type_declarations|::lower_type_reference(tables, resolved, value.type_reference, typed),
                                                         false -> |tside|::TYPE_NONE
                                                     };
+                                                    let binding: u32 = |rside|::local_symbol(resolved, stmt_slot);
+                                                    |type_declarations|::bind_scalar_domain(tables, resolved, value.type_reference, binding, ann_ty, typed);
                                                     match value.initial_value.arena_index != 0u32 {
                                                         true -> {
                                                             push_expr_work(stack, WORK_CHECK_LOCAL, value.initial_value, ann_ty, stmt_slot as u32, typed);
@@ -4648,6 +4721,7 @@ machine drain_expr_worklist(
                             };
                             let local_sym: u32 = |rside|::local_symbol(resolved, work.index as u64);
                             |type_declarations|::set_sym_type(typed, local_sym, final_ty);
+                            check_binding_domain(tables, resolved, local_sym, work.handle, ann_ty == |tside|::TYPE_NONE, typed);
                             record_local_binding(local_ctx, local_sym, final_ty, typed);
                         },
                         work.kind == WORK_CHECK_ASSIGN -> {
@@ -4662,7 +4736,22 @@ machine drain_expr_worklist(
                                                     let target_ty: u32 = get_expr_type(typed, value.target);
                                                     let rhs_ty: u32 = destination_type(tables, resolved, value.value, target_ty, typed);
                                                     match |tside|::types_compatible(@typed.pool, target_ty, rhs_ty) {
-                                                        true -> {},
+                                                        true -> {
+                                                            let at: u64 = value.target.arena_index as u64;
+                                                            match at > 0 && at <= resolved.expr_syms.length && at <= tables.expressions.nodes.length
+                                                                    && tables.expressions.nodes[at - 1] in |exprs|::ExpressionNode::Name {
+                                                                true ->
+                                                                    check_binding_domain(
+                                                                        tables,
+                                                                        resolved,
+                                                                        resolved.expr_syms[at - 1],
+                                                                        value.value,
+                                                                        false,
+                                                                        typed
+                                                                    ),
+                                                                false -> {}
+                                                            };
+                                                        },
                                                         false ->
                                                             |tside|::record_refusal(
                                                                 typed,

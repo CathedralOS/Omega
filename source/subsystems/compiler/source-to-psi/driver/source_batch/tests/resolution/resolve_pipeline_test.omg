@@ -3272,6 +3272,39 @@ public machine test_application_publishes_mixed_integer_comparisons()
     require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 2);
 }
 
+public machine test_local_scalar_domain_identity()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage03Workspace;
+    accept("domain u64::Small; machine main() { let x: u64 in Small = 4u64 as +Small; let y: u64 in u64::Small = x; }", @mutable workspace);
+    accept("domain u64::Small; machine main() { let x: u64 in u64::Small = 4u64 as +u64::Small; let y: u64 = x as -Small; }", @mutable workspace);
+    accept("domain u64::Small; machine take(x: u64 in Small) { let y: u64 in Small = x; }", @mutable workspace);
+    accept("domain u64::Small; machine main() { let ok: bool = 4u64 in Small; }", @mutable workspace);
+    reject("domain u64::Small; machine main() { let x: u64 in Small = 4u64; }", @mutable workspace);
+    reject("domain u64::Small; domain u64::Other; machine main() { let x: u64 in Small = 4u64 as +Other; }", @mutable workspace);
+    reject("domain u64::Small; machine main() { let x: u64 in Small = 4u64 as +Small; let y: u64 = x; }", @mutable workspace);
+    reject("domain u64::Small; machine main() { mutable x: u64 in Small; x = 4u64; }", @mutable workspace);
+
+    machine accept(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_resolve_and_type_text(source, workspace) in |envelope|::ParseResolveAndTypeResult::Complete);
+    }
+
+    machine reject(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage03Workspace
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_resolve_and_type_text(source, workspace) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+    }
+}
+
 public machine test_application_refuses_unproved_qualifications_and_unsupported_domains()
     satisfies ResolvePipelineTests::run
     crashes? Trap
@@ -3282,7 +3315,7 @@ public machine test_application_refuses_unproved_qualifications_and_unsupported_
     let qualified: @[u8] = "domain u64::Small requires self < 9u64; machine main() { let x: u64 in u64::Small = 12u64; }";
     let conjunction: @[u8] = "domain u64::Range requires self > 0u64, self < 9u64; machine main() { let ok: bool = 4u64 in Range; }";
     let generic: @[u8] = "domain<T> T::Any; machine main() {}";
-    refuse(qualified, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(|envelope|::parse_through_check_text(qualified, @mutable workspace) in |envelope|::ParseThroughCheckResult::TypeRefused);
     refuse(conjunction, @mutable workspace, @mutable publication, @mutable bytes[..]);
     refuse(generic, @mutable workspace, @mutable publication, @mutable bytes[..]);
     let reversed: @[u8] = "domain<const A: u64, const B: u64> u64::D<B,A> requires self <= A; machine main() {}";

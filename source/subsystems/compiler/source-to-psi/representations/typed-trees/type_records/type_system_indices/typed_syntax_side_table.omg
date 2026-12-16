@@ -363,6 +363,8 @@ public data TypedSyntaxSideTable {
     boundary_epoch: u16;
     pool: TypePool;
     sym_types: [u32; MAX_TYPED_SYMBOLS];
+    // A scalar binding's closed domain is distinct from its storage carrier.
+    binding_domains: [u32; MAX_TYPED_SYMBOLS];
     // Indexed by the alias symbol. A carrier alone cannot distinguish an
     // unqualified scalar alias from a constrained or applied declaration.
     scalar_alias_targets: [u32; MAX_TYPED_SYMBOLS];
@@ -1732,6 +1734,7 @@ public machine init_typed_side_table(
     // Each page uses zero for absent IDs, unset flags and empty predicates.
     // Domain indices and fact operands are written only for the current spans.
     typed.sym_types = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.binding_domains = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
     typed.selection_count = 0;
     typed.selection_names.count = 0;
     typed.selection_names.byte_len = 0;
