@@ -1,0 +1,667 @@
+// Leaf-allocated byte-addressable Psi memory arena with O(dirty) resets,
+// growable caller-owned spill slice (zero hard caps), and live Extent authority.
+// Mirrors Mark 3 M27 (`wiki/drafts/designs/mark3/32_m27_byte_psi_and_full_cli.md` §1).
+
+public const PSI_MEM_INLINE_CAPACITY: u64 = 16384u64;
+
+public const MEM_OK: u8 = 0u8;
+public const MEM_ERR_ALIGNMENT: u8 = 1u8;
+public const MEM_ERR_OUT_OF_BOUNDS: u8 = 2u8;
+public const MEM_ERR_NEEDS_GROWTH: u8 = 3u8;
+public const MEM_ERR_OVERFLOW: u8 = 4u8;
+
+public const EXTENT_PERM_NONE: u8 = 0u8;
+public const EXTENT_PERM_READ: u8 = 1u8;
+public const EXTENT_PERM_WRITE: u8 = 2u8;
+public const EXTENT_PERM_EXEC: u8 = 4u8;
+public const EXTENT_PERM_RW: u8 = 3u8;
+
+public const EXTENT_OK: u8 = 0u8;
+public const EXTENT_ERR_INVALID_SPLIT: u8 = 1u8;
+public const EXTENT_ERR_WIDENING_DENIED: u8 = 2u8;
+public const EXTENT_ERR_NOT_SIBLINGS: u8 = 3u8;
+public const EXTENT_ERR_DEAD: u8 = 4u8;
+public const EXTENT_ERR_DEPTH_LIMIT: u8 = 5u8;
+
+// Leaf-allocated byte arena: pure scalar machines never activate it (`activated == false`),
+// paying 0 bytes of allocation and 0 bytes of reset work. Memory-using machines serve
+// [0..16 KiB) from `inline_slab` and transparently spill addresses >= 16 KiB into a
+// caller-owned growable slice, resetting only [0..dirty_bytes) on machine exit.
+public data PsiMemArena {
+    activated: bool;
+    used_bytes: u64;
+    dirty_bytes: u64;
+    inline_dirty: u64;
+    spill_dirty: u64;
+    alloc_count: u64;
+    reset_count: u64;
+    total_bytes_cleared: u64;
+    peak_bytes: u64;
+    inline_slab: [u8; PSI_MEM_INLINE_CAPACITY];
+}
+
+public data MemAllocResult [copy] {
+    status: u8;
+    address: u64;
+    required_spill_bytes: u64;
+}
+
+public data MemLoadResult [copy] {
+    status: u8;
+    value: u64;
+}
+
+public data PsiExtent [copy] {
+    base: u64;
+    len: u64;
+    perms: u8;
+    lineage_bits: u64;
+    lineage_depth: u8;
+    generation: u32;
+    alive: bool;
+}
+
+public data ExtentSplitResult [copy] {
+    status: u8;
+    left: PsiExtent;
+    right: PsiExtent;
+}
+
+public data ExtentOpResult [copy] {
+    status: u8;
+    extent: PsiExtent;
+}
+
+public machine psi_mem_arena_init(
+    arena: @mutable PsiMemArena
+) {
+    arena.activated = false;
+    arena.used_bytes = 0u64;
+    arena.dirty_bytes = 0u64;
+    arena.inline_dirty = 0u64;
+    arena.spill_dirty = 0u64;
+    arena.alloc_count = 0u64;
+    arena.reset_count = 0u64;
+    arena.total_bytes_cleared = 0u64;
+    arena.peak_bytes = 0u64;
+}
+
+public machine psi_mem_is_active(
+    arena: @PsiMemArena
+) -> bool {
+    arena.activated
+}
+
+machine mark_dirty_end(
+    arena: @mutable PsiMemArena,
+    end_address: u64
+) {
+    match end_address > arena.dirty_bytes {
+        true -> {
+            arena.dirty_bytes = end_address;
+        },
+        false -> {}
+    };
+    let inline_end: u64 = match end_address <= PSI_MEM_INLINE_CAPACITY {
+        true -> end_address,
+        false -> PSI_MEM_INLINE_CAPACITY
+    };
+    match inline_end > arena.inline_dirty {
+        true -> {
+            arena.inline_dirty = inline_end;
+        },
+        false -> {}
+    };
+    match end_address > PSI_MEM_INLINE_CAPACITY {
+        true -> {
+            let spill_end: u64 = end_address - PSI_MEM_INLINE_CAPACITY;
+            match spill_end > arena.spill_dirty {
+                true -> {
+                    arena.spill_dirty = spill_end;
+                },
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+// Allocate `size` bytes aligned to `align` (must be power of 2).
+// Zero-size allocations on an inactive arena do not activate the slab.
+// If `end > PSI_MEM_INLINE_CAPACITY + spill_capacity`, returns `MEM_ERR_NEEDS_GROWTH`
+// with `required_spill_bytes` so the caller can grow its spill slice with zero hard caps.
+public machine psi_mem_alloc(
+    arena: @mutable PsiMemArena,
+    spill_capacity: u64,
+    size: u64,
+    align: u64
+) -> MemAllocResult {
+    transition align == 0u64 {
+        true -> MemAllocResult {
+                status: MEM_ERR_ALIGNMENT,
+                address: 0u64,
+                required_spill_bytes: 0u64
+            },
+        false -> {
+            let mask: u64 = align - 1u64;
+            transition (align & mask) != 0u64 {
+                true -> MemAllocResult {
+                        status: MEM_ERR_ALIGNMENT,
+                        address: 0u64,
+                        required_spill_bytes: 0u64
+                    },
+                false -> {
+                    let aligned: u64 = (arena.used_bytes +| mask) & ~mask;
+                    transition aligned < arena.used_bytes {
+                        true -> MemAllocResult {
+                                status: MEM_ERR_OVERFLOW,
+                                address: 0u64,
+                                required_spill_bytes: 0u64
+                            },
+                        false -> {
+                            let end: u64 = aligned +| size;
+                            transition end < aligned {
+                                true -> MemAllocResult {
+                                        status: MEM_ERR_OVERFLOW,
+                                        address: 0u64,
+                                        required_spill_bytes: 0u64
+                                    },
+                                false -> {
+                                    let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill_capacity;
+                                    transition end > total_capacity {
+                                        true -> {
+                                            let needed_spill: u64 = match end > PSI_MEM_INLINE_CAPACITY {
+                                                true -> end - PSI_MEM_INLINE_CAPACITY,
+                                                false -> 0u64
+                                            };
+                                            MemAllocResult {
+                                                status: MEM_ERR_NEEDS_GROWTH,
+                                                address: 0u64,
+                                                required_spill_bytes: needed_spill
+                                            }
+                                        },
+                                        false -> {
+                                            match size > 0u64 {
+                                                true -> {
+                                                    arena.activated = true;
+                                                    arena.used_bytes = end;
+                                                    arena.alloc_count = arena.alloc_count +| 1u64;
+                                                    match end > arena.peak_bytes {
+                                                        true -> {
+                                                            arena.peak_bytes = end;
+                                                        },
+                                                        false -> {}
+                                                    };
+                                                    mark_dirty_end(arena, end);
+                                                },
+                                                false -> {}
+                                            };
+                                            MemAllocResult { status: MEM_OK, address: aligned, required_spill_bytes: 0u64 }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_byte_unchecked(
+    arena: @PsiMemArena,
+    spill: @[u8],
+    address: u64
+) -> u8 {
+    transition address < PSI_MEM_INLINE_CAPACITY {
+        true -> arena.inline_slab[address],
+        false -> {
+            let spill_offset: u64 = address - PSI_MEM_INLINE_CAPACITY;
+            transition spill_offset < spill.length {
+                true -> spill[spill_offset],
+                false -> 0u8
+            }
+        }
+    }
+}
+
+machine write_byte_unchecked(
+    arena: @mutable PsiMemArena,
+    spill: @mutable [u8],
+    address: u64,
+    byte_value: u8
+) {
+    transition address < PSI_MEM_INLINE_CAPACITY {
+        true -> {
+            arena.inline_slab[address] = byte_value;
+        },
+        false -> {
+            let spill_offset: u64 = address - PSI_MEM_INLINE_CAPACITY;
+            transition spill_offset < spill.length {
+                true -> {
+                    spill[spill_offset] = byte_value;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine check_access_range(
+    arena: @PsiMemArena,
+    spill_len: u64,
+    address: u64,
+    width: u64
+) -> u8
+    requires width == 1u64 || width == 2u64 || width == 4u64 || width == 8u64
+{
+    let end: u64 = address +| width;
+    let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill_len;
+    transition {
+        (address % width) != 0u64 -> MEM_ERR_ALIGNMENT,
+        end < address || end > arena.used_bytes || end > total_capacity -> MEM_ERR_OUT_OF_BOUNDS,
+        _ -> MEM_OK
+    }
+}
+
+public machine psi_mem_load_u8(
+    arena: @PsiMemArena,
+    spill: @[u8],
+    address: u64
+) -> MemLoadResult {
+    let status: u8 = check_access_range(arena, spill.length, address, 1u64);
+    transition status == MEM_OK {
+        false -> MemLoadResult { status: status, value: 0u64 },
+        true -> MemLoadResult {
+                status: MEM_OK,
+                value: read_byte_unchecked(arena, spill, address) as u64
+            }
+    }
+}
+
+public machine psi_mem_store_u8(
+    arena: @mutable PsiMemArena,
+    spill: @mutable [u8],
+    address: u64,
+    byte_value: u8
+) -> u8 {
+    let status: u8 = check_access_range(arena, spill.length, address, 1u64);
+    transition status == MEM_OK {
+        false -> status,
+        true -> {
+            write_byte_unchecked(arena, spill, address, byte_value);
+            mark_dirty_end(arena, address +| 1u64);
+            MEM_OK
+        }
+    }
+}
+
+public machine psi_mem_load_u16(
+    arena: @PsiMemArena,
+    spill: @[u8],
+    address: u64
+) -> MemLoadResult {
+    let status: u8 = check_access_range(arena, spill.length, address, 2u64);
+    transition status == MEM_OK {
+        false -> MemLoadResult { status: status, value: 0u64 },
+        true -> {
+            let b0: u64 = read_byte_unchecked(arena, spill, address) as u64;
+            let b1: u64 = read_byte_unchecked(arena, spill, address +| 1u64) as u64;
+            MemLoadResult { status: MEM_OK, value: b0 | (b1 << 8u64) }
+        }
+    }
+}
+
+public machine psi_mem_store_u16(
+    arena: @mutable PsiMemArena,
+    spill: @mutable [u8],
+    address: u64,
+    value: u16
+) -> u8 {
+    let status: u8 = check_access_range(arena, spill.length, address, 2u64);
+    transition status == MEM_OK {
+        false -> status,
+        true -> {
+            let wide: u64 = value as u64;
+            write_byte_unchecked(arena, spill, address, (wide & 255u64) as u8);
+            write_byte_unchecked(arena, spill, address +| 1u64, ((wide >> 8u64) & 255u64) as u8);
+            mark_dirty_end(arena, address +| 2u64);
+            MEM_OK
+        }
+    }
+}
+
+public machine psi_mem_load_u32(
+    arena: @PsiMemArena,
+    spill: @[u8],
+    address: u64
+) -> MemLoadResult {
+    let status: u8 = check_access_range(arena, spill.length, address, 4u64);
+    transition status == MEM_OK {
+        false -> MemLoadResult { status: status, value: 0u64 },
+        true -> {
+            let b0: u64 = read_byte_unchecked(arena, spill, address) as u64;
+            let b1: u64 = read_byte_unchecked(arena, spill, address +| 1u64) as u64;
+            let b2: u64 = read_byte_unchecked(arena, spill, address +| 2u64) as u64;
+            let b3: u64 = read_byte_unchecked(arena, spill, address +| 3u64) as u64;
+            MemLoadResult {
+                status: MEM_OK,
+                value: b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64)
+            }
+        }
+    }
+}
+
+public machine psi_mem_store_u32(
+    arena: @mutable PsiMemArena,
+    spill: @mutable [u8],
+    address: u64,
+    value: u32
+) -> u8 {
+    let status: u8 = check_access_range(arena, spill.length, address, 4u64);
+    transition status == MEM_OK {
+        false -> status,
+        true -> {
+            let wide: u64 = value as u64;
+            write_byte_unchecked(arena, spill, address, (wide & 255u64) as u8);
+            write_byte_unchecked(arena, spill, address +| 1u64, ((wide >> 8u64) & 255u64) as u8);
+            write_byte_unchecked(arena, spill, address +| 2u64, ((wide >> 16u64) & 255u64) as u8);
+            write_byte_unchecked(arena, spill, address +| 3u64, ((wide >> 24u64) & 255u64) as u8);
+            mark_dirty_end(arena, address +| 4u64);
+            MEM_OK
+        }
+    }
+}
+
+public machine psi_mem_load_u64(
+    arena: @PsiMemArena,
+    spill: @[u8],
+    address: u64
+) -> MemLoadResult {
+    let status: u8 = check_access_range(arena, spill.length, address, 8u64);
+    transition status == MEM_OK {
+        false -> MemLoadResult { status: status, value: 0u64 },
+        true -> {
+            let b0: u64 = read_byte_unchecked(arena, spill, address) as u64;
+            let b1: u64 = read_byte_unchecked(arena, spill, address +| 1u64) as u64;
+            let b2: u64 = read_byte_unchecked(arena, spill, address +| 2u64) as u64;
+            let b3: u64 = read_byte_unchecked(arena, spill, address +| 3u64) as u64;
+            let b4: u64 = read_byte_unchecked(arena, spill, address +| 4u64) as u64;
+            let b5: u64 = read_byte_unchecked(arena, spill, address +| 5u64) as u64;
+            let b6: u64 = read_byte_unchecked(arena, spill, address +| 6u64) as u64;
+            let b7: u64 = read_byte_unchecked(arena, spill, address +| 7u64) as u64;
+            let combined: u64 = b0 | (b1 << 8u64) | (b2 << 16u64) | (b3 << 24u64) | (b4 << 32u64) | (b5 << 40u64) | (b6 << 48u64) | (b7 << 56u64);
+            MemLoadResult { status: MEM_OK, value: combined }
+        }
+    }
+}
+
+public machine psi_mem_store_u64(
+    arena: @mutable PsiMemArena,
+    spill: @mutable [u8],
+    address: u64,
+    value: u64
+) -> u8 {
+    let status: u8 = check_access_range(arena, spill.length, address, 8u64);
+    transition status == MEM_OK {
+        false -> status,
+        true -> {
+            write_byte_unchecked(arena, spill, address, (value & 255u64) as u8);
+            write_byte_unchecked(arena, spill, address +| 1u64, ((value >> 8u64) & 255u64) as u8);
+            write_byte_unchecked(arena, spill, address +| 2u64, ((value >> 16u64) & 255u64) as u8);
+            write_byte_unchecked(arena, spill, address +| 3u64, ((value >> 24u64) & 255u64) as u8);
+            write_byte_unchecked(arena, spill, address +| 4u64, ((value >> 32u64) & 255u64) as u8);
+            write_byte_unchecked(arena, spill, address +| 5u64, ((value >> 40u64) & 255u64) as u8);
+            write_byte_unchecked(arena, spill, address +| 6u64, ((value >> 48u64) & 255u64) as u8);
+            write_byte_unchecked(arena, spill, address +| 7u64, ((value >> 56u64) & 255u64) as u8);
+            mark_dirty_end(arena, address +| 8u64);
+            MEM_OK
+        }
+    }
+}
+
+// Write a byte slice starting at `address`, seamlessly crossing the 16 KiB inline/spill boundary.
+public machine psi_mem_write_slice(
+    arena: @mutable PsiMemArena,
+    spill: @mutable [u8],
+    address: u64,
+    bytes: @[u8]
+) -> u8 {
+    let end: u64 = address +| bytes.length;
+    let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill.length;
+    transition end < address || end > arena.used_bytes || end > total_capacity {
+        true -> MEM_ERR_OUT_OF_BOUNDS,
+        false -> {
+            copy_in(arena, spill, address, bytes, 0u64);
+            mark_dirty_end(arena, end);
+            MEM_OK
+        }
+    }
+
+    machine copy_in(
+        arena: @mutable PsiMemArena,
+        spill: @mutable [u8],
+        base: u64,
+        bytes: @[u8],
+        index: u64
+    )
+        requires index <= bytes.length
+        terminates by bytes.length - index
+    {
+        transition index < bytes.length {
+            false -> {},
+            true -> {
+                write_byte_unchecked(arena, spill, base +| index, bytes[index]);
+                copy_in(arena, spill, base, bytes, index + 1u64)
+            }
+        }
+    }
+}
+
+// Read a byte slice starting at `address`, seamlessly crossing the 16 KiB inline/spill boundary.
+public machine psi_mem_read_slice(
+    arena: @PsiMemArena,
+    spill: @[u8],
+    address: u64,
+    destination: @mutable [u8]
+) -> u8 {
+    let end: u64 = address +| destination.length;
+    let total_capacity: u64 = PSI_MEM_INLINE_CAPACITY +| spill.length;
+    transition end < address || end > arena.used_bytes || end > total_capacity {
+        true -> MEM_ERR_OUT_OF_BOUNDS,
+        false -> {
+            copy_out(arena, spill, address, destination, 0u64);
+            MEM_OK
+        }
+    }
+
+    machine copy_out(
+        arena: @PsiMemArena,
+        spill: @[u8],
+        base: u64,
+        destination: @mutable [u8],
+        index: u64
+    )
+        requires index <= destination.length
+        terminates by destination.length - index
+    {
+        transition index < destination.length {
+            false -> {},
+            true -> {
+                destination[index] = read_byte_unchecked(arena, spill, base +| index);
+                copy_out(arena, spill, base, destination, index + 1u64)
+            }
+        }
+    }
+}
+
+// O(dirty) reset: pure scalar machines (`!activated && dirty_bytes == 0`) clear 0 bytes
+// in O(1); memory-using machines clear only `[0..inline_dirty)` and `[0..spill_dirty)`.
+public machine psi_mem_reset(
+    arena: @mutable PsiMemArena,
+    spill: @mutable [u8]
+) {
+    arena.reset_count = arena.reset_count +| 1u64;
+    transition !arena.activated && arena.dirty_bytes == 0u64 {
+        true -> {},
+        false -> {
+            let inline_limit: u64 = match arena.inline_dirty <= PSI_MEM_INLINE_CAPACITY {
+                true -> arena.inline_dirty,
+                false -> PSI_MEM_INLINE_CAPACITY
+            };
+            let spill_limit: u64 = match arena.spill_dirty <= spill.length {
+                true -> arena.spill_dirty,
+                false -> spill.length
+            };
+            zero_inline_prefix(@mutable arena.inline_slab[..], 0u64, inline_limit);
+            zero_slice_prefix(spill, 0u64, spill_limit);
+            arena.total_bytes_cleared = arena.total_bytes_cleared +| inline_limit +| spill_limit;
+            arena.activated = false;
+            arena.used_bytes = 0u64;
+            arena.dirty_bytes = 0u64;
+            arena.inline_dirty = 0u64;
+            arena.spill_dirty = 0u64;
+            arena.alloc_count = 0u64;
+        }
+    }
+
+    machine zero_inline_prefix(
+        slab: @mutable [u8],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= slab.length
+        terminates by limit - index
+    {
+        transition index < limit {
+            false -> {},
+            true -> {
+                slab[index] = 0u8;
+                zero_inline_prefix(slab, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine zero_slice_prefix(
+        slice: @mutable [u8],
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= slice.length
+        terminates by limit - index
+    {
+        transition index < limit {
+            false -> {},
+            true -> {
+                slice[index] = 0u8;
+                zero_slice_prefix(slice, index + 1u64, limit)
+            }
+        }
+    }
+}
+
+// --- Live Extent Authority (issue_root, split_at, monotonic attenuate, sibling merge) ---
+
+public machine psi_extent_issue_root(
+    base: u64,
+    len: u64,
+    perms: u8,
+    generation: u32
+) -> PsiExtent {
+    PsiExtent {
+        base: base,
+        len: len,
+        perms: perms & (EXTENT_PERM_READ | EXTENT_PERM_WRITE | EXTENT_PERM_EXEC),
+        lineage_bits: 0u64,
+        lineage_depth: 0u8,
+        generation: generation,
+        alive: true
+    }
+}
+
+public machine psi_extent_split_at(
+    parent: PsiExtent,
+    offset: u64
+) -> ExtentSplitResult {
+    let empty: PsiExtent = PsiExtent { .. };
+    transition {
+        !parent.alive -> ExtentSplitResult { status: EXTENT_ERR_DEAD, left: empty, right: empty },
+        offset > parent.len -> ExtentSplitResult { status: EXTENT_ERR_INVALID_SPLIT, left: empty, right: empty },
+        parent.lineage_depth >= 63u8 -> ExtentSplitResult { status: EXTENT_ERR_DEPTH_LIMIT, left: empty, right: empty },
+        _ -> {
+            let next_depth: u8 = parent.lineage_depth + 1u8;
+            let shifted: u64 = parent.lineage_bits <<% 1u64;
+            let left: PsiExtent = PsiExtent {
+                base: parent.base,
+                len: offset,
+                perms: parent.perms,
+                lineage_bits: shifted,
+                lineage_depth: next_depth,
+                generation: parent.generation,
+                alive: true
+            };
+            let right: PsiExtent = PsiExtent {
+                base: parent.base +| offset,
+                len: parent.len - offset,
+                perms: parent.perms,
+                lineage_bits: shifted | 1u64,
+                lineage_depth: next_depth,
+                generation: parent.generation,
+                alive: true
+            };
+            ExtentSplitResult { status: EXTENT_OK, left: left, right: right }
+        }
+    }
+}
+
+public machine psi_extent_attenuate(
+    extent: PsiExtent,
+    requested_perms: u8
+) -> ExtentOpResult {
+    let empty: PsiExtent = PsiExtent { .. };
+    transition {
+        !extent.alive -> ExtentOpResult { status: EXTENT_ERR_DEAD, extent: empty },
+        (requested_perms & ~extent.perms) != 0u8 -> ExtentOpResult { status: EXTENT_ERR_WIDENING_DENIED, extent: empty },
+        _ ->
+            ExtentOpResult {
+                status: EXTENT_OK,
+                extent: PsiExtent {
+                    base: extent.base,
+                    len: extent.len,
+                    perms: requested_perms,
+                    lineage_bits: extent.lineage_bits,
+                    lineage_depth: extent.lineage_depth,
+                    generation: extent.generation,
+                    alive: true
+                }
+            }
+    }
+}
+
+public machine psi_extent_merge(
+    left: PsiExtent,
+    right: PsiExtent
+) -> ExtentOpResult {
+    let empty: PsiExtent = PsiExtent { .. };
+    let contiguous: bool = (left.base +| left.len) == right.base;
+    let same_lineage_parent: bool = left.lineage_depth > 0u8 && left.lineage_depth == right.lineage_depth && (left.lineage_bits & 1u64) == 0u64
+        && (right.lineage_bits & 1u64) == 1u64 && (left.lineage_bits >> 1u64) == (right.lineage_bits >> 1u64);
+    transition {
+        !left.alive || !right.alive -> ExtentOpResult { status: EXTENT_ERR_DEAD, extent: empty },
+        left.generation != right.generation || !contiguous || !same_lineage_parent -> ExtentOpResult { status: EXTENT_ERR_NOT_SIBLINGS, extent: empty },
+        _ ->
+            ExtentOpResult {
+                status: EXTENT_OK,
+                extent: PsiExtent {
+                    base: left.base,
+                    len: left.len +| right.len,
+                    perms: left.perms & right.perms,
+                    lineage_bits: left.lineage_bits >> 1u64,
+                    lineage_depth: left.lineage_depth - 1u8,
+                    generation: left.generation,
+                    alive: true
+                }
+            }
+    }
+}
