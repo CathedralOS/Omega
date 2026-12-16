@@ -386,3 +386,113 @@ fn excessive_dylib_ordinals_reject_before_image_mutation() {
     assert!(diagnostic.message.contains("supports at most 15"));
     assert_eq!(image, before);
 }
+
+#[test]
+fn bind_info_rejects_invalid_ordinal_and_empty_or_nul_symbol() {
+    let valid_thunk = super::MachoImportThunk {
+        symbol: "_write".into(),
+        bind_symbol: b"_write".to_vec(),
+        text_offset: 0,
+        data_offset: 8,
+        library: b"/usr/lib/libSystem.B.dylib".to_vec(),
+        dylib_ordinal: 1,
+    };
+    assert!(macho_bind_info_for_segment(std::slice::from_ref(&valid_thunk), 2).is_ok());
+
+    let mut zero_ordinal = valid_thunk.clone();
+    zero_ordinal.dylib_ordinal = 0;
+    let err = macho_bind_info_for_segment(&[zero_ordinal], 2).unwrap_err();
+    assert!(err.message.contains("dylib ordinal"));
+
+    let mut high_ordinal = valid_thunk.clone();
+    high_ordinal.dylib_ordinal = 16;
+    let err = macho_bind_info_for_segment(&[high_ordinal], 2).unwrap_err();
+    assert!(err.message.contains("dylib ordinal"));
+
+    let mut empty_sym = valid_thunk.clone();
+    empty_sym.bind_symbol.clear();
+    let err = macho_bind_info_for_segment(&[empty_sym], 2).unwrap_err();
+    assert!(err.message.contains("bind symbol"));
+
+    let mut nul_sym = valid_thunk;
+    nul_sym.bind_symbol = b"_wr\0ite".to_vec();
+    let err = macho_bind_info_for_segment(&[nul_sym], 2).unwrap_err();
+    assert!(err.message.contains("bind symbol"));
+}
+
+#[test]
+fn import_pairing_rejects_empty_symbol_and_x86_64_thunk_address_overflow() {
+    // x86-64 JMP qword ptr [rip + 0]: ff 25 00 00 00 00
+    let text = [0xffu8, 0x25, 0x00, 0x00, 0x00, 0x00];
+    let data = [0u8; 8];
+    let mut exec_overflow = image::place_executable_extent(
+        &text,
+        vec![image::FinalExecutableRegion {
+            origin: FinalExecutableRegionOrigin::ImportThunk,
+            section_offset: 0,
+            byte_count: 6,
+            symbol: "_write".into(),
+            entry_effects: None,
+            footprint: None,
+        }],
+        0x1000,
+    )
+    .expect("place executable extent");
+    exec_overflow.regions[0].address = u64::MAX - 2;
+    let data_regions = image::place_data_extent(
+        &data,
+        vec![image::FinalDataRegion {
+            origin: image::FinalDataRegionOrigin::ImportBindingSlot,
+            section_offset: 0,
+            byte_count: 8,
+            symbol: "_write".into(),
+        }],
+        0x2000,
+        "initialized-data",
+    )
+    .expect("place data extent");
+    let err = super::validate_macho_import_binding_pairing(
+        &text,
+        &exec_overflow,
+        &data_regions,
+        NativeTarget::macos_x64(),
+    )
+    .unwrap_err();
+    assert!(err.message.contains("overflows"));
+
+    let mut exec_empty = image::place_executable_extent(
+        &text,
+        vec![image::FinalExecutableRegion {
+            origin: FinalExecutableRegionOrigin::ImportThunk,
+            section_offset: 0,
+            byte_count: 6,
+            symbol: "_write".into(),
+            entry_effects: None,
+            footprint: None,
+        }],
+        0x1000,
+    )
+    .expect("place executable extent");
+    exec_empty.regions[0].symbol.clear();
+    let mut data_empty = image::place_data_extent(
+        &data,
+        vec![image::FinalDataRegion {
+            origin: image::FinalDataRegionOrigin::ImportBindingSlot,
+            section_offset: 0,
+            byte_count: 8,
+            symbol: "_write".into(),
+        }],
+        0x1006,
+        "initialized-data",
+    )
+    .expect("place data extent");
+    data_empty.regions[0].symbol.clear();
+    let err = super::validate_macho_import_binding_pairing(
+        &text,
+        &exec_empty,
+        &data_empty,
+        NativeTarget::macos_x64(),
+    )
+    .unwrap_err();
+    assert!(err.message.contains("found 0"));
+}
