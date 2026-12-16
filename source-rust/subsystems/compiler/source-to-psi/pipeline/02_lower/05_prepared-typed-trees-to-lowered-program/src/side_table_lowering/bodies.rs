@@ -232,17 +232,17 @@ impl SlotScope {
     }
 }
 
-struct BodyLowerer<'a, 'ctx> {
-    context: &'a mut SideTableContext<'ctx>,
+pub(super) struct BodyLowerer<'a, 'ctx> {
+    pub(super) context: &'a mut SideTableContext<'ctx>,
     signatures: &'a IdTable<MachineId, Signature>,
     source: MachineSource,
-    machine_id: MachineId,
+    pub(super) machine_id: MachineId,
     active_spec: Option<SpecId>,
     spec_type_args: &'a [u32],
     scope: &'a mut SlotScope,
     has_result: bool,
     saved_subjects: &'a mut Vec<(Handle<MatchSubjectCapture>, Expression)>,
-    collected_calls: &'a mut Vec<SideTableCallSite>,
+    pub(super) collected_calls: &'a mut Vec<SideTableCallSite>,
     self_substitution: Option<Expression>,
     borrowed_local_names: Vec<String>,
     active_dispatch_case: Option<usize>,
@@ -425,7 +425,7 @@ fn lower_single_machine(
 }
 
 impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
-    fn origin_for_expression(&self, handle: ExpressionHandle) -> SourceOrigin {
+    pub(super) fn origin_for_expression(&self, handle: ExpressionHandle) -> SourceOrigin {
         if handle.is_valid() {
             let span = self.context.syntax.expressions.source_span(handle);
             SourceOrigin::of(span)
@@ -737,6 +737,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Ok(())
             }
             StatementNode::Call(call) => {
+                if super::build_ops::try_lower_designated_build_statement(
+                    self,
+                    call.expression,
+                    false,
+                    out,
+                )? {
+                    return Ok(());
+                }
                 let expression = self.lower_expression(call.expression)?;
                 if is_tail && !call.discards_result && self.has_result {
                     let source = expression.source;
@@ -762,6 +770,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 Ok(())
             }
             StatementNode::Expression(expr_handle) => {
+                if super::build_ops::try_lower_designated_build_statement(
+                    self,
+                    expr_handle,
+                    is_tail,
+                    out,
+                )? {
+                    return Ok(());
+                }
                 let expression = self.lower_expression(expr_handle)?;
                 if is_tail {
                     let source = expression.source;
@@ -1307,7 +1323,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
     }
 
-    fn lower_expression(&mut self, handle: ExpressionHandle) -> Checked<Expression> {
+    pub(super) fn lower_expression(&mut self, handle: ExpressionHandle) -> Checked<Expression> {
         let source = self.origin_for_expression(handle);
         let result_type = self.expression_value_type(handle)?;
 

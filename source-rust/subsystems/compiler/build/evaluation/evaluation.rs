@@ -1280,32 +1280,26 @@ machine build(builder: @mutable BuildPlan) {
             ),
         };
         let mut timings = CompileTimings::default();
-        match stage.compile_side_table_with_timings(&mut timings) {
-            Ok(judgment) => {
-                let evaluated = evaluate_side_table_build_invocation(
-                    SideTableBuildEvaluationRequest {
-                        execution_purpose:
-                            artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
-                        root_path: Path::new("."),
-                        invocation: judgment.invocation,
-                        execution: BuildExecutionInputs::default(),
-                        artifact_only: false,
-                        default_source: false,
-                    },
-                    &mut timings,
-                )
-                .expect("execute compiled Build::bind invocation");
-                assert!(matches!(
-                    evaluated.configuration.project_declaration.as_ref(),
-                    Some(BuildDeclaration::Application(app)) if app.name.as_str() == "demo_app"
-                ));
-            }
-            Err(diagnostics) => {
-                // Record exact live compiler stage boundary until Stage 03/05 Build::bind lands.
-                assert!(!diagnostics.is_empty());
-                eprintln!("Build::bind side-table probe diagnostics: {diagnostics:?}");
-            }
-        }
+        let judgment = stage
+            .compile_side_table_with_timings(&mut timings)
+            .expect("compile Build::bind sample via additive side tables without TypedTrees");
+        let evaluated = evaluate_side_table_build_invocation(
+            SideTableBuildEvaluationRequest {
+                execution_purpose:
+                    artifacts::compile_timings::counters::BuildExecutionPurpose::Source,
+                root_path: Path::new("."),
+                invocation: judgment.invocation,
+                execution: BuildExecutionInputs::default(),
+                artifact_only: false,
+                default_source: false,
+            },
+            &mut timings,
+        )
+        .expect("execute compiled Build::bind invocation");
+        assert!(matches!(
+            evaluated.configuration.project_declaration.as_ref(),
+            Some(BuildDeclaration::Application(app)) if app.name.as_str() == "demo_app"
+        ));
     }
 
     #[test]

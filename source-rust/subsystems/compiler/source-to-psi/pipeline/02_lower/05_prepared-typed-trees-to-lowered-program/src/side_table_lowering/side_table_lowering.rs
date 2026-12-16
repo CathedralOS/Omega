@@ -13,6 +13,7 @@
 //! - Fails closed if any prior stage recorded a refusal or if a construct cannot be lowered.
 
 mod bodies;
+mod build_ops;
 mod context;
 mod contracts;
 mod declarations;
