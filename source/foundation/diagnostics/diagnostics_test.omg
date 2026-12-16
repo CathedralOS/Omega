@@ -7,6 +7,7 @@ use refusal_kind.omg as rk;
 use refusal_identities.omg as rids;
 use diagnostic.omg as diag;
 use text.omg as txt;
+use line_cursor.omg as lc;
 
 public data DiagTestBufs {
     out: [u8; 1024];
@@ -343,4 +344,48 @@ machine test_diagnostics_fail_closed_tags_spans_and_overflow(
         |diag|::BUILD_CTX_RUNNING_REGISTERED_TESTS
     );
     require_true(!|txt|::write_location(@msg_pool[..], @inv_res, @mutable bufs.out[..], 0u64).ok);
+}
+
+machine test_line_cursor_lf_crlf_utf8_and_batch(
+    bufs: @mutable DiagTestBufs
+)
+    satisfies DiagnosticsTests::run
+    crashes? Trap
+{
+    bufs.out[0u64] = 0u8;
+    // "ab\ncd\r\nef" ->
+    // 0:'a'(1,1), 1:'b'(1,2), 2:'\n'(1,3), 3:'c'(2,1), 4:'d'(2,2),
+    // 5:'\r'(2,3), 6:'\n'(2,3), 7:'e'(3,1), 8:'f'(3,2), 9:EOF(3,3)
+    let src: [u8; 9] = [97u8, 98u8, 10u8, 99u8, 100u8, 13u8, 10u8, 101u8, 102u8];
+    mutable cursor: |lc|::LineCursor = |lc|::line_cursor_new();
+    let p0: |st|::SourcePosition = |lc|::line_cursor_position(@cursor);
+    require_true(p0.line == 1u64 && p0.column == 1u64);
+
+    // Monotonic batch advance across LF and CRLF.
+    let offsets: [u64; 7] = [0u64, 2u64, 3u64, 5u64, 6u64, 7u64, 99u64];
+    mutable out_pos: [|st|::SourcePosition; 7];
+    |lc|::line_cursor_resolve_batch(@src[..], @offsets[..], 7u64, @mutable out_pos[..]);
+    require_true(out_pos[0].line == 1u64 && out_pos[0].column == 1u64);
+    require_true(out_pos[1].line == 1u64 && out_pos[1].column == 3u64);
+    require_true(out_pos[2].line == 2u64 && out_pos[2].column == 1u64);
+    require_true(out_pos[3].line == 2u64 && out_pos[3].column == 3u64);
+    // Landing between \r and \n stays at end of line 2 without counting \r as a column.
+    require_true(out_pos[4].line == 2u64 && out_pos[4].column == 3u64);
+    require_true(out_pos[5].line == 3u64 && out_pos[5].column == 1u64);
+    // Past-EOF offset clamps to EOF (3, 3).
+    require_true(out_pos[6].line == 3u64 && out_pos[6].column == 3u64);
+
+    // Out-of-order backward offset automatically resets and resolves accurately.
+    let p_fwd: |st|::SourcePosition = |lc|::line_cursor_advance_to(@mutable cursor, @src[..], 8u64);
+    require_true(p_fwd.line == 3u64 && p_fwd.column == 2u64);
+    let p_back: |st|::SourcePosition = |lc|::line_cursor_advance_to(@mutable cursor, @src[..], 4u64);
+    require_true(p_back.line == 2u64 && p_back.column == 2u64);
+
+    // UTF-8 multi-byte scalar ("é" = 0xC3 0xA9, 2 bytes = 1 column): "aé\nb"
+    let utf8_src: [u8; 5] = [97u8, 0xC3u8, 0xA9u8, 10u8, 98u8];
+    |lc|::line_cursor_reset(@mutable cursor);
+    let pu1: |st|::SourcePosition = |lc|::line_cursor_advance_to(@mutable cursor, @utf8_src[..], 3u64);
+    require_true(pu1.line == 1u64 && pu1.column == 3u64);
+    let pu2: |st|::SourcePosition = |lc|::line_cursor_advance_to(@mutable cursor, @utf8_src[..], 4u64);
+    require_true(pu2.line == 2u64 && pu2.column == 1u64);
 }
