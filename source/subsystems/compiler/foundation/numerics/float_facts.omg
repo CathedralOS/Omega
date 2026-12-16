@@ -1,0 +1,264 @@
+// 1-byte packed floating-point fact flags and O(1) lattice/transfer helpers.
+// Mirrors Mark 3 M15 (`wiki/drafts/designs/mark3/20_m15_floats_and_simd.md`).
+
+public const FLT_FACT_NONE: u8 = 0u8;
+public const FLT_KNOWN_FINITE: u8 = 1u8;
+public const FLT_KNOWN_NONZERO: u8 = 2u8;
+public const FLT_KNOWN_NAN: u8 = 4u8;
+public const FLT_KNOWN_INF: u8 = 8u8;
+public const FLT_KNOWN_ZERO: u8 = 16u8;
+public const FLT_KNOWN_CONST: u8 = 32u8;
+public const FLT_FACT_VALID_MASK: u8 = 63u8;
+
+public const FLT_POLICY_QUIET: u8 = 0u8;
+public const FLT_POLICY_SATURATING: u8 = 2u8;
+public const FLT_POLICY_TRAPPING: u8 = 3u8;
+
+// 1-byte packed floating-point abstract fact set suitable for flat per-SSA-value
+// side tables (`[FloatFactFlags; N]`) with O(1) bitwise join, meet, and transfer.
+public data FloatFactFlags [copy] {
+    bits: u8;
+}
+
+public machine float_facts_unknown(
+) -> FloatFactFlags {
+    FloatFactFlags { bits: FLT_FACT_NONE }
+}
+
+public machine float_facts_from_bits(
+    bits: u8
+) -> FloatFactFlags {
+    FloatFactFlags { bits: bits & FLT_FACT_VALID_MASK }
+}
+
+// Close exact logical implications inside a single fact byte:
+//   ZERO => FINITE, INF => NONZERO.
+machine close_implications(
+    raw: u8
+) -> u8 {
+    let masked: u8 = raw & FLT_FACT_VALID_MASK;
+    let with_zero: u8 = match (masked & FLT_KNOWN_ZERO) != 0u8 {
+        true -> masked | FLT_KNOWN_FINITE,
+        false -> masked
+    };
+    match (with_zero & FLT_KNOWN_INF) != 0u8 {
+        true -> with_zero | FLT_KNOWN_NONZERO,
+        false -> with_zero
+    }
+}
+
+// Classify an exact IEEE-754 binary32 bit pattern into 1-byte FloatFactFlags.
+public machine float_facts_from_f32_bits(
+    bits: u32
+) -> FloatFactFlags {
+    let exponent: u32 = (bits >> 23u32) & 255u32;
+    let mantissa: u32 = bits & 8388607u32;
+    transition {
+        exponent == 255u32 && mantissa != 0u32 -> FloatFactFlags { bits: FLT_KNOWN_NAN | FLT_KNOWN_CONST },
+        exponent == 255u32 -> FloatFactFlags { bits: FLT_KNOWN_INF | FLT_KNOWN_NONZERO | FLT_KNOWN_CONST },
+        exponent == 0u32 && mantissa == 0u32 -> FloatFactFlags { bits: FLT_KNOWN_FINITE | FLT_KNOWN_ZERO | FLT_KNOWN_CONST },
+        _ -> FloatFactFlags { bits: FLT_KNOWN_FINITE | FLT_KNOWN_NONZERO | FLT_KNOWN_CONST }
+    }
+}
+
+// Classify an exact IEEE-754 binary64 bit pattern into 1-byte FloatFactFlags.
+public machine float_facts_from_f64_bits(
+    bits: u64
+) -> FloatFactFlags {
+    let exponent: u64 = (bits >> 52u64) & 2047u64;
+    let mantissa: u64 = bits & 4503599627370495u64;
+    transition {
+        exponent == 2047u64 && mantissa != 0u64 -> FloatFactFlags { bits: FLT_KNOWN_NAN | FLT_KNOWN_CONST },
+        exponent == 2047u64 -> FloatFactFlags { bits: FLT_KNOWN_INF | FLT_KNOWN_NONZERO | FLT_KNOWN_CONST },
+        exponent == 0u64 && mantissa == 0u64 -> FloatFactFlags { bits: FLT_KNOWN_FINITE | FLT_KNOWN_ZERO | FLT_KNOWN_CONST },
+        _ -> FloatFactFlags { bits: FLT_KNOWN_FINITE | FLT_KNOWN_NONZERO | FLT_KNOWN_CONST }
+    }
+}
+
+public machine is_known_finite(
+    facts: FloatFactFlags
+) -> bool {
+    (facts.bits & FLT_KNOWN_FINITE) != 0u8
+}
+
+public machine is_known_nonzero(
+    facts: FloatFactFlags
+) -> bool {
+    (facts.bits & FLT_KNOWN_NONZERO) != 0u8
+}
+
+public machine is_known_nan(
+    facts: FloatFactFlags
+) -> bool {
+    (facts.bits & FLT_KNOWN_NAN) != 0u8
+}
+
+public machine is_known_inf(
+    facts: FloatFactFlags
+) -> bool {
+    (facts.bits & FLT_KNOWN_INF) != 0u8
+}
+
+public machine is_known_zero(
+    facts: FloatFactFlags
+) -> bool {
+    (facts.bits & FLT_KNOWN_ZERO) != 0u8
+}
+
+public machine is_known_const(
+    facts: FloatFactFlags
+) -> bool {
+    (facts.bits & FLT_KNOWN_CONST) != 0u8
+}
+
+// Detect mutually exclusive float classifications (bottom / unreachable state).
+public machine is_contradictory(
+    facts: FloatFactFlags
+) -> bool {
+    let finite: bool = is_known_finite(facts);
+    let nonzero: bool = is_known_nonzero(facts);
+    let nan: bool = is_known_nan(facts);
+    let inf: bool = is_known_inf(facts);
+    let zero: bool = is_known_zero(facts);
+    (finite && (nan || inf)) || (zero && (nonzero || nan || inf)) || (nan && inf)
+}
+
+// Unqualified `float -> int` requires a proven Finite, non-contradictory input.
+public machine allows_unqualified_int_conversion(
+    facts: FloatFactFlags
+) -> bool {
+    is_known_finite(facts) && !is_contradictory(facts)
+}
+
+// CFG join (control-flow merge): only facts proved on BOTH incoming paths survive.
+public machine float_facts_join(
+    left: FloatFactFlags,
+    right: FloatFactFlags
+) -> FloatFactFlags {
+    FloatFactFlags { bits: (left.bits & right.bits) & FLT_FACT_VALID_MASK }
+}
+
+// Path refinement (meet): combine facts proved on the SAME execution path.
+public machine float_facts_meet(
+    left: FloatFactFlags,
+    right: FloatFactFlags
+) -> FloatFactFlags {
+    FloatFactFlags { bits: close_implications(left.bits | right.bits) }
+}
+
+// IEEE-754 unary negation flips only the sign bit and preserves all classification flags.
+public machine transfer_neg(
+    operand: FloatFactFlags
+) -> FloatFactFlags {
+    FloatFactFlags { bits: operand.bits & FLT_FACT_VALID_MASK }
+}
+
+// Integer-to-float conversion is total and always produces a finite float.
+public machine transfer_int_to_float(
+    is_const: bool
+) -> FloatFactFlags {
+    match is_const {
+        true -> FloatFactFlags { bits: FLT_KNOWN_FINITE | FLT_KNOWN_CONST },
+        false -> FloatFactFlags { bits: FLT_KNOWN_FINITE }
+    }
+}
+
+// Exact `f32 -> f64` widening preserves all classification facts verbatim.
+public machine transfer_f32_to_f64(
+    operand: FloatFactFlags
+) -> FloatFactFlags {
+    FloatFactFlags { bits: operand.bits & FLT_FACT_VALID_MASK }
+}
+
+// Narrowing `f64 -> f32` preserves NaN, Inf, Zero, and Const, but a finite
+// nonzero f64 can overflow to Inf or underflow to 0.0 in f32.
+public machine transfer_f64_to_f32(
+    operand: FloatFactFlags
+) -> FloatFactFlags {
+    let preserved: u8 = operand.bits & (FLT_KNOWN_NAN | FLT_KNOWN_INF | FLT_KNOWN_ZERO | FLT_KNOWN_CONST);
+    FloatFactFlags { bits: close_implications(preserved) }
+}
+
+// Transfer for float addition and subtraction under IEEE policy.
+public machine transfer_add_sub(
+    left: FloatFactFlags,
+    right: FloatFactFlags,
+    policy: u8
+) -> FloatFactFlags {
+    let const_bit: u8 = match is_known_const(left) && is_known_const(right) {
+        true -> FLT_KNOWN_CONST,
+        false -> FLT_FACT_NONE
+    };
+    let any_nan: bool = is_known_nan(left) || is_known_nan(right);
+    let both_finite: bool = is_known_finite(left) && is_known_finite(right);
+    transition {
+        policy == FLT_POLICY_TRAPPING -> FloatFactFlags { bits: FLT_KNOWN_FINITE | const_bit },
+        any_nan -> FloatFactFlags { bits: FLT_KNOWN_NAN | const_bit },
+        policy == FLT_POLICY_SATURATING && both_finite -> FloatFactFlags { bits: FLT_KNOWN_FINITE | const_bit },
+        _ -> FloatFactFlags { bits: const_bit }
+    }
+}
+
+// Transfer for float multiplication under IEEE policy.
+public machine transfer_mul(
+    left: FloatFactFlags,
+    right: FloatFactFlags,
+    policy: u8
+) -> FloatFactFlags {
+    let const_bit: u8 = match is_known_const(left) && is_known_const(right) {
+        true -> FLT_KNOWN_CONST,
+        false -> FLT_FACT_NONE
+    };
+    let any_nan: bool = is_known_nan(left) || is_known_nan(right);
+    let both_finite: bool = is_known_finite(left) && is_known_finite(right);
+    transition {
+        policy == FLT_POLICY_TRAPPING -> FloatFactFlags { bits: FLT_KNOWN_FINITE | const_bit },
+        any_nan -> FloatFactFlags { bits: FLT_KNOWN_NAN | const_bit },
+        policy == FLT_POLICY_SATURATING && both_finite -> FloatFactFlags { bits: FLT_KNOWN_FINITE | const_bit },
+        _ -> FloatFactFlags { bits: const_bit }
+    }
+}
+
+// Transfer for float division under IEEE policy.
+// Per M15 §1.1, Saturating clamps finite overflow but does NOT mask division by 0.0
+// (`0/0 -> NaN`, `x/0 -> ±Inf`), so Saturating proves Finite only when `right` is NonZero.
+public machine transfer_div(
+    left: FloatFactFlags,
+    right: FloatFactFlags,
+    policy: u8
+) -> FloatFactFlags {
+    let const_bit: u8 = match is_known_const(left) && is_known_const(right) {
+        true -> FLT_KNOWN_CONST,
+        false -> FLT_FACT_NONE
+    };
+    let any_nan: bool = is_known_nan(left) || is_known_nan(right);
+    let safe_div: bool = is_known_finite(left) && is_known_finite(right) && is_known_nonzero(right);
+    transition {
+        policy == FLT_POLICY_TRAPPING -> FloatFactFlags { bits: FLT_KNOWN_FINITE | const_bit },
+        any_nan -> FloatFactFlags { bits: FLT_KNOWN_NAN | const_bit },
+        policy == FLT_POLICY_SATURATING && safe_div -> FloatFactFlags { bits: FLT_KNOWN_FINITE | const_bit },
+        _ -> FloatFactFlags { bits: const_bit }
+    }
+}
+
+// Branch refinement for `is_finite(operand)`.
+public machine transfer_branch_is_finite(
+    operand: FloatFactFlags,
+    branch_taken: bool
+) -> FloatFactFlags {
+    match branch_taken {
+        true -> float_facts_meet(operand, FloatFactFlags { bits: FLT_KNOWN_FINITE }),
+        false -> operand
+    }
+}
+
+// Branch refinement for `is_nan(operand)`.
+public machine transfer_branch_is_nan(
+    operand: FloatFactFlags,
+    branch_taken: bool
+) -> FloatFactFlags {
+    match branch_taken {
+        true -> float_facts_meet(operand, FloatFactFlags { bits: FLT_KNOWN_NAN }),
+        false -> operand
+    }
+}
