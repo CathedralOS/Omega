@@ -256,7 +256,7 @@ public machine test_hosted_foreign_frames_canonical_ordering(
     // Negative twin: overflowing MAX_HOSTED_FOREIGN_FRAMES fails atomically without mutating admitted_a.
     let pre_comm: [u8; 32] = bufs.admitted_a.commitment;
     mutable overflow_set: [[u8; 32]; 64];
-    fill_overflow_set(@mutable overflow_set, 0u64);
+    fill_overflow_set(@mutable overflow_set[..], 0u64);
     let rc_ovf: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_a, @overflow_set[..]);
     require_true(rc_ovf == |ss|::ERR_HOSTED_FRAMES_CAPACITY && bufs.admitted_a.hosted_foreign_frame_count == 2u64 && |ss|::digest_eq(
         @bufs.admitted_a.commitment,
@@ -264,13 +264,13 @@ public machine test_hosted_foreign_frames_canonical_ordering(
     ) && |ss|::digest_eq(@bufs.admitted_a.hosted_foreign_frames[0u64], @d1) && |ss|::digest_eq(@bufs.admitted_a.hosted_foreign_frames[1u64], @d2));
 
     machine fill_overflow_set(
-        dst: @mutable [[u8; 32]; 64],
+        dst: @mutable [[u8; 32]],
         oi: u64
     )
-        requires oi <= 64u64
-        terminates by 64u64 - oi
+        requires oi <= dst.length && dst.length <= 64u64
+        terminates by dst.length - oi
     {
-        transition oi < 64u64 {
+        transition oi < dst.length {
             true -> {
                 dst[oi] = filled32((oi + 10u64) as u8);
                 fill_overflow_set(dst, oi + 1u64)
