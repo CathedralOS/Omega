@@ -659,7 +659,11 @@ public machine parse_code_signature_identifier(
                 true -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
                 false -> {
                     let cmd_count: u64 = read_le_u32(bytes, 16u64) as u64;
-                    scan_cmds(bytes, cmd_count, 0u64, 32u64, false, 0u64, 0u64)
+                    let sizeofcmds: u64 = read_le_u32(bytes, 20u64) as u64;
+                    match sizeofcmds <= bytes.length - 32u64 {
+                        false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
+                        true -> scan_cmds(bytes, cmd_count, 32u64 + sizeofcmds, 0u64, 32u64, false, 0u64, 0u64)
+                    }
                 }
             }
     }
@@ -699,31 +703,36 @@ public machine parse_code_signature_identifier(
                 && sig_off <= bytes.length - sig_size && sig_off <= bytes.length - 24u64 {
             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
             true -> {
-                let sig_end: u64 = sig_off + sig_size;
-                match read_be_u32(bytes, sig_off) == 0xfade0cc0u32 && read_be_u32(bytes, sig_off + 8u64) >= 1u32 && read_be_u32(bytes, sig_off + 12u64) == 0u32 {
+                let sb_len: u64 = read_be_u32(bytes, sig_off + 4u64) as u64;
+                match read_be_u32(bytes, sig_off) == 0xfade0cc0u32 && sb_len >= 20u64 && sb_len <= sig_size && read_be_u32(bytes, sig_off + 8u64) >= 1u32
+                        && read_be_u32(bytes, sig_off + 12u64) == 0u32 {
                     false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
                     true -> {
+                        let sb_end: u64 = sig_off + sb_len;
                         let cd_rel: u64 = read_be_u32(bytes, sig_off + 16u64) as u64;
-                        match cd_rel <= sig_size - 24u64 {
+                        match sb_len >= 24u64 && cd_rel <= sb_len - 24u64 {
                             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
                             true -> {
                                 let cd_off: u64 = sig_off + cd_rel;
-                                match cd_off <= bytes.length - 24u64 && cd_off <= sig_end {
+                                match cd_off <= bytes.length - 24u64 && cd_off + 4u64 <= bytes.length - 4u64 && cd_off <= sb_end {
                                     false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
-                                    true ->
-                                        match read_be_u32(bytes, cd_off) == 0xfade0c02u32 {
+                                    true -> {
+                                        let cd_len: u64 = read_be_u32(bytes, cd_off + 4u64) as u64;
+                                        match read_be_u32(bytes, cd_off) == 0xfade0c02u32 && cd_len >= 24u64 && cd_len <= sb_end - cd_off {
                                             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
                                             true -> {
+                                                let cd_end: u64 = cd_off + cd_len;
                                                 let id_rel: u64 = read_be_u32(bytes, cd_off + 20u64) as u64;
-                                                match id_rel <= sig_end - cd_off {
+                                                match id_rel <= cd_len && cd_end <= bytes.length {
                                                     false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
                                                     true -> {
                                                         let id_off: u64 = cd_off + id_rel;
-                                                        find_nul(bytes, id_off, sig_end, id_off)
+                                                        find_nul(bytes, id_off, cd_end, id_off)
                                                     }
                                                 }
                                             }
                                         }
+                                    }
                                 }
                             }
                         }
@@ -736,42 +745,43 @@ public machine parse_code_signature_identifier(
     machine scan_cmds(
         bytes: @[u8],
         cmd_count: u64,
+        commands_end: u64,
         idx: u64,
         cursor: u64,
         has_sig: bool,
         sig_off: u64,
         sig_size: u64
     ) -> IdentifierSpanResult
-        requires idx <= cmd_count && cursor <= bytes.length
+        requires idx <= cmd_count && cursor <= commands_end && commands_end <= bytes.length
         reaches none
         terminates by cmd_count - idx
     {
         transition idx < cmd_count {
             false ->
-                match has_sig {
+                match has_sig && cursor == commands_end {
                     true -> parse_blob(bytes, sig_off, sig_size),
                     false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 }
                 },
             true ->
-                match bytes.length >= 8u64 && cursor <= bytes.length - 8u64 {
+                match commands_end >= 8u64 && cursor <= commands_end - 8u64 {
                     false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
                     true -> {
                         let cmd: u32 = read_le_u32(bytes, cursor);
                         let cmd_size: u64 = read_le_u32(bytes, cursor + 4u64) as u64;
-                        match cmd_size >= 8u64 && cmd_size <= bytes.length - cursor {
+                        match cmd_size >= 8u64 && cmd_size % 8u64 == 0u64 && cmd_size <= commands_end - cursor {
                             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
                             true ->
                                 match cmd == 0x1du32 {
                                     true ->
-                                        match !has_sig && cmd_size >= 16u64 && bytes.length >= 16u64 && cursor <= bytes.length - 16u64 {
+                                        match !has_sig && cmd_size >= 16u64 && commands_end >= 16u64 && cursor <= commands_end - 16u64 {
                                             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
                                             true -> {
                                                 let off: u64 = read_le_u32(bytes, cursor + 8u64) as u64;
                                                 let sz: u64 = read_le_u32(bytes, cursor + 12u64) as u64;
-                                                scan_cmds(bytes, cmd_count, idx + 1u64, cursor + cmd_size, true, off, sz)
+                                                scan_cmds(bytes, cmd_count, commands_end, idx + 1u64, cursor + cmd_size, true, off, sz)
                                             }
                                         },
-                                    false -> scan_cmds(bytes, cmd_count, idx + 1u64, cursor + cmd_size, has_sig, sig_off, sig_size)
+                                    false -> scan_cmds(bytes, cmd_count, commands_end, idx + 1u64, cursor + cmd_size, has_sig, sig_off, sig_size)
                                 }
                         }
                     }

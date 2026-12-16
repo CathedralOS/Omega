@@ -119,4 +119,34 @@ fn code_signature_identifier_rejects_malformed_headers_commands_and_superblob() 
     let mut wrong_slot_type = valid.clone();
     wrong_slot_type[sig_offset + 12..sig_offset + 16].copy_from_slice(&2u32.to_be_bytes());
     assert_eq!(code_signature_identifier(&wrong_slot_type), None);
+
+    // 5. sizeofcmds must match the walked load commands and stay within bytes.
+    let mut short_sizeofcmds = valid.clone();
+    short_sizeofcmds[20..24].copy_from_slice(&8u32.to_le_bytes());
+    assert_eq!(code_signature_identifier(&short_sizeofcmds), None);
+
+    let mut trailing_sizeofcmds = valid.clone();
+    trailing_sizeofcmds[20..24].copy_from_slice(&24u32.to_le_bytes());
+    assert_eq!(code_signature_identifier(&trailing_sizeofcmds), None);
+
+    // 6. Load command size must be 8-byte aligned on 64-bit Mach-O.
+    let mut misaligned_cmd = valid.clone();
+    misaligned_cmd[20..24].copy_from_slice(&20u32.to_le_bytes());
+    misaligned_cmd[36..40].copy_from_slice(&20u32.to_le_bytes());
+    assert_eq!(code_signature_identifier(&misaligned_cmd), None);
+
+    // 7. SuperBlob length exceeding LC_CODE_SIGNATURE size is rejected.
+    let mut oversize_superblob = valid.clone();
+    let bad_sb_len = (blob.len() as u32) + 4;
+    oversize_superblob[sig_offset + 4..sig_offset + 8].copy_from_slice(&bad_sb_len.to_be_bytes());
+    assert_eq!(code_signature_identifier(&oversize_superblob), None);
+
+    // 8. CodeDirectory length must enclose the NUL-terminated identifier (no bleed past cd_len).
+    let cd_rel = u32::from_be_bytes(blob[16..20].try_into().unwrap()) as usize;
+    let id_rel = u32::from_be_bytes(blob[cd_rel + 20..cd_rel + 24].try_into().unwrap()) as usize;
+    let mut truncated_cd = valid.clone();
+    let short_cd_len = (id_rel + 3) as u32;
+    truncated_cd[sig_offset + cd_rel + 4..sig_offset + cd_rel + 8]
+        .copy_from_slice(&short_cd_len.to_be_bytes());
+    assert_eq!(code_signature_identifier(&truncated_cd), None);
 }

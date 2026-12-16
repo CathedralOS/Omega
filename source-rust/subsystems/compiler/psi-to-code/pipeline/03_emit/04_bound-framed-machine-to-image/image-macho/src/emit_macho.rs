@@ -158,9 +158,15 @@ fn emit_macho_container_contents(
         )
         .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
     }
-    if code_signature_identifier.is_empty() {
+    if code_signature_identifier.is_empty() || code_signature_identifier.as_bytes().contains(&0) {
+        return Err(Diagnostic::error(
+            "Mach-O code signature identifier must be non-empty and free of NUL bytes",
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+    }
+    if !image.memory.bss_alignment.is_power_of_two() {
         return Err(
-            Diagnostic::error("Mach-O code signature identifier is empty")
+            Diagnostic::error("Mach-O BSS alignment must be a nonzero power of two")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed),
         );
     }
