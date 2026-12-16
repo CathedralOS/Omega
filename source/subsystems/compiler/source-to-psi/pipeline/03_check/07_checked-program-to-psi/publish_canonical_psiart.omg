@@ -671,8 +671,40 @@ machine fixed_scalar_element(
     |storage|::fixed_storage_scalar(|typed_table|::type_data_a(@typed.pool, array))
 }
 
+// The same declared array backs a parameter, a local and a constructor.
+// Only copy elements can be reused without a checked ownership transfer.
+machine emit_array(
+    program: @|lowered_ir|::LoweredProgram,
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    inst: |lowered_ir|::LoweredInst,
+    id: u64,
+    producer: u64,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> u64 {
+    let first: u64 = workspace.input.struct_id_count;
+    let count: u64 = inst.arg_b as u64;
+    transition {
+        id == 0 || id > workspace.input.structural_types.length -> 0,
+        _ -> {
+            let array: |canonical_publish|::PublishedStructuralTypeSpec = workspace.input.structural_types[id - 1];
+            let element: u32 = |typed_table|::type_data_a(@typed.pool, inst.type_id);
+            let storage: u64 = match fixed_scalar_element(typed, inst.type_id) == |typed_table|::TYPE_NONE {
+                true -> array.target_type,
+                false -> 0
+            };
+            transition {
+                array.array_length != count || array.multiplicity != |declaration|::MULTIPLICITY_UNRESTRICTED -> 0,
+                !emit_array_elements(program, element, storage, inst.arg_a as u64, count, workspace) -> 0,
+                _ -> |canonical_publish|::push_fixed_array(@mutable workspace.input, producer, id, first, count)
+            }
+        }
+    }
+}
+
 machine emit_array_elements(
     program: @|lowered_ir|::LoweredProgram,
+    element: u32,
+    storage: u64,
     first: u64,
     count: u64,
     workspace: @mutable CanonicalPsiPublishWorkspace
@@ -684,13 +716,24 @@ machine emit_array_elements(
         count == 0 -> true,
         first >= program.arg_count as u64 || first >= program.args.length || slot >= workspace.input.struct_ids.length -> false,
         _ -> {
-            let value: u64 = lookup_remapped_value(@workspace.val_remap, program.args[first]);
+            let source: u64 = program.args[first] as u64;
+            let value: u64 = match {
+                storage == 0 -> lookup_remapped_value(@workspace.val_remap, program.args[first]),
+                source == 0 || source > program.insts.length || source > workspace.value_places.length || program.insts[source - 1].type_id != element -> 0,
+                _ -> {
+                    let place: |projection|::Place = workspace.value_places[source - 1];
+                    match place.storage == storage && place.access == |declaration|::ACCESS_OWNED {
+                        true -> |projection|::whole(place),
+                        false -> 0
+                    }
+                }
+            };
             transition value != 0 {
                 false -> false,
                 true -> {
                     workspace.input.struct_ids[slot] = value;
                     workspace.input.struct_id_count = slot + 1;
-                    emit_array_elements(program, first + 1, count - 1, workspace)
+                    emit_array_elements(program, element, storage, first + 1, count - 1, workspace)
                 }
             }
         }
@@ -983,7 +1026,7 @@ machine calls_machine(
 machine establishes_storage(
     op: u8
 ) -> bool {
-    op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lowered_ir|::OP_CASE_INIT || op == |lowered_ir|::OP_STRUCT_INIT
+    op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL || op == |lowered_ir|::OP_CASE_INIT || op == |lowered_ir|::OP_STRUCT_INIT || op == |lowered_ir|::OP_ARRAY_INIT
 }
 
 // Structural inputs and constructed arrays use places. A local alias
@@ -1080,8 +1123,10 @@ machine emit_place(
             let owner: u32 = |typed_table|::type_data_a(@typed.pool, ty);
             let zero: bool = inst.op == |lowered_ir|::OP_ESTABLISH_ZEROED_STRUCTURAL;
             let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
-            let array: bool = zero && kind == |typed_table|::TY_KIND_ARRAY && |typed_table|::scalar_array_extent(@typed.pool, ty) in |typed_table|::FixedArrayLength::Literal;
+            let initialize: bool = inst.op == |lowered_ir|::OP_ARRAY_INIT;
+            let array: bool = kind == |typed_table|::TY_KIND_ARRAY && (initialize || (zero && |typed_table|::scalar_array_extent(@typed.pool, ty) in |typed_table|::FixedArrayLength::Literal));
             transition {
+                initialize && (!array || inst.imm_u64 != b) -> invalid,
                 !array && !|projection|::nominal(@typed.pool, ty) -> invalid,
                 zero && ((!array && !|lowered_ir|::can_zero_record(program, owner)) || a != 0 || b != 0 || inst.imm_u64 != 0) -> invalid,
                 _ ->
@@ -1089,9 +1134,10 @@ machine emit_place(
                         |storage|::Declaration::Unsupported -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                         |storage|::Declaration::Full -> block_state_error(CANONICAL_PUB_CAPACITY),
                         |storage|::Declaration::Ready { id } -> {
-                            let place: u64 = match zero {
-                                true -> |canonical_publish|::push_zeroed_storage(@mutable workspace.input, state.next_op_id, id),
-                                false ->
+                            let place: u64 = match {
+                                zero -> |canonical_publish|::push_zeroed_storage(@mutable workspace.input, state.next_op_id, id),
+                                initialize -> emit_array(program, typed, inst, id, state.next_op_id, workspace),
+                                _ ->
                                     |constructors|::establish(
                                         program,
                                         owner,
@@ -1117,28 +1163,6 @@ machine emit_place(
                             }
                         }
                     }
-            }
-        },
-        inst.op == |lowered_ir|::OP_ARRAY_INIT -> {
-            let element: u32 = fixed_scalar_element(typed, inst.type_id);
-            let exact_length: bool = match |typed_table|::array_length(@typed.pool, inst.type_id) {
-                |typed_table|::FixedArrayLength::Literal { value } -> value == b && inst.imm_u64 == b,
-                _ -> false
-            };
-            let first: u64 = workspace.input.struct_id_count;
-            transition {
-                element == |typed_table|::TYPE_NONE || !exact_length || !emit_array_elements(program, a, b, workspace) -> invalid,
-                _ -> {
-                    let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, element);
-                    let place: u64 = |canonical_publish|::push_fixed_scalar_array(@mutable workspace.input, state.next_op_id, scalar, first, b);
-                    transition place > 0 {
-                        false -> block_state_error(CANONICAL_PUB_CAPACITY),
-                        true -> {
-                            workspace.value_places[slot] = |projection|::Place { id: place, .. };
-                            block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
-                        }
-                    }
-                }
             }
         },
         inst.op == |lowered_ir|::OP_INDEX_READ -> {
@@ -2091,7 +2115,7 @@ machine publish_selected(
                 match {
                     opcode == |lowered_ir|::OP_FIELD_READ && instruction.imm_u64 != 0 && (verdict.payload_case[inst_slot] as u64) != instruction.imm_u64 ->
                         block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || projects_place(opcode) || opcode == |lowered_ir|::OP_ARRAY_INIT || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
+                    establishes_storage(opcode) || opcode == |lowered_ir|::OP_BORROW || opcode == |lowered_ir|::OP_CONST_BYTES || projects_place(opcode) || opcode == |lowered_ir|::OP_INDEX_READ || ((opcode == |lowered_ir|::OP_LOAD_LOCAL || opcode == |lowered_ir|::OP_STORE_LOCAL || opcode == |lowered_ir|::OP_PARAM) && (|projection|::nominal(@typed.pool, instruction.type_id) || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_ARRAY || |typed_table|::type_kind(@typed.pool, instruction.type_id) == |typed_table|::TY_KIND_REFERENCE)) -> {
                         let next: MachineBlockState = emit_place(
                             resolved,
                             typed,

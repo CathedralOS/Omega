@@ -642,7 +642,7 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
 //  70/108, 79/98, 97, 113/114)
 // ============================================================================
 
-public machine test_scalar_array_establishment_keeps_order_and_rejects_zero_ids_before_writing()
+public machine test_array_establishment_keeps_order_and_rejects_zero_ids_before_writing()
     satisfies StructuralOperationEncodeTests::run
     crashes? Trap
 {
@@ -651,30 +651,76 @@ public machine test_scalar_array_establishment_keeps_order_and_rejects_zero_ids_
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable output: [u8; 21] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     mutable ids: [u64; 2] = [1, 0];
-    require_true(|enc|::encode_establish_scalar_array(@mutable writer, @mutable output[..], @ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    require_true(|enc|::encode_establish_array(@mutable writer, @mutable output[..], |enc|::OP_ESTABLISH_SCALAR_ARRAY, @ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
     ids[1] = 2;
-    require_true(|enc|::encode_establish_scalar_array(@mutable writer, @mutable output[0..20], @ids[..]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(|enc|::encode_establish_array(@mutable writer, @mutable output[0..20], |enc|::OP_ESTABLISH_SCALAR_ARRAY, @ids[..]) == |codec|::CODEC_ERR_UNEXPECTED_END);
     require_true(writer.offset == 0 && all_bytes_equal(@output[..], 0, 0));
-    require_ok(|enc|::encode_establish_scalar_array(@mutable writer, @mutable output[..], @ids[..]));
-    require_true(writer.offset == 21 && equal(@output, @expected, 0));
+    require_ok(|enc|::encode_establish_array(@mutable writer, @mutable output[..], |enc|::OP_ESTABLISH_SCALAR_ARRAY, @ids[..]));
+    require_true(writer.offset == 21 && equal(@output[..], @expected[..], 0));
     writer.offset = 0;
     ids[1] = 1;
-    require_ok(|enc|::encode_establish_scalar_array(@mutable writer, @mutable output[..], @ids[..]));
+    require_ok(|enc|::encode_establish_array(@mutable writer, @mutable output[..], |enc|::OP_ESTABLISH_SCALAR_ARRAY, @ids[..]));
     require_true(writer.offset == 21 && output[13] == 1);
     writer.offset = 0;
-    require_ok(|enc|::encode_establish_scalar_array(@mutable writer, @mutable output[..], @ids[0..0]));
+    require_ok(|enc|::encode_establish_array(@mutable writer, @mutable output[..], |enc|::OP_ESTABLISH_SCALAR_ARRAY, @ids[0..0]));
     require_true(writer.offset == 5 && output[1] == 0);
 
+    // Rust PSIART for [Token {}, Token {}] uses two owned place arguments.
+    let places: u8 = |enc|::OP_ESTABLISH_STRUCTURAL_ARRAY;
+    let structural: [u8; 31] = [
+        107,
+        2,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0
+    ];
+    mutable buf: [u8; 31];
+    ids[1] = 0;
+    writer.offset = 0;
+    require_true(|enc|::encode_establish_array(@mutable writer, @mutable buf[..], places, @ids[..]) == |codec|::CODEC_ERR_ZERO_IDENTITY);
+    ids[1] = 2;
+    require_true(|enc|::encode_establish_array(@mutable writer, @mutable buf[..30], places, @ids[..]) == |codec|::CODEC_ERR_UNEXPECTED_END);
+    require_true(writer.offset == 0 && all_bytes_equal(@buf[..], 0, 0));
+    require_ok(|enc|::encode_establish_array(@mutable writer, @mutable buf[..], places, @ids[..]));
+    require_true(writer.offset == 31 && equal(@buf[..], @structural[..], 0));
+
     machine equal(
-        a: @[u8; 21],
-        b: @[u8; 21],
+        a: @[u8],
+        b: @[u8],
         index: u64
     ) -> bool
-        requires index <= 21
-        terminates by 21 - index
+        requires index <= a.length
+        terminates by a.length - index
     {
         transition {
-            index >= 21 -> true,
+            a.length != b.length -> false,
+            index >= a.length -> true,
             a[index] != b[index] -> false,
             _ -> equal(a, b, index + 1)
         }

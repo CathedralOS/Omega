@@ -3180,36 +3180,29 @@ public machine push_structural_call(
 
 // Elements already occupy the ordered struct_ids slice. Return the place
 // separately so a structural result never consumes a scalar value identity.
-public machine push_fixed_scalar_array(
+public machine push_fixed_array(
     input: @mutable CanonicalPublishInput,
     producer: u64,
-    scalar: |scalar|::ScalarType,
+    array: u64,
     first: u64,
     count: u64
 ) -> u64 {
-    let place: u64 = input.structural_place_count;
-    let result: u64 = input.struct_op_result_count;
-    let item: u64 = input.struct_op_count;
-    let op: u64 = input.op_count;
     transition {
-        place >= input.structural_places.length || result >= input.struct_op_results.length || item >= input.struct_ops.length || op >= input.ops.length -> 0,
+        array == 0 || array > input.structural_type_count || array > input.structural_types.length -> 0,
         first > input.struct_id_count || count > input.struct_id_count - first || first > input.struct_ids.length || count > input.struct_ids.length - first ->
             0,
         _ -> {
-            let array: u64 = scalar_storage_type(input, scalar, true, count);
-            transition array != 0 {
-                false -> 0,
-                true -> {
-                    push_structural_home(
-                        input,
-                        producer,
-                        array,
-                        |decl_tags|::MULTIPLICITY_UNRESTRICTED,
-                        |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY,
-                        0,
-                        first as u32,
-                        count as u32
-                    )
+            let shape: PublishedStructuralTypeSpec = input.structural_types[array - 1];
+            let target: u64 = shape.target_type;
+            transition {
+                shape.id != array || shape.shape_tag != |stype|::TAG_FIXED_ARRAY || shape.array_length != count -> 0,
+                target == 0 || target >= array || shape.multiplicity != |decl_tags|::MULTIPLICITY_UNRESTRICTED -> 0,
+                _ -> {
+                    let tag: u8 = match input.structural_types[target -1].shape_tag == |stype|::TAG_PRIMITIVE_SCALAR {
+                        true -> |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY,
+                        false -> |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY
+                    };
+                    push_structural_home(input, producer, array, shape.multiplicity, tag, 0, first as u32, count as u32)
                 }
             }
         }
@@ -6627,7 +6620,7 @@ machine validate_machine_effects_and_ranks(
         }
     }
 
-    machine validate_scalar_array(
+    machine validate_fixed_array(
         input: @CanonicalPublishInput,
         owner: PublishedMachineSpec,
         op: |scalar|::ScalarOperation,
@@ -6669,26 +6662,51 @@ machine validate_machine_effects_and_ranks(
                                     true -> |foundations|::MULT_UNRESTRICTED,
                                     false -> |foundations|::MULT_AFFINE
                                 };
-                                // The scalar publisher writes no claims, qualification
-                                // establishments or scalar restrictions. Reject qualified
-                                // leaves until their receiving obligations are available.
-                                let status: u32 = |foundations|::validate_establish_scalar_array(
-                                    true,
-                                    result.proj_qual_count == 0,
-                                    count,
-                                    false,
-                                    multiplicity,
-                                    true,
-                                    true,
-                                    result.qual_count == 0,
-                                    home,
-                                    element.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR,
-                                    array.array_length,
-                                    false,
-                                    false
-                                );
-                                status == |foundations|::OK && array.multiplicity == result.multiplicity && element.multiplicity == result.multiplicity
-                                    && scalar_elements(input, owner, first_op, preceding, element.primitive_scalar, first, count)
+                                transition {
+                                    array.multiplicity != result.multiplicity || element.multiplicity != result.multiplicity -> false,
+                                    sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
+                                        home && unrestricted && result.qual_count == 0 && result.proj_qual_count == 0 && array.array_length == count
+                                            && (element.shape_tag == |stype|::TAG_RECORD_PACKED || element.shape_tag == |stype|::TAG_SUM) && !element.owns_linear_claim
+                                            && element.no_code_affine_cleanup && element.descriptor_cleanup && structural_elements(
+                                            input,
+                                            owner,
+                                            first_op,
+                                            preceding,
+                                            element.id,
+                                            result.place_id,
+                                            first,
+                                            count
+                                        ),
+                                    _ -> {
+                                        // The scalar publisher writes no claims, qualification
+                                        // establishments or scalar restrictions. Reject qualified
+                                        // leaves until their receiving obligations are available.
+                                        let status: u32 = |foundations|::validate_establish_scalar_array(
+                                            true,
+                                            result.proj_qual_count == 0,
+                                            count,
+                                            false,
+                                            multiplicity,
+                                            true,
+                                            true,
+                                            result.qual_count == 0,
+                                            home,
+                                            element.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR,
+                                            array.array_length,
+                                            false,
+                                            false
+                                        );
+                                        status == |foundations|::OK && scalar_elements(
+                                            input,
+                                            owner,
+                                            first_op,
+                                            preceding,
+                                            element.primitive_scalar,
+                                            first,
+                                            count
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -6713,6 +6731,90 @@ machine validate_machine_effects_and_ranks(
                 transition place.place_id == result.place_id {
                     true -> place.kind.tag == |places|::PLACE_OPERATION_RESULT && place.kind.id_a == producer && place.kind.id_b == result.structural_type,
                     false -> operation_result_home(input, result, producer, first + 1, count - 1)
+                }
+            }
+        }
+    }
+
+    // Whole structural arguments must belong to this machine. Like scalar
+    // operands, their producers must precede the constructor.
+    machine structural_elements(
+        input: @CanonicalPublishInput,
+        owner: PublishedMachineSpec,
+        first_op: u64,
+        preceding: u64,
+        element: u64,
+        destination: u64,
+        first: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            first >= input.struct_ids.length -> false,
+            _ -> {
+                let source: u64 = input.struct_ids[first];
+                transition source != 0 && source != destination && (parameter(
+                        input,
+                        source,
+                        element,
+                        owner.first_structural_param as u64,
+                        owner.structural_param_count as u64
+                    ) || produced(input, source, element, first_op, preceding)) {
+                    false -> false,
+                    true -> structural_elements(input, owner, first_op, preceding, element, destination, first + 1, count - 1)
+                }
+            }
+        }
+
+        machine parameter(
+            input: @CanonicalPublishInput,
+            place: u64,
+            element: u64,
+            start: u64,
+            count: u64
+        ) -> bool
+            terminates by count
+        {
+            transition {
+                count == 0 || start >= input.structural_param_count || start >= input.structural_params.length -> false,
+                _ -> {
+                    let row: PublishedStructuralParam = input.structural_params[start];
+                    transition row.place_id == place {
+                        true -> row.access == |decl_tags|::ACCESS_OWNED && row.structural_type == element,
+                        false -> parameter(input, place, element, start + 1, count - 1)
+                    }
+                }
+            }
+        }
+
+        machine produced(
+            input: @CanonicalPublishInput,
+            place: u64,
+            element: u64,
+            start: u64,
+            count: u64
+        ) -> bool
+            terminates by count
+        {
+            transition {
+                count == 0 || start >= input.op_count || start >= input.ops.length -> false,
+                _ -> {
+                    let op: |scalar|::ScalarOperation = input.ops[start];
+                    let found: bool = match op.kind == OP_STRUCTURAL_DISPATCH && op.constant < input.struct_op_count && op.constant < input.struct_ops.length {
+                        false -> false,
+                        true -> {
+                            let row: PublishedStructOp = input.struct_ops[op.constant];
+                            let index: u64 = row.result_idx as u64;
+                            row.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && index < input.struct_op_result_count && index < input.struct_op_results.length
+                                && input.struct_op_results[index].place_id == place && input.struct_op_results[index].structural_type == element
+                        }
+                    };
+                    transition found {
+                        true -> true,
+                        false -> produced(input, place, element, start + 1, count - 1)
+                    }
                 }
             }
         }
@@ -6847,8 +6949,8 @@ machine validate_machine_effects_and_ranks(
                                 }
                             },
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_LOCAL -> sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL,
-                            sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY ->
-                                validate_scalar_array(input, input.machines[m_idx], op, sop, first_op, preceding),
+                            sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY || sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
+                                validate_fixed_array(input, input.machines[m_idx], op, sop, first_op, preceding),
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && materialize_record_field_inits(input, fa, ca, @mutable rec_inits),
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_CASE ->
@@ -10207,9 +10309,9 @@ machine encode_semantic_module(
         match {
             sop.op_tag == |sop_enc|::OP_ESTABLISH_ZEROED_STRUCTURAL -> |sop_enc|::encode_establish_zeroed_structural(w, out),
             sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_LOCAL -> |sop_enc|::encode_establish_structural_local(w, out),
-            sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY ->
+            sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY || sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
                 match fa <= input.struct_id_count && ca <= input.struct_id_count - fa && fa <= input.struct_ids.length && ca <= input.struct_ids.length - fa {
-                    true -> |sop_enc|::encode_establish_scalar_array(w, out, @input.struct_ids[fa..fa + ca]),
+                    true -> |sop_enc|::encode_establish_array(w, out, sop.op_tag, @input.struct_ids[fa..fa + ca]),
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD ->
