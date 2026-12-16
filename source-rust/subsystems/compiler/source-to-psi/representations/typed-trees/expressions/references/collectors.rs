@@ -447,54 +447,69 @@ pub fn collect_program_application_occurrences(
 ) -> ProgramApplicationOccurrences {
     let workers = worker_budget::current_workers();
     if workers > 1 {
-        use worker_budget::prelude::*;
         let sidecars = MachineSidecarIndex::default();
-        let mut counter = TypeOccurrences {
+        let mut counter = ApplicationOccurrences {
             unit_range: Some(0..0),
-            ..TypeOccurrences::default()
+            ..ApplicationOccurrences::default()
         };
         visit_program_with_sidecars(program, &mut counter, &sidecars);
         let units = counter.next_unit;
-        let runs = (workers * 2).min(32).min(units).max(1);
-        let walked: Vec<_> = (0..runs)
-            .into_par_iter()
-            .with_max_len(1)
-            .map(|run| {
-                let start = units * run / runs;
-                let end = units * (run + 1) / runs;
-                let mut occurrences = TypeOccurrences {
-                    unit_range: Some(start..end),
-                    ..TypeOccurrences::default()
-                };
-                visit_program_with_sidecars(program, &mut occurrences, &sidecars);
-                (
-                    occurrences.requirement_applications,
-                    occurrences.applications,
-                )
-            })
-            .collect();
-        let mut requirement_applications = Vec::new();
-        let mut seen_requirements = ScopedOccurrences::default();
-        let mut applications = crate::storage::HandleSet::new();
-        for (reqs, apps) in walked {
-            for occurrence in reqs {
-                if seen_requirements.insert(occurrence.lexical_owner, occurrence.reference) {
-                    requirement_applications.push(occurrence);
+        if units >= 32 {
+            use worker_budget::prelude::*;
+            let runs = workers.min(units / 16).max(1);
+            if runs > 1 {
+                let walked: Vec<_> = (0..runs)
+                    .into_par_iter()
+                    .with_max_len(1)
+                    .map(|run| {
+                        let start = units * run / runs;
+                        let end = units * (run + 1) / runs;
+                        let mut occurrences = ApplicationOccurrences {
+                            unit_range: Some(start..end),
+                            ..ApplicationOccurrences::default()
+                        };
+                        visit_program_with_sidecars(program, &mut occurrences, &sidecars);
+                        (
+                            occurrences.requirement_applications,
+                            occurrences.applications,
+                        )
+                    })
+                    .collect();
+                let mut requirement_applications = Vec::new();
+                let mut seen_requirements = std::collections::HashSet::<
+                    (SymbolHandle, TypeReferenceHandle),
+                    arena::BuildIndexHasher,
+                >::default();
+                let mut applications = crate::storage::HandleSet::new();
+                for (reqs, apps) in walked {
+                    for occurrence in reqs {
+                        if seen_requirements
+                            .insert((occurrence.lexical_owner, occurrence.reference))
+                        {
+                            requirement_applications.push(occurrence);
+                        }
+                    }
+                    for handle in apps {
+                        applications.insert(handle);
+                    }
                 }
-            }
-            for handle in apps {
-                applications.insert(handle);
+                let (conformance_applications, invocation_applications) =
+                    partition_application_handles(program, &applications);
+                return ProgramApplicationOccurrences {
+                    requirement_applications,
+                    conformance_applications,
+                    invocation_applications,
+                };
             }
         }
-        let (conformance_applications, invocation_applications) =
-            partition_application_handles(program, &applications);
-        return ProgramApplicationOccurrences {
-            requirement_applications,
-            conformance_applications,
-            invocation_applications,
-        };
     }
-    let mut occurrences = TypeOccurrences::default();
+    collect_program_application_occurrences_sequential(program)
+}
+
+fn collect_program_application_occurrences_sequential(
+    program: &TypedTrees,
+) -> ProgramApplicationOccurrences {
+    let mut occurrences = ApplicationOccurrences::default();
     visit_program(program, &mut occurrences);
     let (conformance_applications, invocation_applications) =
         partition_application_handles(program, &occurrences.applications);
@@ -528,6 +543,194 @@ fn partition_application_handles(
         }
     }
     (conformance_applications, invocation_applications)
+}
+
+struct EpochIndexSet {
+    epochs: Vec<u16>,
+    epoch: u16,
+}
+
+impl Default for EpochIndexSet {
+    fn default() -> Self {
+        Self {
+            epochs: Vec::new(),
+            epoch: 1,
+        }
+    }
+}
+
+impl EpochIndexSet {
+    #[inline]
+    fn clear(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            self.epochs.fill(0);
+            self.epoch = 1;
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, index: u32) -> bool {
+        let slot = index as usize;
+        if slot >= self.epochs.len() {
+            self.epochs.resize(slot + 1, 0);
+        }
+        let current = &mut self.epochs[slot];
+        if *current == self.epoch {
+            return false;
+        }
+        *current = self.epoch;
+        true
+    }
+}
+
+#[derive(Default)]
+struct ApplicationOccurrences {
+    owner: SymbolHandle,
+    outer_owners: Vec<SymbolHandle>,
+    requirement_applications: Vec<TypeOccurrence>,
+    seen_requirement_applications:
+        std::collections::HashSet<(SymbolHandle, TypeReferenceHandle), arena::BuildIndexHasher>,
+    applications: crate::storage::HandleSet<
+        crate::source_state::static_applications::StaticMachineApplication,
+    >,
+    unit_range: Option<std::ops::Range<usize>>,
+    next_unit: usize,
+    seen_types: EpochIndexSet,
+    seen_expressions: EpochIndexSet,
+    seen_mathematical_types: EpochIndexSet,
+    nested_seen_types:
+        std::collections::HashSet<(SymbolHandle, TypeReferenceHandle), arena::BuildIndexHasher>,
+    nested_seen_expressions:
+        std::collections::HashSet<(SymbolHandle, ExpressionHandle), arena::BuildIndexHasher>,
+    nested_seen_mathematical_types:
+        std::collections::HashSet<(SymbolHandle, MathematicalTypeHandle), arena::BuildIndexHasher>,
+}
+
+impl Extend<SymbolHandle> for ApplicationOccurrences {
+    fn extend<Symbols: IntoIterator<Item = SymbolHandle>>(&mut self, _: Symbols) {}
+}
+
+impl TypedReferences for ApplicationOccurrences {
+    fn collects_symbols(&self) -> bool {
+        false
+    }
+
+    fn static_parameter_type(&mut self, program: &TypedTrees, reference: TypeReferenceHandle) {
+        if program
+            .static_record_schema(reference, self.owner)
+            .is_some()
+            && self
+                .seen_requirement_applications
+                .insert((self.owner, reference))
+        {
+            self.requirement_applications.push(TypeOccurrence {
+                lexical_owner: self.owner,
+                reference,
+            });
+        }
+    }
+
+    fn call_arguments(&mut self, program: &TypedTrees, call: StaticArgumentCall<'_>) -> bool {
+        if let StaticArgumentCall::Expression(_, call) = call {
+            let readiness = match program
+                .expression_table
+                .build_selection_request(call.build_selection)
+            {
+                Some(BuildSelectionRequest::ProviderReadiness(request)) => request.requirement,
+                Some(BuildSelectionRequest::Service { requirement, .. }) => *requirement,
+                _ => Default::default(),
+            };
+            for reference in [call.requirement_application, readiness] {
+                if !reference.is_valid() {
+                    continue;
+                }
+                if self
+                    .seen_requirement_applications
+                    .insert((self.owner, reference))
+                {
+                    self.requirement_applications.push(TypeOccurrence {
+                        lexical_owner: self.owner,
+                        reference,
+                    });
+                }
+            }
+        }
+        for handle in call.applications() {
+            let source = program.static_machine_application(handle);
+            if source.lexical_owner == self.owner {
+                self.applications.insert(handle);
+            }
+        }
+        true
+    }
+
+    fn declaration(&mut self, symbol: SymbolHandle) -> bool {
+        if let Some(range) = &self.unit_range {
+            let unit = self.next_unit;
+            self.next_unit += 1;
+            if !range.contains(&unit) {
+                return false;
+            }
+        }
+        if self.owner != symbol && self.outer_owners.is_empty() {
+            // Each top-level declaration gets a fresh O(1) epoch bump instead
+            // of hashing or allocating linked-list row tables.
+            self.seen_types.clear();
+            self.seen_expressions.clear();
+            self.seen_mathematical_types.clear();
+            if !self.nested_seen_types.is_empty() {
+                self.nested_seen_types.clear();
+            }
+            if !self.nested_seen_expressions.is_empty() {
+                self.nested_seen_expressions.clear();
+            }
+            if !self.nested_seen_mathematical_types.is_empty() {
+                self.nested_seen_mathematical_types.clear();
+            }
+        }
+        self.owner = symbol;
+        true
+    }
+
+    fn enter_lexical_scope(&mut self, owner: SymbolHandle) {
+        self.outer_owners.push(self.owner);
+        if owner.is_valid() {
+            self.owner = owner;
+        }
+    }
+
+    fn leave_lexical_scope(&mut self) {
+        if let Some(owner) = self.outer_owners.pop() {
+            self.owner = owner;
+        }
+    }
+
+    fn type_reference(&mut self, reference: TypeReferenceHandle) -> bool {
+        if self.outer_owners.is_empty() {
+            self.seen_types.insert(reference.arena_index())
+        } else {
+            self.nested_seen_types.insert((self.owner, reference))
+        }
+    }
+
+    fn expression(&mut self, expression: ExpressionHandle) -> bool {
+        if self.outer_owners.is_empty() {
+            self.seen_expressions.insert(expression.arena_index())
+        } else {
+            self.nested_seen_expressions
+                .insert((self.owner, expression))
+        }
+    }
+
+    fn mathematical_type(&mut self, reference: MathematicalTypeHandle) -> bool {
+        if self.outer_owners.is_empty() {
+            self.seen_mathematical_types.insert(reference.arena_index())
+        } else {
+            self.nested_seen_mathematical_types
+                .insert((self.owner, reference))
+        }
+    }
 }
 
 #[derive(Default)]

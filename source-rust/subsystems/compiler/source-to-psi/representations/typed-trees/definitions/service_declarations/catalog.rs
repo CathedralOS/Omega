@@ -232,13 +232,17 @@ impl PreparedServiceCatalog {
         if worker_budget::current_workers() <= 1 {
             return Self::prepare_sequential(context, exact_toolchain_sources);
         }
-        let applied_roots = context.typed.applied_trait_roots();
+        let boundary_reaching = context.typed.boundary_reaching_traits();
+        let applied_roots = context
+            .typed
+            .applied_boundary_trait_roots(&boundary_reaching);
         let (signatures, mut catalog) = worker_budget::join(
             || {
                 Arc::new(
-                    super::signatures::PreparedBoundarySignatures::prepare_with_roots(
+                    super::signatures::PreparedBoundarySignatures::prepare_with_roots_mode(
                         context.typed,
                         &applied_roots,
+                        true,
                     ),
                 )
             },
@@ -247,7 +251,9 @@ impl PreparedServiceCatalog {
                     context,
                     Arc::new(super::signatures::PreparedBoundarySignatures::empty()),
                     &applied_roots,
+                    &boundary_reaching,
                     exact_toolchain_sources,
+                    true,
                 )
             },
         );
@@ -262,18 +268,24 @@ impl PreparedServiceCatalog {
         context: ProviderPlanningContext<'_>,
         exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
     ) -> Self {
-        let applied_roots = context.typed.applied_trait_roots();
+        let boundary_reaching = context.typed.boundary_reaching_traits();
+        let applied_roots = context
+            .typed
+            .applied_boundary_trait_roots(&boundary_reaching);
         let signatures = Arc::new(
-            super::signatures::PreparedBoundarySignatures::prepare_with_roots(
+            super::signatures::PreparedBoundarySignatures::prepare_with_roots_mode(
                 context.typed,
                 &applied_roots,
+                false,
             ),
         );
         let mut catalog = Self::assemble(
             context,
             Arc::clone(&signatures),
             &applied_roots,
+            &boundary_reaching,
             exact_toolchain_sources,
+            false,
         );
         catalog.signatures = signatures;
         catalog
@@ -283,7 +295,9 @@ impl PreparedServiceCatalog {
         context: ProviderPlanningContext<'_>,
         signatures: Arc<super::signatures::PreparedBoundarySignatures>,
         applied_roots: &[AppliedTraitScope<'_>],
+        boundary_reaching: &crate::storage::HandleSet<symbols::Symbol>,
         exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+        parallel: bool,
     ) -> Self {
         let program = context.typed;
         let mut catalog = Self {
@@ -297,24 +311,48 @@ impl PreparedServiceCatalog {
             arguments: Arena::new(),
             signatures,
         };
-        let mut boundary_trait_declarations: Vec<(SymbolHandle, Handle<ServiceRecord>)> =
-            Vec::new();
-
-        for declaration in program
+        let declared_boundary_traits: Vec<_> = program
             .traits()
             .iter()
             .filter(|declaration| declaration.is_boundary && context.contains(declaration.symbol))
-        {
-            let schema = ProviderSchemaDeclaration::BoundaryTrait(declaration.symbol);
-            let handle = catalog.retain(
-                context,
-                exact_toolchain_sources,
-                ServiceOrigin::Declaration(schema),
-                schema,
-                projection::from_typed(context, declaration),
-                &[],
-            );
-            boundary_trait_declarations.push((declaration.symbol, handle));
+            .collect();
+        let mut boundary_trait_declarations: Vec<(SymbolHandle, Handle<ServiceRecord>)> =
+            Vec::with_capacity(declared_boundary_traits.len());
+        if parallel && declared_boundary_traits.len() >= 4 {
+            use worker_budget::prelude::*;
+            let projected: Vec<_> = declared_boundary_traits
+                .par_iter()
+                .map(|declaration| {
+                    let schema = ProviderSchemaDeclaration::BoundaryTrait(declaration.symbol);
+                    (
+                        declaration.symbol,
+                        prepare_retained_record(
+                            context,
+                            exact_toolchain_sources,
+                            ServiceOrigin::Declaration(schema),
+                            schema,
+                            projection::from_typed(context, declaration),
+                        ),
+                    )
+                })
+                .collect();
+            for (symbol, prepared) in projected {
+                let handle = catalog.commit_prepared_record(prepared, &[]);
+                boundary_trait_declarations.push((symbol, handle));
+            }
+        } else {
+            for declaration in declared_boundary_traits {
+                let schema = ProviderSchemaDeclaration::BoundaryTrait(declaration.symbol);
+                let handle = catalog.retain(
+                    context,
+                    exact_toolchain_sources,
+                    ServiceOrigin::Declaration(schema),
+                    schema,
+                    projection::from_typed(context, declaration),
+                    &[],
+                );
+                boundary_trait_declarations.push((declaration.symbol, handle));
+            }
         }
         if boundary_trait_declarations.len() > 1
             && !boundary_trait_declarations.windows(2).all(|pair| {
@@ -336,6 +374,22 @@ impl PreparedServiceCatalog {
             boundary_trait_declarations.truncate(write);
         }
 
+        enum PendingAppliedRecord<'program> {
+            CloneAbstract {
+                origin: ServiceOrigin,
+                declared: Handle<ServiceRecord>,
+            },
+            Project {
+                origin: ServiceOrigin,
+                schema: ProviderSchemaDeclaration,
+                scope: AppliedTraitScope<'program>,
+                service_application: bool,
+            },
+        }
+        let mut pending_applied: Vec<PendingAppliedRecord<'_>> = Vec::new();
+        let mut queued_origins =
+            std::collections::HashSet::<ServiceOrigin, arena::BuildIndexHasher>::default();
+        let origin_is_deduped = |origin: ServiceOrigin| !matches!(origin, ServiceOrigin::Application { application, .. } if !application.is_valid());
         for root in applied_roots {
             root.visit(program, &mut |scope| {
                 if !scope.declaration.is_boundary || !context.contains(scope.declaration.symbol) {
@@ -347,7 +401,9 @@ impl PreparedServiceCatalog {
                     argument_owner: scope.argument_owner,
                     application: scope.application_identity(program).unwrap_or_default(),
                 };
-                if catalog.has_origin(origin) {
+                if catalog.has_origin(origin)
+                    || (origin_is_deduped(origin) && !queued_origins.insert(origin))
+                {
                     return;
                 }
                 if scope.is_abstract_projection_equivalent(program)
@@ -356,43 +412,121 @@ impl PreparedServiceCatalog {
                         scope.declaration.symbol,
                     )
                 {
-                    catalog.clone_projected_record(origin, declared, &[]);
+                    pending_applied.push(PendingAppliedRecord::CloneAbstract { origin, declared });
                     return;
                 }
-                catalog.retain(
-                    context,
-                    exact_toolchain_sources,
-                    origin,
-                    schema,
-                    projection::from_typed_application(context, scope.clone()),
-                    &[],
-                );
-                if let Some(canonical_id) = scope.canonical_service_application_identity(program)
-                    && scope.portable_application_identity(program) != Some(canonical_id)
-                {
-                    let service_origin = ServiceOrigin::ServiceApplication {
+                let service_origin = scope
+                    .canonical_service_application_identity(program)
+                    .filter(|&canonical_id| {
+                        scope.portable_application_identity(program) != Some(canonical_id)
+                    })
+                    .map(|canonical_id| ServiceOrigin::ServiceApplication {
                         declaration: scope.declaration.symbol,
                         application: canonical_id,
-                    };
-                    if !catalog.has_origin(service_origin) {
+                    })
+                    .filter(|&service_origin| {
+                        !catalog.has_origin(service_origin) && queued_origins.insert(service_origin)
+                    });
+                pending_applied.push(PendingAppliedRecord::Project {
+                    origin,
+                    schema,
+                    scope: scope.clone(),
+                    service_application: false,
+                });
+                if let Some(service_origin) = service_origin {
+                    pending_applied.push(PendingAppliedRecord::Project {
+                        origin: service_origin,
+                        schema,
+                        scope: scope.clone(),
+                        service_application: true,
+                    });
+                }
+            });
+        }
+        let project_count = pending_applied
+            .iter()
+            .filter(|item| matches!(item, PendingAppliedRecord::Project { .. }))
+            .count();
+        if parallel && project_count >= 4 {
+            use worker_budget::prelude::*;
+            enum ResolvedAppliedRecord {
+                CloneAbstract {
+                    origin: ServiceOrigin,
+                    declared: Handle<ServiceRecord>,
+                },
+                Prepared(PreparedRetainedRecord),
+            }
+            let resolved: Vec<_> = pending_applied
+                .into_par_iter()
+                .map(|item| match item {
+                    PendingAppliedRecord::CloneAbstract { origin, declared } => {
+                        ResolvedAppliedRecord::CloneAbstract { origin, declared }
+                    }
+                    PendingAppliedRecord::Project {
+                        origin,
+                        schema,
+                        scope,
+                        service_application,
+                    } => {
+                        let projected = if service_application {
+                            projection::from_typed_service_application(context, scope)
+                        } else {
+                            projection::from_typed_application(context, scope)
+                        };
+                        ResolvedAppliedRecord::Prepared(prepare_retained_record(
+                            context,
+                            exact_toolchain_sources,
+                            origin,
+                            schema,
+                            projected,
+                        ))
+                    }
+                })
+                .collect();
+            for item in resolved {
+                match item {
+                    ResolvedAppliedRecord::CloneAbstract { origin, declared } => {
+                        catalog.clone_projected_record(origin, declared, &[]);
+                    }
+                    ResolvedAppliedRecord::Prepared(prepared) => {
+                        catalog.commit_prepared_record(prepared, &[]);
+                    }
+                }
+            }
+        } else {
+            for item in pending_applied {
+                match item {
+                    PendingAppliedRecord::CloneAbstract { origin, declared } => {
+                        catalog.clone_projected_record(origin, declared, &[]);
+                    }
+                    PendingAppliedRecord::Project {
+                        origin,
+                        schema,
+                        scope,
+                        service_application,
+                    } => {
+                        let projected = if service_application {
+                            projection::from_typed_service_application(context, scope)
+                        } else {
+                            projection::from_typed_application(context, scope)
+                        };
                         catalog.retain(
                             context,
                             exact_toolchain_sources,
-                            service_origin,
+                            origin,
                             schema,
-                            projection::from_typed_service_application(context, scope.clone()),
+                            projected,
                             &[],
                         );
                     }
                 }
-            });
+            }
         }
 
-        for declaration in program
-            .conformances()
-            .iter()
-            .filter(|declaration| context.contains(declaration.symbol))
-        {
+        for declaration in program.conformances().iter().filter(|declaration| {
+            boundary_reaching.contains(&declaration.trait_symbol)
+                && context.contains(declaration.symbol)
+        }) {
             catalog.retain_named(
                 context,
                 exact_toolchain_sources,
@@ -406,7 +540,10 @@ impl PreparedServiceCatalog {
         for (capture, application) in program.captured_machine_applications.iter() {
             let Some(declaration) = program
                 .conformance_by_symbol(application.conformance_application.declaration)
-                .filter(|declaration| context.contains(declaration.symbol))
+                .filter(|declaration| {
+                    boundary_reaching.contains(&declaration.trait_symbol)
+                        && context.contains(declaration.symbol)
+                })
             else {
                 continue;
             };
@@ -707,6 +844,19 @@ impl PreparedServiceCatalog {
         })
     }
 
+    fn commit_prepared_record(
+        &mut self,
+        prepared: PreparedRetainedRecord,
+        arguments: &[TypeReferenceHandle],
+    ) -> Handle<ServiceRecord> {
+        let mut record = prepared.record;
+        record.arguments = self.arguments.insert_many(arguments.iter().copied());
+        if !prepared.requirements.is_empty() {
+            record.requirements = self.requirements.insert_many(prepared.requirements);
+        }
+        self.insert_record(record)
+    }
+
     fn retain(
         &mut self,
         context: ProviderPlanningContext<'_>,
@@ -716,45 +866,9 @@ impl PreparedServiceCatalog {
         projected: Result<ProjectedServiceSurface<'_>, Diagnostic>,
         arguments: &[TypeReferenceHandle],
     ) -> Handle<ServiceRecord> {
-        let mut record = ServiceRecord {
-            origin,
-            schema,
-            package: context
-                .typed
-                .symbols
-                .symbol_package_identity(schema.symbol()),
-            path: context.typed.symbols.display_path(schema.symbol(), "::"),
-            nominal_identity: exact_identity(
-                context.typed,
-                schema.symbol(),
-                exact_toolchain_sources,
-            ),
-            arguments: self.arguments.insert_many(arguments.iter().copied()),
-            ..ServiceRecord::default()
-        };
-        let projected = match projected {
-            Ok(projected) => projected,
-            Err(diagnostic) => {
-                record.correspondence = Err(diagnostic);
-                return self.insert_record(record);
-            }
-        };
-        record.correspondence = projected.validate_correspondence();
-        record.argument_owner = projected.argument_owner;
-        record.requirements =
-            self.requirements
-                .insert_many(projected.requirements.into_iter().map(|source| {
-                    PreparedServiceRequirement {
-                        nominal_identity: exact_identity(
-                            context.typed,
-                            source.symbol,
-                            exact_toolchain_sources,
-                        ),
-                        source,
-                    }
-                }));
-        record.declaration = Some(projected.declaration);
-        self.insert_record(record)
+        let prepared =
+            prepare_retained_record(context, exact_toolchain_sources, origin, schema, projected);
+        self.commit_prepared_record(prepared, arguments)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -877,6 +991,56 @@ impl PreparedServiceCatalog {
     }
 }
 
+struct PreparedRetainedRecord {
+    record: ServiceRecord,
+    requirements: Vec<PreparedServiceRequirement>,
+}
+
+fn prepare_retained_record(
+    context: ProviderPlanningContext<'_>,
+    exact_toolchain_sources: &[(source_text::SourceId, [u8; 32])],
+    origin: ServiceOrigin,
+    schema: ProviderSchemaDeclaration,
+    projected: Result<ProjectedServiceSurface<'_>, Diagnostic>,
+) -> PreparedRetainedRecord {
+    let mut record = ServiceRecord {
+        origin,
+        schema,
+        package: context
+            .typed
+            .symbols
+            .symbol_package_identity(schema.symbol()),
+        path: context.typed.symbols.display_path(schema.symbol(), "::"),
+        nominal_identity: exact_identity(context.typed, schema.symbol(), exact_toolchain_sources),
+        ..ServiceRecord::default()
+    };
+    let projected = match projected {
+        Ok(projected) => projected,
+        Err(diagnostic) => {
+            record.correspondence = Err(diagnostic);
+            return PreparedRetainedRecord {
+                record,
+                requirements: Vec::new(),
+            };
+        }
+    };
+    record.correspondence = projected.validate_correspondence();
+    record.argument_owner = projected.argument_owner;
+    let requirements = projected
+        .requirements
+        .into_iter()
+        .map(|source| PreparedServiceRequirement {
+            nominal_identity: exact_identity(context.typed, source.symbol, exact_toolchain_sources),
+            source,
+        })
+        .collect();
+    record.declaration = Some(projected.declaration);
+    PreparedRetainedRecord {
+        record,
+        requirements,
+    }
+}
+
 pub fn exact_identity(
     typed: &crate::source_state::TypedTrees,
     symbol: SymbolHandle,
@@ -891,4 +1055,146 @@ pub fn exact_identity(
 fn missing_declaration_owner() -> Diagnostic {
     Diagnostic::error("service declaration has no exact package or toolchain owner")
         .with_refusal_kind(TypingRefusalKind::ServiceCatalogInvalid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TypedTrees;
+    use crate::source_state::trait_definition::{TraitDefinition, TraitRequirement};
+    use crate::source_symbols::SymbolTableBuilder;
+    use symbols::{SymbolKind, SymbolNameRef};
+
+    #[test]
+    fn boundary_reaching_traits_closes_transitively_and_excludes_ordinary_traits() {
+        let mut symbols = SymbolTableBuilder::default();
+        let root_boundary =
+            symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("RootBoundary"));
+        let mid_refines =
+            symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("MidRefines"));
+        let top_requires =
+            symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("TopRequires"));
+        let ordinary_parent =
+            symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("OrdinaryParent"));
+        let ordinary_child =
+            symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("OrdinaryChild"));
+
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        let requires_mid = program
+            .tables
+            .trait_requirements
+            .insert_many([TraitRequirement {
+                symbol: mid_refines,
+                ..Default::default()
+            }]);
+        let requires_ordinary = program
+            .tables
+            .trait_requirements
+            .insert_many([TraitRequirement {
+                symbol: ordinary_parent,
+                ..Default::default()
+            }]);
+        program.push_trait_definition(TraitDefinition {
+            symbol: root_boundary,
+            is_boundary: true,
+            ..Default::default()
+        });
+        program.push_trait_definition(TraitDefinition {
+            symbol: mid_refines,
+            refines: Some(TraitRequirement {
+                symbol: root_boundary,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        program.push_trait_definition(TraitDefinition {
+            symbol: top_requires,
+            requires: requires_mid,
+            ..Default::default()
+        });
+        program.push_trait_definition(TraitDefinition {
+            symbol: ordinary_parent,
+            ..Default::default()
+        });
+        program.push_trait_definition(TraitDefinition {
+            symbol: ordinary_child,
+            requires: requires_ordinary,
+            ..Default::default()
+        });
+
+        let reaching = program.boundary_reaching_traits();
+        assert!(reaching.contains(&root_boundary));
+        assert!(reaching.contains(&mid_refines));
+        assert!(reaching.contains(&top_requires));
+        assert!(!reaching.contains(&ordinary_parent));
+        assert!(!reaching.contains(&ordinary_child));
+
+        let roots = program.applied_boundary_trait_roots(&reaching);
+        let root_symbols: Vec<_> = roots.iter().map(|scope| scope.declaration.symbol).collect();
+        assert_eq!(root_symbols, vec![root_boundary, mid_refines, top_requires]);
+    }
+
+    #[test]
+    fn parallel_and_sequential_service_catalogs_agree_across_boundary_traits() {
+        let mut symbols = SymbolTableBuilder::default();
+        let names = ["B0", "B1", "B2", "B3", "B4", "B5"];
+        let trait_symbols: Vec<_> = names
+            .iter()
+            .map(|name| symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static(name)))
+            .collect();
+        let ordinary = symbols.insert_root(SymbolKind::Trait, SymbolNameRef::Static("Ordinary"));
+        let mut program = TypedTrees {
+            symbols: symbols.finish(),
+            ..Default::default()
+        };
+        for &symbol in &trait_symbols {
+            program.push_trait_definition(TraitDefinition {
+                symbol,
+                is_boundary: true,
+                ..Default::default()
+            });
+        }
+        program.push_trait_definition(TraitDefinition {
+            symbol: ordinary,
+            ..Default::default()
+        });
+
+        let context =
+            ProviderPlanningContext::new(&program, source_provenance::DependencyScope::Product);
+        let boundary_reaching = program.boundary_reaching_traits();
+        let applied_roots = program.applied_boundary_trait_roots(&boundary_reaching);
+        let sequential = PreparedServiceCatalog::prepare_sequential(context, &[]);
+        let parallel_signatures = Arc::new(
+            super::super::signatures::PreparedBoundarySignatures::prepare_with_roots_mode(
+                &program,
+                &applied_roots,
+                true,
+            ),
+        );
+        let parallel = PreparedServiceCatalog::assemble(
+            context,
+            parallel_signatures,
+            &applied_roots,
+            &boundary_reaching,
+            &[],
+            true,
+        );
+        let seq_paths: Vec<_> = sequential
+            .declared_traits()
+            .map(|decl| (decl.schema.symbol(), decl.path.to_owned()))
+            .collect();
+        let par_paths: Vec<_> = parallel
+            .declared_traits()
+            .map(|decl| (decl.schema.symbol(), decl.path.to_owned()))
+            .collect();
+        assert_eq!(seq_paths, par_paths);
+        assert_eq!(seq_paths.len(), names.len());
+        assert_eq!(
+            sequential.signatures.declarations().count(),
+            parallel.signatures.declarations().count()
+        );
+    }
 }
