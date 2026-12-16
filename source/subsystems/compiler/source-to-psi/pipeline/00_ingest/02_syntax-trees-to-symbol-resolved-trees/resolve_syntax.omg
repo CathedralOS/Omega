@@ -4534,6 +4534,56 @@ machine bind_service_reaches(
     }
 }
 
+// selections/service_reaches.rs::bind_invocation_applications. Unlike
+// reaches, an unqualified invocation can name one of this machine's
+// parameters. Retain its symbol so lowering can check the formal origin.
+machine bind_invocations(
+    source: @[u8],
+    tables: @|trees|::SyntaxTreeTables,
+    members: |rel|::PageHandleSpan,
+    offset: u64,
+    span: |rel|::SyntaxSpan,
+    owner: u32,
+    stack: @mutable WorkStack,
+    resolved: @mutable ResolvedSyntaxSideTable
+)
+    requires offset <= members.count as u64
+    terminates by ((members.count as u64) - offset)
+{
+    let first: u64 = members.start.arena_index as u64;
+    let count: u64 = members.count as u64;
+    let used: u64 = tables.type_references.argument_count;
+    let index: u64 = (first -| 1) + offset;
+    transition {
+        offset == count || !is_ok(resolved) -> {},
+        members.start.generation != tables.text.sources[0].generation || first == 0 || index >= used || index >= tables.type_references.arguments.length ->
+            record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+        _ -> {
+            let reference: |rel|::PageHandle = tables.type_references.arguments[index];
+            let at: u64 = reference.arena_index as u64;
+            transition {
+                reference.generation != members.start.generation || at == 0 || at > MAX_TYPE_SYMS || at > tables.type_references.count || at > tables.type_references.nodes.length ->
+                    record_refusal(resolved, REFUSAL_INVALID_HANDLE, span.start, span.end, owner, 0),
+                _ -> {
+                    let name: u32 = |declarations|::simple_type_name(source, tables, reference, resolved);
+                    let parameter: u32 = find_direct_child_in_namespace(resolved, owner, name, NS_VALUE);
+                    let id: u64 = parameter as u64;
+                    match {
+                        id == 0 || id > MAX_SYMBOLS || resolved.symbol_kind[id - 1] != KIND_PARAMETER ->
+                            bind_service_reaches(source, tables, index + 1, 1, span, owner, stack, resolved),
+                        tables.type_references.nodes[at - 1] in |types|::TypeReferenceNode::Generic ->
+                            record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, span.start, span.end, parameter, owner),
+                        _ -> {
+                            resolved.type_syms[at - 1] = parameter;
+                        }
+                    };
+                    bind_invocations(source, tables, members, offset + 1, span, owner, stack, resolved)
+                }
+            }
+        }
+    }
+}
+
 machine enqueue_signature(
     source: @[u8],
     tables: @|trees|::SyntaxTreeTables,
@@ -4554,7 +4604,8 @@ machine enqueue_signature(
         resolved
     );
     push_work(stack, WORK_TYPE, declaration.return_type, machine_sym, resolved);
-    enqueue_parameters(source, tables, parameters, declaration.parameters, machine_sym, stack, resolved)
+    enqueue_parameters(source, tables, parameters, declaration.parameters, machine_sym, stack, resolved);
+    bind_invocations(source, tables, declaration.invokes, 0, declaration.span.span, machine_sym, stack, resolved)
 }
 
 machine enqueue_parameters(
