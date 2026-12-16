@@ -20949,6 +20949,259 @@ machine bad(bits: u64) -> i64 {
     )
 
 
+def add_pair_wide_exit_lower_and_split_cancel_cases():
+    def neg_case(name, src, status, needle):
+        pkt, _, _, rows = encode([("app", 1)], [], [(0, src)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + src.index(needle)))
+
+    pos_src = b"""const MAX_PATH: u64 = 4u64;
+const WIDE_CAP: u64 = 5000000000u64;
+
+data PathLen [copy] {
+    len: u64;
+}
+
+machine popcount_step(mask: u64, bit: u64, acc: u64) -> u64
+    requires bit <= 64u64 && acc <= bit
+    ensures result <= 64u64
+    terminates by 64u64 - bit
+{
+    transition bit < 64u64 {
+        false -> acc,
+        true -> {
+            let inc: u64 = match (mask & (1u64 << bit)) != 0u64 {
+                true -> 1u64,
+                _ -> 0u64
+            };
+            popcount_step(mask, bit + 1u64, acc + inc)
+        }
+    }
+}
+
+machine commuted_add_need(x: u64, y: u64) -> u64
+    requires x <= y
+{ x }
+
+machine strict_add_need(x: u64, y: u64) -> u64
+    requires x < y
+{ x }
+
+machine test_add_pairs(kept: u64, idx: u64, flag: bool) -> u64
+    requires idx <= 10u64 && kept <= idx
+{
+    let inc: u64 = match flag { true -> 1u64, false -> 0u64 };
+    let a: u64 = commuted_add_need(inc + kept, idx + 1u64);
+    match kept < idx {
+        true ->
+            match a == 3u64 && strict_add_need(kept + inc, idx + 1u64) == 3u64 {
+                true -> 6u64,
+                false -> 0u64
+            },
+        false -> a
+    }
+}
+
+machine sat_add_u64(a: u64, b: u64) -> u64
+    ensures result >= a
+{
+    match a <= 18446744073709551615u64 - b {
+        true -> a + b,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine clamp_wide_ge(a: u64) -> u64
+    requires a <= WIDE_CAP
+    ensures result >= a
+{
+    match a < 10u64 {
+        true -> a + 1u64,
+        false -> WIDE_CAP
+    }
+}
+
+machine clamp_wide_gt(a: u64) -> u64
+    requires a < WIDE_CAP
+    ensures result > a
+{
+    WIDE_CAP
+}
+
+machine need_split(src_len: u64, suffix_len: u64) -> u64
+    requires src_len <= MAX_PATH
+    requires suffix_len <= MAX_PATH - src_len
+{
+    src_len + suffix_len
+}
+
+machine transport_len(loc: PathLen, source: PathLen) -> u64 {
+    match loc.len > MAX_PATH || source.len > loc.len {
+        true -> 0u64,
+        false -> {
+            let suffix_len: u64 = loc.len - source.len;
+            need_split(source.len, suffix_len)
+        }
+    }
+}
+
+machine main() -> u8 {
+    let pc: u64 = popcount_step(15u64, 0u64, 0u64);
+    let ap: u64 = test_add_pairs(2u64, 3u64, true);
+    let sa: u64 = sat_add_u64(18446744073709551610u64, 20u64);
+    let cw1: u64 = clamp_wide_ge(100u64);
+    let cw2: u64 = clamp_wide_gt(100u64);
+    let tl: u64 = transport_len(PathLen { len: 4u64 }, PathLen { len: 1u64 });
+    match pc == 4u64 && ap == 6u64 && sa == 18446744073709551615u64 && cw1 == WIDE_CAP && cw2 == WIDE_CAP && tl == 4u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "add-pair-exceeds-rhs-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_le(x: u64, y: u64) -> u64 requires x <= y { x }
+machine bad(kept: u64, idx: u64, flag: bool) -> u64
+    requires idx <= 10u64 && kept <= idx
+{
+    let inc: u64 = match flag { true -> 2u64, false -> 0u64 };
+    need_le(kept + inc, idx + 1u64)
+}
+""",
+            2,
+            b"need_le(kept + inc",
+        ),
+        neg_case(
+            "add-pair-strict-needs-strict-operand-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_lt(x: u64, y: u64) -> u64 requires x < y { x }
+machine bad(kept: u64, idx: u64, flag: bool) -> u64
+    requires idx <= 10u64 && kept <= idx
+{
+    let inc: u64 = match flag { true -> 1u64, false -> 0u64 };
+    need_lt(kept + inc, idx + 1u64)
+}
+""",
+            2,
+            b"need_lt(kept + inc",
+        ),
+        neg_case(
+            "add-pair-mutable-snapshot-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_le(x: u64, y: u64) -> u64 requires x <= y { x }
+machine bad(init: u64, idx: u64) -> u64
+    requires init <= 10u64 && idx <= 10u64
+{
+    mutable kept: u64 = init;
+    match kept <= 10u64 {
+        true -> {
+            let s: u64 = kept + 1u64;
+            kept = 0u64;
+            match kept <= idx {
+                true -> need_le(s, idx + 1u64),
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+""",
+            2,
+            b"need_le(s",
+        ),
+        neg_case(
+            "wide-exit-lower-strict-u64-max-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(a: u64) -> u64
+    ensures result > a
+{
+    18446744073709551615u64
+}
+""",
+            2,
+            b"ensures result > a",
+        ),
+        neg_case(
+            "wide-exit-lower-unguarded-below-max-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(a: u64) -> u64
+    ensures result >= a
+{
+    5000000000u64
+}
+""",
+            2,
+            b"ensures result >= a",
+        ),
+        neg_case(
+            "wide-exit-lower-signed-neg-wide-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(a: i64) -> i64
+    ensures result >= a
+{
+    -4611686018427387903i64
+}
+""",
+            2,
+            b"ensures result >= a",
+        ),
+        neg_case(
+            "split-cancel-wrong-subtrahend-refused",
+            b"""const MAX_PATH: u64 = 4u64;
+data PathLen [copy] { len: u64; }
+machine main() -> u8 { 42u8 }
+machine need_split(src_len: u64, suffix_len: u64) -> u64
+    requires src_len <= MAX_PATH
+    requires suffix_len <= MAX_PATH - src_len
+{ src_len + suffix_len }
+machine bad(loc: PathLen, source: PathLen, dest: PathLen) -> u64 {
+    match loc.len > MAX_PATH || source.len > loc.len || dest.len > MAX_PATH {
+        true -> 0u64,
+        false -> {
+            let suffix_len: u64 = loc.len - source.len;
+            need_split(dest.len, suffix_len)
+        }
+    }
+}
+""",
+            2,
+            b"need_split(dest.len",
+        ),
+        neg_case(
+            "split-cancel-unguarded-minuend-refused",
+            b"""const MAX_PATH: u64 = 4u64;
+data PathLen [copy] { len: u64; }
+machine main() -> u8 { 42u8 }
+machine need_split(src_len: u64, suffix_len: u64) -> u64
+    requires src_len <= MAX_PATH
+    requires suffix_len <= MAX_PATH - src_len
+{ src_len + suffix_len }
+machine bad(loc: PathLen, source: PathLen) -> u64 {
+    match source.len > MAX_PATH || source.len > loc.len {
+        true -> 0u64,
+        false -> {
+            let suffix_len: u64 = loc.len - source.len;
+            need_split(source.len, suffix_len)
+        }
+    }
+}
+""",
+            2,
+            b"need_split(source.len",
+        ),
+    ]
+
+    return (
+        [
+            ("add-pair-wide-exit-lower-and-split-cancel",
+             encode([("app", 1)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -21291,6 +21544,9 @@ if __name__ == "__main__":
     ss_pr113_pos, ss_pr113_neg = signed_sub_sign_subword_sum_and_slice_guard_cases()
     programs.extend(ss_pr113_pos)
     refusals.extend(ss_pr113_neg)
+    ap_pr114_pos, ap_pr114_neg = add_pair_wide_exit_lower_and_split_cancel_cases()
+    programs.extend(ap_pr114_pos)
+    refusals.extend(ap_pr114_neg)
     run_cases(__doc__, programs, refusals)
 
 
