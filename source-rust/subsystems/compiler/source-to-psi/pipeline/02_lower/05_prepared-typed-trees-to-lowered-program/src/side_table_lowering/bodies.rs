@@ -1313,7 +1313,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                             source: arm_origin,
                                         },
                                         _ => {
-                                            let rhs = self.lower_expression(pattern_expr)?;
+                                            let mut rhs = self.lower_expression(pattern_expr)?;
+                                            if let Some(subject_ty) = subject_expr.result
+                                                && rhs.result != Some(subject_ty)
+                                            {
+                                                self.coerce_literal_expression(
+                                                    pattern_expr,
+                                                    &mut rhs,
+                                                    subject_ty,
+                                                );
+                                            }
                                             Expression {
                                                 call_context: None,
                                                 kind: ExpressionKind::Strict {
@@ -2767,6 +2776,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             &mut operand,
                             ValueType::plain(target_scalar),
                         );
+                        if operand.result.and_then(ValueType::scalar) != Some(target_scalar) {
+                            operand = Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Cast(Box::new(operand)),
+                                result: Some(ValueType::plain(target_scalar)),
+                                source,
+                            };
+                        }
                     }
                     (
                         ExpressionKind::Requalify(Box::new(operand)),
@@ -2896,6 +2913,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     &mut operand,
                                     ValueType::plain(target_scalar),
                                 );
+                                if operand.result.and_then(ValueType::scalar) != Some(target_scalar)
+                                {
+                                    operand = Expression {
+                                        call_context: None,
+                                        kind: ExpressionKind::Cast(Box::new(operand)),
+                                        result: Some(ValueType::plain(target_scalar)),
+                                        source,
+                                    };
+                                }
                             }
                             return Ok(Expression {
                                 call_context: None,

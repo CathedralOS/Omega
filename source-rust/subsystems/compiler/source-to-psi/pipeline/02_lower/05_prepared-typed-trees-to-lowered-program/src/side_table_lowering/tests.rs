@@ -5217,3 +5217,172 @@ fn packed_integer_immediate_limit_and_operation_fail_closed_on_out_of_range() {
         "vpsraw with missing immediate must fail closed"
     );
 }
+
+#[test]
+fn side_table_combined_width_and_policy_cast_and_scalar_int_dispatch_lower_cleanly() {
+    use syntax_trees::expression::MatchPattern;
+    use syntax_trees::statement::{DispatchArm, DispatchPattern, TableDispatch};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let i32_ref = make_named_type(&mut syntax, "i32");
+    let i64_ref = make_named_type(&mut syntax, "i64");
+    let wrap_constraints =
+        syntax
+            .type_references
+            .insert_constraints([syntax_trees::types::DomainConstraint {
+                name: make_ident("Wrapping", 1),
+                arguments: HandleSpan::empty(),
+            }]);
+    let i64_wrapping_ref = syntax
+        .type_references
+        .insert_constrained(i64_ref, wrap_constraints);
+
+    let ch_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("ch", 2),
+            type_reference: i32_ref,
+            ..Default::default()
+        });
+    let fn_params = push_params(&mut syntax, &[ch_param]);
+    let ch_subj = make_name_expr(&mut syntax, &["ch"]);
+    let lit_32 = syntax.expressions.insert(ExpressionNode::Integer(
+        numeric_literals::IntegerLiteral::from_value(32),
+    ));
+    let ch_for_cast = make_name_expr(&mut syntax, &["ch"]);
+    let wrap_path = make_ident_path(&mut syntax, &["Wrapping"]);
+    let cast_widened = syntax.expressions.insert(ExpressionNode::Cast(
+        syntax_trees::expression::TableCastExpression {
+            value: ch_for_cast,
+            target_type: i64_ref,
+            target_label: Default::default(),
+            domain: numerics::arithmetic::ArithmeticDomain::Exact,
+            semantic_domain: wrap_path,
+            semantic_domain_arguments: Default::default(),
+            form: language_core::cast_form::CastForm::Entry(language_core::cast_form::CastEntry {
+                kind: language_core::cast_form::CastEntryKind::Add,
+                first: true,
+                after_carrier: true,
+                slice_element: false,
+            }),
+        },
+    ));
+    let lit_0 = syntax.expressions.insert(ExpressionNode::Integer(
+        numeric_literals::IntegerLiteral::zero(),
+    ));
+    let cast_zero = syntax.expressions.insert(ExpressionNode::Cast(
+        syntax_trees::expression::TableCastExpression {
+            value: lit_0,
+            target_type: Default::default(),
+            target_label: Default::default(),
+            domain: numerics::arithmetic::ArithmeticDomain::Exact,
+            semantic_domain: wrap_path,
+            semantic_domain_arguments: Default::default(),
+            form: language_core::cast_form::CastForm::Entry(language_core::cast_form::CastEntry {
+                kind: language_core::cast_form::CastEntryKind::Add,
+                first: true,
+                after_carrier: false,
+                slice_element: false,
+            }),
+        },
+    ));
+
+    let arm1_target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(cast_widened));
+    let arm2_target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(cast_zero));
+    let subjects = syntax.statements.insert_expression_handles([ch_subj]);
+    let dispatch_handle = syntax.statements.insert_dispatch(TableDispatch {
+        subjects,
+        subjects_span: Some(dummy_span(10, 12)),
+        arms: vec![
+            DispatchArm {
+                patterns: vec![DispatchPattern {
+                    pattern: MatchPattern::Value(lit_32),
+                    ..Default::default()
+                }]
+                .into(),
+                guard: TransitionGuardNode::Always,
+                target: arm1_target,
+                source_span: dummy_span(13, 30),
+            },
+            DispatchArm {
+                patterns: vec![DispatchPattern {
+                    pattern: MatchPattern::Wildcard,
+                    ..Default::default()
+                }]
+                .into(),
+                guard: TransitionGuardNode::Always,
+                target: arm2_target,
+                source_span: dummy_span(31, 45),
+            },
+        ]
+        .into(),
+        source_span: dummy_span(9, 46),
+    });
+    let dispatch_stmt = syntax
+        .statements
+        .insert(StatementNode::Dispatch(dispatch_handle));
+    let stmts = push_statements(&mut syntax, &[dispatch_stmt]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("f", 4),
+        parameters: fn_params,
+        return_type: i64_wrapping_ref,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("f", 4),
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let f_sym = SymbolId::new(1).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine_item, f_sym);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(i32_ref).unwrap(),
+        TypeId::I32,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(i64_ref).unwrap(),
+        TypeId::I64,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(i64_wrapping_ref).unwrap(),
+        TypeId::I64,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(ch_subj).unwrap(), TypeId::I32);
+    typed.bind_expression_type(
+        dense_index.expression_slot(ch_for_cast).unwrap(),
+        TypeId::I32,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(cast_widened).unwrap(),
+        TypeId::I64,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(cast_zero).unwrap(), TypeId::I64);
+    prepared.register_monomorphic_specialization(
+        f_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let lowered = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("combined width+policy cast and integer-literal scalar dispatch must lower cleanly");
+    assert_eq!(lowered.module.machines.len(), 1);
+}
