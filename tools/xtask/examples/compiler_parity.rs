@@ -264,6 +264,14 @@ fn main() {
                 "`Missing` while reading the signature of `read`",
             ),
             (
+                "machine read() { let xs: [u8; 2] = []; }",
+                "supplied array has 0 while reading the local binding of `read::entry::xs`",
+            ),
+            (
+                "machine read() -> [u8; 2] { [0, 1, 2] }",
+                "supplied array has 3 while reading the body of `read`",
+            ),
+            (
                 "machine get(a: [u32; 3]) -> u32 { let n: u32 = a[3]; n }",
                 "local `n`: cannot prove index `3` is within length 3",
             ),

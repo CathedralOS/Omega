@@ -139,7 +139,15 @@ public data TypePool {
     args_count: u32;
 }
 
+public data TypeEvidence [copy] {
+    case None;
+    case ArrayExtent(expected: u64, supplied: u64);
+}
+
 public data TypeRefusal [copy] {
+    evidence: TypeEvidence;
+    body_symbol: u32;
+    binding_symbol: u32;
     // The base trait operation whose refined ceiling the selection exceeds.
     requirement_symbol: u32;
     kind: u8;
@@ -501,6 +509,9 @@ public machine record_refusal(
     transition typed.refusal.kind == TYPE_REFUSAL_NONE {
         true -> {
             typed.refusal = TypeRefusal {
+                evidence: TypeEvidence::None,
+                body_symbol: 0,
+                binding_symbol: 0,
                 requirement_symbol: 0,
                 kind: kind,
                 span_start: span_start,
@@ -1223,6 +1234,9 @@ public machine init_typed_side_table(
     typed.pool.length_count = 0;
     typed.pool.args_count = 0u32;
     typed.refusal = TypeRefusal {
+        evidence: TypeEvidence::None,
+        body_symbol: 0,
+        binding_symbol: 0,
         requirement_symbol: 0,
         kind: TYPE_REFUSAL_NONE,
         span_start: 0u64,
