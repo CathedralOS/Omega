@@ -423,16 +423,25 @@ machine division(
     }
 }
 
+machine integer_type(
+    sign: u8,
+    width: u16
+) -> |scalar|::ScalarType {
+    match sign {
+        |places|::INT_WIRE_SIGNED -> |scalar|::signed_type(width),
+        |places|::INT_WIRE_UNSIGNED -> |scalar|::unsigned_type(width),
+        _ -> |scalar|::ScalarType { .. }
+    }
+}
+
 // A reader checks the canonical question independently of the producer's
 // chosen witnesses. In particular a proof may use different hypotheses.
 public machine encode_goal(
     w: @mutable Payload,
     site: |evidence|::IntegerSite
 ) -> bool {
-    let ty: |scalar|::ScalarType = match site.sign {
-        |places|::INT_WIRE_SIGNED -> |scalar|::signed_type(site.width),
-        _ -> |scalar|::unsigned_type(site.width)
-    };
+    let ty: |scalar|::ScalarType = integer_type(site.sign, site.width);
+    let source: |scalar|::ScalarType = integer_type(site.input_sign, site.input_width);
     let meta: |goal|::IntegerTypeMeta = fixed_type(ty);
     let op: u8 = math_operation(site.operation);
     w.cursor = |bytes|::WriteResult { ok: true, next_pos: 0 };
@@ -440,7 +449,31 @@ public machine encode_goal(
     w.left = site.left;
     w.right = site.right;
     transition {
-        site.sign != |places|::INT_WIRE_SIGNED && site.sign != |places|::INT_WIRE_UNSIGNED -> false,
+        ty.tag != |places|::SCALAR_INTEGER || source.tag != |places|::SCALAR_INTEGER -> false,
+        site.operation == |wire|::OP_INTEGER_EXACT_CAST -> {
+            let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(meta);
+            let input: |goal|::IntegerTypeMeta = fixed_type(source);
+            let shape: u8 = |goal|::exact_cast_goal_shape(input, meta);
+            transition bounds.valid && |goal|::fixed_bounds(input).valid && shape != |goal|::PROP_ERR {
+                false -> false,
+                true -> {
+                    w.carrier = source;
+                    arithmetic_goal(w, Arithmetic { shape: shape, bounds: bounds,.. });
+                    w.cursor.ok
+                }
+            }
+        },
+        site.operation == |wire|::OP_EXACT_INTEGER_SHIFT_LEFT || site.operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> {
+            let q: RangeGoal = shift_range(site.operation, ty, source);
+            transition q.formed {
+                false -> false,
+                true -> {
+                    w.carrier = source;
+                    range_question(w, q);
+                    w.cursor.ok
+                }
+            }
+        },
         op != 0 -> {
             let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(meta);
             let shape: u8 = arithmetic_shape(meta, op, site.left == site.right);
@@ -629,17 +662,27 @@ machine comparison(
         },
         true -> {}
     };
-    count(w, 3);
+    // Casts bound the source value itself. Binary operations append
+    // the other operand and expression node to the same math stream.
     let left: u64 = w.left;
     let right: u64 = w.right;
-    operand(w, left, a.left, closed);
-    let previous: |scalar|::ScalarType = w.carrier;
-    w.carrier = a.right_type;
-    operand(w, right, a.right, closed);
-    w.carrier = previous;
-    tag(w, a.op);
-    count(w, 0);
-    count(w, 1);
+    match right == 0 {
+        true -> {
+            count(w, 1);
+            operand(w, left, a.left, closed);
+        },
+        false -> {
+            count(w, 3);
+            operand(w, left, a.left, closed);
+            let previous: |scalar|::ScalarType = w.carrier;
+            w.carrier = a.right_type;
+            operand(w, right, a.right, closed);
+            w.carrier = previous;
+            tag(w, a.op);
+            count(w, 0);
+            count(w, 1);
+        }
+    };
     match upper {
         true -> {
             count(w, 1);
@@ -835,6 +878,7 @@ machine arithmetic(
 // width - 1. Both are typed scalar comparisons. A left shift appends
 // bounds on the mathematical result to that same flat conjunction.
 data RangeGoal [copy] {
+    formed: bool;
     scalar_count: u32;
     first: |goal|::ScalarBound;
     second: |goal|::ScalarBound;
@@ -855,11 +899,24 @@ machine scalar_range(
     match shape {
         |goal|::PROP_BOTH_BOUNDS ->
             match strict {
-                true -> RangeGoal { scalar_count: 2, first: lower, second: upper, .. },
-                false -> RangeGoal { scalar_count: 2, first: upper, second: lower, .. }
+                true -> RangeGoal {
+                        formed: true,
+                        scalar_count: 2,
+                        first: lower,
+                        second: upper,
+                        ..
+                    },
+                false -> RangeGoal {
+                        formed: true,
+                        scalar_count: 2,
+                        first: upper,
+                        second: lower,
+                        ..
+                    }
             },
-        |goal|::PROP_LOWER_ONLY -> RangeGoal { scalar_count: 1, first: lower, .. },
-        |goal|::PROP_UPPER_ONLY -> RangeGoal { scalar_count: 1, first: upper, .. },
+        |goal|::PROP_LOWER_ONLY -> RangeGoal { formed: true, scalar_count: 1, first: lower, .. },
+        |goal|::PROP_UPPER_ONLY -> RangeGoal { formed: true, scalar_count: 1, first: upper, .. },
+        |goal|::PROP_TRUTH -> RangeGoal { formed: true, .. },
         _ -> RangeGoal { .. }
     }
 }
@@ -893,6 +950,34 @@ public machine encode_index(
     }
 }
 
+// The decoder has only declarations. The producer additionally has
+// witnesses. Both ask exactly the same question of the two carriers.
+machine shift_range(
+    operation: u8,
+    ty: |scalar|::ScalarType,
+    count_ty: |scalar|::ScalarType
+) -> RangeGoal {
+    let value: |goal|::IntegerTypeMeta = fixed_type(ty);
+    let amount: |goal|::IntegerTypeMeta = fixed_type(count_ty);
+    let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(value);
+    let shape: u8 = |goal|::exact_shift_count_goal_shape(value, amount, false, false, 0);
+    mutable q: RangeGoal = scalar_range(shape, (ty.width as i128) -% 1, false);
+    transition {
+        !bounds.valid || !|goal|::fixed_bounds(amount).valid || !q.formed -> RangeGoal { .. },
+        operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> q,
+        operation == |wire|::OP_EXACT_INTEGER_SHIFT_LEFT -> {
+            q.value_type = ty;
+            q.math_count = match ty.signed {
+                true -> 2,
+                false -> 1
+            };
+            q.shifted = Arithmetic { op: 6, bounds: bounds, right_type: count_ty, .. };
+            q
+        },
+        _ -> RangeGoal { .. }
+    }
+}
+
 public machine encode_shift(
     w: @mutable Payload,
     identity: u64,
@@ -904,22 +989,19 @@ public machine encode_shift(
     lhs: OperandFact,
     rhs: OperandFact
 ) -> bool {
-    let value: |goal|::IntegerTypeMeta = fixed_type(ty);
-    let amount: |goal|::IntegerTypeMeta = fixed_type(count_ty);
-    let bounds: |goal|::FixedBounds = |goal|::fixed_bounds(value);
-    let shape: u8 = |goal|::exact_shift_count_goal_shape(value, amount, false, false, 0);
     w.cursor = |bytes|::WriteResult { .. };
     w.carrier = count_ty;
     w.left = left;
     w.right = right;
-    mutable q: RangeGoal = scalar_range(shape, (ty.width as i128) -% 1, false);
+    mutable q: RangeGoal = shift_range(operation, ty, count_ty);
     transition {
-        !bounds.valid || shape == |goal|::PROP_ERR || left == 0 || right == 0 -> false,
+        !q.formed || left == 0 || right == 0 -> false,
         ty.tag != |places|::SCALAR_INTEGER || count_ty.tag != |places|::SCALAR_INTEGER -> false,
         left == right && !|scalar|::same_type(ty, count_ty) -> false,
-        operation == |wire|::OP_EXACT_INTEGER_SHIFT_RIGHT -> encode_range(w, identity, q, rhs),
-        operation != |wire|::OP_EXACT_INTEGER_SHIFT_LEFT -> false,
+        q.math_count == 0 -> encode_range(w, identity, q, rhs),
         _ -> {
+            let bounds: |goal|::FixedBounds = q.shifted.bounds;
+            let amount: |goal|::IntegerTypeMeta = fixed_type(count_ty);
             let cb: |goal|::FixedBounds = |goal|::fixed_bounds(amount);
             let x: Witness = checked_endpoint(lhs, false, bounds.minimum, bounds.maximum);
             let y: Witness = checked_endpoint(rhs, false, cb.minimum, cb.maximum);
@@ -932,22 +1014,11 @@ public machine encode_shift(
                 _ -> {
                     // At most a 64-bit operand times 2^63, within i128.
                     let result: i128 = x.endpoint *% ((1u64 << shift) as i128);
-                    q.value_type = ty;
-                    q.math_count = match ty.signed {
-                        true -> 2,
-                        false -> 1
-                    };
-                    q.shifted = Arithmetic {
-                        op: 6,
-                        left: x.endpoint,
-                        right: y.endpoint,
-                        bounds: bounds,
-                        right_type: count_ty,
-                        definitions: match left == right {
-                            true -> 1,
-                            false -> 2
-                        },
-                        ..
+                    q.shifted.left = x.endpoint;
+                    q.shifted.right = y.endpoint;
+                    q.shifted.definitions = match left == right {
+                        true -> 1,
+                        false -> 2
                     };
                     transition result >= bounds.minimum && result <= bounds.maximum {
                         true -> encode_range(w, identity, q, rhs),
@@ -1026,7 +1097,7 @@ machine encode_range(
     let z: Witness = witness(fact, q.second, b.minimum, b.maximum);
     let n: u32 = q.scalar_count +% q.math_count;
     transition {
-        !b.valid || identity == 0 || (q.scalar_count > 0 && !a.known) || (q.scalar_count == 2 && !z.known) -> false,
+        !q.formed || !b.valid || identity == 0 || (q.scalar_count > 0 && !a.known) || (q.scalar_count == 2 && !z.known) -> false,
         _ -> {
             w.cursor.ok = true;
             range_question(w, q);

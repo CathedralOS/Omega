@@ -2,6 +2,8 @@ use {wire}/codec_bytes.omg as bytes;
 use {wire}/hashes/digest_encoder.omg as digest;
 use loading_and_sections.omg as loading;
 use verification/operation_evidence.omg as evidence;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use codecs/values/semantic_prefix.omg as prefix;
 
 public trait OperationEvidenceTests {
@@ -274,4 +276,55 @@ public machine test_wide_assumption_still_requires_ordered_children()
             _ -> false
         }
     );
+}
+
+// The result type does not determine the shift count or cast source.
+public machine test_integer_sites_retain_distinct_input_types()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable sites: |evidence|::SiteMatches;
+    sites.owner = 7;
+    sites.work.limit = 64;
+    mutable values: [|evidence|::ValueSlot; 4];
+    let value: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 32,
+        ..
+    };
+    let count: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_SIGNED,
+        width_bits: 8,
+        ..
+    };
+    |evidence|::declare_value(@mutable values[..], @mutable sites, 17, value);
+    |evidence|::declare_value(@mutable values[..], @mutable sites, 42, count);
+    mutable goals: [|evidence|::GoalLink; 2];
+    goals[0].site = |evidence|::IntegerSite {
+        operation: |scalar|::TAG_EXACT_SHL,
+        left: 17,
+        right: 42,
+        sign: value.sub_tag,
+        width: value.width_bits,
+        ..
+    };
+    goals[1].site = |evidence|::IntegerSite {
+        operation: |scalar|::TAG_INTEGER_EXACT_CAST,
+        left: 42,
+        sign: value.sub_tag,
+        width: value.width_bits,
+        ..
+    };
+    goals[1].previous = 1;
+    sites.goal_head = 2;
+    |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 2);
+    require_true(!sites.exhausted && !sites.ambiguous && sites.goal_head == 0);
+    require_true(goals[0].site.input_sign == count.sub_tag && goals[0].site.input_width == count.width_bits);
+    require_true(goals[1].site.input_sign == count.sub_tag && goals[1].site.input_width == count.width_bits);
+    goals[0].site.operation = |scalar|::TAG_EXACT_ADD;
+    sites.goal_head = 1;
+    |evidence|::bind_operands(@values[..], @mutable sites, @mutable goals[..], 1);
+    require_true(sites.ambiguous && !sites.exhausted);
 }

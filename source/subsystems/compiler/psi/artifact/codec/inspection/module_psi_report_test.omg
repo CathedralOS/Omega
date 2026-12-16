@@ -236,7 +236,8 @@ machine put_minimal_machine_contract(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
     contract_id: u64,
-    with_declaration: bool
+    with_declaration: bool,
+    with_shift_value: bool
 )
     crashes? Trap
 {
@@ -259,7 +260,18 @@ machine put_minimal_machine_contract(
         false -> {}
     };
     put_bool(writer, target, false);
-    put_zero_u32_list(writer, target, 3u64);
+    match with_shift_value {
+        true -> {
+            // The sealed shift consumes machine parameter 1, a u32.
+            put_u32(writer, target, 1);
+            put_id(writer, target, 1);
+            put_bytes(writer, target, "\x02\x02\x20\0\0\0\0\0\0\0\0\0");
+            put_u32(writer, target, 1);
+            put_u8(writer, target, |callable_contract|::PARAMETER_KIND_SCALAR);
+            put_u32(writer, target, 0);
+        },
+        false -> put_zero_u32_list(writer, target, 3)
+    };
     put_u8(writer, target, |callable_contract|::MACHINE_RESULT_UNIT);
     put_bool(writer, target, false);
     put_u32(writer, target, 0u32);
@@ -463,7 +475,14 @@ machine put_machine_body(
         "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
     );
     put_u32(writer, target, 2u32);
-    put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+    put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02");
+    // Truth discharges a u32 right shift when every possible count fits.
+    let width: u8 = match fixture {
+        ReportFixture::Sealed -> 5,
+        _ -> 32
+    };
+    put_u8(writer, target, width);
+    put_bytes(writer, target, "\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
     match fixture {
         ReportFixture::Trapping { primitive } -> {
             put_id(writer, target, 2u64);
@@ -681,25 +700,26 @@ machine build_report_semantic(
 
     // Stage 11: declaration_contracts
     put_u32(@mutable writer, target, 1u32);
-    put_minimal_machine_contract(@mutable writer, target, 10u64, false);
+    put_minimal_machine_contract(@mutable writer, target, 10u64, false, false);
 
     // Stage 12: machines (machine 1 + machine 2)
     put_u32(@mutable writer, target, 2u32);
     match fixture {
         ReportFixture::MachineBodies -> {
             put_machine_bodies_m1(@mutable writer, target);
-            put_minimal_machine_contract(@mutable writer, target, 100u64, true);
+            put_minimal_machine_contract(@mutable writer, target, 100u64, true, false);
             put_machine_bodies_m2(@mutable writer, target);
-            put_minimal_machine_contract(@mutable writer, target, 200u64, false);
+            put_minimal_machine_contract(@mutable writer, target, 200u64, false, false);
         },
         _ -> {
             put_machine_body(@mutable writer, target, 1u64, fixture);
             match fixture {
                 ReportFixture::Boundary -> put_rich_machine_contract(@mutable writer, target, 100u64, true),
-                _ -> put_minimal_machine_contract(@mutable writer, target, 100u64, true)
+                ReportFixture::Sealed -> put_minimal_machine_contract(@mutable writer, target, 100u64, true, true),
+                _ -> put_minimal_machine_contract(@mutable writer, target, 100u64, true, false)
             };
             put_machine_body(@mutable writer, target, 2u64, ReportFixture::Populated);
-            put_minimal_machine_contract(@mutable writer, target, 200u64, false);
+            put_minimal_machine_contract(@mutable writer, target, 200u64, false, false);
         }
     };
 
@@ -909,7 +929,15 @@ machine verify_populated_report_with_header(
     expect_segment(actual, @mutable pos, "service id=service:1 identity=Borrow parents=[]\n");
     expect_segment(actual, @mutable pos, "service id=service:3 identity=ServiceA parents=[service:1]\n");
     expect_segment(actual, @mutable pos, "machine id=machine:1 attachment=none result=unit services=[]\n");
-    expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
+    match fixture {
+        ReportFixture::Sealed ->
+            expect_segment(
+                actual,
+                @mutable pos,
+                "signature machine=machine:1 runtime_scalars=[ValueDeclaration { id: ValueId(1), scalar_type: Integer(IntegerType { kind: Fixed(Bits(32)), sign: Unsigned }), qualifications: ScalarQualificationSetId(0) }] erased_scalars=[] erased_proofs=[]\n"
+            ),
+        _ -> expect_segment(actual, @mutable pos, "signature machine=machine:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n")
+    };
     expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
     match fixture {

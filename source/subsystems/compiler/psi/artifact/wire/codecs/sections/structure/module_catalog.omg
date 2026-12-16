@@ -440,7 +440,7 @@ machine decode_machines_loop(
                                         status != |codec|::CODEC_OK || parameters.offset != out_machines[machine_index].contract.parameter_order_start -> {
                                             sites.ambiguous = true;
                                         },
-                                        _ -> |evidence|::bind_operands(@values[..], sites, @goals[..], limit)
+                                        _ -> |evidence|::bind_operands(@values[..], sites, goals, limit)
                                     }
                                 },
                                 false -> {}

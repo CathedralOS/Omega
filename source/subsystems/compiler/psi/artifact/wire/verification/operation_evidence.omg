@@ -2,6 +2,7 @@
 // against the semantic identity and the recorded bytes of each seal. A caller
 // still has to establish site ownership and goal equality before attachment.
 use {wire}/cursor.omg;
+use {psi_semantics_proof_bearing_scalar}/proof_bearing_scalar.omg as scalar;
 use {wire}/hashes/fnv1a.omg as fnv;
 use codecs/values/semantic_prefix.omg as prefix;
 use {wire}/hashes/digest_encoder.omg as digest;
@@ -264,6 +265,10 @@ public data IntegerSite [copy] {
     operation: u8;
     sign: u8;
     width: u16;
+    // The last input is the cast source or shift count. Its declaration
+    // can differ from the result and can follow the operation on the wire.
+    input_sign: u8;
+    input_width: u16;
     left: u64;
     right: u64;
 }
@@ -382,7 +387,7 @@ public machine declare_value(
 public machine bind_operands(
     values: @[ValueSlot],
     sites: @mutable SiteMatches,
-    goals: @[GoalLink],
+    goals: @mutable [GoalLink],
     remaining: u64
 )
     terminates by remaining
@@ -395,18 +400,37 @@ public machine bind_operands(
         },
         _ -> {
             let link: GoalLink = goals[head - 1];
+            let operands: u8 = |scalar|::row_for_tag(link.site.operation).operands;
+            let cast: bool = operands == |scalar|::OPERANDS_EXACT_CAST;
             let left: u64 = value_slot(values, sites, link.site.left);
-            let right: u64 = value_slot(values, sites, link.site.right);
+            let last: u64 = match cast {
+                true -> left,
+                false -> value_slot(values, sites, link.site.right)
+            };
             transition {
-                left >= values.length || right >= values.length -> {
-                    sites.ambiguous = true;
-                },
-                !same_carrier(values[left], sites.owner, link.site) || !same_carrier(values[right], sites.owner, link.site) -> {
+                left >= values.length || last >= values.length -> {
                     sites.ambiguous = true;
                 },
                 _ -> {
-                    sites.goal_head = link.previous;
-                    bind_operands(values, sites, goals, remaining - 1)
+                    let first: ValueSlot = values[left];
+                    let input: ValueSlot = values[last];
+                    transition {
+                        first.owner != sites.owner || input.owner != sites.owner || input.sign == 0 -> {
+                            sites.ambiguous = true;
+                        },
+                        !cast && !same_carrier(first, link.site) -> {
+                            sites.ambiguous = true;
+                        },
+                        operands == |scalar|::OPERANDS_BINARY_INT && !same_carrier(input, link.site) -> {
+                            sites.ambiguous = true;
+                        },
+                        _ -> {
+                            goals[head - 1].site.input_sign = input.sign;
+                            goals[head - 1].site.input_width = input.width;
+                            sites.goal_head = link.previous;
+                            bind_operands(values, sites, goals, remaining - 1)
+                        }
+                    }
                 }
             }
         }
@@ -414,10 +438,9 @@ public machine bind_operands(
 
     machine same_carrier(
         value: ValueSlot,
-        owner: u64,
         site: IntegerSite
     ) -> bool {
-        value.owner == owner && value.sign == site.sign && value.width == site.width
+        value.sign == site.sign && value.width == site.width
     }
 }
 

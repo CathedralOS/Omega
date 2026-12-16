@@ -76,6 +76,7 @@ data SemanticBuildSpec [copy] {
     safety_tag: u8;
     parameter_sign: u8;
     block_parameter: bool;
+    narrow_count: bool;
 }
 
 data EvidenceSpec [copy] {
@@ -326,32 +327,35 @@ machine put_safety_op(
     put_u8(writer, target, 1u8);
     put_id(writer, target, result_value_id);
     put_bytes(writer, target, "\x02\x02\x20\0\0\0\0\0\0\0\0\0");
-    // OperationKind (two scalar operands + obligation_id)
+    // Exact casts have only the source operand.
     put_u8(writer, target, safety_tag);
     put_id(writer, target, 1u64);
-    put_id(writer, target, 3u64);
+    match safety_tag == |op|::OP_INTEGER_EXACT_CAST {
+        true -> {},
+        false -> put_id(writer, target, 3u64)
+    };
     put_id(writer, target, obligation_id);
     // Trailing optional id
     put_u8(writer, target, 0u8);
 }
 
 // Writes a machine body (fields 1..12) matching Rust `tick` when
-// `safety_op_count == 0`, or with 1 or 2 binary safety operations claiming
+// `safety_op_count == 0`, or with 1 or 2 safety operations claiming
 // `obligation_id = 101`.
 machine put_machine_body(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8],
     machine_id: u64,
-    safety_op_count: u8,
-    safety_tag: u8,
-    block_parameter: bool
+    spec: SemanticBuildSpec
 )
     crashes? Trap
 {
+    let safety_op_count: u8 = spec.safety_op_count;
+    let safety_tag: u8 = spec.safety_tag;
     put_id(writer, target, machine_id);
     // Machine fields 2..11 + block_count(1) + block_id(1)
     put_bytes(writer, target, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0");
-    match block_parameter {
+    match spec.block_parameter {
         true -> {
             put_u32(writer, target, 1);
             put_parameter(writer, target, 2);
@@ -365,7 +369,16 @@ machine put_machine_body(
     };
     put_u32(writer, target, op_count);
     // Operation 1: IntegerConstant (50 bytes, op_id=1, val_id=3)
-    put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
+    put_bytes(writer, target, "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02");
+    put_u8(
+        writer,
+        target,
+        match spec.narrow_count {
+            true -> 5,
+            false -> 32
+        }
+    );
+    put_bytes(writer, target, "\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
     match safety_op_count == 0u8 {
         true -> {
             // Operation 2: WrappingIntegerAdd (49 bytes, op_id=2, val_id=4)
@@ -510,9 +523,9 @@ machine build_non_scalar_semantic(
 
     // Stage 12: machines (machine 1 has checked declaration; machine 2 is minimal)
     put_u32(@mutable writer, target, 2u32);
-    put_machine_body(@mutable writer, target, 1u64, spec.safety_op_count, spec.safety_tag, spec.block_parameter);
+    put_machine_body(@mutable writer, target, 1u64, spec);
     put_minimal_machine_contract(@mutable writer, target, 100u64, true, spec.parameter_sign);
-    put_machine_body(@mutable writer, target, 2u64, 0u8, 0, false);
+    put_machine_body(@mutable writer, target, 2u64, SemanticBuildSpec { .. });
     put_minimal_machine_contract(@mutable writer, target, 200u64, false, 0);
 
     // Stage 13: layouts (0 target, 0 native)
@@ -605,16 +618,15 @@ machine write_integer_seal(
     crashes? Trap
 {
     mutable payload: |integer|::Payload;
-    require_ok(|integer|::encode(
-        @mutable payload,
-        1,
-        ev.integer_op,
-        |scalar|::unsigned_type(32),
-        1,
-        ev.integer_rhs,
-        |integer|::OperandFact { is_const: true, lo_mag: 23, .. },
-        |integer|::OperandFact { is_const: true, lo_mag: 7, .. }
-    ));
+    let ty: |scalar|::ScalarType = |scalar|::unsigned_type(32);
+    let lhs: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 23, .. };
+    let rhs: |integer|::OperandFact = |integer|::OperandFact { is_const: true, lo_mag: 1, .. };
+    require_ok(
+        match ev.integer_op == |op|::OP_EXACT_INTEGER_SHIFT_LEFT || ev.integer_op == |op|::OP_EXACT_INTEGER_SHIFT_RIGHT {
+            true -> |integer|::encode_shift(@mutable payload, 1, ev.integer_op, ty, ty, 1, ev.integer_rhs, lhs, rhs),
+            false -> |integer|::encode(@mutable payload, 1, ev.integer_op, ty, 1, ev.integer_rhs, lhs, rhs)
+        }
+    );
     let n: u64 = payload.cursor.next_pos;
     require_ok(n <= 928 && n <= payload.bytes.length);
     require_ok(|bytes|::write_u64(@mutable bufs.evidence_buf[..], 48, ev.owner0).ok);
@@ -1017,6 +1029,35 @@ public machine test_integer_seal_must_match_the_site(
 {
     check(bufs, |op|::OP_EXACT_INTEGER_DIVIDE);
     check(bufs, |op|::OP_EXACT_INTEGER_ADD);
+    check(bufs, |op|::OP_EXACT_INTEGER_SHIFT_LEFT);
+    check(bufs, |op|::OP_EXACT_INTEGER_SHIFT_RIGHT);
+
+    // An identity cast and a u5 count on u32 both have the Truth
+    // goal. Change only the input declaration and the seal no longer fits.
+    let truth: EvidenceSpec = EvidenceSpec {
+        has_evidence: true,
+        seal_count: 1,
+        owner0: 1,
+        obligation0: 101,
+        ..
+    };
+    mutable spec: SemanticBuildSpec = SemanticBuildSpec {
+        entry_machine_id: 1,
+        safety_op_count: 1,
+        safety_tag: |op|::OP_INTEGER_EXACT_CAST,
+        parameter_sign: 2,
+        ..
+    };
+    expect_declaration(bufs, spec, truth, true);
+    spec.parameter_sign = 1;
+    expect_declaration(bufs, spec, truth, false);
+    spec.parameter_sign = 2;
+    spec.safety_tag = |op|::OP_EXACT_INTEGER_SHIFT_RIGHT;
+    expect_declaration(bufs, spec, truth, false);
+    spec.narrow_count = true;
+    expect_declaration(bufs, spec, truth, true);
+    spec.safety_tag = |op|::OP_EXACT_INTEGER_SHIFT_LEFT;
+    expect_declaration(bufs, spec, truth, false);
 
     machine check(
         bufs: @mutable ModuleInspectionTestBufs,
@@ -1096,7 +1137,9 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         service_cycle: false,
         zero_entry_digest: false,
         safety_op_count: 1u8,
-        safety_tag: 22,
+        safety_tag: |op|::OP_EXACT_INTEGER_SHIFT_RIGHT,
+        parameter_sign: 2,
+        narrow_count: true,
         ..
     };
     let sem_len: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], sealed_spec);
@@ -1310,7 +1353,9 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         service_cycle: false,
         zero_entry_digest: false,
         safety_op_count: 2u8,
-        safety_tag: 22,
+        safety_tag: |op|::OP_EXACT_INTEGER_SHIFT_RIGHT,
+        parameter_sign: 2,
+        narrow_count: true,
         ..
     };
     let dup_site_sem: u64 = build_non_scalar_semantic(@mutable bufs.semantic[..], dup_site_spec);
