@@ -41,6 +41,7 @@ public data ScalarCallLayout [copy] {
 
 // Entry moves run after saving the caller state and before any branch target.
 public data ParameterMove [copy] {
+    carrier: |arithmetic|::ClosedIntegerDesc;
     source: u8;
     destination: u8;
     spill_slot: u16;

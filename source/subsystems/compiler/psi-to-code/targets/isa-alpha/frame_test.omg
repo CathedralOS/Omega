@@ -40,7 +40,8 @@ machine test_spills_do_not_overlap_saved_homes()
     program.parameter_moves[7] = |bound|::ParameterMove {
         source: 23,
         destination: |bound|::PHYS_REG_NONE,
-        spill_slot: 1
+        spill_slot: 1,
+        ..
     };
     mutable t: |tape|::Tape;
     t.writing = true;

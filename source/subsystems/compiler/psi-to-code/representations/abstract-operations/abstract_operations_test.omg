@@ -516,7 +516,7 @@ public machine test_calls_and_control_flow(
     satisfies AbstractOperationsTests::run
     crashes? Trap
 {
-    // AbstractBoundaryResult and AbstractCallSignatureSpan.
+    // AbstractBoundaryResult and AbstractCallSignature.
     let unit_res: |calls|::AbstractBoundaryResult = |calls|::AbstractBoundaryResult {
         kind: |calls|::RESULT_UNIT,
         scalar: |calls|::AbstractResult { value_id: 0u64, scalar_type_tag: 0u8 },
@@ -533,10 +533,9 @@ public machine test_calls_and_control_flow(
     require_ok(!|calls|::boundary_result_scalar(unit_res).some);
     require_ok(|calls|::boundary_result_scalar(scalar_res).some && |calls|::boundary_result_scalar(scalar_res).result.value_id == 9u64);
 
-    let scalar_params: [u8; 2] = [1u8, 2u8];
-    let sig: |calls|::AbstractCallSignatureSpan = |calls|::AbstractCallSignatureSpan {
+    let sig: |calls|::AbstractCallSignature = |calls|::AbstractCallSignature {
         kind: |calls|::SIG_MACHINE,
-        scalar_params_start: 0u64,
+        scalar_params: [1, 2, 0, 0, 0, 0, 0, 0],
         scalar_params_len: 2u64,
         structural_params_start: 0u64,
         structural_params_len: 1u64,
@@ -544,8 +543,8 @@ public machine test_calls_and_control_flow(
         result_scalar_type: 3u8,
         result_structural_type: 0u64
     };
-    require_ok(|calls|::sig_scalar_parameter(sig, @scalar_params[..], 1u64).some && |calls|::sig_scalar_parameter(sig, @scalar_params[..], 1u64).scalar_type_tag == 2u8);
-    require_ok(!|calls|::sig_scalar_parameter(sig, @scalar_params[..], 2u64).some);
+    require_ok(|calls|::sig_scalar_parameter(sig, 1u64).some && |calls|::sig_scalar_parameter(sig, 1u64).scalar_type_tag == 2u8);
+    require_ok(!|calls|::sig_scalar_parameter(sig, 2u64).some);
     require_ok(!|calls|::sig_is_unit_result(sig));
     require_ok(|calls|::sig_scalar_result(sig).some && |calls|::sig_scalar_result(sig).scalar_type_tag == 3u8);
 

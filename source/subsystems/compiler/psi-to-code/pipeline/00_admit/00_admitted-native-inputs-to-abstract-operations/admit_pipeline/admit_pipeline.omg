@@ -673,6 +673,27 @@ machine lower_function_blocks_loop(
     }
 }
 
+machine valid_parameters(
+    parameters: @[u8],
+    count: u64,
+    index: u64
+) -> bool
+    requires index <= count
+    terminates by count - index
+{
+    transition {
+        index == count -> true,
+        index >= parameters.length -> false,
+        _ -> {
+            let ty: u8 = parameters[index];
+            transition ty == |abstract_ir|::SCALAR_TYPE_BOOL || |abstract_ir|::is_integer(ty) {
+                true -> valid_parameters(parameters, count, index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
 machine lower_functions_loop(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     scope_arch: u8,
@@ -691,9 +712,12 @@ machine lower_functions_loop(
     transition function_cursor < function_limit {
         true -> {
             let function_input: |abstract_ir|::AdmittedFunctionInput = input.functions[function_cursor];
-            match |exec_scope|::scope_target_accepts(function_input.assembly_target_req, scope_arch) {
-                false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, function_cursor),
-                true -> {
+            transition {
+                !|exec_scope|::scope_target_accepts(function_input.assembly_target_req, scope_arch) ->
+                    record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, function_cursor),
+                !valid_parameters(@function_input.parameter_types[..], function_input.parameter_count, 0) ->
+                    record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, function_cursor),
+                _ -> {
                     let blocks_start: u64 = function_input.blocks_start;
                     let blocks_len: u64 = function_input.blocks_len;
                     transition blocks_len > 0u64 && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start {
@@ -732,9 +756,9 @@ machine lower_functions_loop(
                                                             blocks_start: blocks_start,
                                                             blocks_len: blocks_len
                                                         },
-                                                        signature: |abstract_calls|::AbstractCallSignatureSpan {
+                                                        signature: |abstract_calls|::AbstractCallSignature {
                                                             kind: |abstract_calls|::SIG_MACHINE,
-                                                            scalar_params_start: 0u64,
+                                                            scalar_params: function_input.parameter_types,
                                                             scalar_params_len: function_input.parameter_count,
                                                             structural_params_start: 0u64,
                                                             structural_params_len: 0u64,
@@ -742,10 +766,7 @@ machine lower_functions_loop(
                                                             result_scalar_type: function_input.result_scalar_type,
                                                             result_structural_type: 0u64
                                                         },
-                                                        assembly_target_req: function_input.assembly_target_req,
-                                                        parameter_count: function_input.parameter_count,
-                                                        result_kind: function_input.result_kind,
-                                                        result_scalar_type: function_input.result_scalar_type
+                                                        assembly_target_req: function_input.assembly_target_req
                                                     };
                                                     lower_functions_loop(
                                                         input,

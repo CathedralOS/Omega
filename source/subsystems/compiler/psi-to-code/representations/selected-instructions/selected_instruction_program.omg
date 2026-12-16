@@ -146,6 +146,7 @@ public data SelectedFunctionEntry [copy] {
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;
+    parameter_carriers: [|arithmetic|::ClosedIntegerDesc; 8];
     blocks_start: u64;
     blocks_len: u64;
     storage_id: u64;

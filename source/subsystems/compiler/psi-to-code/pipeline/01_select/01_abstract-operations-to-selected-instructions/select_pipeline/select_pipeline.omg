@@ -230,19 +230,23 @@ machine immediate_fits_add_sub(
     }
 }
 
+machine integer_description(
+    ty: u8
+) -> |arithmetic|::ClosedIntegerDesc {
+    |arithmetic|::ClosedIntegerDesc {
+        carrier: |arithmetic|::CARRIER_FIXED,
+        sign: match |abstract_ir|::signed_integer(ty) {
+            true -> |arithmetic|::SIGN_SIGNED,
+            false -> |arithmetic|::SIGN_UNSIGNED
+        },
+        bits: |abstract_ir|::integer_bits(ty)
+    }
+}
+
 machine integer_carrier(
     ty: u8
 ) -> |arithmetic|::OptSaturatingCarrier {
-    |arithmetic|::saturating_carrier_from_integer(
-        |arithmetic|::ClosedIntegerDesc {
-            carrier: |arithmetic|::CARRIER_FIXED,
-            sign: match |abstract_ir|::signed_integer(ty) {
-                true -> |arithmetic|::SIGN_SIGNED,
-                false -> |arithmetic|::SIGN_UNSIGNED
-            },
-            bits: |abstract_ir|::integer_bits(ty)
-        }
-    )
+    |arithmetic|::saturating_carrier_from_integer(integer_description(ty))
 }
 
 machine select_trapping_integer(
@@ -1877,6 +1881,32 @@ machine select_function_blocks_loop(
     }
 }
 
+machine select_parameter_carriers(
+    types: @[u8],
+    function: @mutable |selected_ir|::SelectedFunctionEntry,
+    index: u64
+) -> bool
+    requires index <= types.length
+    terminates by types.length - index
+{
+    transition {
+        index == types.length -> true,
+        index >= function.parameter_carriers.length -> false,
+        _ -> {
+            let ty: u8 = types[index];
+            let payload: u8 = match ty == |abstract_ir|::SCALAR_TYPE_BOOL {
+                true -> |abstract_ir|::SCALAR_TYPE_U8,
+                false -> ty
+            };
+            function.parameter_carriers[index] = integer_description(payload);
+            transition function.parameter_carriers[index].bits == 0 {
+                true -> false,
+                false -> select_parameter_carriers(types, function, index + 1)
+            }
+        }
+    }
+}
+
 machine select_functions_loop(
     abstract_program: @|abstract_ir|::AbstractOperationProgram,
     function_cursor: u64,
@@ -1895,15 +1925,17 @@ machine select_functions_loop(
             let index: u64 = out_selected.function_count;
             let start: u64 = out_selected.block_count;
             let fn_entry: |abstract_ir|::AbstractFunctionEntry = abstract_program.functions[function_cursor];
+            let count: u64 = fn_entry.signature.scalar_params_len;
             let blocks_start: u64 = fn_entry.row.blocks_start;
             let blocks_len: u64 = fn_entry.row.blocks_len;
-            transition index < |selected_ir|::MAX_SELECTED_FUNCTIONS && blocks_len > 0u64 && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start {
+            transition index < |selected_ir|::MAX_SELECTED_FUNCTIONS && count <= fn_entry.signature.scalar_params.length && blocks_len > 0u64
+                    && blocks_start <= block_limit && blocks_len <= block_limit - blocks_start {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
                 true -> {
                     match |sel_funcs|::functions_table_push(fn_table, fn_entry.row.machine_id) {
                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_FUNCTION_TABLE, function_cursor),
                         true -> {
-                            init_block_state(state, fn_entry.parameter_count);
+                            init_block_state(state, count);
                             state.machine_id = fn_entry.row.machine_id;
                             collect_use_owners(abstract_program, state, blocks_start, blocks_start + blocks_len);
                             let block_status: u32 = select_function_blocks_loop(
@@ -1920,24 +1952,31 @@ machine select_functions_loop(
                                 out_selected.block_count < start -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
                                 _ -> {
                                     out_selected.function_count = index + 1;
-                                    out_selected.functions[index] = |selected_ir|::SelectedFunctionEntry {
+                                    mutable selected: |selected_ir|::SelectedFunctionEntry = |selected_ir|::SelectedFunctionEntry {
                                         machine_id: fn_entry.row.machine_id,
                                         entry_block_id: fn_entry.row.entry_block_id,
-                                        parameter_count: fn_entry.parameter_count,
+                                        parameter_count: count,
                                         blocks_start: start,
                                         blocks_len: out_selected.block_count - start,
-                                        storage_id: fn_table.next_storage_id
+                                        storage_id: fn_table.next_storage_id,
+                                        ..
                                     };
-                                    select_functions_loop(
-                                        abstract_program,
-                                        function_cursor + 1u64,
-                                        function_limit,
-                                        block_limit,
-                                        fn_table,
-                                        state,
-                                        scratch,
-                                        out_selected
-                                    )
+                                    transition select_parameter_carriers(@fn_entry.signature.scalar_params[..count], @mutable selected, 0) {
+                                        false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL, function_cursor),
+                                        true -> {
+                                            out_selected.functions[index] = selected;
+                                            select_functions_loop(
+                                                abstract_program,
+                                                function_cursor + 1u64,
+                                                function_limit,
+                                                block_limit,
+                                                fn_table,
+                                                state,
+                                                scratch,
+                                                out_selected
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

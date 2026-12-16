@@ -107,6 +107,7 @@ machine seed_constant_add_input(
         entry_block_id: 1u64,
         assembly_target_req: |abstract_ir|::TARGET_REQ_ANY,
         parameter_count: 0u64,
+        parameter_types: [0, 0, 0, 0, 0, 0, 0, 0],
         result_kind: 1u8,
         result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         blocks_start: 0u64,
@@ -208,6 +209,8 @@ public machine test_full_operation_span_and_capacity_refusal(
     require_ok(count >= 8192u64 && count == blocks * 4u64);
     seed_constant_add_input(@mutable bufs.bridge_workspace.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.bridge_workspace.input_program.functions[0].parameter_count = 2u64;
+    bufs.bridge_workspace.input_program.functions[0].parameter_types[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.bridge_workspace.input_program.functions[0].parameter_types[1] = |abstract_ir|::SCALAR_TYPE_U64;
     bufs.bridge_workspace.input_program.functions[0].blocks_len = blocks;
     bufs.bridge_workspace.input_program.block_count = blocks;
     bufs.bridge_workspace.input_program.operation_count = count;

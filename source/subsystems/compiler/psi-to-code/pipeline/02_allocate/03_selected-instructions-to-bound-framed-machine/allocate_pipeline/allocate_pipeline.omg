@@ -1378,6 +1378,7 @@ machine unpin_crossing_parameters(
 }
 
 machine publish_parameter_moves(
+    function: @|selected_ir|::SelectedFunctionEntry,
     state: @VregAllocationState,
     program: @mutable |bound_ir|::BoundFramedMachineProgram,
     function_index: u64,
@@ -1394,6 +1395,7 @@ machine publish_parameter_moves(
                 false -> mask,
                 true -> {
                     program.parameter_moves[function_index * 8u64 + index] = |bound_ir|::ParameterMove {
+                        carrier: function.parameter_carriers[index],
                         source: parameter_register(program.scalar_calls, index),
                         destination: state.assigned_preg[index + 1u64],
                         spill_slot: state.assigned_spill[index + 1u64]
@@ -1401,7 +1403,7 @@ machine publish_parameter_moves(
                     mask | (1u8 << (index as u8))
                 }
             };
-            publish_parameter_moves(state, program, function_index, index + 1u64, next)
+            publish_parameter_moves(function, state, program, function_index, index + 1u64, next)
         }
     }
 }
@@ -1905,7 +1907,7 @@ public machine allocate_selected_instructions(
                                                             state.has_calls -> |frame_proto|::CUSTODY_SAVED_LINK_SLOT,
                                                             _ -> |frame_proto|::CUSTODY_LIVE_LINK_REGISTER
                                                         };
-                                                        let moves: u8 = publish_parameter_moves(state, out_prog, func_index, 0u64, 0u8);
+                                                        let moves: u8 = publish_parameter_moves(@func, state, out_prog, func_index, 0u64, 0u8);
                                                         out_prog.functions[func_index] = |bound_ir|::BoundFunctionEntry {
                                                             machine_id: func.machine_id,
                                                             entry_block_id: func.entry_block_id,

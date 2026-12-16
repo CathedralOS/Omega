@@ -78,11 +78,13 @@ machine seed_shifted_add_abstract(
             blocks_start: 0u64,
             blocks_len: 1u64
         },
-        parameter_count: 2u64,
-        result_kind: 1u8,
-        result_scalar_type: |abstract_ir|::SCALAR_TYPE_U64,
         ..
     };
+    program.functions[0].signature.scalar_params_len = 2;
+    program.functions[0].signature.scalar_params[0] = |abstract_ir|::SCALAR_TYPE_U64;
+    program.functions[0].signature.scalar_params[1] = |abstract_ir|::SCALAR_TYPE_U64;
+    program.functions[0].signature.result_kind = 1;
+    program.functions[0].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_U64;
     program.blocks[0u64] = |abstract_ir|::AbstractBlockEntry {
         row: |abstract_cf|::AbstractBlockRow {
             block_id: 1u64,
@@ -146,7 +148,7 @@ public machine test_fuses_shifted_alu_on_aarch64_and_preserves_pair_on_x86_64(
     verify_fused_add(@bufs.selected_program, 67u8);
     bufs.abstract_program.operations[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     bufs.abstract_program.operations[1u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
-    bufs.abstract_program.functions[0u64].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
+    bufs.abstract_program.functions[0u64].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_I64;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
     verify_fused_add(@bufs.selected_program, 131u8);
 
@@ -470,7 +472,7 @@ public machine test_immediate_count_uses_the_shifted_value_width(
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
-    bufs.abstract_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
+    bufs.abstract_program.functions[0].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_U32;
     bufs.abstract_program.operations[0].immediate_magnitude = 35;
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
     require_ok(bufs.selected_program.instructions[0].shift_amount == 3);
@@ -859,7 +861,11 @@ public machine test_branch_transfers_preserve_parallel_bindings(
     bufs.abstract_program.operation_count = 0;
     bufs.abstract_program.block_count = 3;
     bufs.abstract_program.functions[0].row.blocks_len = 3;
-    bufs.abstract_program.functions[0].parameter_count = 6;
+    bufs.abstract_program.functions[0].signature.scalar_params_len = 6;
+    bufs.abstract_program.functions[0].signature.scalar_params[2] = |abstract_ir|::SCALAR_TYPE_I8;
+    bufs.abstract_program.functions[0].signature.scalar_params[3] = |abstract_ir|::SCALAR_TYPE_U16;
+    bufs.abstract_program.functions[0].signature.scalar_params[4] = |abstract_ir|::SCALAR_TYPE_U64;
+    bufs.abstract_program.functions[0].signature.scalar_params[5] = |abstract_ir|::SCALAR_TYPE_U64;
     bufs.abstract_program.blocks[0].row.op_count = 0;
     bufs.abstract_program.blocks[0].operations_len = 0;
     bufs.abstract_program.blocks[1] = |abstract_ir|::AbstractBlockEntry {
@@ -902,6 +908,8 @@ public machine test_branch_transfers_preserve_parallel_bindings(
     bufs.abstract_program.bindings.rows[4] = pair(5, 6);
     bufs.abstract_program.bindings.rows[5] = pair(1, 7);
     require_ok(|stage01|::select_abstract_operations(@bufs.abstract_program, @mutable bufs.selected_program) == |selected_ir|::SELECT_OK);
+    require_ok(bufs.selected_program.functions[0].parameter_carriers[2].bits == 8 && bufs.selected_program.functions[0].parameter_carriers[2].sign == |arithmetic|::SIGN_SIGNED);
+    require_ok(bufs.selected_program.functions[0].parameter_carriers[3].bits == 16 && bufs.selected_program.functions[0].parameter_carriers[3].sign == |arithmetic|::SIGN_UNSIGNED);
     require_ok(bufs.selected_program.block_count == 5 && bufs.selected_program.functions[0].blocks_len == 5);
     require_ok(bufs.selected_program.blocks[1].instructions_len == 7 && bufs.selected_program.blocks[2].instructions_len == 1);
     require_ok(bufs.selected_program.terminators[0].taken_target_block == bufs.selected_program.blocks[1].block_id);
@@ -977,7 +985,7 @@ public machine test_narrow_shift_and_add_use_selection_scratch(
     crashes? Trap
 {
     seed_shifted_add_abstract(@mutable bufs.abstract_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.abstract_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
+    bufs.abstract_program.functions[0].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_U8;
     bufs.abstract_program.operations[0].has_immediate = false;
     bufs.abstract_program.operations[0].right_value_id = 1;
@@ -990,7 +998,7 @@ public machine test_narrow_shift_and_add_use_selection_scratch(
     require_ok(bufs.selected_program.instructions[2].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && bufs.selected_program.instructions[2].destination_vreg == 2);
     require_ok(bufs.selected_program.instructions[4].opcode == |selected_ir|::SEL_OP_ZEXT_U8 && bufs.selected_program.instructions[4].destination_vreg == 3);
     bufs.abstract_program.target_arch = |abstract_ir|::TARGET_ARCH_AARCH64;
-    bufs.abstract_program.functions[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
+    bufs.abstract_program.functions[0].signature.result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
     bufs.abstract_program.operations[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
     bufs.abstract_program.operations[0].shift_site.right = true;
     bufs.abstract_program.operations[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I8;
