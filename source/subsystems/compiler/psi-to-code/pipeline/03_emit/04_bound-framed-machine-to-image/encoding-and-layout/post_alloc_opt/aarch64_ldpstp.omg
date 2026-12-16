@@ -112,6 +112,8 @@ public data A64MemSummary [copy] {
 public data A64Decoded [copy] {
     reads: u64;
     writes: u64;
+    reads_flags: bool;
+    writes_flags: bool;
     mem: A64MemSummary;
     is_barrier: bool;
 }
@@ -773,7 +775,14 @@ public machine decode_aarch64(
 ) -> A64Decoded {
     let unk_loc: A64MemLoc = A64MemLoc { known: false, base: 0u8, offset: 0i64, size: 0u8 };
     let no_mem: A64MemSummary = A64MemSummary { kind: A64_MEM_NONE, loc: unk_loc };
-    let barrier: A64Decoded = A64Decoded { reads: 0u64, writes: 0u64, mem: no_mem, is_barrier: true };
+    let barrier: A64Decoded = A64Decoded {
+        reads: 0u64,
+        writes: 0u64,
+        reads_flags: false,
+        writes_flags: false,
+        mem: no_mem,
+        is_barrier: true
+    };
 
     let sop: SingleMemOp = match_single_mem_op(word);
     transition sop.matched {
@@ -790,55 +799,247 @@ public machine decode_aarch64(
                 size: sreg_size(sop.class_kind)
             };
             match sop.is_load {
-                true -> A64Decoded {
+                true ->
+                    A64Decoded {
                         reads: rn_mask,
                         writes: rt_mask,
+                        reads_flags: false,
+                        writes_flags: false,
                         mem: A64MemSummary { kind: A64_MEM_LOAD, loc: loc },
                         is_barrier: false
                     },
-                _ -> A64Decoded {
+                _ ->
+                    A64Decoded {
                         reads: rn_mask | rt_mask,
                         writes: 0u64,
+                        reads_flags: false,
+                        writes_flags: false,
                         mem: A64MemSummary { kind: A64_MEM_STORE, loc: loc },
                         is_barrier: false
                     }
             }
         },
-        _ -> {
-            let pop: PairMemOp = match_signed_offset_pair_op(word);
-            transition pop.matched {
-                true -> {
-                    let rt_mask: u64 = match pop.class_kind == PREG_X {
-                        true -> gpr_or_zr(pop.rt1) | gpr_or_zr(pop.rt2),
-                        _ -> simd_reg(pop.rt1) | simd_reg(pop.rt2)
-                    };
-                    let rn_mask: u64 = gpr_or_sp(pop.rn);
-                    let psz: u8 = match pop.class_kind == PREG_Q {
-                        true -> 32u8,
-                        _ -> 16u8
-                    };
-                    let loc: A64MemLoc = A64MemLoc {
-                        known: true,
-                        base: (pop.rn & 31u32) as u8,
-                        offset: pop.offset,
-                        size: psz
-                    };
-                    match pop.is_load {
-                        true -> A64Decoded {
-                                reads: rn_mask,
-                                writes: rt_mask,
-                                mem: A64MemSummary { kind: A64_MEM_LOAD, loc: loc },
-                                is_barrier: false
-                            },
-                        _ -> A64Decoded {
-                                reads: rn_mask | rt_mask,
-                                writes: 0u64,
-                                mem: A64MemSummary { kind: A64_MEM_STORE, loc: loc },
-                                is_barrier: false
+        _ -> decode_other_mem(word, unk_loc, no_mem, barrier)
+    }
+
+    machine pure_op(
+        reads: u64,
+        writes: u64,
+        reads_flags: bool,
+        writes_flags: bool,
+        nm: A64MemSummary
+    ) -> A64Decoded {
+        A64Decoded {
+            reads: reads,
+            writes: writes,
+            reads_flags: reads_flags,
+            writes_flags: writes_flags,
+            mem: nm,
+            is_barrier: false
+        }
+    }
+
+    machine decode_other_mem(
+        w: u32,
+        ul: A64MemLoc,
+        nm: A64MemSummary,
+        bar: A64Decoded
+    ) -> A64Decoded {
+        let top10: u32 = w & 0xffc0_0000u32;
+        let idx_bits: u32 = w & 0x0000_0c00u32;
+        let top11: u32 = w & 0xffe0_0000u32;
+        transition {
+            // Signed-extend load unsigned-offset (`ldrsw`/`ldrsh`/`ldrsb`).
+            top10 == 0xb980_0000u32 || top10 == 0x7980_0000u32 || top10 == 0x79c0_0000u32 || top10 == 0x3980_0000u32 || top10 == 0x39c0_0000u32 -> {
+                let rt: u32 = w & 0x1fu32;
+                let rn: u32 = (w >> 5u32) & 0x1fu32;
+                let imm12: i64 = ((w >> 10u32) & 0xfffu32) as i64;
+                let sz_bits: u32 = (w >> 30u32) & 3u32;
+                let sz: u8 = match sz_bits == 0u32 {
+                    true -> 1u8,
+                    _ ->
+                        match sz_bits == 1u32 {
+                            true -> 2u8,
+                            _ -> 4u8
+                        }
+                };
+                let loc: A64MemLoc = A64MemLoc {
+                    known: true,
+                    base: rn as u8,
+                    offset: imm12 * (sz as i64),
+                    size: sz
+                };
+                A64Decoded {
+                    reads: gpr_or_sp(rn),
+                    writes: gpr_or_zr(rt),
+                    reads_flags: false,
+                    writes_flags: false,
+                    mem: A64MemSummary { kind: A64_MEM_LOAD, loc: loc },
+                    is_barrier: false
+                }
+            },
+            // Post-index / pre-index single load/store (writes back Rn).
+            (idx_bits == 0x0400u32 || idx_bits == 0x0c00u32) && (top11 == 0xf840_0000u32 || top11 == 0xb840_0000u32 || top11 == 0x7840_0000u32 || top11 == 0x3840_0000u32 || top11 == 0xf800_0000u32 || top11 == 0xb800_0000u32 || top11 == 0x7800_0000u32 || top11 == 0x3800_0000u32 || top11 == 0xfc40_0000u32 || top11 == 0xbc40_0000u32 || top11 == 0x3cc0_0000u32 || top11 == 0xfc00_0000u32 || top11 == 0xbc00_0000u32 || top11 == 0x3c80_0000u32) -> {
+                let rt: u32 = w & 0x1fu32;
+                let rn: u32 = (w >> 5u32) & 0x1fu32;
+                let is_gpr: bool = (w & 0x0400_0000u32) == 0u32;
+                let is_load: bool = (w & 0x0040_0000u32) != 0u32;
+                let rt_mask: u64 = match is_gpr {
+                    true -> gpr_or_zr(rt),
+                    _ -> simd_reg(rt)
+                };
+                let rn_mask: u64 = gpr_or_sp(rn);
+                match is_load {
+                    true ->
+                        A64Decoded {
+                            reads: rn_mask,
+                            writes: rt_mask | rn_mask,
+                            reads_flags: false,
+                            writes_flags: false,
+                            mem: A64MemSummary { kind: A64_MEM_LOAD, loc: ul },
+                            is_barrier: false
+                        },
+                    _ ->
+                        A64Decoded {
+                            reads: rn_mask | rt_mask,
+                            writes: rn_mask,
+                            reads_flags: false,
+                            writes_flags: false,
+                            mem: A64MemSummary { kind: A64_MEM_STORE, loc: ul },
+                            is_barrier: false
+                        }
+                }
+            },
+            _ -> decode_pair_and_reg_mem(w, ul, nm, bar)
+        }
+    }
+
+    machine decode_pair_and_reg_mem(
+        w: u32,
+        ul: A64MemLoc,
+        nm: A64MemSummary,
+        bar: A64Decoded
+    ) -> A64Decoded {
+        let pop: PairMemOp = match_signed_offset_pair_op(w);
+        transition pop.matched {
+            true -> {
+                let rt_mask: u64 = match pop.class_kind == PREG_X {
+                    true -> gpr_or_zr(pop.rt1) | gpr_or_zr(pop.rt2),
+                    _ -> simd_reg(pop.rt1) | simd_reg(pop.rt2)
+                };
+                let rn_mask: u64 = gpr_or_sp(pop.rn);
+                let psz: u8 = match pop.class_kind == PREG_Q {
+                    true -> 32u8,
+                    _ -> 16u8
+                };
+                let loc: A64MemLoc = A64MemLoc {
+                    known: true,
+                    base: (pop.rn & 31u32) as u8,
+                    offset: pop.offset,
+                    size: psz
+                };
+                match pop.is_load {
+                    true ->
+                        A64Decoded {
+                            reads: rn_mask,
+                            writes: rt_mask,
+                            reads_flags: false,
+                            writes_flags: false,
+                            mem: A64MemSummary { kind: A64_MEM_LOAD, loc: loc },
+                            is_barrier: false
+                        },
+                    _ ->
+                        A64Decoded {
+                            reads: rn_mask | rt_mask,
+                            writes: 0u64,
+                            reads_flags: false,
+                            writes_flags: false,
+                            mem: A64MemSummary { kind: A64_MEM_STORE, loc: loc },
+                            is_barrier: false
+                        }
+                }
+            },
+            _ -> {
+                let top10: u32 = w & 0xffc0_0000u32;
+                transition {
+                    // Post-index `ldp`/`stp` (writes back Rn).
+                    top10 == 0xa8c0_0000u32 || top10 == 0xa880_0000u32 || top10 == 0x6cc0_0000u32 || top10 == 0x6c80_0000u32 || top10 == 0xacc0_0000u32 || top10 == 0xac80_0000u32 -> {
+                        let rt1: u32 = w & 0x1fu32;
+                        let rn: u32 = (w >> 5u32) & 0x1fu32;
+                        let rt2: u32 = (w >> 10u32) & 0x1fu32;
+                        let is_load: bool = (w & 0x0040_0000u32) != 0u32;
+                        let is_gpr: bool = (w & 0x0400_0000u32) == 0u32;
+                        let rt_mask: u64 = match is_gpr {
+                            true -> gpr_or_zr(rt1) | gpr_or_zr(rt2),
+                            _ -> simd_reg(rt1) | simd_reg(rt2)
+                        };
+                        let rn_mask: u64 = gpr_or_sp(rn);
+                        match is_load {
+                            true ->
+                                A64Decoded {
+                                    reads: rn_mask,
+                                    writes: rt_mask | rn_mask,
+                                    reads_flags: false,
+                                    writes_flags: false,
+                                    mem: A64MemSummary { kind: A64_MEM_LOAD, loc: ul },
+                                    is_barrier: false
+                                },
+                            _ ->
+                                A64Decoded {
+                                    reads: rn_mask | rt_mask,
+                                    writes: rn_mask,
+                                    reads_flags: false,
+                                    writes_flags: false,
+                                    mem: A64MemSummary { kind: A64_MEM_STORE, loc: ul },
+                                    is_barrier: false
+                                }
+                        }
+                    },
+                    // Register-offset loads/stores (`ldr/str rt, [rn, rm, ...]`).
+                    (w & 0x3b20_0c00u32) == 0x3820_0800u32 -> {
+                        let rt: u32 = w & 0x1fu32;
+                        let rn: u32 = (w >> 5u32) & 0x1fu32;
+                        let rm: u32 = (w >> 16u32) & 0x1fu32;
+                        let is_simd: bool = (w & 0x0400_0000u32) != 0u32;
+                        let opc: u32 = (w >> 22u32) & 3u32;
+                        transition !is_simd && (w >> 30u32) == 3u32 && opc == 2u32 {
+                            // `prfm` (prefetch memory) encodes a prefetch operation in `rt`, not a GPR load.
+                            true -> bar,
+                            _ -> {
+                                let is_load: bool = match is_simd {
+                                    true -> opc == 1u32 || opc == 3u32,
+                                    _ -> opc != 0u32
+                                };
+                                let rt_mask: u64 = match is_simd {
+                                    true -> simd_reg(rt),
+                                    _ -> gpr_or_zr(rt)
+                                };
+                                let addr_reads: u64 = gpr_or_sp(rn) | gpr_or_zr(rm);
+                                match is_load {
+                                    true ->
+                                        A64Decoded {
+                                            reads: addr_reads,
+                                            writes: rt_mask,
+                                            reads_flags: false,
+                                            writes_flags: false,
+                                            mem: A64MemSummary { kind: A64_MEM_LOAD, loc: ul },
+                                            is_barrier: false
+                                        },
+                                    _ ->
+                                        A64Decoded {
+                                            reads: addr_reads | rt_mask,
+                                            writes: 0u64,
+                                            reads_flags: false,
+                                            writes_flags: false,
+                                            mem: A64MemSummary { kind: A64_MEM_STORE, loc: ul },
+                                            is_barrier: false
+                                        }
+                                }
                             }
-                    }
-                },
-                _ -> decode_alu(word, no_mem, barrier)
+                        }
+                    },
+                    _ -> decode_alu(w, nm, bar)
+                }
             }
         }
     }
@@ -859,23 +1060,18 @@ public machine decode_aarch64(
                     true -> gpr_or_zr(rd),
                     _ -> gpr_or_sp(rd)
                 };
-                A64Decoded { reads: gpr_or_sp(rn), writes: wr, mem: nm, is_barrier: false }
+                pure_op(gpr_or_sp(rn), wr, false, sets_flags, nm)
             },
-            // Add/Sub shifted register.
-            (w & 0x1f20_0000u32) == 0x0b00_0000u32 && ((w >> 22u32) & 3u32) != 3u32 ->
-                A64Decoded {
-                    reads: gpr_or_zr(rn) | gpr_or_zr(rm),
-                    writes: gpr_or_zr(rd),
-                    mem: nm,
-                    is_barrier: false
-                },
+            // Add/Sub shifted register (`add`/`adds`/`sub`/`subs`).
+            (w & 0x1f20_0000u32) == 0x0b00_0000u32 && ((w >> 22u32) & 3u32) != 3u32 -> {
+                let sets_flags: bool = (w & 0x2000_0000u32) != 0u32;
+                pure_op(gpr_or_zr(rn) | gpr_or_zr(rm), gpr_or_zr(rd), false, sets_flags, nm)
+            },
             // Logical shifted register (`and`/`orr`/`eor`/`ands`/`mov`).
-            (w & 0x1f00_0000u32) == 0x0a00_0000u32 -> A64Decoded {
-                    reads: gpr_or_zr(rn) | gpr_or_zr(rm),
-                    writes: gpr_or_zr(rd),
-                    mem: nm,
-                    is_barrier: false
-                },
+            (w & 0x1f00_0000u32) == 0x0a00_0000u32 -> {
+                let sets_flags: bool = ((w >> 29u32) & 3u32) == 3u32;
+                pure_op(gpr_or_zr(rn) | gpr_or_zr(rm), gpr_or_zr(rd), false, sets_flags, nm)
+            },
             // Logical immediate (`sf == 0 && N == 1` is unallocated).
             (w & 0x1f80_0000u32) == 0x1200_0000u32 && (w & 0x8040_0000u32) != 0x0040_0000u32 -> {
                 let sets_flags: bool = ((w >> 29u32) & 3u32) == 3u32;
@@ -883,7 +1079,7 @@ public machine decode_aarch64(
                     true -> gpr_or_zr(rd),
                     _ -> gpr_or_sp(rd)
                 };
-                A64Decoded { reads: gpr_or_zr(rn), writes: wr, mem: nm, is_barrier: false }
+                pure_op(gpr_or_zr(rn), wr, false, sets_flags, nm)
             },
             // Move wide immediate (`movz`/`movn`/`movk`; `sf == 0 && hw >= 2` is unallocated).
             (w & 0x1f80_0000u32) == 0x1280_0000u32 && (w & 0x8040_0000u32) != 0x0040_0000u32 -> {
@@ -895,14 +1091,61 @@ public machine decode_aarch64(
                             true -> gpr_or_zr(rd),
                             _ -> 0u64
                         };
-                        A64Decoded {
-                            reads: rds,
-                            writes: gpr_or_zr(rd),
-                            mem: nm,
-                            is_barrier: false
-                        }
+                        pure_op(rds, gpr_or_zr(rd), false, false, nm)
                     }
                 }
+            },
+            // Bitfield (`sbfm`/`bfm`/`ubfm`; `sf != N` is unallocated).
+            (w & 0x1f80_0000u32) == 0x1300_0000u32 && ((w >> 31u32) & 1u32) == ((w >> 22u32) & 1u32) -> {
+                let opc: u32 = (w >> 29u32) & 3u32;
+                transition opc == 3u32 {
+                    true -> bar,
+                    _ -> {
+                        let rds: u64 = gpr_or_zr(rn) | match opc == 1u32 {
+                            true -> gpr_or_zr(rd),
+                            _ -> 0u64
+                        };
+                        pure_op(rds, gpr_or_zr(rd), false, false, nm)
+                    }
+                }
+            },
+            // Data-processing 2-source (`udiv`/`sdiv`/`lslv`/`lsrv`/`asrv`/`rorv`).
+            (w & 0x5fe0_0000u32) == 0x1ac0_0000u32 -> pure_op(gpr_or_zr(rn) | gpr_or_zr(rm), gpr_or_zr(rd), false, false, nm),
+            // Data-processing 3-source (`madd`/`msub`/`mul`/`smaddl`/`umaddl`/`smulh`/`umulh`, S=0).
+            (w & 0x3f00_0000u32) == 0x1b00_0000u32 -> {
+                let ra: u32 = (w >> 10u32) & 0x1fu32;
+                pure_op(gpr_or_zr(rn) | gpr_or_zr(rm) | gpr_or_zr(ra), gpr_or_zr(rd), false, false, nm)
+            },
+            // Conditional select (`csel`/`csinc`/`csinv`/`csneg`/`cset`, S=0).
+            (w & 0x3fe0_0000u32) == 0x1a80_0000u32 -> pure_op(gpr_or_zr(rn) | gpr_or_zr(rm), gpr_or_zr(rd), true, false, nm),
+            // Scalar FP 2-source (`fmul`/`fdiv`/`fadd`/`fsub`/`fmax`/`fmin`).
+            (w & 0x5f20_0c00u32) == 0x1e20_0800u32 -> pure_op(simd_reg(rn) | simd_reg(rm), simd_reg(rd), false, false, nm),
+            // Scalar FP 3-source (`fmadd`/`fmsub`/`fnmadd`/`fnmsub`).
+            (w & 0x5f00_0000u32) == 0x1f00_0000u32 -> {
+                let ra: u32 = (w >> 10u32) & 0x1fu32;
+                pure_op(simd_reg(rn) | simd_reg(rm) | simd_reg(ra), simd_reg(rd), false, false, nm)
+            },
+            // Scalar FP compare (`fcmp`).
+            (w & 0x5f20_3c00u32) == 0x1e20_2000u32 -> {
+                let is_zero: bool = (w & 0x0000_0008u32) != 0u32;
+                let rds: u64 = simd_reg(rn) | match is_zero {
+                    true -> 0u64,
+                    _ -> simd_reg(rm)
+                };
+                pure_op(rds, 0u64, false, true, nm)
+            },
+            // ASIMD / NEON 3-same (`add`/`sub`/`mul`/`mla`/`bsl`/`bit`/`bif`/`saba`/`uaba`/`fadd`/`fmul`/`fmla`).
+            (w & 0x9f20_0400u32) == 0x0e20_0400u32 -> {
+                let u_bit: bool = (w & 0x2000_0000u32) != 0u32;
+                let size: u32 = (w >> 22u32) & 3u32;
+                let opcode: u32 = (w >> 11u32) & 0x1fu32;
+                // `saba`/`uaba` (0x0f), `mla`/`mls` (0x12), `fmla`/`fmls` (0x19), and `bsl`/`bit`/`bif` (U=1, size!=0, 0x03) read Rd.
+                let is_accum: bool = opcode == 0x0fu32 || opcode == 0x12u32 || opcode == 0x19u32 || (opcode == 0x03u32 && u_bit && size != 0u32);
+                let rds: u64 = simd_reg(rn) | simd_reg(rm) | match is_accum {
+                    true -> simd_reg(rd),
+                    _ -> 0u64
+                };
+                pure_op(rds, simd_reg(rd), false, false, nm)
             },
             _ -> bar
         }

@@ -2854,3 +2854,42 @@ fn x86_peephole_respects_vmovntdq_read_and_fails_closed_on_vmaskmovdqu_and_high_
     assert_eq!(movzx_spl.reads, 1u128 << 4);
     assert_eq!(movzx_spl.writes, 1u128 << 0);
 }
+
+#[test]
+fn aarch64_fail_closed_encoders_and_unallocated_immediate_and_bitfield_encodings() {
+    use super::aarch64_decode::{
+        PairRegClass, SingleRegClass, decode_aarch64, encode_ldp_stp, encode_post_index_pair,
+        encode_post_index_single,
+    };
+
+    // 1. encode_ldp_stp rejects OOB registers and duplicate load targets, allowing duplicate store targets.
+    assert!(encode_ldp_stp(true, PairRegClass::X, 32, 1, 31, 0).is_none());
+    assert!(encode_ldp_stp(true, PairRegClass::X, 0, 32, 31, 0).is_none());
+    assert!(encode_ldp_stp(true, PairRegClass::X, 0, 1, 32, 0).is_none());
+    assert!(encode_ldp_stp(true, PairRegClass::X, 3, 3, 31, 0).is_none());
+    assert!(encode_ldp_stp(false, PairRegClass::X, 3, 3, 31, 0).is_some());
+
+    // 2. encode_post_index_single rejects OOB registers and GPR writeback aliasing (SIMD may share number).
+    assert!(encode_post_index_single(true, SingleRegClass::X, 32, 1, 8).is_none());
+    assert!(encode_post_index_single(true, SingleRegClass::X, 0, 32, 8).is_none());
+    assert!(encode_post_index_single(true, SingleRegClass::X, 5, 5, 8).is_none());
+    assert!(encode_post_index_single(false, SingleRegClass::W, 5, 5, 4).is_none());
+    assert!(encode_post_index_single(true, SingleRegClass::Q, 5, 5, 16).is_some());
+
+    // 3. encode_post_index_pair rejects OOB registers, duplicate load targets, and GPR writeback aliasing.
+    assert!(encode_post_index_pair(true, PairRegClass::X, 32, 1, 2, 16).is_none());
+    assert!(encode_post_index_pair(true, PairRegClass::X, 0, 0, 2, 16).is_none());
+    assert!(encode_post_index_pair(true, PairRegClass::X, 2, 1, 2, 16).is_none());
+    assert!(encode_post_index_pair(false, PairRegClass::X, 0, 2, 2, 16).is_none());
+    assert!(encode_post_index_pair(true, PairRegClass::Q, 2, 3, 2, 32).is_some());
+
+    // 4. Unallocated 32-bit logical immediate (sf=0, N=1), mov-wide (sf=0, hw>=2), and bitfield (sf != N).
+    assert!(decode_aarch64(0x1240_0000).is_barrier);
+    assert!(!decode_aarch64(0x9240_0000).is_barrier);
+    assert!(decode_aarch64(0x52c0_0020).is_barrier);
+    assert!(!decode_aarch64(0xd2c0_0020).is_barrier);
+    assert!(decode_aarch64(0x5340_1c20).is_barrier); // ubfm w0, w1 with sf=0, N=1 (unallocated)
+    assert!(decode_aarch64(0xd300_1c20).is_barrier); // ubfm x0, x1 with sf=1, N=0 (unallocated)
+    assert!(!decode_aarch64(0x5300_1c20).is_barrier); // ubfm w0, w1, #0, #7 (uxtb)
+    assert!(!decode_aarch64(0xd340_1c20).is_barrier); // ubfm x0, x1, #0, #7
+}

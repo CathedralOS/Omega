@@ -2447,15 +2447,77 @@ public machine test_aarch64_ldpstp_fail_closed_encoders_and_decoder()
     require_true(!|ldp|::encode_post_index_pair(false, |ldp|::PREG_X, 0u32, 2u32, 2u32, 16i64).some);
     require_true(|ldp|::encode_post_index_pair(true, |ldp|::PREG_Q, 2u32, 3u32, 2u32, 32i64).some);
 
-    // 4. decode_aarch64 treats unallocated 32-bit logical immediate (sf=0, N=1) and mov-wide (sf=0, hw>=2) as barriers.
+    // 4. decode_aarch64 treats unallocated 32-bit logical immediate (sf=0, N=1), mov-wide (sf=0, hw>=2),
+    //    and bitfield (sf != N) as barriers, while decoding valid twins.
     let bad_log_imm32: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x1240_0000u32);
     require_true(bad_log_imm32.is_barrier);
     let ok_log_imm64: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x9240_0000u32);
-    require_true(!ok_log_imm64.is_barrier);
+    require_true(!ok_log_imm64.is_barrier && !ok_log_imm64.writes_flags);
+    let ok_ands_imm64: |ldp|::A64Decoded = |ldp|::decode_aarch64(0xf240_0020u32); // ands x0, x1, #1
+    require_true(!ok_ands_imm64.is_barrier && ok_ands_imm64.writes_flags);
     let bad_movz32_hw2: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x52c0_0020u32);
     require_true(bad_movz32_hw2.is_barrier);
     let ok_movz64_hw2: |ldp|::A64Decoded = |ldp|::decode_aarch64(0xd2c0_0020u32);
     require_true(!ok_movz64_hw2.is_barrier);
+    require_true(|ldp|::decode_aarch64(0x5340_1c20u32).is_barrier); // ubfm sf=0, N=1
+    require_true(|ldp|::decode_aarch64(0xd300_1c20u32).is_barrier); // ubfm sf=1, N=0
+    let ubfm_ok: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x5300_1c20u32); // ubfm w0, w1, #0, #7
+    require_true(!ubfm_ok.is_barrier && ubfm_ok.reads == 2u64 && ubfm_ok.writes == 1u64);
+    let bfm_ok: |ldp|::A64Decoded = |ldp|::decode_aarch64(0xb340_1c20u32); // bfm x0, x1, #0, #7 (reads x0 too)
+    require_true(!bfm_ok.is_barrier && bfm_ok.reads == 3u64 && bfm_ok.writes == 1u64);
+
+    // 5. Register-offset load/store decodes vs `prfm` (prefetch memory) barrier.
+    let prfm_reg: |ldp|::A64Decoded = |ldp|::decode_aarch64(0xf8a2_6820u32); // prfm pldl1keep, [x1, x2]
+    require_true(prfm_reg.is_barrier);
+    let ldr_reg: |ldp|::A64Decoded = |ldp|::decode_aarch64(0xf862_6820u32); // ldr x0, [x1, x2]
+    require_true(!ldr_reg.is_barrier && ldr_reg.reads == 6u64 && ldr_reg.writes == 1u64 && ldr_reg.mem.kind == |ldp|::A64_MEM_LOAD && !ldr_reg.mem.loc.known);
+
+    // 6. Post-index single/pair writeback records Rn in writes; signed-extend load decodes base+offset.
+    let ldrsw_uimm: |ldp|::A64Decoded = |ldp|::decode_aarch64(0xb980_0820u32); // ldrsw x0, [x1, #8]
+    require_true(!ldrsw_uimm.is_barrier && ldrsw_uimm.reads == 2u64 && ldrsw_uimm.writes == 1u64 && ldrsw_uimm.mem.loc.known && ldrsw_uimm.mem.loc.offset == 8i64
+        && ldrsw_uimm.mem.loc.size == 4u8);
+    let post_ldr: |ldp|::A64Decoded = |ldp|::decode_aarch64(0xf840_8420u32); // ldr x0, [x1], #8
+    require_true(!post_ldr.is_barrier && post_ldr.reads == 2u64 && post_ldr.writes == 3u64 && post_ldr.mem.kind == |ldp|::A64_MEM_LOAD);
+    let post_ldp: |ldp|::A64Decoded = |ldp|::decode_aarch64(0xa8c1_0c40u32); // ldp x0, x3, [x2], #16
+    require_true(!post_ldp.is_barrier && post_ldp.reads == 4u64 && post_ldp.writes == 13u64 && post_ldp.mem.kind == |ldp|::A64_MEM_LOAD);
+
+    // 7. Data-processing 2-src, 3-src (S=0), csel (S=0, reads_flags), scalar FP, and fcmp (writes_flags).
+    let udiv_ok: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x9ac2_0820u32); // udiv x0, x1, x2
+    require_true(!udiv_ok.is_barrier && udiv_ok.reads == 6u64 && udiv_ok.writes == 1u64);
+    let madd_ok: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x9b02_0c20u32); // madd x0, x1, x2, x3
+    require_true(!madd_ok.is_barrier && madd_ok.reads == 14u64 && madd_ok.writes == 1u64);
+    require_true(|ldp|::decode_aarch64(0xbb02_0c20u32).is_barrier); // madd with S=1 (unallocated)
+    let csel_ok: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x9a82_0020u32); // csel x0, x1, x2, eq
+    require_true(!csel_ok.is_barrier && csel_ok.reads == 6u64 && csel_ok.writes == 1u64 && csel_ok.reads_flags && !csel_ok.writes_flags);
+    require_true(|ldp|::decode_aarch64(0xba82_0020u32).is_barrier); // csel with S=1 (unallocated)
+    let fadd_d: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x1e62_2820u32); // fadd d0, d1, d2
+    let v0: u64 = 1u64 << 32u64;
+    let v1: u64 = 1u64 << 33u64;
+    let v2: u64 = 1u64 << 34u64;
+    let v3: u64 = 1u64 << 35u64;
+    require_true(!fadd_d.is_barrier && fadd_d.reads == (v1 | v2) && fadd_d.writes == v0);
+    let fmadd_d: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x1f42_0c20u32); // fmadd d0, d1, d2, d3
+    require_true(!fmadd_d.is_barrier && fmadd_d.reads == (v1 | v2 | v3) && fmadd_d.writes == v0);
+    let fcmp_reg: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x1e62_2020u32); // fcmp d1, d2
+    require_true(!fcmp_reg.is_barrier && fcmp_reg.reads == (v1 | v2) && fcmp_reg.writes == 0u64 && fcmp_reg.writes_flags);
+    let fcmp_zero: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x1e60_2028u32); // fcmp d1, #0.0
+    require_true(!fcmp_zero.is_barrier && fcmp_zero.reads == v1 && fcmp_zero.writes == 0u64 && fcmp_zero.writes_flags);
+
+    // 8. ASIMD 3-same: bsl/bit/bif/saba/uaba/mla/fmla read Rd; non-accumulating add/and do not.
+    let neon_bsl: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x6e62_1c20u32); // bsl v0.16b, v1.16b, v2.16b
+    require_true(!neon_bsl.is_barrier && neon_bsl.reads == (v0 | v1 | v2) && neon_bsl.writes == v0);
+    let neon_bit: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x6ea2_1c20u32); // bit v0.16b, v1.16b, v2.16b
+    require_true(!neon_bit.is_barrier && neon_bit.reads == (v0 | v1 | v2) && neon_bit.writes == v0);
+    let neon_bif: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x6ee2_1c20u32); // bif v0.16b, v1.16b, v2.16b
+    require_true(!neon_bif.is_barrier && neon_bif.reads == (v0 | v1 | v2) && neon_bif.writes == v0);
+    let neon_saba: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x4ea2_7c20u32); // saba v0.4s, v1.4s, v2.4s
+    require_true(!neon_saba.is_barrier && neon_saba.reads == (v0 | v1 | v2) && neon_saba.writes == v0);
+    let neon_uaba: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x6ea2_7c20u32); // uaba v0.4s, v1.4s, v2.4s
+    require_true(!neon_uaba.is_barrier && neon_uaba.reads == (v0 | v1 | v2) && neon_uaba.writes == v0);
+    let neon_add: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x4ea2_8420u32); // add v0.4s, v1.4s, v2.4s
+    require_true(!neon_add.is_barrier && neon_add.reads == (v1 | v2) && neon_add.writes == v0);
+    let neon_and: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x4e22_1c20u32); // and v0.16b, v1.16b, v2.16b
+    require_true(!neon_and.is_barrier && neon_and.reads == (v1 | v2) && neon_and.writes == v0);
 }
 
 public machine test_branch_relaxation_and_patching_fail_closed()
