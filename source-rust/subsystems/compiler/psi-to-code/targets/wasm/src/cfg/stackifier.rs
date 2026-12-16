@@ -2,8 +2,8 @@
 //!
 //! Converts an arbitrary `AbstractFunction` basic-block CFG into a strictly nested
 //! WebAssembly structured control tree (`block` / `loop` / `if` / `br` / `br_if` /
-//! `br_table`), assigning Wasm locals for `BlockParameter`s with parallel-copy cycle
-//! resolution. Irreducible SCCs fall back cleanly to a `$dispatch` state variable +
+//! `br_table`), assigning Wasm locals for `BlockParameter`s with parallel assignment
+//! through the operand stack. Irreducible SCCs fall back cleanly to a `$dispatch` state variable +
 //! `loop { block ... br_table }` dispatcher without code duplication.
 
 use crate::wasm::codec::{BlockType, Instruction, ValType};
@@ -851,43 +851,21 @@ fn natural_loop_max_pos(
     max_pos
 }
 
-/// Emits conflict-free parallel local assignments `(dst_i <- src_i)`, allocating temporary
-/// cycle-breaker locals only when permutation cycles occur.
+/// Snapshot the source values before writing any block parameter. The Wasm
+/// operand stack holds the exact types, even for disjoint cycles of different
+/// widths on one edge. Reverse stores consume just these values.
 pub fn emit_parallel_edge_copies(
     dst_locals: &[(u32, ValType)],
     src_locals: &[u32],
-    alloc_temp: &mut impl FnMut(ValType) -> u32,
     out: &mut Vec<Instruction>,
 ) {
     assert_eq!(dst_locals.len(), src_locals.len());
-    let mut pending: Vec<(u32, u32, ValType)> = dst_locals
+    let moves = dst_locals
         .iter()
-        .zip(src_locals.iter())
-        .filter_map(|(&(dst, ty), &src)| (dst != src).then_some((dst, src, ty)))
-        .collect();
-
-    while !pending.is_empty() {
-        // Find a copy whose `dst` is NOT read as `src` by any other pending copy.
-        if let Some(pos) = pending
-            .iter()
-            .position(|(dst, _, _)| pending.iter().all(|(_, src, _)| src != dst))
-        {
-            let (dst, src, _) = pending.swap_remove(pos);
-            out.push(Instruction::LocalGet(src));
-            out.push(Instruction::LocalSet(dst));
-        } else {
-            // Break cycle: save `cycle_dst` into `tmp`, rewrite all `src == cycle_dst` -> `tmp`.
-            let (cycle_dst, _, ty) = pending[0];
-            let tmp = alloc_temp(ty);
-            out.push(Instruction::LocalGet(cycle_dst));
-            out.push(Instruction::LocalSet(tmp));
-            for (_, src, _) in &mut pending {
-                if *src == cycle_dst {
-                    *src = tmp;
-                }
-            }
-        }
-    }
+        .zip(src_locals)
+        .filter_map(|(&(dst, _), &src)| (dst != src).then_some((dst, src)));
+    out.extend(moves.clone().map(|(_, src)| Instruction::LocalGet(src)));
+    out.extend(moves.rev().map(|(dst, _)| Instruction::LocalSet(dst)));
 }
 
 /// Lowers a `StructuredFunctionCfg` directly into Wasm `Instruction`s using a stack of active
@@ -983,7 +961,7 @@ fn emit_node<Op>(
             src_locals,
             target,
         } => {
-            emit_parallel_edge_copies(dst_locals, src_locals, alloc_temp, out);
+            emit_parallel_edge_copies(dst_locals, src_locals, out);
             if target.0 != usize::MAX {
                 out.push(Instruction::Br(br_depth(label_stack, *target)));
             }
@@ -1000,10 +978,10 @@ fn emit_node<Op>(
             emit_ops(cond_ops, out);
             out.push(Instruction::If(BlockType::Empty));
             label_stack.push(CfgLabelId(usize::MAX - 1));
-            emit_parallel_edge_copies(then_dst, then_src, alloc_temp, out);
+            emit_parallel_edge_copies(then_dst, then_src, out);
             out.push(Instruction::Br(br_depth(label_stack, *then_target)));
             out.push(Instruction::Else);
-            emit_parallel_edge_copies(else_dst, else_src, alloc_temp, out);
+            emit_parallel_edge_copies(else_dst, else_src, out);
             out.push(Instruction::Br(br_depth(label_stack, *else_target)));
             label_stack.pop();
             out.push(Instruction::End);
@@ -1024,12 +1002,12 @@ fn emit_node<Op>(
                 out.push(Instruction::I32Eq);
                 out.push(Instruction::If(BlockType::Empty));
                 label_stack.push(CfgLabelId(usize::MAX - 1));
-                emit_parallel_edge_copies(dst, src, alloc_temp, out);
+                emit_parallel_edge_copies(dst, src, out);
                 out.push(Instruction::Br(br_depth(label_stack, *target)));
                 label_stack.pop();
                 out.push(Instruction::End);
             }
-            emit_parallel_edge_copies(default_dst, default_src, alloc_temp, out);
+            emit_parallel_edge_copies(default_dst, default_src, out);
             out.push(Instruction::Br(br_depth(label_stack, *default_target)));
         }
         StructuredNode::DispatchLoop {
@@ -1067,7 +1045,6 @@ fn emit_node<Op>(
                             base_loop_depth,
                             state_ids,
                             block_params,
-                            alloc_temp,
                             *dispatch_local,
                             out,
                         );
@@ -1084,7 +1061,6 @@ fn emit_node<Op>(
                             base_loop_depth + 1,
                             state_ids,
                             block_params,
-                            alloc_temp,
                             *dispatch_local,
                             out,
                         );
@@ -1094,7 +1070,6 @@ fn emit_node<Op>(
                             base_loop_depth + 1,
                             state_ids,
                             block_params,
-                            alloc_temp,
                             *dispatch_local,
                             out,
                         );
@@ -1118,7 +1093,6 @@ fn emit_node<Op>(
                                 base_loop_depth + 1,
                                 state_ids,
                                 block_params,
-                                alloc_temp,
                                 *dispatch_local,
                                 out,
                             );
@@ -1129,7 +1103,6 @@ fn emit_node<Op>(
                             base_loop_depth,
                             state_ids,
                             block_params,
-                            alloc_temp,
                             *dispatch_local,
                             out,
                         );
@@ -1149,7 +1122,6 @@ fn emit_dispatch_edge_jump(
     loop_depth: u32,
     state_ids: &FlatIdMap<CfgBlockId, u32>,
     block_params: &FlatIdMap<CfgBlockId, Vec<(u32, ValType)>>,
-    alloc_temp: &mut impl FnMut(ValType) -> u32,
     dispatch_local: u32,
     out: &mut Vec<Instruction>,
 ) {
@@ -1157,7 +1129,7 @@ fn emit_dispatch_edge_jump(
         .get(&edge.target)
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    emit_parallel_edge_copies(dst, &edge.arg_locals, alloc_temp, out);
+    emit_parallel_edge_copies(dst, &edge.arg_locals, out);
     let next_state = state_ids[&edge.target];
     out.push(Instruction::I32Const(next_state as i32));
     out.push(Instruction::LocalSet(dispatch_local));
@@ -1350,37 +1322,24 @@ mod tests {
     }
 
     #[test]
-    fn parallel_edge_copies_breaks_cycle_and_elides_identity() {
-        // Swap (0 <- 1, 1 <- 0) plus identity (2 <- 2): needs 1 temp local and 6 ops.
+    fn parallel_edge_copies_snapshot_cycles_fanout_and_elide_identity() {
         let dst = [
-            (0u32, ValType::I32),
-            (1u32, ValType::I32),
-            (2u32, ValType::I32),
+            (0, ValType::I32),
+            (1, ValType::I32),
+            (2, ValType::I32),
+            (3, ValType::I32),
         ];
-        let src = [1u32, 0u32, 2u32];
-        let mut next_temp = 10u32;
         let mut out = Vec::new();
-        emit_parallel_edge_copies(
-            &dst,
-            &src,
-            &mut |_| {
-                let temp = next_temp;
-                next_temp += 1;
-                temp
-            },
-            &mut out,
-        );
-        assert_eq!(next_temp, 11);
-        assert_eq!(out.len(), 6);
+        emit_parallel_edge_copies(&dst, &[1, 0, 2, 0], &mut out);
         assert_eq!(
             out,
-            vec![
-                Instruction::LocalGet(0),
-                Instruction::LocalSet(10),
+            [
                 Instruction::LocalGet(1),
-                Instruction::LocalSet(0),
-                Instruction::LocalGet(10),
+                Instruction::LocalGet(0),
+                Instruction::LocalGet(0),
+                Instruction::LocalSet(3),
                 Instruction::LocalSet(1),
+                Instruction::LocalSet(0),
             ]
         );
     }

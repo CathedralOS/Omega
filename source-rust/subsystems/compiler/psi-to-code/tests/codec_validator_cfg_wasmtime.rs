@@ -13,8 +13,8 @@ use native_compiler::wasm::cfg::{
     structure_cfg,
 };
 use native_compiler::wasm::codec::{
-    ConstExpr, DefinedFunction, ElemSegment, Export, ExportKind, FuncType, Import, ImportDesc,
-    Instruction, Limits, MemoryType, RefType, TableType, ValType, WasmModule,
+    BlockType, ConstExpr, DefinedFunction, ElemSegment, Export, ExportKind, FuncType, Import,
+    ImportDesc, Instruction, Limits, MemoryType, RefType, TableType, ValType, WasmModule,
 };
 use native_compiler::wasm::lower::activation::{
     LEASE_PTR_OFFSET, OUTCOME_PARKED, OUTCOME_RETURNED, REPLY_SLOT_OFFSET, STATE_DONE,
@@ -382,7 +382,7 @@ fn stackifier_loop_with_parallel_copy_swap_cycle_executes_in_wasmtime() {
     );
     body.push(Instruction::Unreachable);
 
-    // Function 2 tests direct permutation swap cycle `(x, y) <- (y, x)`!
+    // Swap an i32 pair and an i64 pair on the same edge.
     let swap_blocks = vec![
         CfgBlock {
             id: CfgBlockId(0),
@@ -392,18 +392,40 @@ fn stackifier_loop_with_parallel_copy_swap_cycle_executes_in_wasmtime() {
                 Instruction::LocalSet(2),
                 Instruction::LocalGet(1),
                 Instruction::LocalSet(3),
+                Instruction::LocalGet(0),
+                Instruction::I64ExtendI32U,
+                Instruction::LocalSet(4),
+                Instruction::LocalGet(1),
+                Instruction::I64ExtendI32U,
+                Instruction::LocalSet(5),
             ]],
             terminator: CfgTerminator::Goto(CfgEdge {
                 target: CfgBlockId(1),
-                // Swap cycle: dst [2, 3] <- src [3, 2]!
-                arg_locals: vec![3, 2],
+                arg_locals: vec![3, 2, 5, 4],
             }),
         },
         CfgBlock {
             id: CfgBlockId(1),
-            param_locals: vec![(2, ValType::I32), (3, ValType::I32)],
+            param_locals: vec![
+                (2, ValType::I32),
+                (3, ValType::I32),
+                (4, ValType::I64),
+                (5, ValType::I64),
+            ],
             ops: vec![],
             terminator: CfgTerminator::Terminal(vec![vec![
+                Instruction::LocalGet(4),
+                Instruction::I32WrapI64,
+                Instruction::LocalGet(2),
+                Instruction::I32Ne,
+                Instruction::LocalGet(5),
+                Instruction::I32WrapI64,
+                Instruction::LocalGet(3),
+                Instruction::I32Ne,
+                Instruction::I32Or,
+                Instruction::If(BlockType::Empty),
+                Instruction::Unreachable,
+                Instruction::End,
                 Instruction::LocalGet(2),
                 Instruction::I32Const(100),
                 Instruction::I32Mul,
@@ -413,14 +435,8 @@ fn stackifier_loop_with_parallel_copy_swap_cycle_executes_in_wasmtime() {
             ]]),
         },
     ];
-    let mut swap_locals = vec![ValType::I32, ValType::I32];
-    let mut swap_next = 4u32;
-    let mut swap_alloc = |vt: ValType| {
-        let l = swap_next;
-        swap_next += 1;
-        swap_locals.push(vt);
-        l
-    };
+    let swap_locals = vec![ValType::I32, ValType::I32, ValType::I64, ValType::I64];
+    let mut swap_alloc = |_| panic!("edge copies must not allocate locals");
     let swap_structured = structure_cfg(&swap_blocks, CfgBlockId(0), &mut swap_alloc);
     let mut swap_body = Vec::new();
     emit_structured_cfg(
