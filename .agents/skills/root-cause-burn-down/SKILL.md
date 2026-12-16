@@ -18,16 +18,18 @@ Work backwards from the real end-to-end acceptance gate. Separate **root-cause d
 - Never mistake an intermediate sub-pipeline sweep (such as a standalone stage test or unit suite) for the real gate — downstream failures in package acquisition, provider binding, wire review, or native selection stay invisible until the full gate runs.
 - Collapse the scan output into a ranked failure histogram by exact root cause (not per-file symptom).
 
-## 2. Dispatch Disjoint MRV Workers
+## 2. Dispatch Disjoint MRV Workers & Split Host Compute
 
 - Assign **one worker per top root-cause bucket** (most-constraining / highest-fan-out first) with **disjoint file ownership** so PRs never fight on merge.
-- Use all available machines: offload heavy Rust `--release` builds and full sweeps to clean LAN VMs; run zero-Rust-rebuild `source/` workers locally with a prebuilt release `omega` binary and `OMEGA_LIBRARY_ROOT=<worktree>/source/library`.
+- **Host compute split:** Cap concurrent local Rust builds to **2–3** to prevent `mbx` CPU contention; offload heavy Rust `--release` buckets and full sweeps to clean LAN VMs (`omega-linux`, `omega-mac`, `omega-mac-intel`, `omega-win`, `jarod-laptop`), and run zero-Rust-rebuild `source/` workers locally with a prebuilt release `omega` binary and `OMEGA_LIBRARY_ROOT=<worktree>/source/library`.
+- **Subsystem-scoped self-chaining:** Workers self-chain immediately across PRs inside their owned subsystem while file context is hot — post a 1-line unaddressed merge ping (no coordinator `@mention`) and roll straight into the next PR. Once the bucket hits zero or work crosses into an unrelated crate/stage, report `@coordinator [done]` so the worker can be recycled fresh instead of carrying 300k–400k tokens of stale context.
 
 ## 3. Workers Run Isolated Tests Only
 
 - **Never run full corpus sweeps during PR iteration.** Full sweeps across multiple local workers choke CPU/`mbx` budgets and turn 15-second edits into 10-minute stalls.
 - Each worker verifies **only isolated tests for its exact goal**:
   - `source-rust/`: `mbx test --release -p <crate> --lib <test>` + a targeted `--filter <sample>` for the fixed family (and its fail-closed negative twin) + `mbx clippy --release -p <crate> --no-deps --all-targets -- -D warnings`.
+  - **2-second canary smoke test on shared high-fan-out passes:** Whenever a PR edits shared `source-rust/` passes (`03_symbol-resolved-trees-to-typed-trees/src/side_table.rs` or `05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/{bodies.rs, context.rs, declarations.rs}`), also run `mbx test --release -p source-compiler --lib side_table_pipeline::tests` (Core 16 + `USE_IMPORT` canaries like `binary_search_viz`/`bubble_sort`/`image_viewer`) before merging — takes `<2s` and catches cross-sample regressions without running a full sweep.
   - `source/`: `omega run --tests <stage>/build.omg` (or `omega build --tests --group <Group>`) with zero Rust rebuilds.
 - Always use `--release` (`mbx test --release`, `.\target\release\xtask.exe`) — never iterate in debug builds. Batch related edits before compiling once.
 
