@@ -190,17 +190,17 @@ data InsertSortedResult [copy] {
 }
 
 machine insert_sorted_unique_16_checked(
-    arr: @mutable [u64; 16],
+    arr: @mutable [u64],
     count: u64,
     value: u64
 ) -> InsertSortedResult
-    requires count <= 16u64
+    requires count <= arr.length
 {
     let pos: u64 = find_pos(@arr[..], count, value, 0u64);
     transition pos < count && arr[pos] == value {
         true -> InsertSortedResult { ok: true, count: count },
         _ -> {
-            transition pos > count || count >= 16u64 {
+            transition pos > count || count >= arr.length {
                 true -> InsertSortedResult { ok: false, count: count },
                 _ -> {
                     shift_right(arr, pos, count);
@@ -233,12 +233,12 @@ machine insert_sorted_unique_16_checked(
     }
 
     machine shift_right(
-        arr: @mutable [u64; 16],
+        arr: @mutable [u64],
         pos: u64,
         k: u64
     )
         requires pos <= k
-        requires k < 16u64
+        requires k < arr.length
         terminates by k - pos
     {
         transition k > pos {
@@ -261,7 +261,7 @@ public machine exclusions_with_service_checked(
     transition n > 16u64 {
         true -> ExclusionUpdateResult { ok: false, exclusions: ex },
         _ -> {
-            let res: InsertSortedResult = insert_sorted_unique_16_checked(@mutable svcs, n, service_id);
+            let res: InsertSortedResult = insert_sorted_unique_16_checked(@mutable svcs[..], n, service_id);
             transition res.ok {
                 true ->
                     ExclusionUpdateResult {
@@ -297,7 +297,7 @@ public machine exclusions_with_absent_service_checked(
     transition n > 16u64 {
         true -> ExclusionUpdateResult { ok: false, exclusions: ex },
         _ -> {
-            let res: InsertSortedResult = insert_sorted_unique_16_checked(@mutable abs, n, identity_token);
+            let res: InsertSortedResult = insert_sorted_unique_16_checked(@mutable abs[..], n, identity_token);
             transition res.ok {
                 true ->
                     ExclusionUpdateResult {

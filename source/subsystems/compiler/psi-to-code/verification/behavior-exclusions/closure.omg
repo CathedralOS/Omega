@@ -223,7 +223,7 @@ machine service_reaches_excluded(
                 0u64
             ];
             stack[0] = root_service;
-            dfs(services, parent_edges, exclusions, @mutable visited, 0u64, @mutable stack, 1u64)
+            dfs(services, parent_edges, exclusions, @mutable visited[..], 0u64, @mutable stack[..], 1u64)
         }
     }
 
@@ -253,16 +253,17 @@ machine service_reaches_excluded(
         start: u64,
         len: u64,
         i: u64,
-        stack: @mutable [u64; 32],
+        stack: @mutable [u64],
         top: u64
     ) -> u64
         requires start <= parent_edges.length
         requires len <= parent_edges.length - start
         requires i <= len
-        requires top <= 32u64
+        requires top <= stack.length
+        ensures result <= stack.length
         terminates by len - i
     {
-        transition i < len && top < 32u64 {
+        transition i < len && top < stack.length {
             true -> {
                 stack[top] = parent_edges[start + i];
                 push_parents(parent_edges, start, len, i + 1u64, stack, top + 1u64)
@@ -275,14 +276,16 @@ machine service_reaches_excluded(
         services: @[ServiceParentsNode],
         parent_edges: @[u64],
         exclusions: |ex|::BehaviorExclusions,
-        visited: @mutable [u64; 32],
+        visited: @mutable [u64],
         v_count: u64,
-        stack: @mutable [u64; 32],
+        stack: @mutable [u64],
         top: u64
     ) -> bool
-        requires v_count <= 32u64
-        requires top <= 32u64
-        terminates by 33u64 * (32u64 - v_count) + top
+        requires visited.length <= 32u64
+        requires stack.length <= 32u64
+        requires v_count <= visited.length
+        requires top <= stack.length
+        terminates by 33u64 * (visited.length - v_count) + top
     {
         transition top == 0u64 {
             true -> false,
@@ -295,7 +298,7 @@ machine service_reaches_excluded(
                         transition |ex|::excludes_service(exclusions, cur) {
                             true -> true,
                             _ -> {
-                                transition v_count < 32u64 {
+                                transition v_count < visited.length {
                                     false -> dfs(services, parent_edges, exclusions, visited, v_count, stack, next_top),
                                     true -> {
                                         visited[v_count] = cur;
@@ -310,7 +313,7 @@ machine service_reaches_excluded(
                                                 transition ps <= parent_edges.length && pl <= parent_edges.length - ps {
                                                     true -> {
                                                         let pushed: u64 = push_parents(parent_edges, ps, pl, 0u64, stack, next_top);
-                                                        transition pushed <= 32u64 && (33u64 * (32u64 - new_v) + pushed) < (33u64 * (32u64 - v_count) + top) {
+                                                        transition pushed <= stack.length && (33u64 * (visited.length - new_v) + pushed) < (33u64 * (visited.length - v_count) + top) {
                                                             true -> dfs(services, parent_edges, exclusions, visited, new_v, stack, pushed),
                                                             _ -> false
                                                         }
@@ -524,9 +527,9 @@ public machine establish_behavior_exclusions(
                 entries,
                 0u64,
                 exclusions,
-                @mutable visited,
+                @mutable visited[..],
                 @mutable v_count,
-                @mutable queue,
+                @mutable queue[..],
                 @mutable report
             );
             report
@@ -544,15 +547,13 @@ public machine establish_behavior_exclusions(
                 report.first_gap_kind = kind;
                 report.first_gap_target = target;
             },
-            _ -> {
-            }
+            _ -> {}
         };
         match g < 18446744073709551615u64 {
             true -> {
                 report.gap_count = g + 1u64;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -564,8 +565,7 @@ public machine establish_behavior_exclusions(
             true -> {
                 report.prohibited_count = p + 1u64;
             },
-            _ -> {
-            }
+            _ -> {}
         };
     }
 
@@ -593,7 +593,7 @@ public machine establish_behavior_exclusions(
     machine enqueue_callee(
         machines: @[MachineBehaviorNode],
         callee: u64,
-        queue: @mutable [u64; 64],
+        queue: @mutable [u64],
         q_tail: @mutable u64,
         report: @mutable ClosureReport
     ) {
@@ -605,13 +605,12 @@ public machine establish_behavior_exclusions(
                     true -> record_gap(report, GAP_MISSING_UNOPTIMIZED_BEHAVIOR, callee),
                     _ -> {
                         let tail: u64 = $q_tail;
-                        transition tail < 64u64 {
+                        transition tail < queue.length {
                             true -> {
                                 queue[tail] = idx;
                                 $q_tail = tail + 1u64;
                             },
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     }
                 }
@@ -625,7 +624,7 @@ public machine establish_behavior_exclusions(
         start: u64,
         len: u64,
         i: u64,
-        queue: @mutable [u64; 64],
+        queue: @mutable [u64],
         q_tail: @mutable u64,
         report: @mutable ClosureReport
     )
@@ -639,8 +638,7 @@ public machine establish_behavior_exclusions(
                 enqueue_callee(machines, realization_pool[start + i], queue, q_tail, report);
                 enqueue_realizations(machines, realization_pool, start, len, i + 1u64, queue, q_tail, report)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -657,12 +655,10 @@ public machine establish_behavior_exclusions(
             true -> {
                 transition any_service_span_excluded(services, parent_edges, exclusions, service_pool, start, len, 0u64) {
                     true -> record_prohibited(report),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -673,8 +669,7 @@ public machine establish_behavior_exclusions(
     ) {
         transition b.is_trait && !b.has_owning_service {
             true -> record_gap(report, GAP_UNKNOWN_BOUNDARY_SERVICE, boundary_id),
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -691,12 +686,10 @@ public machine establish_behavior_exclusions(
                 maybe_check_service_span(services, parent_edges, exclusions, service_pool, b.ceiling_reach_start, b.ceiling_reach_len, report);
                 transition (exclusions.crash_mask & b.crash_mask) != 0u8 {
                     true -> record_prohibited(report),
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -709,7 +702,7 @@ public machine establish_behavior_exclusions(
         realization_pool: @[u64],
         boundary_id: u64,
         exclusions: |ex|::BehaviorExclusions,
-        queue: @mutable [u64; 64],
+        queue: @mutable [u64],
         q_tail: @mutable u64,
         report: @mutable ClosureReport
     ) {
@@ -721,8 +714,7 @@ public machine establish_behavior_exclusions(
                 maybe_record_trait_gap(b, boundary_id, report);
                 maybe_check_service_span(services, parent_edges, exclusions, service_pool, b.fixed_reach_start, b.fixed_reach_len, report);
                 transition b.component_verified {
-                    true -> {
-                    },
+                    true -> {},
                     _ -> {
                         transition b.provider_error {
                             true -> record_gap(report, GAP_PROVIDER_REALIZATION, boundary_id),
@@ -732,8 +724,7 @@ public machine establish_behavior_exclusions(
                                 let rl: u64 = b.realizations_len;
                                 transition rs <= realization_pool.length && rl <= realization_pool.length - rs {
                                     true -> enqueue_realizations(machines, realization_pool, rs, rl, 0u64, queue, q_tail, report),
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 }
                             }
                         }
@@ -752,7 +743,7 @@ public machine establish_behavior_exclusions(
         service_pool: @[u64],
         realization_pool: @[u64],
         exclusions: |ex|::BehaviorExclusions,
-        queue: @mutable [u64; 64],
+        queue: @mutable [u64],
         q_tail: @mutable u64,
         report: @mutable ClosureReport
     ) {
@@ -779,8 +770,7 @@ public machine establish_behavior_exclusions(
                             true -> {
                                 transition exclusions.service_count > 0u64 && service_reaches_excluded(services, parent_edges, exclusions, op.target_id) {
                                     true -> record_prohibited(report),
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 }
                             },
                             _ -> {
@@ -788,12 +778,10 @@ public machine establish_behavior_exclusions(
                                     true -> {
                                         transition |ex|::excludes_crash_cause(exclusions, op.target_id as u8) {
                                             true -> record_prohibited(report),
-                                            _ -> {
-                                            }
+                                            _ -> {}
                                         }
                                     },
-                                    _ -> {
-                                    }
+                                    _ -> {}
                                 }
                             }
                         }
@@ -815,7 +803,7 @@ public machine establish_behavior_exclusions(
         len: u64,
         i: u64,
         exclusions: |ex|::BehaviorExclusions,
-        queue: @mutable [u64; 64],
+        queue: @mutable [u64],
         q_tail: @mutable u64,
         report: @mutable ClosureReport
     )
@@ -844,24 +832,22 @@ public machine establish_behavior_exclusions(
                     report
                 )
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
     machine mark_visited(
-        visited: @mutable [u64; 64],
+        visited: @mutable [u64],
         v_count: @mutable u64,
         machine_id: u64
     ) {
         let vc: u64 = $v_count;
-        transition vc < 64u64 {
+        transition vc < visited.length {
             true -> {
                 visited[vc] = machine_id;
                 $v_count = vc + 1u64;
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -874,9 +860,9 @@ public machine establish_behavior_exclusions(
         service_pool: @[u64],
         realization_pool: @[u64],
         exclusions: |ex|::BehaviorExclusions,
-        visited: @mutable [u64; 64],
+        visited: @mutable [u64],
         v_count: @mutable u64,
-        queue: @mutable [u64; 64],
+        queue: @mutable [u64],
         midx: u64,
         q_tail: @mutable u64,
         report: @mutable ClosureReport
@@ -885,7 +871,7 @@ public machine establish_behavior_exclusions(
             true -> {
                 let m: MachineBehaviorNode = machines[midx];
                 let vc: u64 = $v_count;
-                transition vc <= 64u64 && !is_visited(@visited[..], vc, m.machine_id, 0u64) {
+                transition vc <= visited.length && !is_visited(@visited[..], vc, m.machine_id, 0u64) {
                     true -> {
                         mark_visited(visited, v_count, m.machine_id);
                         let os: u64 = m.ops_start;
@@ -908,16 +894,13 @@ public machine establish_behavior_exclusions(
                                     q_tail,
                                     report
                                 ),
-                            _ -> {
-                            }
+                            _ -> {}
                         }
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -930,18 +913,18 @@ public machine establish_behavior_exclusions(
         service_pool: @[u64],
         realization_pool: @[u64],
         exclusions: |ex|::BehaviorExclusions,
-        visited: @mutable [u64; 64],
+        visited: @mutable [u64],
         v_count: @mutable u64,
-        queue: @mutable [u64; 64],
+        queue: @mutable [u64],
         q_head: u64,
         q_tail: @mutable u64,
         report: @mutable ClosureReport
     )
-        requires q_head <= 64u64
-        terminates by 64u64 - q_head
+        requires q_head <= queue.length
+        terminates by queue.length - q_head
     {
         let tail: u64 = $q_tail;
-        transition q_head < tail && q_head < 64u64 {
+        transition q_head < tail && q_head < queue.length {
             true -> {
                 let midx: u64 = queue[q_head];
                 process_queued_machine(
@@ -977,8 +960,7 @@ public machine establish_behavior_exclusions(
                     report
                 )
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -992,15 +974,16 @@ public machine establish_behavior_exclusions(
         realization_pool: @[u64],
         entry_id: u64,
         exclusions: |ex|::BehaviorExclusions,
-        visited: @mutable [u64; 64],
+        visited: @mutable [u64],
         v_count: @mutable u64,
-        queue: @mutable [u64; 64],
+        queue: @mutable [u64],
         report: @mutable ClosureReport
-    ) {
+    )
+        requires queue.length > 0u64
+    {
         let vc: u64 = $v_count;
-        transition vc <= 64u64 && is_visited(@visited[..], vc, entry_id, 0u64) {
-            true -> {
-            },
+        transition vc <= visited.length && is_visited(@visited[..], vc, entry_id, 0u64) {
+            true -> {},
             _ -> {
                 let idx: u64 = find_machine_index(machines, entry_id, 0u64);
                 transition idx >= machines.length {
@@ -1046,12 +1029,12 @@ public machine establish_behavior_exclusions(
         entries: @[u64],
         i: u64,
         exclusions: |ex|::BehaviorExclusions,
-        visited: @mutable [u64; 64],
+        visited: @mutable [u64],
         v_count: @mutable u64,
-        queue: @mutable [u64; 64],
+        queue: @mutable [u64],
         report: @mutable ClosureReport
     )
-        requires i <= entries.length
+        requires i <= entries.length && queue.length > 0u64
         terminates by entries.length - i
     {
         transition i < entries.length {
@@ -1088,8 +1071,7 @@ public machine establish_behavior_exclusions(
                     report
                 )
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -1213,26 +1195,21 @@ public machine validate_semantic_scope(
                                 0u64,
                                 0u64
                             ];
-                            let rem_n: u64 = collect_remaining(machines, entry, 0u64, @mutable remaining, 0u64);
-                            transition rem_n > 64u64 {
-                                true -> SCOPE_ERR_NEEDS_SELECTED_SCOPE,
-                                _ -> {
-                                    let rem_rep: ClosureReport = establish_behavior_exclusions(
-                                        machines,
-                                        ops,
-                                        boundaries,
-                                        services,
-                                        parent_edges,
-                                        service_pool,
-                                        realization_pool,
-                                        @remaining[0..rem_n],
-                                        exclusions
-                                    );
-                                    match closure_verdict(rem_rep) == VERDICT_SATISFIED {
-                                        true -> SCOPE_OK,
-                                        _ -> SCOPE_ERR_NEEDS_SELECTED_SCOPE
-                                    }
-                                }
+                            let rem_n: u64 = collect_remaining(machines, entry, 0u64, @mutable remaining[..], 0u64);
+                            let rem_rep: ClosureReport = establish_behavior_exclusions(
+                                machines,
+                                ops,
+                                boundaries,
+                                services,
+                                parent_edges,
+                                service_pool,
+                                realization_pool,
+                                @remaining[0..rem_n],
+                                exclusions
+                            );
+                            match closure_verdict(rem_rep) == VERDICT_SATISFIED {
+                                true -> SCOPE_OK,
+                                _ -> SCOPE_ERR_NEEDS_SELECTED_SCOPE
                             }
                         }
                     }
@@ -1255,17 +1232,18 @@ public machine validate_semantic_scope(
         machines: @[MachineBehaviorNode],
         entry: u64,
         i: u64,
-        out: @mutable [u64; 64],
+        out: @mutable [u64],
         used: u64
     ) -> u64
         requires i <= machines.length
-        requires used <= 64u64
+        requires used <= out.length
+        ensures result <= out.length
         terminates by machines.length - i
     {
         transition i < machines.length {
             true -> {
                 let mid: u64 = machines[i].machine_id;
-                transition mid != entry && used < 64u64 {
+                transition mid != entry && used < out.length {
                     true -> {
                         out[used] = mid;
                         collect_remaining(machines, entry, i + 1u64, out, used + 1u64)
@@ -1357,8 +1335,7 @@ machine propagate_service_reach_loop(
     terminates by remaining_pops
 {
     transition remaining_pops == 0u64 || work_len == 0u64 {
-        true -> {
-        },
+        true -> {},
         false -> {
             let popped_len: u64 = work_len - 1u64;
             let parent_idx: u64 = worklist[popped_len];
