@@ -986,6 +986,7 @@ impl TypedTrees {
         (!invalid.get()).then_some((parameters, result, elision.minted()))
     }
 
+    #[cfg(test)]
     pub fn operator_callable_identity(&self, operator: &OperatorDefinition) -> CallableIdentityId {
         self.intern_callable_identity(self.operator_callable_identity_parts(operator))
     }

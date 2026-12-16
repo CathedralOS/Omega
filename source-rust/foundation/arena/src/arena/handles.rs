@@ -101,14 +101,6 @@ impl<T> fmt::Debug for Handle<T> {
     }
 }
 
-pub fn unique_handles_in_order<T>(handles: impl IntoIterator<Item = Handle<T>>) -> Vec<Handle<T>> {
-    let mut seen = crate::HandleSet::new();
-    for handle in handles {
-        seen.insert(handle);
-    }
-    seen.into_vec()
-}
-
 impl<T: 'static> record_storage::Record for Handle<T> {
     #[inline]
     fn write(

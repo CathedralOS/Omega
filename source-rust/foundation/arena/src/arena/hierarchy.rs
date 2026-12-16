@@ -138,6 +138,7 @@ impl<T: HierarchyNode, Storage: HierarchyStorage<T>> HierarchyArena<T, Storage> 
         Some(children.handles())
     }
 
+    #[cfg(test)]
     #[inline]
     pub fn find_child(
         &self,

@@ -573,66 +573,6 @@ impl OwnedPropositionLabels {
 }
 
 impl crate::source_state::TypedTrees {
-    pub fn try_normalize_nominal_proposition_application(
-        &self,
-        application: &PropositionApplication,
-        labels: Option<PropositionLabels<'_>>,
-    ) -> ProofLabelResult<Option<NormalizedPropositionApplicationIdentity>> {
-        let rendered = self.proposition_labels(application)?;
-        let labels = labels.unwrap_or_else(|| rendered.borrow());
-        let (binder_labels, argument_labels) = (labels.binder_labels, labels.argument_labels);
-        let Some(binder_identities) =
-            binder_argument_identities_for_labels(self, application, binder_labels)
-        else {
-            return Ok(None);
-        };
-        self.normalize_nominal_proposition_application_inner(
-            application,
-            binder_labels,
-            argument_labels,
-            &binder_identities,
-        )
-    }
-
-    fn normalize_nominal_proposition_application_inner(
-        &self,
-        application: &PropositionApplication,
-        binder_labels: &[String],
-        argument_labels: &[String],
-        binder_identities: &[Option<String>],
-    ) -> ProofLabelResult<Option<NormalizedPropositionApplicationIdentity>> {
-        let Some(declaration) = self.proposition_definition_by_symbol(application.proposition)
-        else {
-            return Ok(None);
-        };
-        let binders = self.proposition_binders(declaration);
-        let parameters = self.proposition_parameters(declaration);
-        if binders.len() != binder_labels.len()
-            || binders.len() != binder_identities.len()
-            || parameters.len() != argument_labels.len()
-        {
-            return Ok(None);
-        }
-        let endpoint = || NormalizedPropositionApplicationIdentity {
-            declaration: declaration.symbol,
-            name: declaration.name.as_str().to_owned(),
-            binder_arguments: binders
-                .iter()
-                .zip(binder_labels)
-                .map(|(binder, identity)| NormalizedPropositionBinderArgument {
-                    kind: match binder.kind {
-                        PropositionBinderKind::Type => PropositionBinderArgumentKind::Type,
-                        PropositionBinderKind::Const { .. } => PropositionBinderArgumentKind::Const,
-                        PropositionBinderKind::Machine => PropositionBinderArgumentKind::Machine,
-                    },
-                    identity: identity.clone(),
-                })
-                .collect(),
-            arguments: argument_labels.to_vec(),
-        };
-        Ok(Some(endpoint()))
-    }
-
     pub fn try_render_proof_expression(
         &self,
         expression: ExpressionHandle,

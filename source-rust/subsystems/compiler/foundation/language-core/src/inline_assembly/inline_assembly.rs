@@ -443,6 +443,7 @@ pub const X86_CANONICAL_X87_FCW: u16 = 0x037f;
 pub const X86_CANONICAL_MXCSR: u32 = 0x0000_1f80;
 pub const X86_MXCSR_CONTROL_MASK: u32 = 0xffff_ffc0;
 
+#[cfg(test)]
 pub const fn is_valid_x86_cr3_root(value: u64) -> bool {
     (value & X86_CR3_PAGE_ALIGNMENT_MASK) == 0 && value <= X86_CR3_MAX_PHYSICAL_ADDRESS
 }
@@ -451,14 +452,17 @@ pub const fn is_canonical_x86_address(value: u64) -> bool {
     value <= X86_CANONICAL_LOW_MAX || value >= X86_CANONICAL_HIGH_MIN
 }
 
+#[cfg(test)]
 pub const fn is_canonical_x86_user_address(value: u64) -> bool {
     value <= X86_CANONICAL_LOW_MAX
 }
 
+#[cfg(test)]
 pub const fn is_safe_x86_trap_rflags(rflags: u64) -> bool {
     (rflags & 2) == 2 && (rflags & !X86_SAFE_TRAP_RFLAGS_MASK) == 0
 }
 
+#[cfg(test)]
 pub const fn is_valid_x86_iret_selectors(cs: u64, ss: u64) -> bool {
     if cs > 0xffff || ss > 0xffff {
         return false;
@@ -473,6 +477,7 @@ pub const fn is_valid_x86_iret_selectors(cs: u64, ss: u64) -> bool {
     (cs_rpl == 0 && ss_rpl == 0) || (cs_rpl == 3 && ss_rpl == 3 && (ss & 0xfff8) != 0)
 }
 
+#[cfg(test)]
 pub const fn is_valid_x86_star_msr(star: u64) -> bool {
     let kernel_cs = (star >> 32) & 0xffff;
     let sysret_base = (star >> 48) & 0xffff;
@@ -484,10 +489,12 @@ pub const fn is_valid_x86_star_msr(star: u64) -> bool {
         && sysret_base <= 0xffef
 }
 
+#[cfg(test)]
 pub const fn is_valid_x86_lstar_msr(lstar: u64) -> bool {
     lstar != 0 && is_canonical_x86_address(lstar)
 }
 
+#[cfg(test)]
 pub const fn is_canonical_fxsave_control_state(bytes: &[u8; 512]) -> bool {
     let fcw = u16::from_le_bytes([bytes[0], bytes[1]]);
     let mxcsr = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
@@ -857,6 +864,7 @@ impl AsmOperandConstraint {
         self.maximum_literal
     }
 
+    #[cfg(test)]
     pub const fn requires_place(self) -> bool {
         matches!(
             self.access,

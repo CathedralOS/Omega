@@ -304,6 +304,7 @@ fn validate_proposition_operand_roles(
     Ok(())
 }
 
+#[cfg(test)]
 pub(super) fn nominal_proposition_endpoint(
     program: &TypedTrees,
     application: &PropositionApplication,

@@ -356,16 +356,9 @@ pub fn collect_selected_program_type_occurrences(
     type_occurrences_in(program, selection).types
 }
 
-/// The ordinary storage occurrences and the source and target types of
-/// checked storage recasts. Both use the same lexical-owner walk.
-pub fn collect_layout_type_occurrences(
-    program: &TypedTrees,
-) -> (Vec<TypeOccurrence>, Vec<TypeOccurrence>) {
-    collect_layout_type_occurrences_in(program, &DeclarationSelection::default())
-}
-
-/// Like [`collect_layout_type_occurrences`], restricted to declarations in
-/// `selection` so layout inventory skips unreached toolchain declarations.
+/// Ordinary storage occurrences and the source and target types of
+/// checked storage recasts restricted to declarations in `selection`
+/// so layout inventory skips unreached toolchain declarations.
 pub fn collect_layout_type_occurrences_in(
     program: &TypedTrees,
     selection: &DeclarationSelection,

@@ -25,12 +25,14 @@ pub use operand_signatures::operator_operand_signature;
 pub use primitive_float::{is_sealed_toolchain_float_operator, primitive_float_binary_semantics};
 pub use primitive_integer::{builtin_integer_result_carrier, integer_peer_operand_carrier};
 pub use satisfied_operators::boundary_operator_requirement_identity;
+#[cfg(test)]
+pub use spellings::resolve_spelling;
 pub use spellings::{
     OperandType, OperatorOperandBindings, VisibleOperatorIndex, binary_operator_spelling,
     comparison_operator_spelling, core_integer_operand, core_integer_result,
     declared_domain_constraints, has_builtin_spelled_expression_meaning,
-    has_scoped_operator_meaning, operator_operand_is_qualified, resolve_spelling,
-    resolve_spelling_for_operand_types, resolve_spelling_for_operands, scalar_operand_read_type,
+    has_scoped_operator_meaning, operator_operand_is_qualified, resolve_spelling_for_operand_types,
+    resolve_spelling_for_operands, scalar_operand_read_type,
 };
 pub use trait_operators::{
     BoundTraitOperatorMeaning, SelectedTraitOperatorMeaning, bound_trait_operator_meanings,

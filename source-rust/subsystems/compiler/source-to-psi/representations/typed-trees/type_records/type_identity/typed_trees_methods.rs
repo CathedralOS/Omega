@@ -1823,6 +1823,7 @@ impl TypedTrees {
         identity
     }
 
+    #[cfg(test)]
     pub(super) fn operator_callable_identity_parts(
         &self,
         operator: &crate::source_state::operator::OperatorDefinition,

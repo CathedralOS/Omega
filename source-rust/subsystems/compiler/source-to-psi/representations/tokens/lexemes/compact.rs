@@ -134,6 +134,7 @@ impl CompactTokenKind {
 
     /// Returns `true` for punctuation tokens in O(1) without decoding.
     #[inline(always)]
+    #[cfg(test)]
     pub const fn is_punctuation(self) -> bool {
         self.0 >= Self::PUNCT_BASE && self.0 < Self::INT_BASE
     }

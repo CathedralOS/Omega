@@ -20,30 +20,6 @@ pub enum IntegerBoundStep<Observation> {
     LessThan,
 }
 
-impl<Observation> IntegerBoundStep<Observation> {
-    pub fn map_observation<Mapped, Error>(
-        &self,
-        observe: &mut impl FnMut(&Observation) -> Result<Mapped, Error>,
-    ) -> Result<IntegerBoundStep<Mapped>, Error> {
-        Ok(match self {
-            Self::Missing => IntegerBoundStep::Missing,
-            Self::Bounds { low, high } => IntegerBoundStep::Bounds {
-                low: low.clone(),
-                high: high.clone(),
-            },
-            Self::Observation(observation) => IntegerBoundStep::Observation(observe(observation)?),
-            Self::Add => IntegerBoundStep::Add,
-            Self::Subtract => IntegerBoundStep::Subtract,
-            Self::Multiply => IntegerBoundStep::Multiply,
-            Self::Union => IntegerBoundStep::Union,
-            Self::Interval => IntegerBoundStep::Interval,
-            Self::Intersect => IntegerBoundStep::Intersect,
-            Self::Equal => IntegerBoundStep::Equal,
-            Self::LessThan => IntegerBoundStep::LessThan,
-        })
-    }
-}
-
 const INLINE_BOUND_STACK: usize = 8;
 
 struct InlineBoundStack {

@@ -67,27 +67,6 @@ fn missing_observations_do_not_disappear_at_union() {
 }
 
 #[test]
-fn mapping_changes_only_observation_identity() {
-    let source = [
-        IntegerBoundStep::Observation(7u32),
-        bounds(1, 1),
-        IntegerBoundStep::Add,
-    ];
-    let mapped = source
-        .iter()
-        .map(|step| {
-            step.map_observation(&mut |observation| Ok::<_, String>(u64::from(*observation) + 100))
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .expect("mapped observation");
-    let result = evaluate(&mapped, &mut |observation| {
-        assert_eq!(*observation, 107);
-        Ok(BigInt::from_i64(16))
-    });
-    assert_eq!(result, Ok((BigInt::from_i64(17), BigInt::from_i64(17))));
-}
-
-#[test]
 fn malformed_stacks_and_inconsistent_bounds_refuse() {
     for steps in [
         vec![],

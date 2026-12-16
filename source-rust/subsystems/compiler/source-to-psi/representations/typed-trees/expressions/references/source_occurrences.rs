@@ -1,10 +1,13 @@
+#[cfg(test)]
 use super::{
-    DeclarationSelection, StaticArgumentCall, TypeOccurrence, TypeOccurrences, TypedReferences,
-    visit_alias, visit_const, visit_data, visit_declarations, visit_machine, visit_program,
+    DeclarationSelection, visit_alias, visit_const, visit_data, visit_declarations, visit_machine,
     visit_trait,
 };
+use super::{StaticArgumentCall, TypeOccurrence, TypeOccurrences, TypedReferences, visit_program};
 use crate::source_state::{TypedTrees, expression::ExpressionHandle, types::TypeReferenceHandle};
-use symbols::{SymbolHandle, SymbolKind};
+use symbols::SymbolHandle;
+#[cfg(test)]
+use symbols::SymbolKind;
 
 pub(crate) mod call_applications {
     use crate::source_state::{
@@ -699,6 +702,7 @@ pub fn collect_authored_program_type_occurrences(program: &TypedTrees) -> Vec<Ty
     source.0.types
 }
 
+#[cfg(test)]
 pub fn authored_type_occurrences(
     program: &TypedTrees,
     owners: &[SymbolHandle],
@@ -802,6 +806,7 @@ pub fn authored_type_occurrences(
         .collect()
 }
 
+#[cfg(test)]
 enum SourceDescription<'program> {
     Machine(&'program crate::source_state::machine::Machine),
     Data(&'program crate::source_state::data::DataDefinition),
@@ -810,6 +815,7 @@ enum SourceDescription<'program> {
     Alias(&'program crate::source_state::type_aliases::TypeAliasDefinition),
 }
 
+#[cfg(test)]
 fn lexical_description(
     program: &TypedTrees,
     symbol: SymbolHandle,
@@ -870,6 +876,7 @@ fn lexical_description(
     }
 }
 
+#[cfg(test)]
 fn consistent_header<'program, Declaration: 'program>(
     current: Option<&'program Declaration>,
     mut copies: impl Iterator<Item = &'program Declaration>,

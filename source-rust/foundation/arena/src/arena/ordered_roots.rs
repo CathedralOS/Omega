@@ -133,6 +133,7 @@ impl<T: Default + Clone> OrderedRootArena<T> {
         }
     }
 
+    #[cfg(test)]
     pub fn find_mut(&mut self, mut matches: impl FnMut(&T) -> bool) -> Option<&mut T> {
         let handles = self.handles.span_or_empty(self.roots);
         let storage = &mut self.storage;

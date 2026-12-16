@@ -138,6 +138,7 @@ impl AtomicCompareExchangeOutcomePayload {
         }
     }
 
+    #[cfg(test)]
     pub const fn type_parameter_name(self) -> &'static str {
         "T"
     }

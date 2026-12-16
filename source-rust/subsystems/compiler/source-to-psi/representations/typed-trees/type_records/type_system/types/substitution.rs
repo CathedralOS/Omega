@@ -153,6 +153,7 @@ impl TypeReferenceTable {
         }
     }
 
+    #[cfg(test)]
     pub fn substitute_shared_children(
         &mut self,
         type_start: usize,
@@ -233,6 +234,7 @@ impl TypeReferenceTable {
         rewritten
     }
 
+    #[cfg(test)]
     fn named_child_matches(&self, child: TypeReferenceHandle, symbol: SymbolHandle) -> bool {
         matches!(
             self.type_references.get(child),

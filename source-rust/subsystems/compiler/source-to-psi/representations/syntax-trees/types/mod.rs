@@ -126,6 +126,7 @@ impl TypeReferenceTable {
         self.insert(TypeReferenceNode::Slice { element_type })
     }
 
+    #[cfg(test)]
     pub fn insert_generic(
         &mut self,
         base_name: Identifier,

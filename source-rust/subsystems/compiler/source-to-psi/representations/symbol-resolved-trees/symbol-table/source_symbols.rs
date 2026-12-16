@@ -69,6 +69,7 @@ pub fn recognize_build_companion_file(
     must then match one catalog row. A user package that copies a bundled file
     and its names therefore receives no compiler custody.
 */
+#[cfg(test)]
 pub fn sealed_intrinsic_at(
     file: &source_admission::SourceFile,
     declaration: &str,

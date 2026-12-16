@@ -450,50 +450,6 @@ impl ExpressionTable {
         copy
     }
 
-    pub fn replace_with_existing(
-        &mut self,
-        destination: ExpressionHandle,
-        source: ExpressionHandle,
-    ) {
-        let component = if self.direct_pattern_component(destination)
-            == Some(language_core::PatternComponent::Case)
-            || self.direct_pattern_component(source) == Some(language_core::PatternComponent::Case)
-        {
-            language_core::PatternComponent::Case
-        } else {
-            language_core::PatternComponent::Fields
-        };
-        let node = self.expression(source).clone();
-        let occurrences = self.metadata(source).authored_selection_occurrences;
-        let build_inputs = self
-            .build_selection_inputs(source)
-            .expect("replaced expression keeps its Build input association")
-            .cloned();
-        let source_span = self.source_span(source);
-        let materialization_source = self.materialization_source(source);
-        let materialization_source = if materialization_source == destination {
-            self.insert_copy(materialization_source)
-        } else {
-            materialization_source
-        };
-        let carrier = self.constructed_value_type_reference(source);
-        let resolved_domain_cast = self.metadata(source).resolved_domain_cast;
-        *self.expression_mut(destination) = node;
-        self.set_pattern_component(destination, component);
-        self.set_source_span(destination, source_span);
-        self.metadata_mut(destination)
-            .authored_selection_occurrences = occurrences;
-        self.metadata_mut(destination).materialization_source = materialization_source;
-        self.metadata_mut(destination).resolved_domain_cast = resolved_domain_cast;
-        self.build_selection_inputs.0[super::source_span_index(destination)] = build_inputs;
-        if carrier.is_valid() {
-            self.set_constructed_value_type_reference(destination, carrier);
-        } else {
-            self.metadata_mut(destination).constructed_value_type = Default::default();
-        }
-        self.metadata_mut(destination).construction_required_type = Default::default();
-    }
-
     pub fn copy_from(
         &mut self,
         source: &ExpressionTable,

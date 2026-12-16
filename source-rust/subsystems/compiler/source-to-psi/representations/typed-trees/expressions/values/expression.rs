@@ -106,7 +106,7 @@ pub use matching::{
 
 pub use table_copies::ExpressionCopy;
 
-pub use display::{display_call_label, display_match, display_match_pattern, display_name_path};
+pub use display::{display_call_label, display_match, display_name_path};
 pub type ExpressionHandle = Handle<ExpressionNode>;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]

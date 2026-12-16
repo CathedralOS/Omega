@@ -1,7 +1,7 @@
 use super::{
     ContentAlgebra, ContentAlgebraKind, ContentConservation, ContentDomainId, ContentPlaceSegment,
     ContentPlaceVersion, ContentProjectionIdentity, ContentStructuralPlace, ContentTerm, PlaceId,
-    PropositionError, StructuralPlaceKind, content_conservation_report_fingerprint,
+    PropositionError, StructuralPlaceKind,
 };
 use crate::{Proposition, PropositionContext};
 use std::collections::BTreeMap;
@@ -118,7 +118,7 @@ fn block_parameters_cannot_supply_entry_or_current_content_authority() {
             ))
         );
         assert_eq!(
-            content_conservation_report_fingerprint(&conservation, |id| places.get(&id).copied()),
+            conservation.report_fingerprint(|id| places.get(&id).copied()),
             None
         );
     }
@@ -169,7 +169,8 @@ fn streaming_content_fingerprints_match_materialized_wire_bytes() {
         (result, StructuralPlaceKind::Result),
     ]);
     assert!(
-        content_conservation_report_fingerprint(&cons, |id| places.get(&id).copied()).is_some()
+        cons.report_fingerprint(|id| places.get(&id).copied())
+            .is_some()
     );
 }
 

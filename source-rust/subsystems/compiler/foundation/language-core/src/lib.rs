@@ -60,9 +60,7 @@ pub use source_semantics::callable_contract::{
 pub use source_semantics::contract_result::{
     self, RESERVED_RESULT, is_reserved_result, signature_reserves_result,
 };
-pub use source_semantics::place_root::{
-    self, PLACE_MEMBER_SEPARATOR, is_rooted_at, place_field, place_label,
-};
+pub use source_semantics::place_root::{self, PLACE_MEMBER_SEPARATOR, place_field};
 pub use source_semantics::receiver_binding::{self, SELF_RECEIVER, is_self_receiver};
 pub use source_semantics::{
     BindingRelevance, CallOperationalAcknowledgement, CallOperationalAcknowledgementOrigin,

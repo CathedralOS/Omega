@@ -22,7 +22,7 @@ pub use driver::frontend_stats::{
     StageBaselineSnapshot, SyntaxStageCounts, TypedStageCounts,
 };
 pub use driver::package_handoff::{
-    InterpretedProviderSelections, PackageHandoffDeclarations, package_handoff_declarations,
+    InterpretedProviderSelections, PackageHandoffDeclarations,
     package_handoff_declarations_with_timings,
 };
 pub use driver::parse_source_batch::{

@@ -719,6 +719,7 @@ impl TypedTrees {
         declared_domain_qualifications(self, carrier).map(|(_, domains)| domains)
     }
 
+    #[cfg(test)]
     pub fn materialize_canonical_const_value(
         &mut self,
         carrier: TypeReferenceHandle,

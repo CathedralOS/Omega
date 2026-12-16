@@ -12,6 +12,7 @@ use language_core::operator_spelling::OperatorSpelling;
 use numerics::arithmetic::ArithmeticDomain;
 use symbols::SymbolHandle;
 
+#[cfg(test)]
 pub fn resolve_spelling<'program>(
     program: &'program TypedTrees,
     spelling: OperatorSpelling,
