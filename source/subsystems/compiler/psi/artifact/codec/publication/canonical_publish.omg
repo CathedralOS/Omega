@@ -2760,11 +2760,13 @@ public machine nominal_sequence_type(
             let start: u64 = row.name_start;
             let size: u64 = row.name_len;
             transition {
-                row.id != element || (row.shape_tag != |stype|::TAG_RECORD_PACKED && row.shape_tag != |stype|::TAG_SUM) -> 0,
+                row.id != element || (row.shape_tag != |stype|::TAG_RECORD_PACKED && row.shape_tag != |stype|::TAG_SUM && (slice || row.shape_tag != |stype|::TAG_FIXED_ARRAY)) ->
+                    0,
                 size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
                 _ -> {
                     mutable text: [u8; CANONICAL_MAX_NAMES];
                     mutable writer: |identity|::Writer = |identity|::start();
+                    let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
                     match shared {
                         true -> |identity|::append(@mutable text[..], @mutable writer, "ref("),
                         false -> {}
@@ -2773,14 +2775,14 @@ public machine nominal_sequence_type(
                         true -> |identity|::append(@mutable text[..], @mutable writer, "slice("),
                         false -> |identity|::append(@mutable text[..], @mutable writer, "array(")
                     };
-                    match row.has_type_coordinate {
-                        false -> |identity|::append(@mutable text[..], @mutable writer, "named(name("),
-                        true -> {}
+                    match wrap_named {
+                        true -> |identity|::append(@mutable text[..], @mutable writer, "named(name("),
+                        false -> {}
                     };
                     |identity|::append(@mutable text[..], @mutable writer, @input.name_pool[start..start + size]);
-                    match row.has_type_coordinate {
-                        false -> |identity|::append(@mutable text[..], @mutable writer, "))"),
-                        true -> {}
+                    match wrap_named {
+                        true -> |identity|::append(@mutable text[..], @mutable writer, "))"),
+                        false -> {}
                     };
                     match slice {
                         true -> {},
@@ -3513,6 +3515,76 @@ public machine mutable_reference_type(
     }
 }
 
+data ReferenceOriginList [copy] {
+    place_ids: [u64; 16];
+    count: u64;
+    ok: bool;
+}
+
+public machine shared_reference_type(
+    input: @mutable CanonicalPublishInput,
+    target: u64
+) -> u64 {
+    let slot: u64 = input.structural_type_count;
+    transition {
+        target == 0 || target > slot || slot >= input.structural_types.length -> 0,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[target -1];
+            let start: u64 = row.name_start;
+            let size: u64 = row.name_len;
+            let valid_target: bool = row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM || row.shape_tag == |stype|::TAG_FIXED_ARRAY;
+            transition {
+                row.id != target || !valid_target -> 0,
+                size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
+                _ -> {
+                    mutable text: [u8; CANONICAL_MAX_NAMES];
+                    mutable writer: |identity|::Writer = |identity|::start();
+                    let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY;
+                    let prefix: @[u8] = match wrap_named {
+                        false -> "ref(",
+                        true -> "ref(named(name("
+                    };
+                    let suffix: @[u8] = match wrap_named {
+                        false -> ")",
+                        true -> ")))"
+                    };
+                    |identity|::append(@mutable text[..], @mutable writer, prefix);
+                    |identity|::append(@mutable text[..], @mutable writer, @input.name_pool[start..start + size]);
+                    |identity|::append(@mutable text[..], @mutable writer, suffix);
+                    let used: u64 = writer.length;
+                    transition writer.ok && used <= text.length {
+                        false -> 0,
+                        true -> {
+                            let name: u64 = push_name_bytes(input, @text[..used]);
+                            transition name < CANONICAL_MAX_NAMES {
+                                false -> 0,
+                                true -> {
+                                    input.structural_types[slot] = PublishedStructuralTypeSpec {
+                                        id: slot + 1,
+                                        name_start: name,
+                                        name_len: used,
+                                        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+                                        shape_tag: |stype|::TAG_REFERENCE,
+                                        has_type_coordinate: true,
+                                        no_code_affine_cleanup: true,
+                                        descriptor_cleanup: true,
+                                        target_type: target,
+                                        target_access: |decl_tags|::ACCESS_SHARED_BORROW,
+                                        has_target_access: true,
+                                        ..
+                                    };
+                                    input.structural_type_count = slot + 1;
+                                    slot + 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A shared scalar view names the original cell type separately from the
 // referent. The offset is a ValueId, even for a view of the whole cell.
 public machine push_primitive_local(
@@ -3689,7 +3761,8 @@ public machine establish_reference(
     let first: u64 = input.struct_arg_count;
     transition {
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
-        source.place_id == 0 || source.seg_count != 0 || source.access != |decl_tags|::ACCESS_MUTABLE_BORROW || first >= input.struct_args.length -> 0,
+        source.place_id == 0 || source.seg_count != 0 || (source.access != |decl_tags|::ACCESS_MUTABLE_BORROW && source.access != |decl_tags|::ACCESS_SHARED_BORROW) || first >= input.struct_args.length ->
+            0,
         input.structural_types[storage - 1].shape_tag != |stype|::TAG_REFERENCE || input.structural_types[storage - 1].target_access != source.access -> 0,
         _ -> {
             input.struct_args[first] = source;
@@ -7485,8 +7558,9 @@ machine validate_machine_effects_and_ranks(
                                     array.multiplicity != result.multiplicity || element.multiplicity != result.multiplicity -> false,
                                     sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
                                         home && (unrestricted || affine_record_array(array, element)) && result.qual_count == 0 && result.proj_qual_count == 0
-                                            && array.array_length == count && (element.shape_tag == |stype|::TAG_RECORD_PACKED || element.shape_tag == |stype|::TAG_SUM)
-                                            && !element.owns_linear_claim && element.no_code_affine_cleanup && element.descriptor_cleanup && structural_elements(
+                                            && array.array_length == count && (element.shape_tag == |stype|::TAG_RECORD_PACKED || element.shape_tag == |stype|::TAG_SUM
+                                            || element.shape_tag == |stype|::TAG_FIXED_ARRAY) && !element.owns_linear_claim && element.no_code_affine_cleanup
+                                            && element.descriptor_cleanup && structural_elements(
                                             input,
                                             owner,
                                             first_op,
@@ -12789,40 +12863,172 @@ machine encode_semantic_module(
         }
     }
 
-    // Read the source from the operation that supplies the sole return.
+    // Scan every structural return block extension and collect the unique
+    // originating parameter places established via OP_ESTABLISH_REFERENCE.
     // A signature alone cannot establish where a returned reference points.
-    machine reference_argument(
+    machine find_establish_reference_arg(
         input: @CanonicalPublishInput,
-        spec: PublishedMachineSpec
-    ) -> u64 {
-        let block: u64 = spec.first_block;
-        let ext: u64 = spec.first_block_ext as u64;
+        spec: PublishedMachineSpec,
+        source_place: u64,
+        op_slot: u64,
+        remaining: u64
+    ) -> u64
+        terminates by remaining
+    {
         transition {
-            spec.block_count != 1 || block >= input.blocks.count || block >= input.blocks.rows.length -> 0,
-            spec.block_ext_count != 1 || ext >= input.block_ext_count || ext >= input.block_exts.length -> 0,
-            input.block_exts[ext].term_kind != |twire|::TAG_RETURN_STRUCTURAL || (input.block_exts[ext].block_slot as u64) != block -> 0,
+            remaining == 0 || op_slot >= input.op_count || op_slot >= input.ops.length -> 0,
+            input.ops[op_slot].kind != OP_STRUCTURAL_DISPATCH -> find_establish_reference_arg(input, spec, source_place, op_slot + 1, remaining - 1),
             _ -> {
-                let row: |scalar|::ScalarBlock = input.blocks.rows[block];
-                let op: u64 = row.first_op;
+                let slot: u64 = input.ops[op_slot].constant;
                 transition {
-                    row.op_count != 1 || op >= input.op_count || op >= input.ops.length -> 0,
-                    input.ops[op].kind != OP_STRUCTURAL_DISPATCH -> 0,
+                    slot >= input.struct_op_count || slot >= input.struct_ops.length -> 0,
                     _ -> {
-                        let slot: u64 = input.ops[op].constant;
-                        transition {
-                            slot >= input.struct_op_count || slot >= input.struct_ops.length -> 0,
-                            _ -> {
-                                let producer: PublishedStructOp = input.struct_ops[slot];
-                                let index: u64 = producer.result_idx as u64;
-                                transition {
-                                    producer.op_tag != |storage_ops|::OP_ESTABLISH_REFERENCE || producer.count_a != 1 -> 0,
-                                    producer.result_kind != |bwire|::TAG_OP_RESULT_STRUCTURAL || index >= input.struct_op_result_count || index >= input.struct_op_results.length ->
-                                        0,
-                                    input.struct_op_results[index].structural_type != spec.result_structural_type || input.struct_op_results[index].place_id != input.block_exts[ext].term_source_place ->
-                                        0,
-                                    _ -> (producer.first_a as u64) + 1
+                        let producer: PublishedStructOp = input.struct_ops[slot];
+                        let index: u64 = producer.result_idx as u64;
+                        let matches: bool = producer.op_tag == |storage_ops|::OP_ESTABLISH_REFERENCE && producer.count_a == 1 && producer.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL
+                            && index < input.struct_op_result_count && index < input.struct_op_results.length && input.struct_op_results[index].structural_type == spec.result_structural_type
+                            && input.struct_op_results[index].place_id == source_place;
+                        transition matches {
+                            true -> (producer.first_a as u64) + 1,
+                            false -> find_establish_reference_arg(input, spec, source_place, op_slot + 1, remaining - 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine matches_borrowed_param(
+        input: @CanonicalPublishInput,
+        ty: PublishedStructuralTypeSpec,
+        arg: PublishedStructArg,
+        param_slot: u64,
+        remaining: u64
+    ) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || param_slot >= input.structural_param_count || param_slot >= input.structural_params.length -> false,
+            _ -> {
+                let source: PublishedStructuralParam = input.structural_params[param_slot];
+                transition source.place_id == arg.place_id {
+                    true ->
+                        ty.target_type == source.structural_type && ty.target_access == source.access && arg.access == source.access && arg.seg_count == 0
+                            && (source.access == |decl_tags|::ACCESS_MUTABLE_BORROW || source.access == |decl_tags|::ACCESS_SHARED_BORROW),
+                    false -> matches_borrowed_param(input, ty, arg, param_slot + 1, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine origin_present(
+        origins: @ReferenceOriginList,
+        place_id: u64,
+        index: u64
+    ) -> bool
+        requires index <= origins.place_ids.length
+        terminates by origins.place_ids.length - index
+    {
+        transition {
+            index >= origins.count || index >= origins.place_ids.length -> false,
+            origins.place_ids[index] == place_id -> true,
+            _ -> origin_present(origins, place_id, index + 1)
+        }
+    }
+
+    machine collect_reference_origins(
+        input: @CanonicalPublishInput,
+        spec: PublishedMachineSpec,
+        ty: PublishedStructuralTypeSpec,
+        ext_slot: u64,
+        remaining: u64,
+        origins: @mutable ReferenceOriginList
+    )
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || !origins.ok -> {},
+            ext_slot >= input.block_ext_count || ext_slot >= input.block_exts.length -> {
+                origins.ok = false;
+            },
+            input.block_exts[ext_slot].term_kind != |twire|::TAG_RETURN_STRUCTURAL ->
+                collect_reference_origins(input, spec, ty, ext_slot + 1, remaining - 1, origins),
+            _ -> {
+                let block: u64 = input.block_exts[ext_slot].block_slot as u64;
+                let source_place: u64 = input.block_exts[ext_slot].term_source_place;
+                transition {
+                    block < spec.first_block || block >= spec.first_block +| spec.block_count || block >= input.blocks.count || block >= input.blocks.rows.length -> {
+                        origins.ok = false;
+                    },
+                    _ -> {
+                        let row: |scalar|::ScalarBlock = input.blocks.rows[block];
+                        let loan: u64 = find_establish_reference_arg(input, spec, source_place, row.first_op, row.op_count);
+                        transition loan == 0 || loan > input.struct_arg_count || loan > input.struct_args.length {
+                            true -> {
+                                origins.ok = false;
+                            },
+                            false -> {
+                                let arg: PublishedStructArg = input.struct_args[loan - 1];
+                                transition !matches_borrowed_param(input, ty, arg, spec.first_structural_param as u64, spec.structural_param_count as u64) {
+                                    true -> {
+                                        origins.ok = false;
+                                    },
+                                    false -> {
+                                        match origin_present(origins, arg.place_id, 0) {
+                                            true -> {},
+                                            false -> {
+                                                let count: u64 = origins.count;
+                                                match count < origins.place_ids.length {
+                                                    true -> {
+                                                        origins.place_ids[count] = arg.place_id;
+                                                        origins.count = count + 1;
+                                                    },
+                                                    false -> {
+                                                        origins.ok = false;
+                                                    }
+                                                };
+                                            }
+                                        };
+                                        collect_reference_origins(input, spec, ty, ext_slot + 1, remaining - 1, origins)
+                                    }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_origin_headers(
+        out: @mutable [u8],
+        offset: u64,
+        origins: @ReferenceOriginList,
+        access: u8,
+        index: u64
+    ) -> |codec_bytes|::WriteResult
+        requires index <= origins.place_ids.length
+        terminates by origins.place_ids.length - index
+    {
+        let invalid: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { next_pos: offset, .. };
+        transition {
+            index >= origins.count -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
+            index >= origins.place_ids.length -> invalid,
+            _ -> {
+                let origin: |origins|::ReferenceOriginHeader = |origins|::ReferenceOriginHeader {
+                    kind: |origins|::REF_ORIGIN_PARAMETER,
+                    id: origins.place_ids[index],
+                    access: access,
+                    extent: |origins|::REF_EXTENT_PROJECTED
+                };
+                let header: |machine_decl|::EncodeResult = |origins|::encode_reference_origin_header(out, offset, origin);
+                transition header.status == |machine_decl|::CALLABLE_OK {
+                    false -> invalid,
+                    true -> {
+                        let w_seg: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, header.next_offset, 0);
+                        transition w_seg.ok {
+                            true -> write_origin_headers(out, w_seg.next_pos, origins, access, index + 1),
+                            false -> w_seg
                         }
                     }
                 }
@@ -12836,8 +13042,6 @@ machine encode_semantic_module(
         offset: u64,
         spec: PublishedMachineSpec
     ) -> |codec_bytes|::WriteResult {
-        let loan: u64 = reference_argument(input, spec);
-        let param: u64 = spec.first_structural_param as u64;
         let slot: u64 = match input.structural_type_count <= CANONICAL_MAX_STRUCTURAL_TYPES {
             true -> find_structural_type_slot_top(input, spec.result_structural_type, 0),
             false -> input.structural_types.length
@@ -12846,33 +13050,24 @@ machine encode_semantic_module(
         transition {
             slot >= input.structural_type_count || slot >= input.structural_types.length -> invalid,
             input.structural_types[slot].shape_tag != |stype|::TAG_REFERENCE -> write_zero_u32s(out, offset, 3),
-            loan == 0 || loan > input.struct_arg_count || loan > input.struct_args.length -> invalid,
-            spec.structural_param_count != 1 || param >= input.structural_param_count || param >= input.structural_params.length -> invalid,
+            spec.structural_param_count == 0 || spec.block_ext_count == 0 -> invalid,
             _ -> {
-                let arg: PublishedStructArg = input.struct_args[loan - 1];
-                let source: PublishedStructuralParam = input.structural_params[param];
                 let ty: PublishedStructuralTypeSpec = input.structural_types[slot];
-                transition {
-                    ty.target_type != source.structural_type || ty.target_access != source.access -> invalid,
-                    arg.place_id != source.place_id || arg.access != source.access || arg.seg_count != 0 || source.access != |decl_tags|::ACCESS_MUTABLE_BORROW ->
-                        invalid,
-                    _ -> {
-                        // No qualifications, one root result, one source alternative.
-                        let counts: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+                mutable origins: ReferenceOriginList = ReferenceOriginList { ok: true, .. };
+                collect_reference_origins(input, spec, ty, spec.first_block_ext as u64, spec.block_ext_count as u64, @mutable origins);
+                transition !origins.ok || origins.count == 0 || origins.count > 16 {
+                    true -> invalid,
+                    false -> {
+                        // No qualifications, one root result, `origins.count` parameter alternatives.
+                        let counts: [u8; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
                         let prefix: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(out, offset, @counts[..]);
-                        let origin: |origins|::ReferenceOriginHeader = |origins|::ReferenceOriginHeader {
-                            kind: |origins|::REF_ORIGIN_PARAMETER,
-                            id: source.place_id,
-                            access: source.access,
-                            extent: |origins|::REF_EXTENT_PROJECTED
-                        };
                         transition prefix.ok {
                             false -> invalid,
                             true -> {
-                                let header: |machine_decl|::EncodeResult = |origins|::encode_reference_origin_header(out, prefix.next_pos, origin);
-                                match header.status == |machine_decl|::CALLABLE_OK {
-                                    true -> |codec_bytes|::write_u32(out, header.next_offset, 0),
-                                    false -> invalid
+                                let w_count: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(out, prefix.next_pos, origins.count as u32);
+                                transition w_count.ok {
+                                    true -> write_origin_headers(out, w_count.next_pos, @origins, ty.target_access, 0),
+                                    false -> w_count
                                 }
                             }
                         }
