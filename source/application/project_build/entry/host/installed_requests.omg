@@ -26,6 +26,14 @@ public data Session {
     calls: [|requests|::Site; |publish|::CANONICAL_MAX_STRUCT_OPS];
 }
 
+// A published site can stay dormant. Only executed registrations need
+// to be joined before control may pass to the next Build.
+public machine pending(
+    session: @Session
+) -> u64 {
+    session.host.registrations.count
+}
+
 // Keep the issuing counter for the lifetime of the command workspace.
 // Neither a failed launch nor a new Build can consume prior registrations.
 public machine clear(

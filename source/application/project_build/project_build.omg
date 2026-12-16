@@ -6,6 +6,8 @@ use project_build/check_subject.omg as subject;
 use {cli_options}/subcommands.omg as tokens;
 use {build_entry}/activation/returned_product.omg as returned;
 use {build_entry}/activation/receiver_inputs.omg as initial;
+use {build_entry}/host/installed_requests.omg as installed;
+use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
 use project_build/host_target.omg as hosted;
 use {compiler_source_to_psi}/driver/source_batch/entry/build_receiver.omg as receiver;
 use {prepared_source}/prepared_syntax_side_table.omg as prep;
@@ -502,9 +504,116 @@ public data BuildInputResult [copy] {
     case ReceiverRefused(status: u64);
     case PublicationRefused(status: u8);
     case Activation(result: |initial|::Invocation);
+    case SuccessorRefused(reason: |successor|::Selection);
 }
 
 public machine evaluate_build(
+    plan: @|planner|::SelectedStage,
+    logical_path: @[u8],
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
+) -> BuildInputResult
+    terminates?
+    crashes? Trap
+{
+    |installed|::clear(@mutable runtime.dependencies);
+    mutable chain: |successor|::ClosedChain;
+    transition |build_sources|::restart_root(@mutable frontend_workspace.parsed, inputs) {
+        false -> BuildInputResult::InvalidSelection,
+        true -> {
+            let first: BuildInputResult = evaluate_stage(plan, logical_path, arguments, inputs, frontend_workspace, publication, artifact, runtime);
+            follow(first, plan.selected_target_profile, @mutable chain, arguments, inputs, frontend_workspace, publication, artifact, runtime)
+        }
+    }
+}
+
+// Only normal return can select the next entry. Resolve the path before
+// reusing either the receiver or the compiler workspace. No dependency,
+// authority or argument of the preparing stage is implicitly inherited.
+machine follow(
+    outcome: BuildInputResult,
+    target: u8,
+    chain: @mutable |successor|::ClosedChain,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    runtime: @mutable |activation|::InterpreterWorkspace
+) -> BuildInputResult
+    terminates?
+    crashes? Trap
+{
+    let length: u64 = match outcome {
+        BuildInputResult::Activation { result } ->
+            match result {
+                |initial|::Invocation::Completed { destination,.. } ->
+                    match destination {
+                        |returned|::Destination::Successor { length as size } -> size,
+                        _ -> 0
+                    },
+                _ -> 0
+            },
+        _ -> 0
+    };
+    // Leave the completed receiver intact for child acquisition. The
+    // successor cannot execute until its incoming libraries have joined.
+    let pending: u64 = |installed|::pending(@runtime.dependencies);
+    transition {
+        length == 0 || pending != 0 -> outcome,
+        length > runtime.product_text.length -> BuildInputResult::Capacity,
+        _ -> {
+            let name: [u8; 4096] = runtime.product_text;
+            let path: @[u8] = @name[..length];
+            let selected: |successor|::Selection = |build_sources|::select_successor(path, pending, chain, inputs);
+            transition selected {
+                |successor|::Selection::Selected { source } -> {
+                    let retained: |batch|::BatchResult = |build_sources|::retain_successor(source, @mutable frontend_workspace.parsed, inputs);
+                    transition retained {
+                        |batch|::BatchResult::Complete { .. } -> {
+                            let size: u64 = inputs.source_length;
+                            transition size <= inputs.pool.length {
+                                false -> BuildInputResult::Capacity,
+                                true -> {
+                                    let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], @frontend_workspace.parsed);
+                                    mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+                                    request.is_successor = true;
+                                    let stage: |planner|::SelectedStage = |planner|::select_stage(roots, path, |targets|::profile_target_name(target), request);
+                                    transition stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root {
+                                        false -> BuildInputResult::InvalidSelection,
+                                        true -> {
+                                            let result: BuildInputResult = evaluate_stage(
+                                                @stage,
+                                                path,
+                                                arguments,
+                                                inputs,
+                                                frontend_workspace,
+                                                publication,
+                                                artifact,
+                                                runtime
+                                            );
+                                            follow(result, target, chain, arguments, inputs, frontend_workspace, publication, artifact, runtime)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        |batch|::BatchResult::InvalidSource -> BuildInputResult::InvalidSelection,
+                        |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
+                        |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error }
+                    }
+                },
+                _ -> BuildInputResult::SuccessorRefused { reason: selected }
+            }
+        }
+    }
+}
+
+machine evaluate_stage(
     plan: @|planner|::SelectedStage,
     logical_path: @[u8],
     arguments: @|capture|::BuildArguments,
@@ -597,7 +706,17 @@ machine prepare_selected(
                         @mutable frontend_workspace.lowered
                     );
                     transition lowered in |lowering|::ModuleResult::Complete {
-                        true -> check_selected(entry.symbol_id, arguments, @inputs.entry_binding, frontend_workspace, publication, artifact, runtime),
+                        true ->
+                            check_selected(
+                                entry.symbol_id,
+                                inputs.successor_name.len != 0,
+                                arguments,
+                                @inputs.entry_binding,
+                                frontend_workspace,
+                                publication,
+                                artifact,
+                                runtime
+                            ),
                         false -> BuildInputResult::Lowering { result: lowered }
                     }
                 },
@@ -609,6 +728,7 @@ machine prepare_selected(
 
 machine check_selected(
     symbol: u64,
+    is_successor: bool,
     arguments: @|capture|::BuildArguments,
     entry: @|resolver|::ResolvedPage,
     workspace: @mutable |frontend|::Stage06Workspace,
@@ -653,7 +773,16 @@ machine check_selected(
                                         |frontend|::BuildPublication::Refused { status } -> BuildInputResult::PublicationRefused { status: status },
                                         |frontend|::BuildPublication::Published { machine_id, written, fingerprint,.. } ->
                                             BuildInputResult::Activation {
-                                                result: |activation|::start(artifact, written, fingerprint, machine_id, publication, arguments, runtime)
+                                                result: |activation|::start(
+                                                    artifact,
+                                                    written,
+                                                    fingerprint,
+                                                    machine_id,
+                                                    publication,
+                                                    is_successor,
+                                                    arguments,
+                                                    runtime
+                                                )
                                             }
                                     }
                                 }
@@ -740,13 +869,18 @@ machine build_location(
 
 public machine report_build_input_error(
     command: SourceCommand,
-    path: @[u8],
+    root_path: @[u8],
     outcome: BuildInputResult,
     inputs: @|build_sources|::Workspace,
     product_text: @[u8]
 )
     reaches |process|::StandardError
 {
+    let selected: |custody|::TextSpan = inputs.successor_name;
+    let path: @[u8] = match {
+        selected.len == 0 || selected.start > inputs.successors.pool.length || selected.len > inputs.successors.pool.length - selected.start -> root_path,
+        _ -> @inputs.successors.pool[selected.start..selected.start + selected.len]
+    };
     let location: BuildLocation = build_location(outcome);
     let installed: bool = match location {
         BuildLocation::File { source_id,.. } -> source_id < inputs.files.length && |custody|::source_origin_is_toolchain(inputs.files[source_id].origin),
@@ -956,6 +1090,13 @@ machine build_input_error(
             },
         BuildInputResult::ReceiverRefused { status } -> |receiver|::refusal_message(status),
         BuildInputResult::PublicationRefused { status } -> |frontend|::build_publication_refusal(status),
+        BuildInputResult::SuccessorRefused { reason } ->
+            match reason {
+                |successor|::Selection::Missing -> "successor Build entry is absent from the captured package",
+                |successor|::Selection::NeedsJoin -> "successor Build requires prepared dependencies",
+                |successor|::Selection::Repeated -> "Build successor repeats the same inputs",
+                _ -> "invalid captured successor source"
+            },
         BuildInputResult::Activation { result } -> |activation|::diagnostic(result)
     }
 }
@@ -1072,7 +1213,8 @@ public machine plan_target(
             );
             let selected: bool = match outcome {
                 BuildInputResult::Activation { result } ->
-                    plan_request.check_only && project.execution.dependencies.host.site_count == 0 && |subject|::select(
+                    plan_request.check_only && project.build_inputs.successor_name.len == 0 && project.execution.dependencies.call_count == 0
+                        && |subject|::select(
                         @mutable project.product,
                         project.roots,
                         result,
