@@ -43,6 +43,10 @@ pub struct SourceFormCorrespondence {
         terminal_psi::NominalDeclarationIdentity,
     )>,
     pub calls: Vec<crate::source_state::SourceCallCorrespondence>,
+    /// Pre-extracted call `(path, span, origin)` summaries computed during Stage 05
+    /// so Stage 07 can compute `DependencyCallOrigins` without walking
+    /// `FrozenTypedTrees` expression or statement tables.
+    pub dependency_calls: Vec<SourceDependencyCallSummary>,
     pub constructions: Vec<(
         MachineId,
         OperationId,
@@ -111,4 +115,16 @@ pub struct DesignatedOperands {
     /// service row: the exact application of the boundary trait the
     /// selection names (provider_selection.md, "Build provider readiness").
     pub readiness: Option<semantic_vocabulary::ServiceId>,
+}
+
+/// Pre-extracted source call metadata emitted by Stage 05 so Stage 07 can
+/// compute dependency call origins without reading `FrozenTypedTrees`
+/// expression or statement tables.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceDependencyCallSummary {
+    pub machine: MachineId,
+    pub site: semantic_vocabulary::InvocationSite,
+    pub path: String,
+    pub span: source_text::SourceSpan,
+    pub origin: Option<semantic_vocabulary::dependency_reach::DependencyCallOrigin>,
 }

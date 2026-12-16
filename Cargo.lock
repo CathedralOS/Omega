@@ -1053,6 +1053,7 @@ dependencies = [
  "semantic-vocabulary",
  "source-declarations",
  "source-provenance",
+ "source-text",
  "symbols",
  "terminal-check-tables",
  "terminal-codec",

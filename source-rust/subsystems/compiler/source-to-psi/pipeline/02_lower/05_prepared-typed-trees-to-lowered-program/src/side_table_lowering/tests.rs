@@ -31,7 +31,7 @@ use typed_trees::side_table::{
     TypeId, TypeKind, TypeRefusal, TypeRefusalKind, TypedSideTable, TypedSideTableCounts,
 };
 
-use super::{SideTableLoweringInput, lower_from_side_tables};
+use super::{SideTableLoweringInput, lower_from_side_tables, lower_from_side_tables_with_calls};
 
 fn dummy_span(start: usize, end: usize) -> SourceSpan {
     SourceSpan {
@@ -888,4 +888,994 @@ fn refuses_fail_closed_on_upstream_stage_refusals_or_missing_entry() {
 
     // Missing requested entry specialization fails closed.
     let _ = SpecId::new(99);
+}
+
+#[test]
+fn lowers_multi_state_loop_with_ranking() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_entry_param = make_named_type(&mut syntax, "u64");
+    let u64_entry_ret = make_named_type(&mut syntax, "u64");
+    let u64_loop_param = make_named_type(&mut syntax, "u64");
+    let u64_loop_ret = make_named_type(&mut syntax, "u64");
+
+    // Entry state: `start(count: u64) -> u64 { transition step(count) }`
+    let entry_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("count", 1),
+            type_reference: u64_entry_param,
+            ..Default::default()
+        });
+    let entry_params = push_params(&mut syntax, &[entry_param]);
+    let entry_arg = make_name_expr(&mut syntax, &["count"]);
+    let entry_args = syntax.expressions.insert_expression_handles([entry_arg]);
+    let step_callee = make_name_expr(&mut syntax, &["step"]);
+    let step_call =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: step_callee,
+                receiver: ExpressionHandle::invalid(),
+                target: make_ident("step", 20),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: entry_args,
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let entry_target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Named(step_call));
+    let entry_stmt = syntax
+        .statements
+        .insert(StatementNode::Transition(TableTransition {
+            target: entry_target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: dummy_span(15, 30),
+            ..Default::default()
+        }));
+    let entry_stmts = push_statements(&mut syntax, &[entry_stmt]);
+    let start_state = syntax.items.insert_state(&State {
+        name: make_ident("start", 1),
+        parameters: entry_params,
+        return_type: u64_entry_ret,
+        statements: entry_stmts,
+        ..Default::default()
+    });
+
+    // Loop state: `step(remaining: u64) -> u64 { remaining == 0 -> 0, _ -> step(remaining - 1) }`
+    let loop_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("remaining", 40),
+            type_reference: u64_loop_param,
+            ..Default::default()
+        });
+    let loop_params = push_params(&mut syntax, &[loop_param]);
+    let rem_cmp = make_name_expr(&mut syntax, &["remaining"]);
+    let zero_cmp = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let done_cond = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: rem_cmp,
+            operator: BinaryOperator::Equal,
+            right: zero_cmp,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let done_val = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let done_target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(done_val));
+    let done_arm = syntax
+        .statements
+        .insert(StatementNode::Transition(TableTransition {
+            target: done_target,
+            guard: TransitionGuardNode::When(done_cond),
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: false,
+            source_span: dummy_span(50, 70),
+            ..Default::default()
+        }));
+
+    let rem_sub = make_name_expr(&mut syntax, &["remaining"]);
+    let one_lit = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let next_rem = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: rem_sub,
+            operator: BinaryOperator::Subtract,
+            right: one_lit,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let loop_args = syntax.expressions.insert_expression_handles([next_rem]);
+    let loop_callee = make_name_expr(&mut syntax, &["step"]);
+    let loop_call =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: loop_callee,
+                receiver: ExpressionHandle::invalid(),
+                target: make_ident("step", 80),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: loop_args,
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let loop_target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Named(loop_call));
+    let loop_arm = syntax
+        .statements
+        .insert(StatementNode::Transition(TableTransition {
+            target: loop_target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: dummy_span(75, 100),
+            ..Default::default()
+        }));
+    let loop_stmts = push_statements(&mut syntax, &[done_arm, loop_arm]);
+    let step_state = syntax.items.insert_state(&State {
+        name: make_ident("step", 40),
+        parameters: loop_params,
+        return_type: u64_loop_ret,
+        statements: loop_stmts,
+        ..Default::default()
+    });
+
+    let states = push_states(&mut syntax, &[start_state, step_state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("countdown", 1),
+        is_public: true,
+        terminates_guarantee: false,
+        declares_no_crash_route: false,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let machine_sym = SymbolId::new(2).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+
+    for ty_ref in [u64_entry_param, u64_entry_ret, u64_loop_param, u64_loop_ret] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    for expr in [
+        entry_arg, step_call, rem_cmp, zero_cmp, done_val, rem_sub, one_lit, next_rem, loop_call,
+    ] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+    }
+    typed.bind_expression_type(
+        dense_index.expression_slot(done_cond).unwrap(),
+        TypeId::BOOL,
+    );
+
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let (elaboration, calls) = lower_from_side_tables_with_calls(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("multi-state loop lowering should succeed");
+
+    assert_eq!(elaboration.module.machines.len(), 2);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].path, "step");
+}
+
+#[test]
+fn lowers_match_expression_with_sum_destructuring_and_payload_binding() {
+    use syntax_trees::expression::{
+        MatchFieldAction, MatchPattern, TableDestructurePattern, TableMatchArm,
+        TableMatchExpression, TableMatchField,
+    };
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let payload_ty = make_named_type(&mut syntax, "u64");
+    let payload_field_handle = syntax.items.append_data_payload_field(DataField {
+        name: make_ident("amount", 1),
+        type_reference: payload_ty,
+        ..Default::default()
+    });
+    let payload_fields = HandleSpan::from_parts(payload_field_handle, 1);
+    let sum_members = push_data_members(
+        &mut syntax,
+        vec![
+            DataMember::Variant(DataVariant {
+                name: make_ident("Empty", 10),
+                payload: HandleSpan::empty(),
+                ..Default::default()
+            }),
+            DataMember::Variant(DataVariant {
+                name: make_ident("Some", 20),
+                payload: payload_fields,
+                ..Default::default()
+            }),
+        ],
+    );
+    let sum_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("MaybeAmount", 1),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: sum_members,
+    }));
+
+    let param_ty = make_named_type(&mut syntax, "MaybeAmount");
+    let ret_ty = make_named_type(&mut syntax, "u64");
+    let param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("input", 30),
+            type_reference: param_ty,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param]);
+
+    let subject_expr = make_name_expr(&mut syntax, &["input"]);
+    let capture = syntax.expressions.insert_match_subject(subject_expr);
+    let subject_capture_span = syntax.expressions.insert_match_captures([capture]);
+
+    let some_head = make_name_expr(&mut syntax, &["MaybeAmount", "Some"]);
+    let bind_field = syntax.expressions.insert_match_fields([TableMatchField {
+        component: language_core::PatternComponent::default(),
+        selector: language_core::PatternSelector::default(),
+        member: make_ident("amount", 40),
+        action: MatchFieldAction::Bind(make_ident("bound_amount", 48)),
+    }]);
+    let destructure_pat = syntax
+        .expressions
+        .insert_match_patterns([MatchPattern::Destructure(TableDestructurePattern {
+            subject_binding: ExpressionHandle::invalid(),
+            application_type: Default::default(),
+            head: some_head,
+            fields: bind_field,
+            has_rest: false,
+            guard: ExpressionHandle::invalid(),
+            proof_selectors: HandleSpan::empty(),
+        })]);
+    let bound_ref = make_name_expr(&mut syntax, &["bound_amount"]);
+    let wildcard_pat = syntax
+        .expressions
+        .insert_match_patterns([MatchPattern::Wildcard]);
+    let fallback_zero = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+
+    let arms = syntax.expressions.insert_match_arms([
+        TableMatchArm {
+            patterns: destructure_pat,
+            guard: ExpressionHandle::invalid(),
+            value: bound_ref,
+            source_span: dummy_span(40, 65),
+        },
+        TableMatchArm {
+            patterns: wildcard_pat,
+            guard: ExpressionHandle::invalid(),
+            value: fallback_zero,
+            source_span: dummy_span(66, 75),
+        },
+    ]);
+    let match_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Match(TableMatchExpression {
+            subjects: subject_capture_span,
+            arms,
+        }));
+    let tail_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(match_expr));
+    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("unwrap_or_zero", 30),
+        parameters: params,
+        return_type: ret_ty,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("unwrap_or_zero", 30),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let sum_sym = SymbolId::new(2).unwrap();
+    let machine_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, sum_item, sum_sym);
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+
+    let sum_type = typed.type_pool.intern_data(sum_sym.raw());
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(payload_ty).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_type_reference_type(dense_index.type_reference_slot(param_ty).unwrap(), sum_type);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(ret_ty).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(subject_expr).unwrap(), sum_type);
+    typed.bind_expression_type(dense_index.expression_slot(bound_ref).unwrap(), TypeId::U64);
+    typed.bind_expression_type(
+        dense_index.expression_slot(fallback_zero).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(match_expr).unwrap(),
+        TypeId::U64,
+    );
+
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("sum destructuring match expression lowering should succeed");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
+}
+
+#[test]
+fn lowers_fixed_array_indexing_and_length_measure() {
+    use syntax_trees::expression::TableIndexedExpression;
+    use typed_trees::side_table::FixedArrayExtent;
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let arr_ty_ref = make_named_type(&mut syntax, "u64_arr");
+    let idx_ty_ref = make_named_type(&mut syntax, "u64");
+    let ret_ty_ref = make_named_type(&mut syntax, "u64");
+
+    let arr_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("items", 1),
+            type_reference: arr_ty_ref,
+            ..Default::default()
+        });
+    let idx_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("index", 10),
+            type_reference: idx_ty_ref,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[arr_param, idx_param]);
+
+    let items_for_len = make_name_expr(&mut syntax, &["items"]);
+    let len_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Member(TableMemberExpression {
+            receiver: items_for_len,
+            access_source_span: dummy_span(20, 32),
+            qualifier: None,
+            member: make_ident("length", 26),
+            position: None,
+            case_variant: None,
+        }));
+    let items_for_idx = make_name_expr(&mut syntax, &["items"]);
+    let idx_expr = make_name_expr(&mut syntax, &["index"]);
+    let indexed_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Indexed(TableIndexedExpression {
+            collection: items_for_idx,
+            index: idx_expr,
+        }));
+    let sum_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: len_expr,
+            operator: BinaryOperator::Add,
+            right: indexed_expr,
+            policy: numerics::arithmetic::ArithmeticDomain::Wrapping,
+            negation: false,
+        }));
+    let tail_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(sum_expr));
+    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("read_item", 1),
+        parameters: params,
+        return_type: ret_ty_ref,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("read_item", 1),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: false,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let machine_sym = SymbolId::new(2).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+
+    let arr_type = typed
+        .type_pool
+        .intern_array(TypeId::U64, FixedArrayExtent::Literal(4))
+        .expect("array type");
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(arr_ty_ref).unwrap(),
+        arr_type,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(idx_ty_ref).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(ret_ty_ref).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(items_for_len).unwrap(),
+        arr_type,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(len_expr).unwrap(), TypeId::U64);
+    typed.bind_expression_type(
+        dense_index.expression_slot(items_for_idx).unwrap(),
+        arr_type,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(idx_expr).unwrap(), TypeId::U64);
+    typed.bind_expression_type(
+        dense_index.expression_slot(indexed_expr).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(sum_expr).unwrap(), TypeId::U64);
+
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("fixed array indexing and length measure lowering should succeed");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
+}
+
+#[test]
+fn lowers_byte_slice_indexing_and_subslice() {
+    use syntax_trees::expression::{TableIndexedExpression, TableRangeExpression};
+    use typed_trees::side_table::REFERENCE_ACCESS_SHARED;
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let slice_ty_ref = make_named_type(&mut syntax, "bytes");
+    let ret_ty_ref = make_named_type(&mut syntax, "u8");
+
+    let slice_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("buffer", 1),
+            type_reference: slice_ty_ref,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[slice_param]);
+
+    let buf_for_sub = make_name_expr(&mut syntax, &["buffer"]);
+    let start_lit = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let end_lit = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(2)));
+    let range_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Range(TableRangeExpression {
+            start: start_lit,
+            end: end_lit,
+            end_inclusive: false,
+        }));
+    let subslice_expr =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Indexed(TableIndexedExpression {
+                collection: buf_for_sub,
+                index: range_expr,
+            }));
+    let zero_idx = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let byte_read = syntax
+        .expressions
+        .insert(ExpressionNode::Indexed(TableIndexedExpression {
+            collection: subslice_expr,
+            index: zero_idx,
+        }));
+    let tail_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(byte_read));
+    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("first_byte", 1),
+        parameters: params,
+        return_type: ret_ty_ref,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("first_byte", 1),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: false,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let machine_sym = SymbolId::new(2).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+
+    let slice_inner = typed.type_pool.intern_slice(TypeId::U8);
+    let slice_ref = typed
+        .type_pool
+        .intern_reference(slice_inner, REFERENCE_ACCESS_SHARED);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(slice_ty_ref).unwrap(),
+        slice_ref,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(ret_ty_ref).unwrap(),
+        TypeId::U8,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(buf_for_sub).unwrap(), slice_ref);
+    typed.bind_expression_type(dense_index.expression_slot(start_lit).unwrap(), TypeId::U64);
+    typed.bind_expression_type(dense_index.expression_slot(end_lit).unwrap(), TypeId::U64);
+    typed.bind_expression_type(
+        dense_index.expression_slot(subslice_expr).unwrap(),
+        slice_ref,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(zero_idx).unwrap(), TypeId::U64);
+    typed.bind_expression_type(dense_index.expression_slot(byte_read).unwrap(), TypeId::U8);
+
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("byte slice indexing and subslice lowering should succeed");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
+}
+
+#[test]
+fn lowers_conformance_method_call_and_extracts_call_sites() {
+    use syntax_trees::item::{ConformanceItem, ConformanceMember};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_method_param = make_named_type(&mut syntax, "u64");
+    let u64_method_ret = make_named_type(&mut syntax, "u64");
+
+    let self_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("value", 1),
+            type_reference: u64_method_param,
+            ..Default::default()
+        });
+    let method_params = push_params(&mut syntax, &[self_param]);
+    let self_ref = make_name_expr(&mut syntax, &["value"]);
+    let method_tail = syntax
+        .statements
+        .insert(StatementNode::Expression(self_ref));
+    let method_stmts = push_statements(&mut syntax, &[method_tail]);
+    let method_state = syntax.items.insert_state(&State {
+        name: make_ident("measure", 1),
+        parameters: method_params,
+        return_type: u64_method_ret,
+        statements: method_stmts,
+        ..Default::default()
+    });
+    let method_states = push_states(&mut syntax, &[method_state]);
+    let conformance_member = syntax
+        .items
+        .append_conformance_member(ConformanceMember::Machine(Machine {
+            name: make_ident("measure", 1),
+            is_public: true,
+            terminates_guarantee: true,
+            declares_no_crash_route: true,
+            states: method_states,
+            ..Default::default()
+        }));
+    let conformance_item = syntax.push_root_item(Item::Conformance(ConformanceItem {
+        is_public: true,
+        trait_name: make_ident("Measurable", 1),
+        members: HandleSpan::from_parts(conformance_member, 1),
+        ..Default::default()
+    }));
+
+    // Caller machine invoking `input.measure()`
+    let caller_param_ty = make_named_type(&mut syntax, "u64");
+    let caller_ret_ty = make_named_type(&mut syntax, "u64");
+    let caller_param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("input", 30),
+            type_reference: caller_param_ty,
+            ..Default::default()
+        });
+    let caller_params = push_params(&mut syntax, &[caller_param]);
+    let recv_expr = make_name_expr(&mut syntax, &["input"]);
+    let method_call =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::invalid(),
+                receiver: recv_expr,
+                target: make_ident("measure", 45),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: HandleSpan::empty(),
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let caller_tail = syntax
+        .statements
+        .insert(StatementNode::Expression(method_call));
+    let caller_stmts = push_statements(&mut syntax, &[caller_tail]);
+    let caller_state = syntax.items.insert_state(&State {
+        name: make_ident("run", 30),
+        parameters: caller_params,
+        return_type: caller_ret_ty,
+        statements: caller_stmts,
+        ..Default::default()
+    });
+    let caller_states = push_states(&mut syntax, &[caller_state]);
+    let caller_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("run", 30),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states: caller_states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, prepared) = build_side_tables(&syntax, 16);
+    let conf_sym = SymbolId::new(2).unwrap();
+    let caller_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, conformance_item, conf_sym);
+    resolved.bind_item_symbol(&dense_index, caller_item, caller_sym);
+
+    for ty_ref in [
+        u64_method_param,
+        u64_method_ret,
+        caller_param_ty,
+        caller_ret_ty,
+    ] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    for expr in [self_ref, recv_expr, method_call] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+    }
+
+    let (elaboration, calls) = lower_from_side_tables_with_calls(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("conformance method call lowering should succeed");
+
+    assert_eq!(elaboration.module.machines.len(), 2);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].path, "input");
+}
+
+#[test]
+fn lowers_domain_policy_integer_and_membership() {
+    use syntax_trees::item::DomainDefinition;
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let domain_item = syntax.push_root_item(Item::Domain(DomainDefinition {
+        name: make_ident("Wrapping", 1),
+        ..Default::default()
+    }));
+
+    let param_ty = make_named_type(&mut syntax, "u64");
+    let ret_ty = make_named_type(&mut syntax, "bool");
+    let param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("counter", 15),
+            type_reference: param_ty,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param]);
+
+    let counter_expr = make_name_expr(&mut syntax, &["counter"]);
+    let domain_path = make_ident_path(&mut syntax, &["Wrapping"]);
+    let membership_expr =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Membership(TableMembershipExpression {
+                value: counter_expr,
+                domain: domain_path,
+                domain_arguments: HandleSpan::empty(),
+            }));
+    let tail_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(membership_expr));
+    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("is_wrapping", 15),
+        parameters: params,
+        return_type: ret_ty,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("is_wrapping", 15),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let domain_sym = SymbolId::new(2).unwrap();
+    let machine_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, domain_item, domain_sym);
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+
+    let policy_u64 = typed.type_pool.intern(
+        TypeKind::PolicyInteger,
+        TypeId::U64.raw(),
+        domain_sym.raw(),
+        0,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(param_ty).unwrap(),
+        policy_u64,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(ret_ty).unwrap(),
+        TypeId::BOOL,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(counter_expr).unwrap(),
+        policy_u64,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(membership_expr).unwrap(),
+        TypeId::BOOL,
+    );
+
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("domain policy integer and membership lowering should succeed");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
+}
+
+#[test]
+fn lowers_generic_data_instance_and_tuple() {
+    use syntax_trees::item::TypeParameter;
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let generic_param_ty = make_named_type(&mut syntax, "T");
+    let type_param_handle = syntax.items.append_type_parameter(TypeParameter {
+        name: make_ident("T", 1),
+        ..Default::default()
+    });
+    let box_members = push_data_members(
+        &mut syntax,
+        vec![DataMember::Field(DataField {
+            name: make_ident("inner", 5),
+            type_reference: generic_param_ty,
+            ..Default::default()
+        })],
+    );
+    let box_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("Boxed", 1),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: HandleSpan::from_parts(type_param_handle, 1),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: box_members,
+    }));
+
+    let param_ty = make_named_type(&mut syntax, "Boxed");
+    let ret_ty = make_named_type(&mut syntax, "u64");
+    let param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("boxed", 20),
+            type_reference: param_ty,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param]);
+
+    let boxed_ref = make_name_expr(&mut syntax, &["boxed"]);
+    let field_read = syntax
+        .expressions
+        .insert(ExpressionNode::Member(TableMemberExpression {
+            receiver: boxed_ref,
+            access_source_span: dummy_span(25, 36),
+            qualifier: None,
+            member: make_ident("inner", 31),
+            position: None,
+            case_variant: None,
+        }));
+    let tail_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(field_read));
+    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("unbox", 20),
+        parameters: params,
+        return_type: ret_ty,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("unbox", 20),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let box_sym = SymbolId::new(2).unwrap();
+    let t_sym = SymbolId::new(3).unwrap();
+    let machine_sym = SymbolId::new(4).unwrap();
+    resolved.bind_item_symbol(&dense_index, box_item, box_sym);
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+
+    let t_type = typed
+        .type_pool
+        .intern(TypeKind::GenericParam, t_sym.raw(), 0, 0);
+    let boxed_u64 = typed
+        .type_pool
+        .intern_generic_instance(box_sym.raw(), &[TypeId::U64.raw()]);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(generic_param_ty).unwrap(),
+        t_type,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(param_ty).unwrap(),
+        boxed_u64,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(ret_ty).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(boxed_ref).unwrap(), boxed_u64);
+    typed.bind_expression_type(
+        dense_index.expression_slot(field_read).unwrap(),
+        TypeId::U64,
+    );
+
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("generic data instance lowering should succeed");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
 }

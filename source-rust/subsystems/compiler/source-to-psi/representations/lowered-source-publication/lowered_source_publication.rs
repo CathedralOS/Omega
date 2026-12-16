@@ -15,7 +15,8 @@ pub mod source_roster;
 pub use compilation::{CallingPolicySelections, Compilation, ProgramEntryContractSelection};
 pub use correspondence::{
     DesignatedOperands, RequirementInvocation, RequirementReview, RequirementReviewMetadata,
-    RequirementService, SourceCorrespondence, SourceFormCorrespondence,
+    RequirementService, SourceCorrespondence, SourceDependencyCallSummary,
+    SourceFormCorrespondence,
 };
 
 use crate::issuer::LoweringIssuer;
