@@ -354,7 +354,7 @@ machine verify_async_forwarding_and_suspension(
                 false -> {
                     // Stage 5: Forwarded wait resolution & owned activation step (`sync_component_and_owned_steps`).
                     let forwarded: |sync_forwarding|::WaitResolveResult = |sync_forwarding|::resolve_forwarded_wait(
-                        @input.forward_nodes,
+                        @input.forward_nodes[..],
                         input.forward_entry_node
                     );
                     let transfer_kind: u64 = |sync_forwarding|::classify_owned_step_transfer(input.owned_step_spec);

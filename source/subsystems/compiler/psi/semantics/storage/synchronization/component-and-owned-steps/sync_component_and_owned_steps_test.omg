@@ -266,13 +266,22 @@ public machine test_component_path_and_cell_translation()
         s0,
         s0
     ];
-    let ok_res: |ct|::TranslateOutcome = |ct|::translate_cell(@prod_types, @prod_fields, @recv_types, @recv_fields, 1u64, 1u64, @path, 2u64);
+    let ok_res: |ct|::TranslateOutcome = |ct|::translate_cell(@prod_types[..], @prod_fields[..], @recv_types[..], @recv_fields[..], 1u64, 1u64, @path[..], 2u64);
     assert_true(ok_res.ok);
     assert_true(ok_res.len == 2u64);
     assert_true(ok_res.out0_kind == |ct|::SEG_FIXED_RANGE && ok_res.out0_b == 4u64);
     assert_true(ok_res.out1_kind == |ct|::SEG_FIELD && ok_res.out1_a == 99u64);
 
-    let bad_extent: |ct|::TranslateOutcome = |ct|::translate_cell(@prod_types, @prod_fields, @recv_types, @recv_fields, 1u64, 2u64, @path, 2u64);
+    let bad_extent: |ct|::TranslateOutcome = |ct|::translate_cell(
+        @prod_types[..],
+        @prod_fields[..],
+        @recv_types[..],
+        @recv_fields[..],
+        1u64,
+        2u64,
+        @path[..],
+        2u64
+    );
     assert_true(!bad_extent.ok);
 
     // translate_subject checks access agreement
@@ -318,8 +327,28 @@ public machine test_component_path_and_cell_translation()
         p0,
         p0
     ];
-    assert_true(|ct|::translate_subject(@prod_params, @recv_params_ok, 0u64, @prod_types, @prod_fields, @recv_types, @recv_fields, @path, 2u64).ok);
-    assert_true(!|ct|::translate_subject(@prod_params, @recv_params_bad, 0u64, @prod_types, @prod_fields, @recv_types, @recv_fields, @path, 2u64).ok);
+    assert_true(|ct|::translate_subject(
+        @prod_params[..],
+        @recv_params_ok[..],
+        0u64,
+        @prod_types[..],
+        @prod_fields[..],
+        @recv_types[..],
+        @recv_fields[..],
+        @path[..],
+        2u64
+    ).ok);
+    assert_true(!|ct|::translate_subject(
+        @prod_params[..],
+        @recv_params_bad[..],
+        0u64,
+        @prod_types[..],
+        @prod_fields[..],
+        @recv_types[..],
+        @recv_fields[..],
+        @path[..],
+        2u64
+    ).ok);
 
     // reference_matches: result type 2 is &Signal, input param type 1 with [FixedIndex(2)] has tip Signal (type 0)
     let empty_path: [|ct|::CompPathSeg; 4] = [s0, s0, s0, s0];
@@ -329,8 +358,8 @@ public machine test_component_path_and_cell_translation()
         s0,
         s0
     ];
-    assert_true(|ct|::reference_matches(@prod_types, @prod_fields, 2u64, @empty_path, 0u64, 1u64, @idx_path, 1u64));
-    assert_true(!|ct|::reference_matches(@prod_types, @prod_fields, 2u64, @empty_path, 0u64, 1u64, @empty_path, 0u64));
+    assert_true(|ct|::reference_matches(@prod_types[..], @prod_fields[..], 2u64, @empty_path[..], 0u64, 1u64, @idx_path[..], 1u64));
+    assert_true(!|ct|::reference_matches(@prod_types[..], @prod_fields[..], 2u64, @empty_path[..], 0u64, 1u64, @empty_path[..], 0u64));
     // Negative twins: SEG_OTHER or OOB FixedIndex on fixed array fails; empty path on absent root fails.
     let other_path: [|ct|::CompPathSeg; 4] = [
         |ct|::CompPathSeg { kind: |ct|::SEG_OTHER, a: 0u64, b: 0u64 },
@@ -344,9 +373,9 @@ public machine test_component_path_and_cell_translation()
         s0,
         s0
     ];
-    assert_true(!|ct|::reference_matches(@prod_types, @prod_fields, 2u64, @empty_path, 0u64, 1u64, @other_path, 1u64));
-    assert_true(!|ct|::reference_matches(@prod_types, @prod_fields, 2u64, @empty_path, 0u64, 1u64, @oob_idx_path, 1u64));
-    assert_true(!|ct|::translate_path(@prod_types, @prod_fields, @recv_types, @recv_fields, 99u64, 1u64, @empty_path, 0u64).ok);
+    assert_true(!|ct|::reference_matches(@prod_types[..], @prod_fields[..], 2u64, @empty_path[..], 0u64, 1u64, @other_path[..], 1u64));
+    assert_true(!|ct|::reference_matches(@prod_types[..], @prod_fields[..], 2u64, @empty_path[..], 0u64, 1u64, @oob_idx_path[..], 1u64));
+    assert_true(!|ct|::translate_path(@prod_types[..], @prod_fields[..], @recv_types[..], @recv_fields[..], 99u64, 1u64, @empty_path[..], 0u64).ok);
 }
 
 public machine test_selected_call_progress_and_forwarding_chains()
@@ -467,19 +496,19 @@ public machine test_selected_call_progress_and_forwarding_chains()
         n0
     ];
 
-    let r0: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes, 0u64);
+    let r0: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes[..], 0u64);
     assert_true(r0.found && r0.wait_tag == 35u64 && r0.hops == 2u64 && !r0.cycle_detected);
 
-    let r3: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes, 3u64);
+    let r3: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes[..], 3u64);
     assert_true(!r3.found && r3.cycle_detected && r3.hops == 1u64);
 
-    let r4: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes, 4u64);
+    let r4: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes[..], 4u64);
     assert_true(!r4.found && r4.cycle_detected && r4.hops == 2u64);
 
-    let r6: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes, 6u64);
+    let r6: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes[..], 6u64);
     assert_true(r6.found && r6.wait_tag == 10u64 && r6.hops == 1u64 && !r6.cycle_detected);
 
-    let r7: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes, 7u64);
+    let r7: |sf|::WaitResolveResult = |sf|::resolve_forwarded_wait(@nodes[..], 7u64);
     assert_true(!r7.found && !r7.cycle_detected);
 }
 
