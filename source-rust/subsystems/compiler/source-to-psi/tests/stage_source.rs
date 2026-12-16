@@ -4047,3 +4047,87 @@ fn conformance_evidence_members_retain_distinct_deferred_reach_across_forwarding
         "boundary requirement with omitted `reaches` must reject: {errors:?}"
     );
 }
+
+#[test]
+fn mismatched_domain_owner_in_generic_size_of_diagnoses_before_lowering() {
+    let package = PackageKeyIdentity::from_digest([0x7a; 32]).unwrap();
+    let positive = "
+        data Workspace { count: u64; }
+        domain Workspace::Storage;
+        data Run<P, T> { value: T; }
+
+        machine probe() -> u64 {
+            size_of::<Run<Workspace in Workspace::Storage, Workspace>>()
+        }
+    ";
+    let (files, root) = captured(package, positive);
+    compile(product(files, root, package, &[]).unwrap(), None)
+        .expect("matching domain owner inside generic size_of must compile");
+
+    // Negative twin 1: undeclared domain owner used in generic size_of must reject in Stage 03.
+    let undeclared_owner = "
+        data Workspace { count: u64; }
+        domain Other::Storage;
+        data Run<P, T> { value: T; }
+
+        machine probe() -> u64 {
+            size_of::<Run<Workspace in Other::Storage, Workspace>>()
+        }
+    ";
+    let (files, root) = captured(package, undeclared_owner);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None)
+        .expect_err("mismatched undeclared domain owner inside generic size_of must reject");
+    assert!(
+        errors.iter().any(|error| {
+            error.stage == Some(diagnostics::DiagnosticStage::Typing)
+                && error.message.contains("does not apply to type")
+                && error.message.contains("owner type `Other` is not declared")
+                && error.source_span.is_some()
+        }),
+        "expected Stage 03 carrier-mismatch diagnostic with source span, got: {errors:?}"
+    );
+
+    // Negative twin 2: declared wrong domain owner used in generic size_of must reject in Stage 03.
+    let declared_other_owner = "
+        data Workspace { count: u64; }
+        data Other { count: u64; }
+        domain Other::Storage;
+        data Run<P, T> { value: T; }
+
+        machine probe() -> u64 {
+            size_of::<Run<Workspace in Other::Storage, Workspace>>()
+        }
+    ";
+    let (files, root) = captured(package, declared_other_owner);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None)
+        .expect_err("mismatched declared domain owner inside generic size_of must reject");
+    assert!(
+        errors.iter().any(|error| {
+            error.stage == Some(diagnostics::DiagnosticStage::Typing)
+                && error.message.contains("does not apply to type")
+                && error.source_span.is_some()
+        }),
+        "expected Stage 03 carrier-mismatch diagnostic with source span, got: {errors:?}"
+    );
+
+    // Negative twin 3: unused domain with an undeclared owner type rejects cleanly (no ICE).
+    let unused_undeclared_owner = "
+        data Workspace { count: u64; }
+        domain Workspace::Storage;
+        domain Other::Storage;
+        data Run<P, T> { value: T; }
+
+        machine probe() -> u64 {
+            size_of::<Run<Workspace in Workspace::Storage, Workspace>>()
+        }
+    ";
+    let (files, root) = captured(package, unused_undeclared_owner);
+    let errors = compile(product(files, root, package, &[]).unwrap(), None)
+        .expect_err("domain with undeclared owner type must reject");
+    assert!(
+        errors
+            .iter()
+            .all(|error| !error.message.contains("internal compiler error")),
+        "unused domain with undeclared owner must not ICE, got: {errors:?}"
+    );
+}

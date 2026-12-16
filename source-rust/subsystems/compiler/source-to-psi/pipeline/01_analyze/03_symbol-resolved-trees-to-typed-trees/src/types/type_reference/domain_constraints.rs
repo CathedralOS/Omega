@@ -436,7 +436,7 @@ fn written_domain_candidates(
     match reference {
         Some(at)
             if visible.iter().all(|family| {
-                closed_domain_carriers(program, family, carrier, &constraint.arguments)
+                closed_domain_carriers(source, program, family, carrier, &constraint.arguments)
             }) =>
         {
             let application = if constraint.arguments.is_empty() {
@@ -450,12 +450,34 @@ fn written_domain_candidates(
                     .join(", ");
                 format!("{name}<{arguments}>")
             };
-            Err(Diagnostic::error(format!(
-                "domain `{application}` does not apply to type `{}`",
-                program.display_type_reference_with_constraints(carrier),
-            ))
-            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
-            .with_source_span(at))
+            let undeclared_owner = match visible.as_slice() {
+                [family] => {
+                    source
+                        .domain_definition_by_symbol(family.symbol)
+                        .and_then(|definition| {
+                            crate::types::undeclared_type_names::undeclared_type_name(
+                                source,
+                                &definition.target_type,
+                            )
+                        })
+                }
+                _ => None,
+            };
+            let message = if let Some(owner) = undeclared_owner {
+                format!(
+                    "domain `{application}` does not apply to type `{}` (owner type `{}` is not declared)",
+                    program.display_type_reference_with_constraints(carrier),
+                    owner.as_str(),
+                )
+            } else {
+                format!(
+                    "domain `{application}` does not apply to type `{}`",
+                    program.display_type_reference_with_constraints(carrier),
+                )
+            };
+            Err(Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
+                .with_source_span(at))
         }
         _ => Ok((Vec::new(), false)),
     }
@@ -482,8 +504,10 @@ fn check_domain_arity(
 }
 
 /// A closed application can be diagnosed as a carrier mismatch only when
-/// its input and its substituted declaration target have resolved owners.
+/// its input has a resolved owner and its substituted declaration target
+/// either has a resolved owner or names an undeclared plain type.
 fn closed_domain_carriers(
+    source: &SymbolResolvedTrees,
     program: &TypedTrees,
     family: &DomainDefinition,
     carrier: crate::source_state::types::TypeReferenceHandle,
@@ -524,23 +548,38 @@ fn closed_domain_carriers(
         .zip(arguments)
         .map(|(parameter, argument)| (parameter.symbol, *argument))
         .collect::<Vec<_>>();
-    index_argument_is_closed_with_substitutions(program, family.target_type, &substitutions)
-        && [
-            (carrier, &[][..]),
-            (family.target_type, substitutions.as_slice()),
-        ]
-        .into_iter()
-        .all(|(reference, bindings)| {
-            program
-                .exact_owner_type_identity(ExactOwnerTypeIdentityRequest {
-                    type_reference: reference,
-                    substitutions: bindings,
-                    lifetime_scope: None,
-                    binders: &[],
-                    exact_toolchain_sources: &[],
-                })
-                .is_some()
+    let has_resolved_carrier = program
+        .exact_owner_type_identity(ExactOwnerTypeIdentityRequest {
+            type_reference: carrier,
+            substitutions: &[],
+            lifetime_scope: None,
+            binders: &[],
+            exact_toolchain_sources: &[],
         })
+        .is_some();
+    if !has_resolved_carrier
+        || !index_argument_is_closed_with_substitutions(program, family.target_type, &substitutions)
+    {
+        return false;
+    }
+    program
+        .exact_owner_type_identity(ExactOwnerTypeIdentityRequest {
+            type_reference: family.target_type,
+            substitutions: substitutions.as_slice(),
+            lifetime_scope: None,
+            binders: &[],
+            exact_toolchain_sources: &[],
+        })
+        .is_some()
+        || source
+            .domain_definition_by_symbol(family.symbol)
+            .is_some_and(|definition| {
+                crate::types::undeclared_type_names::undeclared_type_name(
+                    source,
+                    &definition.target_type,
+                )
+                .is_some()
+            })
 }
 
 pub(crate) fn select_domain_candidates(
