@@ -2496,9 +2496,12 @@ machine check_instruction(
             workspace.collection_lengths[inst_slot] = |cverdict|::unsigned_interval(inst.arg_b as u64, inst.arg_b as u64);
         },
         op == |lpir|::OP_BOUNDARY_CALL -> {
-            match inst.imm_u64 <= |lpir|::MAX_LOWERED_ARGS && valid_boundary_call(program, typed, inst) && valid_selection(program, typed, inst) {
-                true -> check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict),
-                false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a)
+            match {
+                inst.imm_u64 > |lpir|::MAX_LOWERED_ARGS || !valid_boundary_call(program, typed, inst) || !valid_selection(program, typed, inst) ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, inst.arg_a),
+                !|call_progress|::permits_requirement(program, typed, machine_idx, inst.arg_a) ->
+                    |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, inst.arg_a),
+                _ -> check_arg_list(program, typed, inst, inst_id, block_local_slot, machine_idx, block_idx, states, workspace, verdict)
             };
         },
         op == |lpir|::OP_CALL -> {

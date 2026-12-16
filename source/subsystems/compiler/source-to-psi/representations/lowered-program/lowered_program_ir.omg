@@ -275,6 +275,11 @@ public data ServiceClosure {
 public data LoweredProgram {
     service_closures: [ServiceClosure; MAX_SERVICE_REACH];
     service_closure_count: u64;
+    // Nonempty fixed ceilings are keyed by the resolved requirement,
+    // independently of how many applications or call sites use it.
+    requirement_reach: ServiceRows;
+    requirement_members: [u32; MAX_LOWERED_MACHINES];
+    requirement_count: u64;
     reach: ServiceRows;
     entries: ServiceRows;
     result_fields: [ResultFieldIdentity; MAX_LOWERED_MACHINES];
@@ -340,10 +345,32 @@ public machine record_refusal(
     }
 }
 
+public machine requirement_id(
+    program: @LoweredProgram,
+    member: u32
+) -> u64 {
+    lookup(@program.requirement_members[..], member, program.requirement_count)
+
+    machine lookup(
+        members: @[u32],
+        member: u32,
+        n: u64
+    ) -> u64
+        terminates by n
+    {
+        transition {
+            n == 0 || n > members.length -> 0,
+            members[n - 1] == member -> n,
+            _ -> lookup(members, member, n - 1)
+        }
+    }
+}
+
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
     program.zeroable_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
+    program.requirement_count = 0;
     program.service_closure_count = 0;
     program.reach.authored = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.reach.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();

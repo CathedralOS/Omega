@@ -299,13 +299,14 @@ public machine close(
     graph.used = 0;
     transition {
         !add_subjects(@mutable graph, resolved, resolved.symbol_count as u64) -> false,
-        resolved.boundary_parent_count == 0 && graph.count == 0 -> true,
+        resolved.boundary_parent_count == 0 && graph.count == 0 && program.requirement_count == 0 -> true,
+        !add_rows(@mutable graph, @program.requirement_reach, program.requirement_count) -> false,
         !add_rows(@mutable graph, @program.reach, n) || !add_rows(@mutable graph, @program.entries, n) -> false,
         resolved.boundary_parent_count != 0 && !add_calls(@mutable graph, typed, @program.insts[..], program.inst_count as u64) -> false,
         !expand(@mutable graph, resolved, 0) || !retain(@graph, @mutable program.service_closures[..], graph.count) -> false,
         _ -> {
             program.service_closure_count = graph.count;
-            close_rows(@graph, @mutable program.reach, n)
+            close_rows(@graph, @mutable program.requirement_reach, program.requirement_count) && close_rows(@graph, @mutable program.reach, n)
         }
     }
 }

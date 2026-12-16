@@ -3,6 +3,7 @@
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
 use {prepared_typed_trees_to_lowered_program}/read/proofs/parameter_bounds.omg;
+use {prepared_typed_trees_to_lowered_program}/service_ceilings.omg;
 use {prepared_typed_trees_to_lowered_program}/read/storage/record_storage.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
@@ -90,6 +91,24 @@ machine emit(
                         },
                         _ -> {}
                     },
+                (Pass::Records, |parser|::Root::Trait { declaration }) -> {
+                    match declaration.is_boundary {
+                        true -> {
+                            let owner: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_TRAIT);
+                            |service_ceilings|::retain_requirements(
+                                @roots.tables.type_references,
+                                resolved,
+                                typed,
+                                @roots.signatures,
+                                declaration.machines,
+                                owner,
+                                program,
+                                0
+                            );
+                        },
+                        false -> {}
+                    };
+                },
                 (Pass::Machines, |parser|::Root::Machine { declaration }) -> {
                     let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_MACHINE);
                     match {
