@@ -2223,6 +2223,63 @@ public machine test_inline_bitmask_fast_path_and_spill_over_64()
     require_ok(!left_set.has_spill && left_set.spill_word_count == 0u64);
 }
 
+public machine test_call_graph_follows_only_unique_immutable_rank_initializers()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let ty: u32 = |tside|::TYPE_U64;
+    let rank: u32 = |lpir|::append_local(@mutable program, 1, ty, true, false);
+    let next: u32 = |lpir|::append_local(@mutable program, 2, ty, false, false);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let param: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, ty, rank, 0, 0);
+    let one: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, ty, 0, 0, 1);
+    let sub: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_SUB, ty, param, one, 0);
+    _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_STORE_LOCAL, ty, next, sub, 0);
+    _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, ty, 0, 0, 0);
+    let loaded: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, ty, next, 0, 0);
+    require_ok(|lpir|::append_arg(@mutable program, loaded));
+    let call: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 1, 0, 1);
+    |lpir|::set_block_terminator(@mutable program, block, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        param_count: 1,
+        local_count: 2,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: block,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 1;
+    program.progress[0].rank_local = rank;
+    require_ok(sub == 3 && descends(@program, @typed, call, true));
+    require_ok(!descends(@program, @typed, call, false));
+    program.locals[1].is_mutable = true;
+    require_ok(!descends(@program, @typed, call, true));
+    program.locals[1].is_mutable = false;
+    program.insts[4] = program.insts[3];
+    require_ok(!descends(@program, @typed, call, true));
+
+    machine descends(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        call: u32,
+        proved: bool
+    ) -> bool {
+        mutable graph: |progress|::CallGraph;
+        mutable verdict: |cverdict|::CheckedProgramVerdict;
+        |cverdict|::init_checked_verdict(@mutable verdict);
+        verdict.exact_arithmetic_proved[2] = proved;
+        |progress|::record(@mutable graph, program, typed, 1, 1, 1, call, @mutable verdict);
+        |progress|::check(@mutable graph, 1, @mutable verdict);
+        |cverdict|::is_ok(@verdict)
+    }
+}
+
 public machine test_deadlock_graph_gated_skip_cycles_and_csr_spill()
     satisfies CheckLoweredTests::run
     crashes? Trap
