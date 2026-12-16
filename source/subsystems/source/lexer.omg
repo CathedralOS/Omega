@@ -1801,23 +1801,67 @@ machine ident_simd_stops(
     mutable is_id: [u8; 16];
     mutable m: [u32; 1];
     let vcase: [u8; 16] = SPLAT_CASE_BIT;
-    asm { vpor vlow, vc, vcase }
+    vpor(@write vlow, @vc, @vcase);
     let va: [u8; 16] = SPLAT_LOWER_A;
-    asm { vpsubb aoff, vlow, va }
+    vpsubb(@write aoff, @vlow, @va);
     let vaspan: [u8; 16] = SPLAT_ALPHA_SPAN;
-    asm { vpminub amin, aoff, vaspan }
-    asm { vpcmpeqb is_a, amin, aoff }
+    vpminub(@write amin, @aoff, @vaspan);
+    vpcmpeqb(@write is_a, @amin, @aoff);
     let v0: [u8; 16] = SPLAT_DIGIT_0;
-    asm { vpsubb doff, vc, v0 }
+    vpsubb(@write doff, @vc, @v0);
     let vdspan: [u8; 16] = SPLAT_DIGIT_SPAN;
-    asm { vpminub dmin, doff, vdspan }
-    asm { vpcmpeqb is_d, dmin, doff }
-    asm { vpor is_ad, is_a, is_d }
+    vpminub(@write dmin, @doff, @vdspan);
+    vpcmpeqb(@write is_d, @dmin, @doff);
+    vpor(@write is_ad, @is_a, @is_d);
     let vu: [u8; 16] = SPLAT_UNDER;
-    asm { vpcmpeqb is_u, vc, vu }
-    asm { vpor is_id, is_ad, is_u }
-    asm { vpmovmskb m, is_id }
+    vpcmpeqb(@write is_u, @vc, @vu);
+    vpor(@write is_id, @is_ad, @is_u);
+    vpmovmskb(@write m, @is_id);
     m[0] ^ 65535u32
+}
+
+asm machine vpor(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpor $destination, left, right;
+    ret;
+}
+
+asm machine vpsubb(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpsubb $destination, left, right;
+    ret;
+}
+
+asm machine vpminub(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpminub $destination, left, right;
+    ret;
+}
+
+asm machine vpcmpeqb(
+    destination: @write [u8; 16],
+    left: @[u8; 16],
+    right: @[u8; 16]
+) {
+    vpcmpeqb $destination, left, right;
+    ret;
+}
+
+asm machine vpmovmskb(
+    destination: @write [u32; 1],
+    source: @[u8; 16]
+) {
+    vpmovmskb $destination, source;
+    ret;
 }
 
 // Inline 16-byte SIMD identifier scanner matching Rust's `identifier_tail_len`.
@@ -2013,17 +2057,17 @@ machine scan(
         mutable is_ws: [u8; 16];
         mutable m: [u32; 1];
         let vsp: [u8; 16] = SPLAT_SPACE;
-        asm { vpcmpeqb eq_sp, vc, vsp }
+        vpcmpeqb(@write eq_sp, @vc, @vsp);
         let vnl: [u8; 16] = SPLAT_NL;
-        asm { vpcmpeqb eq_nl, vc, vnl }
-        asm { vpor or0, eq_sp, eq_nl }
+        vpcmpeqb(@write eq_nl, @vc, @vnl);
+        vpor(@write or0, @eq_sp, @eq_nl);
         let vtb: [u8; 16] = SPLAT_TAB;
-        asm { vpcmpeqb eq_tb, vc, vtb }
+        vpcmpeqb(@write eq_tb, @vc, @vtb);
         let vcr: [u8; 16] = SPLAT_CR;
-        asm { vpcmpeqb eq_cr, vc, vcr }
-        asm { vpor or1, eq_tb, eq_cr }
-        asm { vpor is_ws, or0, or1 }
-        asm { vpmovmskb m, is_ws }
+        vpcmpeqb(@write eq_cr, @vc, @vcr);
+        vpor(@write or1, @eq_tb, @eq_cr);
+        vpor(@write is_ws, @or0, @or1);
+        vpmovmskb(@write m, @is_ws);
         m[0] ^ 65535u32
     }
 
@@ -2260,14 +2304,14 @@ machine scan(
         mutable m2: [u32; 1];
         mutable m3: [u32; 1];
         mutable m4: [u32; 1];
-        asm { vpcmpeqb eq_q, vc, vq }
-        asm { vpcmpeqb eq_bs, vc, vbs }
-        asm { vpcmpeqb eq_nl, vc, vnl }
-        asm { vpcmpeqb eq_nul, vc, vnul }
-        asm { vpmovmskb m1, eq_q }
-        asm { vpmovmskb m2, eq_bs }
-        asm { vpmovmskb m3, eq_nl }
-        asm { vpmovmskb m4, eq_nul }
+        vpcmpeqb(@write eq_q, @vc, @vq);
+        vpcmpeqb(@write eq_bs, @vc, @vbs);
+        vpcmpeqb(@write eq_nl, @vc, @vnl);
+        vpcmpeqb(@write eq_nul, @vc, @vnul);
+        vpmovmskb(@write m1, @eq_q);
+        vpmovmskb(@write m2, @eq_bs);
+        vpmovmskb(@write m3, @eq_nl);
+        vpmovmskb(@write m4, @eq_nul);
         m1[0] | m2[0] | m3[0] | m4[0]
     }
 
@@ -2415,8 +2459,8 @@ machine scan(
         let nl: [u8; 16] = SPLAT_NL;
         mutable eq: [u8; 16];
         mutable m: [u32; 1];
-        asm { vpcmpeqb eq, vc, nl }
-        asm { vpmovmskb m, eq }
+        vpcmpeqb(@write eq, @vc, @nl);
+        vpmovmskb(@write m, @eq);
         m[0]
     }
 

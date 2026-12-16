@@ -119,8 +119,19 @@ public machine add(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     mutable values: [f32; 16];
-    asm { add_f32x16 values, left.values, right.values }
+    add_f32x16(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine add_f32x16(
+    destination: @write [f32; 16],
+    left: @|simd|::Lanes<f32, 16>,
+    right: @|simd|::Lanes<f32, 16>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
+{
+    add_f32x16 $destination, left.values, right.values;
+    ret;
 }
 
 public machine sub(
@@ -145,8 +156,19 @@ public machine mul(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
 {
     mutable values: [f32; 16];
-    asm { mul_f32x16 values, left.values, right.values }
+    mul_f32x16(@write values, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine mul_f32x16(
+    destination: @write [f32; 16],
+    left: @|simd|::Lanes<f32, 16>,
+    right: @|simd|::Lanes<f32, 16>
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx)
+{
+    mul_f32x16 $destination, left.values, right.values;
+    ret;
 }
 
 public machine fma(
@@ -158,8 +180,20 @@ public machine fma(
         || (|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma))
 {
     mutable values: [f32; 16];
-    asm { fma_f32x16 values, accumulator.values, left.values, right.values }
+    fma_f32x16(@write values, accumulator, left, right);
     |simd|::Lanes { values: values }
+}
+
+asm machine fma_f32x16(
+    destination: @write [f32; 16],
+    left: @|simd|::Lanes<f32, 16>,
+    right: @|simd|::Lanes<f32, 16>,
+    third: @|simd|::Lanes<f32, 16>
+)
+    crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2))
+{
+    fma_f32x16 $destination, left.values, right.values, third.values;
+    ret;
 }
 
 public machine abs(

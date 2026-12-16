@@ -175,8 +175,17 @@ public machine vcombine_u8(
     high: @Uint8x8
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vconcat_u8x8 out, low.lanes, high.lanes }
+    vconcat_u8x8(@write out, low, high);
     Uint8x16 { lanes: out }
+}
+
+asm machine vconcat_u8x8(
+    destination: @write [u8; 16],
+    left: @Uint8x8,
+    right: @Uint8x8
+) {
+    vconcat_u8x8 $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vget_low_u8(
@@ -217,8 +226,16 @@ public machine vreinterpretq_u32_u8(
     a: @Uint8x16
 ) -> Uint32x4 {
     mutable out: [u32; 4];
-    asm { vload_le_u32x4 out, a.lanes }
+    vload_le_u32x4(@write out, a);
     Uint32x4 { lanes: out }
+}
+
+asm machine vload_le_u32x4(
+    destination: @write [u32; 4],
+    source: @Uint8x16
+) {
+    vload_le_u32x4 $destination, source.lanes;
+    ret;
 }
 
 public machine vreinterpretq_u8_u32(
@@ -432,39 +449,44 @@ public machine vst1q_u32_array(
     $destination = value.lanes;
 }
 
-public machine vld3q_u8_planar(
+public asm machine vld3q_u8_planar(
     source: @[u8; 48],
     destination: @mutable [u8; 48]
 ) {
-    asm { vdeinterleave3_u8x16 $destination, source }
+    vdeinterleave3_u8x16 $destination, source;
+    ret;
 }
 
-public machine vst3q_u8_planar(
+public asm machine vst3q_u8_planar(
     source: @[u8; 48],
     destination: @mutable [u8; 48]
 ) {
-    asm { vinterleave3_u8x16 $destination, source }
+    vinterleave3_u8x16 $destination, source;
+    ret;
 }
 
-public machine vld4q_u8_planar(
+public asm machine vld4q_u8_planar(
     source: @[u8; 64],
     destination: @mutable [u8; 64]
 ) {
-    asm { vdeinterleave4_u8x16 $destination, source }
+    vdeinterleave4_u8x16 $destination, source;
+    ret;
 }
 
-public machine vst4q_u8_planar(
+public asm machine vst4q_u8_planar(
     source: @[u8; 64],
     destination: @mutable [u8; 64]
 ) {
-    asm { vinterleave4_u8x16 $destination, source }
+    vinterleave4_u8x16 $destination, source;
+    ret;
 }
 
-public machine vst4_u8_planar(
+public asm machine vst4_u8_planar(
     source: @[u8; 32],
     destination: @mutable [u8; 32]
 ) {
-    asm { vinterleave4_u8x8 $destination, source }
+    vinterleave4_u8x8 $destination, source;
+    ret;
 }
 
 public machine vld1q_u8(
@@ -573,7 +595,7 @@ public machine vld3q_u8(
     source: @[u8; 48]
 ) -> Uint8x16x3 {
     mutable planar: [u8; 48];
-    asm { vdeinterleave3_u8x16 planar, source }
+    vdeinterleave3_u8x16(@write planar, source);
     Uint8x16x3 {
         v0: Uint8x16 {
             lanes: [
@@ -638,6 +660,14 @@ public machine vld3q_u8(
     }
 }
 
+asm machine vdeinterleave3_u8x16(
+    destination: @write [u8; 48],
+    source: @[u8; 48]
+) {
+    vdeinterleave3_u8x16 $destination, source;
+    ret;
+}
+
 public machine vst3q_u8_lanes(
     destination: @mutable [u8; 48],
     v0: @Uint8x16,
@@ -697,7 +727,15 @@ public machine vst3q_u8_lanes(
         l2[14],
         l2[15]
     ];
-    asm { vinterleave3_u8x16 $destination, planar }
+    vinterleave3_u8x16(destination, @planar);
+}
+
+asm machine vinterleave3_u8x16(
+    destination: @mutable [u8; 48],
+    source: @[u8; 48]
+) {
+    vinterleave3_u8x16 $destination, source;
+    ret;
 }
 
 public machine vst3q_u8(
@@ -757,14 +795,14 @@ public machine vst3q_u8(
         l2[14],
         l2[15]
     ];
-    asm { vinterleave3_u8x16 $destination, planar }
+    vinterleave3_u8x16(destination, @planar);
 }
 
 public machine vld4q_u8(
     source: @[u8; 64]
 ) -> Uint8x16x4 {
     mutable planar: [u8; 64];
-    asm { vdeinterleave4_u8x16 planar, source }
+    vdeinterleave4_u8x16(@write planar, source);
     Uint8x16x4 {
         v0: Uint8x16 {
             lanes: [
@@ -849,6 +887,14 @@ public machine vld4q_u8(
     }
 }
 
+asm machine vdeinterleave4_u8x16(
+    destination: @write [u8; 64],
+    source: @[u8; 64]
+) {
+    vdeinterleave4_u8x16 $destination, source;
+    ret;
+}
+
 public machine vst4q_u8_lanes(
     destination: @mutable [u8; 64],
     v0: @Uint8x16,
@@ -926,7 +972,15 @@ public machine vst4q_u8_lanes(
         l3.lanes[14],
         l3.lanes[15]
     ];
-    asm { vinterleave4_u8x16 $destination, planar }
+    vinterleave4_u8x16(destination, @planar);
+}
+
+asm machine vinterleave4_u8x16(
+    destination: @mutable [u8; 64],
+    source: @[u8; 64]
+) {
+    vinterleave4_u8x16 $destination, source;
+    ret;
 }
 
 public machine vst4q_u8(
@@ -1003,7 +1057,7 @@ public machine vst4q_u8(
         l3[14],
         l3[15]
     ];
-    asm { vinterleave4_u8x16 $destination, planar }
+    vinterleave4_u8x16(destination, @planar);
 }
 
 public machine vst4_u8_lanes(
@@ -1051,7 +1105,15 @@ public machine vst4_u8_lanes(
         l3[6],
         l3[7]
     ];
-    asm { vinterleave4_u8x8 $destination, planar }
+    vinterleave4_u8x8(destination, @planar);
+}
+
+asm machine vinterleave4_u8x8(
+    destination: @mutable [u8; 32],
+    source: @[u8; 32]
+) {
+    vinterleave4_u8x8 $destination, source;
+    ret;
 }
 
 // --- NEON 8-bit ops ---
@@ -1061,8 +1123,17 @@ public machine vaddq_u8(
     b: @Uint8x16
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vpaddb out, a.lanes, b.lanes }
+    vpaddb(@write out, a, b);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpaddb(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpaddb $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vsubq_u8(
@@ -1070,8 +1141,17 @@ public machine vsubq_u8(
     b: @Uint8x16
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vpsubb out, a.lanes, b.lanes }
+    vpsubb(@write out, a, b);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpsubb(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpsubb $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vqaddq_u8(
@@ -1079,8 +1159,17 @@ public machine vqaddq_u8(
     b: @Uint8x16
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vpaddusb out, a.lanes, b.lanes }
+    vpaddusb(@write out, a, b);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpaddusb(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpaddusb $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vqsubq_u8(
@@ -1088,8 +1177,17 @@ public machine vqsubq_u8(
     b: @Uint8x16
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vpsubusb out, a.lanes, b.lanes }
+    vpsubusb(@write out, a, b);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpsubusb(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpsubusb $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vqaddq_s8(
@@ -1099,9 +1197,18 @@ public machine vqaddq_s8(
     let ua: Uint8x16 = vreinterpretq_u8_s8(a);
     let ub: Uint8x16 = vreinterpretq_u8_s8(b);
     mutable out: [u8; 16];
-    asm { vpaddsb out, ua.lanes, ub.lanes }
+    vpaddsb(@write out, @ua, @ub);
     let packed: Uint8x16 = Uint8x16 { lanes: out };
     vreinterpretq_s8_u8(@packed)
+}
+
+asm machine vpaddsb(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpaddsb $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vqsubq_s8(
@@ -1111,9 +1218,18 @@ public machine vqsubq_s8(
     let ua: Uint8x16 = vreinterpretq_u8_s8(a);
     let ub: Uint8x16 = vreinterpretq_u8_s8(b);
     mutable out: [u8; 16];
-    asm { vpsubsb out, ua.lanes, ub.lanes }
+    vpsubsb(@write out, @ua, @ub);
     let packed: Uint8x16 = Uint8x16 { lanes: out };
     vreinterpretq_s8_u8(@packed)
+}
+
+asm machine vpsubsb(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpsubsb $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vminq_u8(
@@ -1121,8 +1237,17 @@ public machine vminq_u8(
     b: @Uint8x16
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vpminub out, a.lanes, b.lanes }
+    vpminub(@write out, a, b);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpminub(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpminub $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmaxq_u8(
@@ -1130,8 +1255,17 @@ public machine vmaxq_u8(
     b: @Uint8x16
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vpmaxub out, a.lanes, b.lanes }
+    vpmaxub(@write out, a, b);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpmaxub(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpmaxub $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vrhaddq_u8(
@@ -1139,8 +1273,17 @@ public machine vrhaddq_u8(
     b: @Uint8x16
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vpavgb out, a.lanes, b.lanes }
+    vpavgb(@write out, a, b);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpavgb(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpavgb $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vminq_s8(
@@ -1152,9 +1295,20 @@ public machine vminq_s8(
     let ua: Uint8x16 = vreinterpretq_u8_s8(a);
     let ub: Uint8x16 = vreinterpretq_u8_s8(b);
     mutable out: [u8; 16];
-    asm { vpminsb out, ua.lanes, ub.lanes }
+    vpminsb(@write out, @ua, @ub);
     let packed: Uint8x16 = Uint8x16 { lanes: out };
     vreinterpretq_s8_u8(@packed)
+}
+
+asm machine vpminsb(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpminsb $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmaxq_s8(
@@ -1166,9 +1320,20 @@ public machine vmaxq_s8(
     let ua: Uint8x16 = vreinterpretq_u8_s8(a);
     let ub: Uint8x16 = vreinterpretq_u8_s8(b);
     mutable out: [u8; 16];
-    asm { vpmaxsb out, ua.lanes, ub.lanes }
+    vpmaxsb(@write out, @ua, @ub);
     let packed: Uint8x16 = Uint8x16 { lanes: out };
     vreinterpretq_s8_u8(@packed)
+}
+
+asm machine vpmaxsb(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpmaxsb $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vabsq_s8(
@@ -1178,9 +1343,19 @@ public machine vabsq_s8(
 {
     let ua: Uint8x16 = vreinterpretq_u8_s8(a);
     mutable out: [u8; 16];
-    asm { vpabsb out, ua.lanes }
+    vpabsb(@write out, @ua);
     let packed: Uint8x16 = Uint8x16 { lanes: out };
     vreinterpretq_s8_u8(@packed)
+}
+
+asm machine vpabsb(
+    destination: @write [u8; 16],
+    source: @Uint8x16
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
+    vpabsb $destination, source.lanes;
+    ret;
 }
 
 public machine vceqq_u8(
@@ -1188,8 +1363,17 @@ public machine vceqq_u8(
     b: @Uint8x16
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vpcmpeqb out, a.lanes, b.lanes }
+    vpcmpeqb(@write out, a, b);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpcmpeqb(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpcmpeqb $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vandq_u8(
@@ -1197,8 +1381,17 @@ public machine vandq_u8(
     b: @Uint8x16
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vpand_u8x16 out, a.lanes, b.lanes }
+    vpand_u8x16(@write out, a, b);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpand_u8x16(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpand_u8x16 $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vorrq_u8(
@@ -1206,8 +1399,17 @@ public machine vorrq_u8(
     b: @Uint8x16
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vpor out, a.lanes, b.lanes }
+    vpor(@write out, a, b);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpor(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpor $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine veorq_u8(
@@ -1215,8 +1417,17 @@ public machine veorq_u8(
     b: @Uint8x16
 ) -> Uint8x16 {
     mutable out: [u8; 16];
-    asm { vpxor out, a.lanes, b.lanes }
+    vpxor(@write out, a, b);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpxor(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+) {
+    vpxor $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vqtbl1q_u8(
@@ -1226,8 +1437,19 @@ public machine vqtbl1q_u8(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
-    asm { vpshufb out, table.lanes, indices.lanes }
+    vpshufb(@write out, table, indices);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpshufb(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
+    vpshufb $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vtbl2q_u8(
@@ -1238,8 +1460,20 @@ public machine vtbl2q_u8(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
-    asm { vtbl2_u8x16 out, t0.lanes, t1.lanes, indices.lanes }
+    vtbl2_u8x16(@write out, t0, t1, indices);
     Uint8x16 { lanes: out }
+}
+
+asm machine vtbl2_u8x16(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16,
+    third: @Uint8x16
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
+    vtbl2_u8x16 $destination, left.lanes, right.lanes, third.lanes;
+    ret;
 }
 
 // --- NEON 16-bit ops ---
@@ -1249,8 +1483,17 @@ public machine vaddq_s16(
     b: @Int16x8
 ) -> Int16x8 {
     mutable out: [i16; 8];
-    asm { vpaddw out, a.lanes, b.lanes }
+    vpaddw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpaddw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpaddw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vsubq_s16(
@@ -1258,8 +1501,17 @@ public machine vsubq_s16(
     b: @Int16x8
 ) -> Int16x8 {
     mutable out: [i16; 8];
-    asm { vpsubw out, a.lanes, b.lanes }
+    vpsubw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpsubw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpsubw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vqaddq_s16(
@@ -1267,8 +1519,17 @@ public machine vqaddq_s16(
     b: @Int16x8
 ) -> Int16x8 {
     mutable out: [i16; 8];
-    asm { vpaddsw out, a.lanes, b.lanes }
+    vpaddsw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpaddsw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpaddsw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vqsubq_s16(
@@ -1276,8 +1537,17 @@ public machine vqsubq_s16(
     b: @Int16x8
 ) -> Int16x8 {
     mutable out: [i16; 8];
-    asm { vpsubsw out, a.lanes, b.lanes }
+    vpsubsw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpsubsw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpsubsw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vqaddq_u16(
@@ -1287,9 +1557,18 @@ public machine vqaddq_u16(
     let sa: Int16x8 = vreinterpretq_s16_u16(a);
     let sb: Int16x8 = vreinterpretq_s16_u16(b);
     mutable out: [i16; 8];
-    asm { vpaddusw out, sa.lanes, sb.lanes }
+    vpaddusw(@write out, @sa, @sb);
     let packed: Int16x8 = Int16x8 { lanes: out };
     vreinterpretq_u16_s16(@packed)
+}
+
+asm machine vpaddusw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpaddusw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vqsubq_u16(
@@ -1299,9 +1578,18 @@ public machine vqsubq_u16(
     let sa: Int16x8 = vreinterpretq_s16_u16(a);
     let sb: Int16x8 = vreinterpretq_s16_u16(b);
     mutable out: [i16; 8];
-    asm { vpsubusw out, sa.lanes, sb.lanes }
+    vpsubusw(@write out, @sa, @sb);
     let packed: Int16x8 = Int16x8 { lanes: out };
     vreinterpretq_u16_s16(@packed)
+}
+
+asm machine vpsubusw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpsubusw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmulq_s16(
@@ -1309,8 +1597,17 @@ public machine vmulq_s16(
     b: @Int16x8
 ) -> Int16x8 {
     mutable out: [i16; 8];
-    asm { vpmullw out, a.lanes, b.lanes }
+    vpmullw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpmullw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpmullw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmulhq_s16(
@@ -1318,8 +1615,17 @@ public machine vmulhq_s16(
     b: @Int16x8
 ) -> Int16x8 {
     mutable out: [i16; 8];
-    asm { vpmulhw out, a.lanes, b.lanes }
+    vpmulhw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpmulhw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpmulhw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vqrdmulhq_s16(
@@ -1329,8 +1635,19 @@ public machine vqrdmulhq_s16(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [i16; 8];
-    asm { vpmulhrsw out, a.lanes, b.lanes }
+    vpmulhrsw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpmulhrsw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
+    vpmulhrsw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmulhq_u16(
@@ -1340,9 +1657,18 @@ public machine vmulhq_u16(
     let sa: Int16x8 = vreinterpretq_s16_u16(a);
     let sb: Int16x8 = vreinterpretq_s16_u16(b);
     mutable out: [i16; 8];
-    asm { vpmulhuw out, sa.lanes, sb.lanes }
+    vpmulhuw(@write out, @sa, @sb);
     let packed: Int16x8 = Int16x8 { lanes: out };
     vreinterpretq_u16_s16(@packed)
+}
+
+asm machine vpmulhuw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpmulhuw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vrhaddq_u16(
@@ -1352,9 +1678,18 @@ public machine vrhaddq_u16(
     let sa: Int16x8 = vreinterpretq_s16_u16(a);
     let sb: Int16x8 = vreinterpretq_s16_u16(b);
     mutable out: [i16; 8];
-    asm { vpavgw out, sa.lanes, sb.lanes }
+    vpavgw(@write out, @sa, @sb);
     let packed: Int16x8 = Int16x8 { lanes: out };
     vreinterpretq_u16_s16(@packed)
+}
+
+asm machine vpavgw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpavgw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmadd_s16_s32(
@@ -1362,8 +1697,17 @@ public machine vmadd_s16_s32(
     b: @Int16x8
 ) -> Int32x4 {
     mutable out: [i32; 4];
-    asm { vpmaddwd out, a.lanes, b.lanes }
+    vpmaddwd(@write out, a, b);
     Int32x4 { lanes: out }
+}
+
+asm machine vpmaddwd(
+    destination: @write [i32; 4],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpmaddwd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vabsq_s16(
@@ -1372,8 +1716,18 @@ public machine vabsq_s16(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [i16; 8];
-    asm { vpabsw out, a.lanes }
+    vpabsw(@write out, a);
     Int16x8 { lanes: out }
+}
+
+asm machine vpabsw(
+    destination: @write [i16; 8],
+    source: @Int16x8
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
+    vpabsw $destination, source.lanes;
+    ret;
 }
 
 public machine vabdq_s16(
@@ -1381,8 +1735,17 @@ public machine vabdq_s16(
     b: @Int16x8
 ) -> Int16x8 {
     mutable out: [i16; 8];
-    asm { vpabsdiffw out, a.lanes, b.lanes }
+    vpabsdiffw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpabsdiffw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpabsdiffw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vminq_s16(
@@ -1390,8 +1753,17 @@ public machine vminq_s16(
     b: @Int16x8
 ) -> Int16x8 {
     mutable out: [i16; 8];
-    asm { vpminsw out, a.lanes, b.lanes }
+    vpminsw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpminsw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpminsw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmaxq_s16(
@@ -1399,8 +1771,17 @@ public machine vmaxq_s16(
     b: @Int16x8
 ) -> Int16x8 {
     mutable out: [i16; 8];
-    asm { vpmaxsw out, a.lanes, b.lanes }
+    vpmaxsw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpmaxsw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpmaxsw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vminq_u16(
@@ -1412,9 +1793,20 @@ public machine vminq_u16(
     let sa: Int16x8 = vreinterpretq_s16_u16(a);
     let sb: Int16x8 = vreinterpretq_s16_u16(b);
     mutable out: [i16; 8];
-    asm { vpminuw out, sa.lanes, sb.lanes }
+    vpminuw(@write out, @sa, @sb);
     let packed: Int16x8 = Int16x8 { lanes: out };
     vreinterpretq_u16_s16(@packed)
+}
+
+asm machine vpminuw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpminuw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmaxq_u16(
@@ -1426,9 +1818,20 @@ public machine vmaxq_u16(
     let sa: Int16x8 = vreinterpretq_s16_u16(a);
     let sb: Int16x8 = vreinterpretq_s16_u16(b);
     mutable out: [i16; 8];
-    asm { vpmaxuw out, sa.lanes, sb.lanes }
+    vpmaxuw(@write out, @sa, @sb);
     let packed: Int16x8 = Int16x8 { lanes: out };
     vreinterpretq_u16_s16(@packed)
+}
+
+asm machine vpmaxuw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpmaxuw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vceqq_s16(
@@ -1436,8 +1839,17 @@ public machine vceqq_s16(
     b: @Int16x8
 ) -> Int16x8 {
     mutable out: [i16; 8];
-    asm { vpcmpeqw out, a.lanes, b.lanes }
+    vpcmpeqw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpcmpeqw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpcmpeqw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vcgtq_s16(
@@ -1445,8 +1857,17 @@ public machine vcgtq_s16(
     b: @Int16x8
 ) -> Int16x8 {
     mutable out: [i16; 8];
-    asm { vpcmpgtw out, a.lanes, b.lanes }
+    vpcmpgtw(@write out, a, b);
     Int16x8 { lanes: out }
+}
+
+asm machine vpcmpgtw(
+    destination: @write [i16; 8],
+    left: @Int16x8,
+    right: @Int16x8
+) {
+    vpcmpgtw $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vshrq_n_s16<const Count: u64>(
@@ -1455,8 +1876,18 @@ public machine vshrq_n_s16<const Count: u64>(
     requires Count < 16u64
 {
     mutable out: [i16; 8];
-    asm { vpsraw out, a.lanes, Count }
+    vpsraw::<Count>(@write out, a);
     Int16x8 { lanes: out }
+}
+
+asm machine vpsraw<const Count: u64>(
+    destination: @write [i16; 8],
+    left: @Int16x8
+)
+    requires Count < 16u64
+{
+    vpsraw $destination, left.lanes, Count;
+    ret;
 }
 
 public machine vshlq_n_s16<const Count: u64>(
@@ -1465,8 +1896,18 @@ public machine vshlq_n_s16<const Count: u64>(
     requires Count < 16u64
 {
     mutable out: [i16; 8];
-    asm { vpsllw out, a.lanes, Count }
+    vpsllw::<Count>(@write out, a);
     Int16x8 { lanes: out }
+}
+
+asm machine vpsllw<const Count: u64>(
+    destination: @write [i16; 8],
+    left: @Int16x8
+)
+    requires Count < 16u64
+{
+    vpsllw $destination, left.lanes, Count;
+    ret;
 }
 
 public machine vshlq_n_u16<const Count: u64>(
@@ -1476,7 +1917,7 @@ public machine vshlq_n_u16<const Count: u64>(
 {
     let sa: Int16x8 = vreinterpretq_s16_u16(a);
     mutable out: [i16; 8];
-    asm { vpsllw out, sa.lanes, Count }
+    vpsllw::<Count>(@write out, @sa);
     let packed: Int16x8 = Int16x8 { lanes: out };
     vreinterpretq_u16_s16(@packed)
 }
@@ -1488,9 +1929,19 @@ public machine vshrq_n_u16<const Count: u64>(
 {
     let sa: Int16x8 = vreinterpretq_s16_u16(a);
     mutable out: [i16; 8];
-    asm { vpsrlw out, sa.lanes, Count }
+    vpsrlw::<Count>(@write out, @sa);
     let packed: Int16x8 = Int16x8 { lanes: out };
     vreinterpretq_u16_s16(@packed)
+}
+
+asm machine vpsrlw<const Count: u64>(
+    destination: @write [i16; 8],
+    left: @Int16x8
+)
+    requires Count < 16u64
+{
+    vpsrlw $destination, left.lanes, Count;
+    ret;
 }
 
 // --- NEON 32-bit, DotProd, and rounding shifts ---
@@ -1500,8 +1951,17 @@ public machine vaddq_u32(
     b: @Uint32x4
 ) -> Uint32x4 {
     mutable out: [u32; 4];
-    asm { vpaddd out, a.lanes, b.lanes }
+    vpaddd(@write out, a, b);
     Uint32x4 { lanes: out }
+}
+
+asm machine vpaddd(
+    destination: @write [u32; 4],
+    left: @Uint32x4,
+    right: @Uint32x4
+) {
+    vpaddd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vsubq_u32(
@@ -1509,8 +1969,17 @@ public machine vsubq_u32(
     b: @Uint32x4
 ) -> Uint32x4 {
     mutable out: [u32; 4];
-    asm { vpsubd out, a.lanes, b.lanes }
+    vpsubd(@write out, a, b);
     Uint32x4 { lanes: out }
+}
+
+asm machine vpsubd(
+    destination: @write [u32; 4],
+    left: @Uint32x4,
+    right: @Uint32x4
+) {
+    vpsubd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vceqq_u32(
@@ -1518,8 +1987,17 @@ public machine vceqq_u32(
     b: @Uint32x4
 ) -> Uint32x4 {
     mutable out: [u32; 4];
-    asm { vpcmpeqd out, a.lanes, b.lanes }
+    vpcmpeqd(@write out, a, b);
     Uint32x4 { lanes: out }
+}
+
+asm machine vpcmpeqd(
+    destination: @write [u32; 4],
+    left: @Uint32x4,
+    right: @Uint32x4
+) {
+    vpcmpeqd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vcgtq_s32(
@@ -1527,7 +2005,7 @@ public machine vcgtq_s32(
     b: @Int32x4
 ) -> Uint32x4 {
     mutable out: [i32; 4];
-    asm { vpcmpgtd out, a.lanes, b.lanes }
+    vpcmpgtd(@write out, a, b);
     Uint32x4 {
         lanes: [
             |convert|::narrow_i32_to_u32_wrapping(out[0]),
@@ -1538,13 +2016,31 @@ public machine vcgtq_s32(
     }
 }
 
+asm machine vpcmpgtd(
+    destination: @write [i32; 4],
+    left: @Int32x4,
+    right: @Int32x4
+) {
+    vpcmpgtd $destination, left.lanes, right.lanes;
+    ret;
+}
+
 public machine vaddq_s32(
     a: @Int32x4,
     b: @Int32x4
 ) -> Int32x4 {
     mutable out: [i32; 4];
-    asm { vpaddd_i32 out, a.lanes, b.lanes }
+    vpaddd_i32(@write out, a, b);
     Int32x4 { lanes: out }
+}
+
+asm machine vpaddd_i32(
+    destination: @write [i32; 4],
+    left: @Int32x4,
+    right: @Int32x4
+) {
+    vpaddd_i32 $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vsubq_s32(
@@ -1552,8 +2048,17 @@ public machine vsubq_s32(
     b: @Int32x4
 ) -> Int32x4 {
     mutable out: [i32; 4];
-    asm { vpsubd_i32 out, a.lanes, b.lanes }
+    vpsubd_i32(@write out, a, b);
     Int32x4 { lanes: out }
+}
+
+asm machine vpsubd_i32(
+    destination: @write [i32; 4],
+    left: @Int32x4,
+    right: @Int32x4
+) {
+    vpsubd_i32 $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmulq_s32(
@@ -1563,8 +2068,19 @@ public machine vmulq_s32(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [i32; 4];
-    asm { vpmulld out, a.lanes, b.lanes }
+    vpmulld(@write out, a, b);
     Int32x4 { lanes: out }
+}
+
+asm machine vpmulld(
+    destination: @write [i32; 4],
+    left: @Int32x4,
+    right: @Int32x4
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpmulld $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vminq_s32(
@@ -1574,8 +2090,19 @@ public machine vminq_s32(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [i32; 4];
-    asm { vpminsd out, a.lanes, b.lanes }
+    vpminsd(@write out, a, b);
     Int32x4 { lanes: out }
+}
+
+asm machine vpminsd(
+    destination: @write [i32; 4],
+    left: @Int32x4,
+    right: @Int32x4
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpminsd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmaxq_s32(
@@ -1585,8 +2112,19 @@ public machine vmaxq_s32(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [i32; 4];
-    asm { vpmaxsd out, a.lanes, b.lanes }
+    vpmaxsd(@write out, a, b);
     Int32x4 { lanes: out }
+}
+
+asm machine vpmaxsd(
+    destination: @write [i32; 4],
+    left: @Int32x4,
+    right: @Int32x4
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpmaxsd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vminq_u32(
@@ -1596,8 +2134,19 @@ public machine vminq_u32(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [u32; 4];
-    asm { vpminud out, a.lanes, b.lanes }
+    vpminud(@write out, a, b);
     Uint32x4 { lanes: out }
+}
+
+asm machine vpminud(
+    destination: @write [u32; 4],
+    left: @Uint32x4,
+    right: @Uint32x4
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpminud $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmaxq_u32(
@@ -1607,8 +2156,19 @@ public machine vmaxq_u32(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [u32; 4];
-    asm { vpmaxud out, a.lanes, b.lanes }
+    vpmaxud(@write out, a, b);
     Uint32x4 { lanes: out }
+}
+
+asm machine vpmaxud(
+    destination: @write [u32; 4],
+    left: @Uint32x4,
+    right: @Uint32x4
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpmaxud $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vabsq_s32(
@@ -1617,8 +2177,18 @@ public machine vabsq_s32(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [i32; 4];
-    asm { vpabsd out, a.lanes }
+    vpabsd(@write out, a);
     Int32x4 { lanes: out }
+}
+
+asm machine vpabsd(
+    destination: @write [i32; 4],
+    source: @Int32x4
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
+    vpabsd $destination, source.lanes;
+    ret;
 }
 
 public machine vshrq_n_s32<const Count: u64>(
@@ -1627,8 +2197,18 @@ public machine vshrq_n_s32<const Count: u64>(
     requires Count < 32u64
 {
     mutable out: [i32; 4];
-    asm { vpsrad out, a.lanes, Count }
+    vpsrad::<Count>(@write out, a);
     Int32x4 { lanes: out }
+}
+
+asm machine vpsrad<const Count: u64>(
+    destination: @write [i32; 4],
+    left: @Int32x4
+)
+    requires Count < 32u64
+{
+    vpsrad $destination, left.lanes, Count;
+    ret;
 }
 
 public machine vrshrq_n_s32<const Count: u64>(
@@ -1637,8 +2217,18 @@ public machine vrshrq_n_s32<const Count: u64>(
     requires Count < 32u64
 {
     mutable out: [i32; 4];
-    asm { vsrshrd out, a.lanes, Count }
+    vsrshrd::<Count>(@write out, a);
     Int32x4 { lanes: out }
+}
+
+asm machine vsrshrd<const Count: u64>(
+    destination: @write [i32; 4],
+    left: @Int32x4
+)
+    requires Count < 32u64
+{
+    vsrshrd $destination, left.lanes, Count;
+    ret;
 }
 
 public machine vdotq_u32(
@@ -1651,9 +2241,31 @@ public machine vdotq_u32(
 {
     mutable prod: [u32; 4];
     mutable out: [u32; 4];
-    asm { vudot prod, a.lanes, b.lanes }
-    asm { vpaddd out, acc.lanes, prod }
+    vudot(@write prod, a, b);
+    vdotq_u32_vpaddd(@write out, acc, @prod);
     Uint32x4 { lanes: out }
+}
+
+asm machine vudot(
+    destination: @write [u32; 4],
+    left: @Uint8x16,
+    right: @Uint8x16
+)
+    crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1))
+{
+    vudot $destination, left.lanes, right.lanes;
+    ret;
+}
+
+asm machine vdotq_u32_vpaddd(
+    destination: @write [u32; 4],
+    left: @Uint32x4,
+    right: @[u32; 4]
+)
+    crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1))
+{
+    vpaddd $destination, left.lanes, right;
+    ret;
 }
 
 // --- NEON 64-bit integer ops ---
@@ -1663,8 +2275,17 @@ public machine vaddq_u64(
     b: @Uint64x2
 ) -> Uint64x2 {
     mutable out: [u64; 2];
-    asm { vpaddq out, a.lanes, b.lanes }
+    vpaddq(@write out, a, b);
     Uint64x2 { lanes: out }
+}
+
+asm machine vpaddq(
+    destination: @write [u64; 2],
+    left: @Uint64x2,
+    right: @Uint64x2
+) {
+    vpaddq $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vsubq_u64(
@@ -1672,8 +2293,17 @@ public machine vsubq_u64(
     b: @Uint64x2
 ) -> Uint64x2 {
     mutable out: [u64; 2];
-    asm { vpsubq out, a.lanes, b.lanes }
+    vpsubq(@write out, a, b);
     Uint64x2 { lanes: out }
+}
+
+asm machine vpsubq(
+    destination: @write [u64; 2],
+    left: @Uint64x2,
+    right: @Uint64x2
+) {
+    vpsubq $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vaddq_s64(
@@ -1703,8 +2333,19 @@ public machine vceqq_u64(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
 {
     mutable out: [u64; 2];
-    asm { vpcmpeqq out, a.lanes, b.lanes }
+    vpcmpeqq(@write out, a, b);
     Uint64x2 { lanes: out }
+}
+
+asm machine vpcmpeqq(
+    destination: @write [u64; 2],
+    left: @Uint64x2,
+    right: @Uint64x2
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
+    vpcmpeqq $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vceqq_s64(
@@ -1727,8 +2368,19 @@ public machine vcgtq_s64(
     let ua: Uint64x2 = vreinterpretq_u64_s64(a);
     let ub: Uint64x2 = vreinterpretq_u64_s64(b);
     mutable out: [u64; 2];
-    asm { vpcmpgtq out, ua.lanes, ub.lanes }
+    vpcmpgtq(@write out, @ua, @ub);
     Uint64x2 { lanes: out }
+}
+
+asm machine vpcmpgtq(
+    destination: @write [u64; 2],
+    left: @Uint64x2,
+    right: @Uint64x2
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+{
+    vpcmpgtq $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vshlq_n_u64<const Count: u64>(
@@ -1737,8 +2389,18 @@ public machine vshlq_n_u64<const Count: u64>(
     requires Count < 64u64
 {
     mutable out: [u64; 2];
-    asm { vpsllq out, a.lanes, Count }
+    vpsllq::<Count>(@write out, a);
     Uint64x2 { lanes: out }
+}
+
+asm machine vpsllq<const Count: u64>(
+    destination: @write [u64; 2],
+    left: @Uint64x2
+)
+    requires Count < 64u64
+{
+    vpsllq $destination, left.lanes, Count;
+    ret;
 }
 
 public machine vshlq_n_s64<const Count: u64>(
@@ -1757,8 +2419,18 @@ public machine vshrq_n_u64<const Count: u64>(
     requires Count < 64u64
 {
     mutable out: [u64; 2];
-    asm { vpsrlq out, a.lanes, Count }
+    vpsrlq::<Count>(@write out, a);
     Uint64x2 { lanes: out }
+}
+
+asm machine vpsrlq<const Count: u64>(
+    destination: @write [u64; 2],
+    left: @Uint64x2
+)
+    requires Count < 64u64
+{
+    vpsrlq $destination, left.lanes, Count;
+    ret;
 }
 
 // --- NEON float & PMULL ---
@@ -1768,8 +2440,17 @@ public machine vaddq_f32(
     b: @Float32x4
 ) -> Float32x4 {
     mutable out: [f32; 4];
-    asm { vaddps out, a.lanes, b.lanes }
+    vaddps(@write out, a, b);
     Float32x4 { lanes: out }
+}
+
+asm machine vaddps(
+    destination: @write [f32; 4],
+    left: @Float32x4,
+    right: @Float32x4
+) {
+    vaddps $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vsubq_f32(
@@ -1777,8 +2458,17 @@ public machine vsubq_f32(
     b: @Float32x4
 ) -> Float32x4 {
     mutable out: [f32; 4];
-    asm { vsubps out, a.lanes, b.lanes }
+    vsubps(@write out, a, b);
     Float32x4 { lanes: out }
+}
+
+asm machine vsubps(
+    destination: @write [f32; 4],
+    left: @Float32x4,
+    right: @Float32x4
+) {
+    vsubps $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmulq_f32(
@@ -1786,8 +2476,17 @@ public machine vmulq_f32(
     b: @Float32x4
 ) -> Float32x4 {
     mutable out: [f32; 4];
-    asm { vmulps out, a.lanes, b.lanes }
+    vmulps(@write out, a, b);
     Float32x4 { lanes: out }
+}
+
+asm machine vmulps(
+    destination: @write [f32; 4],
+    left: @Float32x4,
+    right: @Float32x4
+) {
+    vmulps $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vdivq_f32(
@@ -1795,8 +2494,17 @@ public machine vdivq_f32(
     b: @Float32x4
 ) -> Float32x4 {
     mutable out: [f32; 4];
-    asm { vdivps out, a.lanes, b.lanes }
+    vdivps(@write out, a, b);
     Float32x4 { lanes: out }
+}
+
+asm machine vdivps(
+    destination: @write [f32; 4],
+    left: @Float32x4,
+    right: @Float32x4
+) {
+    vdivps $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vminnmq_f32(
@@ -1804,8 +2512,17 @@ public machine vminnmq_f32(
     b: @Float32x4
 ) -> Float32x4 {
     mutable out: [f32; 4];
-    asm { vminps out, a.lanes, b.lanes }
+    vminps(@write out, a, b);
     Float32x4 { lanes: out }
+}
+
+asm machine vminps(
+    destination: @write [f32; 4],
+    left: @Float32x4,
+    right: @Float32x4
+) {
+    vminps $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmaxnmq_f32(
@@ -1813,24 +2530,49 @@ public machine vmaxnmq_f32(
     b: @Float32x4
 ) -> Float32x4 {
     mutable out: [f32; 4];
-    asm { vmaxps out, a.lanes, b.lanes }
+    vmaxps(@write out, a, b);
     Float32x4 { lanes: out }
+}
+
+asm machine vmaxps(
+    destination: @write [f32; 4],
+    left: @Float32x4,
+    right: @Float32x4
+) {
+    vmaxps $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vsqrtq_f32(
     a: @Float32x4
 ) -> Float32x4 {
     mutable out: [f32; 4];
-    asm { vsqrtps out, a.lanes }
+    vsqrtps(@write out, a);
     Float32x4 { lanes: out }
+}
+
+asm machine vsqrtps(
+    destination: @write [f32; 4],
+    source: @Float32x4
+) {
+    vsqrtps $destination, source.lanes;
+    ret;
 }
 
 public machine vnegq_f32(
     a: @Float32x4
 ) -> Float32x4 {
     mutable out: [f32; 4];
-    asm { vnegps out, a.lanes }
+    vnegps(@write out, a);
     Float32x4 { lanes: out }
+}
+
+asm machine vnegps(
+    destination: @write [f32; 4],
+    source: @Float32x4
+) {
+    vnegps $destination, source.lanes;
+    ret;
 }
 
 public machine vbslq_f32(
@@ -1839,8 +2581,18 @@ public machine vbslq_f32(
     when_false: @Float32x4
 ) -> Float32x4 {
     mutable out: [f32; 4];
-    asm { vbslps out, mask.lanes, when_true.lanes, when_false.lanes }
+    vbslps(@write out, mask, when_true, when_false);
     Float32x4 { lanes: out }
+}
+
+asm machine vbslps(
+    destination: @write [f32; 4],
+    left: @Uint32x4,
+    right: @Float32x4,
+    third: @Float32x4
+) {
+    vbslps $destination, left.lanes, right.lanes, third.lanes;
+    ret;
 }
 
 public machine vceqq_f32(
@@ -1848,8 +2600,17 @@ public machine vceqq_f32(
     b: @Float32x4
 ) -> Uint32x4 {
     mutable out: [u32; 4];
-    asm { vcmpeqps out, a.lanes, b.lanes }
+    vcmpeqps(@write out, a, b);
     Uint32x4 { lanes: out }
+}
+
+asm machine vcmpeqps(
+    destination: @write [u32; 4],
+    left: @Float32x4,
+    right: @Float32x4
+) {
+    vcmpeqps $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vcltq_f32(
@@ -1857,8 +2618,17 @@ public machine vcltq_f32(
     b: @Float32x4
 ) -> Uint32x4 {
     mutable out: [u32; 4];
-    asm { vcmpltps out, a.lanes, b.lanes }
+    vcmpltps(@write out, a, b);
     Uint32x4 { lanes: out }
+}
+
+asm machine vcmpltps(
+    destination: @write [u32; 4],
+    left: @Float32x4,
+    right: @Float32x4
+) {
+    vcmpltps $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vcleq_f32(
@@ -1866,8 +2636,17 @@ public machine vcleq_f32(
     b: @Float32x4
 ) -> Uint32x4 {
     mutable out: [u32; 4];
-    asm { vcmpleps out, a.lanes, b.lanes }
+    vcmpleps(@write out, a, b);
     Uint32x4 { lanes: out }
+}
+
+asm machine vcmpleps(
+    destination: @write [u32; 4],
+    left: @Float32x4,
+    right: @Float32x4
+) {
+    vcmpleps $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vcgtq_f32(
@@ -1889,8 +2668,17 @@ public machine vaddq_f64(
     b: @Float64x2
 ) -> Float64x2 {
     mutable out: [f64; 2];
-    asm { vaddpd out, a.lanes, b.lanes }
+    vaddpd(@write out, a, b);
     Float64x2 { lanes: out }
+}
+
+asm machine vaddpd(
+    destination: @write [f64; 2],
+    left: @Float64x2,
+    right: @Float64x2
+) {
+    vaddpd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vsubq_f64(
@@ -1898,8 +2686,17 @@ public machine vsubq_f64(
     b: @Float64x2
 ) -> Float64x2 {
     mutable out: [f64; 2];
-    asm { vsubpd out, a.lanes, b.lanes }
+    vsubpd(@write out, a, b);
     Float64x2 { lanes: out }
+}
+
+asm machine vsubpd(
+    destination: @write [f64; 2],
+    left: @Float64x2,
+    right: @Float64x2
+) {
+    vsubpd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmulq_f64(
@@ -1907,8 +2704,17 @@ public machine vmulq_f64(
     b: @Float64x2
 ) -> Float64x2 {
     mutable out: [f64; 2];
-    asm { vmulpd out, a.lanes, b.lanes }
+    vmulpd(@write out, a, b);
     Float64x2 { lanes: out }
+}
+
+asm machine vmulpd(
+    destination: @write [f64; 2],
+    left: @Float64x2,
+    right: @Float64x2
+) {
+    vmulpd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vdivq_f64(
@@ -1916,8 +2722,17 @@ public machine vdivq_f64(
     b: @Float64x2
 ) -> Float64x2 {
     mutable out: [f64; 2];
-    asm { vdivpd out, a.lanes, b.lanes }
+    vdivpd(@write out, a, b);
     Float64x2 { lanes: out }
+}
+
+asm machine vdivpd(
+    destination: @write [f64; 2],
+    left: @Float64x2,
+    right: @Float64x2
+) {
+    vdivpd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vminnmq_f64(
@@ -1925,8 +2740,17 @@ public machine vminnmq_f64(
     b: @Float64x2
 ) -> Float64x2 {
     mutable out: [f64; 2];
-    asm { vminpd out, a.lanes, b.lanes }
+    vminpd(@write out, a, b);
     Float64x2 { lanes: out }
+}
+
+asm machine vminpd(
+    destination: @write [f64; 2],
+    left: @Float64x2,
+    right: @Float64x2
+) {
+    vminpd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vmaxnmq_f64(
@@ -1934,16 +2758,33 @@ public machine vmaxnmq_f64(
     b: @Float64x2
 ) -> Float64x2 {
     mutable out: [f64; 2];
-    asm { vmaxpd out, a.lanes, b.lanes }
+    vmaxpd(@write out, a, b);
     Float64x2 { lanes: out }
+}
+
+asm machine vmaxpd(
+    destination: @write [f64; 2],
+    left: @Float64x2,
+    right: @Float64x2
+) {
+    vmaxpd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vsqrtq_f64(
     a: @Float64x2
 ) -> Float64x2 {
     mutable out: [f64; 2];
-    asm { vsqrtpd out, a.lanes }
+    vsqrtpd(@write out, a);
     Float64x2 { lanes: out }
+}
+
+asm machine vsqrtpd(
+    destination: @write [f64; 2],
+    source: @Float64x2
+) {
+    vsqrtpd $destination, source.lanes;
+    ret;
 }
 
 public machine vceqq_f64(
@@ -1951,8 +2792,17 @@ public machine vceqq_f64(
     b: @Float64x2
 ) -> Uint64x2 {
     mutable out: [u64; 2];
-    asm { vcmpeqpd out, a.lanes, b.lanes }
+    vcmpeqpd(@write out, a, b);
     Uint64x2 { lanes: out }
+}
+
+asm machine vcmpeqpd(
+    destination: @write [u64; 2],
+    left: @Float64x2,
+    right: @Float64x2
+) {
+    vcmpeqpd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vcltq_f64(
@@ -1960,8 +2810,17 @@ public machine vcltq_f64(
     b: @Float64x2
 ) -> Uint64x2 {
     mutable out: [u64; 2];
-    asm { vcmpltpd out, a.lanes, b.lanes }
+    vcmpltpd(@write out, a, b);
     Uint64x2 { lanes: out }
+}
+
+asm machine vcmpltpd(
+    destination: @write [u64; 2],
+    left: @Float64x2,
+    right: @Float64x2
+) {
+    vcmpltpd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vcleq_f64(
@@ -1969,8 +2828,17 @@ public machine vcleq_f64(
     b: @Float64x2
 ) -> Uint64x2 {
     mutable out: [u64; 2];
-    asm { vcmplepd out, a.lanes, b.lanes }
+    vcmplepd(@write out, a, b);
     Uint64x2 { lanes: out }
+}
+
+asm machine vcmplepd(
+    destination: @write [u64; 2],
+    left: @Float64x2,
+    right: @Float64x2
+) {
+    vcmplepd $destination, left.lanes, right.lanes;
+    ret;
 }
 
 public machine vcgtq_f64(
@@ -1996,8 +2864,20 @@ public machine vfmaq_f32(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
 {
     mutable out: [f32; 4];
-    asm { vfmaddps out, a.lanes, b.lanes, acc.lanes }
+    vfmaddps(@write out, a, b, acc);
     Float32x4 { lanes: out }
+}
+
+asm machine vfmaddps(
+    destination: @write [f32; 4],
+    left: @Float32x4,
+    right: @Float32x4,
+    third: @Float32x4
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
+    vfmaddps $destination, left.lanes, right.lanes, third.lanes;
+    ret;
 }
 
 // Arm ACLE operand order: acc + a * b with single rounding.
@@ -2009,8 +2889,20 @@ public machine vfmaq_f64(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
 {
     mutable out: [f64; 2];
-    asm { vfmaddpd out, a.lanes, b.lanes, acc.lanes }
+    vfmaddpd(@write out, a, b, acc);
     Float64x2 { lanes: out }
+}
+
+asm machine vfmaddpd(
+    destination: @write [f64; 2],
+    left: @Float64x2,
+    right: @Float64x2,
+    third: @Float64x2
+)
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
+    vfmaddpd $destination, left.lanes, right.lanes, third.lanes;
+    ret;
 }
 
 public machine vmull_fold_p64(
@@ -2021,8 +2913,19 @@ public machine vmull_fold_p64(
         || (|arm|::cpu_supports(|arm|::Feature::Neon) && !|arm|::cpu_supports(|arm|::Feature::Pmull))
 {
     mutable out: [u8; 16];
-    asm { vclmul_step out, acc.lanes, k.lanes }
+    vclmul_step(@write out, acc, k);
     Uint8x16 { lanes: out }
+}
+
+asm machine vclmul_step(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+)
+    crashes? Trap(|x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Pclmulqdq))
+{
+    vclmul_step $destination, left.lanes, right.lanes;
+    ret;
 }
 
 // Convert four signed 32-bit integers to binary32 floats (SCVTF Vd.4S, Vn.4S).
@@ -2030,8 +2933,16 @@ public machine vcvtq_f32_s32(
     a: @Int32x4
 ) -> Float32x4 {
     mutable out: [f32; 4];
-    asm { vcvtdq2ps out, a.lanes }
+    vcvtdq2ps(@write out, a);
     Float32x4 { lanes: out }
+}
+
+asm machine vcvtdq2ps(
+    destination: @write [f32; 4],
+    source: @Int32x4
+) {
+    vcvtdq2ps $destination, source.lanes;
+    ret;
 }
 
 // Convert four binary32 floats to signed 32-bit integers with truncation toward zero and saturation
@@ -2040,8 +2951,16 @@ public machine vcvtq_s32_f32(
     a: @Float32x4
 ) -> Int32x4 {
     mutable out: [i32; 4];
-    asm { vcvttps2dq out, a.lanes }
+    vcvttps2dq(@write out, a);
     Int32x4 { lanes: out }
+}
+
+asm machine vcvttps2dq(
+    destination: @write [i32; 4],
+    source: @Float32x4
+) {
+    vcvttps2dq $destination, source.lanes;
+    ret;
 }
 
 // Extract 16 bytes from the concatenation `[a, b]` starting at byte offset `Count` (`EXT Vd.16B, Va.16B, Vb.16B, #Count`).
@@ -2053,8 +2972,20 @@ public machine vextq_u8<const Count: u64>(
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     mutable out: [u8; 16];
-    asm { vpalignr out, b.lanes, a.lanes, Count }
+    vpalignr::<Count>(@write out, b, a);
     Uint8x16 { lanes: out }
+}
+
+asm machine vpalignr<const Count: u64>(
+    destination: @write [u8; 16],
+    left: @Uint8x16,
+    right: @Uint8x16
+)
+    requires Count < 16u64
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
+    vpalignr $destination, left.lanes, right.lanes, Count;
+    ret;
 }
 
 // Extract 16 signed bytes from the concatenation `[a, b]` starting at byte offset `Count` (`EXT Vd.16B, Va.16B, Vb.16B, #Count`).
@@ -2076,8 +3007,16 @@ public machine vrev64q_u32(
     a: @Uint32x4
 ) -> Uint32x4 {
     mutable out: [u32; 4];
-    asm { vpshufd out, a.lanes, 177u64 }
+    vpshufd(@write out, a);
     Uint32x4 { lanes: out }
+}
+
+asm machine vpshufd(
+    destination: @write [u32; 4],
+    left: @Uint32x4
+) {
+    vpshufd $destination, left.lanes, 177u64;
+    ret;
 }
 
 // Reverse signed 32-bit lanes within each 64-bit half (`REV64 Vd.4S, Va.4S`).
@@ -2104,8 +3043,18 @@ machine shuffle_u32x4<const Control: u64>(
     requires Control < 256u64
 {
     mutable out: [u32; 4];
-    asm { vpshufd out, a.lanes, Control }
+    shuffle_u32x4_vpshufd::<Control>(@write out, a);
     Uint32x4 { lanes: out }
+}
+
+asm machine shuffle_u32x4_vpshufd<const Control: u64>(
+    destination: @write [u32; 4],
+    left: @Uint32x4
+)
+    requires Control < 256u64
+{
+    vpshufd $destination, left.lanes, Control;
+    ret;
 }
 
 // Broadcast lane `Lane` (`Lane < 4`) of a 4x32-bit vector across all lanes (`DUP Vd.4S, Va.S[Lane]`).

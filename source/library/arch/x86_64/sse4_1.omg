@@ -13,8 +13,19 @@ public machine mm_mullo_epi32(
     let left_lanes: [i32; 4] = |reg|::m128i_to_i32x4(left);
     let right_lanes: [i32; 4] = |reg|::m128i_to_i32x4(right);
     mutable output: [i32; 4];
-    asm { vpmulld output, left_lanes, right_lanes }
+    vpmulld(@write output, @left_lanes, @right_lanes);
     |reg|::i32x4_to_m128i(@output)
+}
+
+asm machine vpmulld(
+    destination: @write [i32; 4],
+    left: @[i32; 4],
+    right: @[i32; 4]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpmulld $destination, left, right;
+    ret;
 }
 
 public machine mm_min_epi8(
@@ -24,8 +35,19 @@ public machine mm_min_epi8(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
 {
     mutable output: [u8; 16];
-    asm { vpminsb output, left.bytes, right.bytes }
+    vpminsb(@write output, left, right);
     |reg|::M128i { bytes: output }
+}
+
+asm machine vpminsb(
+    destination: @write [u8; 16],
+    left: @|reg|::M128i,
+    right: @|reg|::M128i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpminsb $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm_max_epi8(
@@ -35,8 +57,19 @@ public machine mm_max_epi8(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
 {
     mutable output: [u8; 16];
-    asm { vpmaxsb output, left.bytes, right.bytes }
+    vpmaxsb(@write output, left, right);
     |reg|::M128i { bytes: output }
+}
+
+asm machine vpmaxsb(
+    destination: @write [u8; 16],
+    left: @|reg|::M128i,
+    right: @|reg|::M128i
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpmaxsb $destination, left.bytes, right.bytes;
+    ret;
 }
 
 public machine mm_min_epu16(
@@ -48,8 +81,19 @@ public machine mm_min_epu16(
     let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
     let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
-    asm { vpminuw output, left_lanes, right_lanes }
+    vpminuw(@write output, @left_lanes, @right_lanes);
     |reg|::i16x8_to_m128i(@output)
+}
+
+asm machine vpminuw(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpminuw $destination, left, right;
+    ret;
 }
 
 public machine mm_max_epu16(
@@ -61,8 +105,19 @@ public machine mm_max_epu16(
     let left_lanes: [i16; 8] = |reg|::m128i_to_i16x8(left);
     let right_lanes: [i16; 8] = |reg|::m128i_to_i16x8(right);
     mutable output: [i16; 8];
-    asm { vpmaxuw output, left_lanes, right_lanes }
+    vpmaxuw(@write output, @left_lanes, @right_lanes);
     |reg|::i16x8_to_m128i(@output)
+}
+
+asm machine vpmaxuw(
+    destination: @write [i16; 8],
+    left: @[i16; 8],
+    right: @[i16; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpmaxuw $destination, left, right;
+    ret;
 }
 
 public machine mm_min_epi32(
@@ -74,8 +129,19 @@ public machine mm_min_epi32(
     let left_lanes: [i32; 4] = |reg|::m128i_to_i32x4(left);
     let right_lanes: [i32; 4] = |reg|::m128i_to_i32x4(right);
     mutable output: [i32; 4];
-    asm { vpminsd output, left_lanes, right_lanes }
+    vpminsd(@write output, @left_lanes, @right_lanes);
     |reg|::i32x4_to_m128i(@output)
+}
+
+asm machine vpminsd(
+    destination: @write [i32; 4],
+    left: @[i32; 4],
+    right: @[i32; 4]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpminsd $destination, left, right;
+    ret;
 }
 
 public machine mm_max_epi32(
@@ -87,8 +153,19 @@ public machine mm_max_epi32(
     let left_lanes: [i32; 4] = |reg|::m128i_to_i32x4(left);
     let right_lanes: [i32; 4] = |reg|::m128i_to_i32x4(right);
     mutable output: [i32; 4];
-    asm { vpmaxsd output, left_lanes, right_lanes }
+    vpmaxsd(@write output, @left_lanes, @right_lanes);
     |reg|::i32x4_to_m128i(@output)
+}
+
+asm machine vpmaxsd(
+    destination: @write [i32; 4],
+    left: @[i32; 4],
+    right: @[i32; 4]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpmaxsd $destination, left, right;
+    ret;
 }
 
 public machine mm_min_epu32(
@@ -100,8 +177,19 @@ public machine mm_min_epu32(
     let left_lanes: [u32; 4] = |reg|::m128i_to_u32x4(left);
     let right_lanes: [u32; 4] = |reg|::m128i_to_u32x4(right);
     mutable output: [u32; 4];
-    asm { vpminud output, left_lanes, right_lanes }
+    vpminud(@write output, @left_lanes, @right_lanes);
     |reg|::u32x4_to_m128i(@output)
+}
+
+asm machine vpminud(
+    destination: @write [u32; 4],
+    left: @[u32; 4],
+    right: @[u32; 4]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpminud $destination, left, right;
+    ret;
 }
 
 public machine mm_max_epu32(
@@ -113,8 +201,19 @@ public machine mm_max_epu32(
     let left_lanes: [u32; 4] = |reg|::m128i_to_u32x4(left);
     let right_lanes: [u32; 4] = |reg|::m128i_to_u32x4(right);
     mutable output: [u32; 4];
-    asm { vpmaxud output, left_lanes, right_lanes }
+    vpmaxud(@write output, @left_lanes, @right_lanes);
     |reg|::u32x4_to_m128i(@output)
+}
+
+asm machine vpmaxud(
+    destination: @write [u32; 4],
+    left: @[u32; 4],
+    right: @[u32; 4]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpmaxud $destination, left, right;
+    ret;
 }
 
 public machine mm_cmpeq_epi64(
@@ -126,8 +225,19 @@ public machine mm_cmpeq_epi64(
     let left_lanes: [u64; 2] = |reg|::m128i_to_u64x2(left);
     let right_lanes: [u64; 2] = |reg|::m128i_to_u64x2(right);
     mutable output: [u64; 2];
-    asm { vpcmpeqq output, left_lanes, right_lanes }
+    vpcmpeqq(@write output, @left_lanes, @right_lanes);
     |reg|::u64x2_to_m128i(@output)
+}
+
+asm machine vpcmpeqq(
+    destination: @write [u64; 2],
+    left: @[u64; 2],
+    right: @[u64; 2]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpcmpeqq $destination, left, right;
+    ret;
 }
 
 public machine mm_cvtepu8_epi16(
@@ -146,8 +256,18 @@ public machine mm_cvtepu8_epi16(
         source.bytes[7]
     ];
     mutable output: [i16; 8];
-    asm { vpmovzxbw output, low_bytes }
+    vpmovzxbw(@write output, @low_bytes);
     |reg|::i16x8_to_m128i(@output)
+}
+
+asm machine vpmovzxbw(
+    destination: @write [i16; 8],
+    source: @[u8; 8]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpmovzxbw $destination, source;
+    ret;
 }
 
 public machine mm_cvtepi16_epi32(
@@ -158,6 +278,16 @@ public machine mm_cvtepi16_epi32(
     let words: [i16; 8] = |reg|::m128i_to_i16x8(source);
     let low_words: [i16; 4] = [words[0], words[1], words[2], words[3]];
     mutable output: [i32; 4];
-    asm { vpmovsxwd_low4 output, low_words }
+    vpmovsxwd_low4(@write output, @low_words);
     |reg|::i32x4_to_m128i(@output)
+}
+
+asm machine vpmovsxwd_low4(
+    destination: @write [i32; 4],
+    source: @[i16; 4]
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Sse4_1)
+{
+    vpmovsxwd_low4 $destination, source;
+    ret;
 }

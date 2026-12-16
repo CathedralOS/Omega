@@ -14,8 +14,20 @@ public machine mm_fmadd_ps(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
 {
     mutable output: [f32; 4];
-    asm { vfmaddps output, multiplicand.lanes, multiplier.lanes, addend.lanes }
+    vfmaddps(@write output, multiplicand, multiplier, addend);
     |reg|::M128 { lanes: output }
+}
+
+asm machine vfmaddps(
+    destination: @write [f32; 4],
+    left: @|reg|::M128,
+    right: @|reg|::M128,
+    third: @|reg|::M128
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
+{
+    vfmaddps $destination, left.lanes, right.lanes, third.lanes;
+    ret;
 }
 
 // Fused multiply-add: `multiplicand * multiplier + addend` with single rounding.
@@ -27,8 +39,20 @@ public machine mm_fmadd_pd(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
 {
     mutable output: [f64; 2];
-    asm { vfmaddpd output, multiplicand.lanes, multiplier.lanes, addend.lanes }
+    vfmaddpd(@write output, multiplicand, multiplier, addend);
     |reg|::M128d { lanes: output }
+}
+
+asm machine vfmaddpd(
+    destination: @write [f64; 2],
+    left: @|reg|::M128d,
+    right: @|reg|::M128d,
+    third: @|reg|::M128d
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
+{
+    vfmaddpd $destination, left.lanes, right.lanes, third.lanes;
+    ret;
 }
 
 // 256-bit fused multiply-add: `multiplicand * multiplier + addend` (Intel operand order).
@@ -40,6 +64,18 @@ public machine mm256_fmadd_ps(
     requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
 {
     mutable output: [f32; 8];
-    asm { fma_f32x8 output, addend.lanes, multiplicand.lanes, multiplier.lanes }
+    fma_f32x8(@write output, addend, multiplicand, multiplier);
     |reg|::M256 { lanes: output }
+}
+
+asm machine fma_f32x8(
+    destination: @write [f32; 8],
+    left: @|reg|::M256,
+    right: @|reg|::M256,
+    third: @|reg|::M256
+)
+    requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) && |x86_64|::cpu_supports(|x86_64|::Feature::Fma)
+{
+    fma_f32x8 $destination, left.lanes, right.lanes, third.lanes;
+    ret;
 }

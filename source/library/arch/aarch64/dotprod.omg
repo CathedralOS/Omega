@@ -13,8 +13,19 @@ public machine vdotq_zero_u32(
     requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
 {
     mutable output: [u32; 4];
-    asm { vudot output, left.lanes, right.lanes }
+    vudot(@write output, left, right);
     |reg|::Uint32x4 { lanes: output }
+}
+
+asm machine vudot(
+    destination: @write [u32; 4],
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16
+)
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
+{
+    vudot $destination, left.lanes, right.lanes;
+    ret;
 }
 
 // Unsigned 4-way 8-bit dot-product accumulate (`udot.4s`):
@@ -27,8 +38,20 @@ public machine vdotq_u32(
     requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
 {
     mutable output: [u32; 4];
-    asm { vudot_add output, left.lanes, right.lanes, accumulator.lanes }
+    vudot_add(@write output, left, right, accumulator);
     |reg|::Uint32x4 { lanes: output }
+}
+
+asm machine vudot_add(
+    destination: @write [u32; 4],
+    left: @|reg|::Uint8x16,
+    right: @|reg|::Uint8x16,
+    third: @|reg|::Uint32x4
+)
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
+{
+    vudot_add $destination, left.lanes, right.lanes, third.lanes;
+    ret;
 }
 
 // Signed 4-way 8-bit dot-product accumulate (`sdot.4s`):
@@ -41,6 +64,18 @@ public machine vdotq_s32(
     requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
 {
     mutable output: [i32; 4];
-    asm { vsdot_add output, left.lanes, right.lanes, accumulator.lanes }
+    vsdot_add(@write output, left, right, accumulator);
     |reg|::Int32x4 { lanes: output }
+}
+
+asm machine vsdot_add(
+    destination: @write [i32; 4],
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16,
+    third: @|reg|::Int32x4
+)
+    requires |aarch64|::cpu_supports(|aarch64|::Feature::DotProd)
+{
+    vsdot_add $destination, left.lanes, right.lanes, third.lanes;
+    ret;
 }
