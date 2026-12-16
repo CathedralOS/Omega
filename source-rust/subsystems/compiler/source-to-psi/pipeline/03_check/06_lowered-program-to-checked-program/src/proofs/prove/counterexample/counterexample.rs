@@ -354,17 +354,45 @@ impl Prover<'_> {
         }
         for &index in self.counterexample_equations() {
             if let Some((left, right)) = self.facts[index].proposition().as_equal() {
-                for subject in [left, right] {
+                for (subject, other) in [(left, right), (right, left)] {
                     // What a borrowed record holds at invocation entry is
                     // an input: the load that reads it is defined from it,
-                    // not the other way round.
+                    // not the other way round. Likewise, an SSA load whose
+                    // own definition reads `subject`, or a newer storage
+                    // observation copied from an earlier `subject`, does not
+                    // define `subject` — marking both as defined would
+                    // deadlock propagation and leave both unassigned.
                     if let ScalarTerm::Value { id, .. } = subject
                         && (self.values.is_storage_content(*id)
                             || self.values.is_block_parameter(*id))
                         && !self.values.is_entry_storage_content(*id)
-                        && let Some(slot) = is_defined.get_mut(*id)
                     {
-                        *slot = true;
+                        if let ScalarTerm::Value { id: other_id, .. } = other {
+                            if self.definition_rhs(*other_id).is_some_and(|rhs| {
+                                let mut mentions = false;
+                                rhs.visit_value_ids(|v| {
+                                    if v == *id {
+                                        mentions = true;
+                                        return false;
+                                    }
+                                    true
+                                });
+                                mentions
+                            }) {
+                                continue;
+                            }
+                            if self.definitions.get(*other_id).is_none_or(Option::is_none)
+                                && (self.values.is_storage_content(*other_id)
+                                    || self.values.is_block_parameter(*other_id))
+                                && !self.values.is_entry_storage_content(*other_id)
+                                && *id < *other_id
+                            {
+                                continue;
+                            }
+                        }
+                        if let Some(slot) = is_defined.get_mut(*id) {
+                            *slot = true;
+                        }
                     }
                 }
             }
