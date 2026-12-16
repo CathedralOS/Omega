@@ -2834,6 +2834,24 @@ pub(super) fn promote_scalar_floats(
                             | selected_instructions::SelectedStructuralTransport::Unused => {}
                         }
                     }
+                    if let Some(case) = &succ.structural_case {
+                        if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                            pointer,
+                            ..
+                        } = case.source
+                        {
+                            used_outside_self.insert(pointer.0);
+                        }
+                        for payload in &case.payloads {
+                            if let selected_instructions::SelectedCasePayloadTransport::Registers {
+                                argument,
+                                ..
+                            } = payload.transport
+                            {
+                                used_outside_self.insert(argument.0);
+                            }
+                        }
+                    }
                 }
             }
 

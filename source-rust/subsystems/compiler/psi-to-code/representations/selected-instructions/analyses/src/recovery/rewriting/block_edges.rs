@@ -91,9 +91,15 @@ pub fn successor_mentions(successor: &SelectedSuccessor, register: VirtualRegist
                 SelectedStructuralTransport::Unused => false,
             })
         || successor.structural_case.as_ref().is_some_and(|case| {
-            case.source
-                .local_slot()
-                .is_some_and(|slot| local_slot_mentions(slot, register))
+            let source_mentions = match case.source {
+                selected_instructions::SelectedCaseDispatchSource::Local { slot } => {
+                    local_slot_mentions(slot, register)
+                }
+                selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. } => {
+                    pointer == register
+                }
+            };
+            source_mentions
                 || case.payloads.iter().any(|payload| match payload.transport {
                     SelectedCasePayloadTransport::Unmaterialized { parameter } => {
                         parameter == register
@@ -105,4 +111,37 @@ pub fn successor_mentions(successor: &SelectedSuccessor, register: VirtualRegist
                     SelectedCasePayloadTransport::Unused => false,
                 })
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn successor_mentions_recognizes_borrowed_case_dispatch_pointer() {
+        let ptr = VirtualRegisterId(7);
+        let other = VirtualRegisterId(8);
+        let successor = SelectedSuccessor {
+            block: selected_instructions::SelectedBlockId(1),
+            psi_edge: None,
+            source_target: semantic_vocabulary::BlockId::new(1).unwrap(),
+            role: selected_instructions::SelectedSuccessorRole::Semantic,
+            bindings: Vec::new(),
+            structural_bindings: Vec::new(),
+            structural_case: Some(selected_instructions::SelectedStructuralCaseEdge {
+                source: selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                    place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                    pointer: ptr,
+                    byte_size: 16,
+                },
+                case: semantic_vocabulary::StructuralCaseId::new(1).unwrap(),
+                case_tag: 0,
+                payloads: Vec::new(),
+                cleanup_actions: Vec::new(),
+            }),
+            work: Vec::new(),
+        };
+        assert!(successor_mentions(&successor, ptr));
+        assert!(!successor_mentions(&successor, other));
+    }
 }

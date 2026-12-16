@@ -96,6 +96,12 @@ fn build_reg_use_summaries(function: &SelectedFunction) -> Vec<RegUseSummary> {
                 }
             }
             if let Some(case) = &successor.structural_case {
+                if let selected_instructions::SelectedCaseDispatchSource::Borrowed {
+                    pointer, ..
+                } = case.source
+                {
+                    mark_disqualified(&mut summaries, pointer);
+                }
                 for payload in &case.payloads {
                     match payload.transport {
                         selected_instructions::SelectedCasePayloadTransport::Unused => {}
