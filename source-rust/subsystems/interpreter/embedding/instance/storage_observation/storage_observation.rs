@@ -219,19 +219,21 @@ impl<'instance, 'artifact> TerminalStorageWalker<'instance, 'artifact> {
                         index,
                     }
                 } else {
-                    if self.execution.structural_byte_storage.keys().any(|array| {
-                        array.opaque_identity == self.place.opaque_identity
-                            && self.place.path.starts_with(&array.path)
-                    }) {
+                    if StructuralRuntimePlace::has_prefix_in(
+                        self.execution.structural_byte_storage.as_map(),
+                        self.place.opaque_identity,
+                        &self.place.path,
+                    ) {
                         return Some(Err(malformed().into()));
                     }
                     PrimitiveStorageEndpoint::Scalar(self.place.clone())
                 }
             } else {
-                if self.execution.structural_byte_storage.keys().any(|array| {
-                    array.opaque_identity == self.place.opaque_identity
-                        && self.place.path.starts_with(&array.path)
-                }) {
+                if StructuralRuntimePlace::has_prefix_in(
+                    self.execution.structural_byte_storage.as_map(),
+                    self.place.opaque_identity,
+                    &self.place.path,
+                ) {
                     return Some(Err(malformed().into()));
                 }
                 PrimitiveStorageEndpoint::Scalar(self.place.clone())

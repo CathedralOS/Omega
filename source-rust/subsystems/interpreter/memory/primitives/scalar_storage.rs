@@ -224,6 +224,9 @@ impl ScalarCell {
 #[derive(Debug)]
 pub(crate) struct ScalarStorageRows<Key> {
     rows: RuntimeRows<Key, ScalarCell>,
+    // A negative answer is exact. Mutable access can promote a local cell
+    // in place, so it must invalidate the shortcut before handing it out.
+    may_have_residents: bool,
     version: u64,
 }
 
@@ -231,6 +234,7 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     pub(crate) fn new(account: Option<&EvaluationInvocationAccount>) -> Self {
         Self {
             rows: RuntimeRows::new(account),
+            may_have_residents: false,
             version: 0,
         }
     }
@@ -261,6 +265,18 @@ impl<Key: Ord> ScalarStorageRows<Key> {
             self.rows.insert(key, ScalarCell::Local(value))
         }
     }
+    /// Ordinary stores cannot promote a local cell to resident storage.
+    pub(crate) fn write_existing(
+        &mut self,
+        key: &Key,
+        value: TerminalScalarValue,
+    ) -> Result<(), TerminalInterpretError> {
+        self.version = self.version.wrapping_add(1);
+        self.rows.get_mut(key).ok_or(malformed())?.write(value)
+    }
+    pub(crate) fn may_have_residents(&self) -> bool {
+        self.may_have_residents && !self.rows.is_empty()
+    }
     pub(crate) fn insert_cell(
         &mut self,
         key: Key,
@@ -273,6 +289,7 @@ impl<Key: Ord> ScalarStorageRows<Key> {
             existing.write(value)?;
             return Ok(Some(previous));
         }
+        self.may_have_residents |= matches!(cell, ScalarCell::Resident { .. });
         self.rows.insert(key, cell)
     }
     pub(crate) fn prepare_resident_install(
@@ -307,7 +324,9 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     }
     pub(crate) fn get_mut(&mut self, key: &Key) -> Option<&mut ScalarCell> {
         self.version = self.version.wrapping_add(1);
-        self.rows.get_mut(key)
+        let cell = self.rows.get_mut(key)?;
+        self.may_have_residents = true;
+        Some(cell)
     }
     pub(crate) fn remove(&mut self, key: &Key) -> Option<ScalarCell> {
         self.version = self.version.wrapping_add(1);
@@ -323,14 +342,15 @@ impl<Key: Ord> ScalarStorageRows<Key> {
     pub(crate) fn keys(&self) -> impl Iterator<Item = &Key> {
         self.rows.keys()
     }
-    pub(crate) fn retain(&mut self, keep: impl FnMut(&Key, &mut ScalarCell) -> bool) {
+    pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Key, &ScalarCell) -> bool) {
         self.version = self.version.wrapping_add(1);
-        self.rows.retain(keep);
+        self.rows.retain(|key, cell| keep(key, cell));
     }
     pub(crate) fn take(&mut self) -> Self {
         self.version = self.version.wrapping_add(1);
         Self {
             rows: self.rows.take(),
+            may_have_residents: std::mem::take(&mut self.may_have_residents),
             version: 0,
         }
     }
@@ -352,7 +372,10 @@ impl<Key: Ord> ScalarStorageRows<Key> {
         }
         self.version = self.version.wrapping_add(1);
         other.version = other.version.wrapping_add(1);
-        self.rows.append(&mut other.rows)
+        self.may_have_residents |= other.may_have_residents;
+        self.rows.append(&mut other.rows)?;
+        other.may_have_residents = false;
+        Ok(())
     }
 
     pub(crate) fn prepare_resident_replacement(
@@ -424,6 +447,7 @@ impl<Key: Ord> ResidentReplacementWrites<Key> {
         staged.version = staged.version.wrapping_add(1);
         for (key, mut resident, value) in self.0 {
             resident.write(value)?;
+            staged.may_have_residents = true;
             staged.rows.insert(key, resident)?;
         }
         Ok(())
@@ -501,9 +525,41 @@ mod tests {
         assert_eq!(copied.read().unwrap(), word(91));
         let mut rows = ScalarStorageRows::new(None);
         rows.insert_cell(1, moved).unwrap();
+        assert!(rows.may_have_residents());
         rows.insert(1, word(101)).unwrap();
         assert_eq!(home.read().unwrap(), word(101));
         assert_eq!(rows.get(&1).unwrap().read().unwrap(), word(101));
+    }
+
+    #[test]
+    fn resident_hint_tracks_promotion_and_transfer() {
+        let key = crate::boundary::values::StructuralRuntimePlace {
+            opaque_identity: 13,
+            path: Vec::new(),
+        };
+        let mut rows = ScalarStorageRows::new(None);
+        rows.insert(key.clone(), word(10)).unwrap();
+        rows.write_existing(&key, word(37)).unwrap();
+        assert!(!rows.may_have_residents());
+        assert!(
+            rows.get_mut(&crate::boundary::values::StructuralRuntimePlace {
+                opaque_identity: 14,
+                path: Vec::new(),
+            })
+            .is_none()
+        );
+        assert!(!rows.may_have_residents());
+        let home = backing();
+        *rows.get_mut(&key).unwrap() = ScalarCell::resident(word(37), home.clone()).unwrap();
+        assert!(rows.may_have_residents());
+        let mut moved = rows.take();
+        assert!(moved.may_have_residents());
+        assert!(!rows.may_have_residents());
+        rows.append(&mut moved).unwrap();
+        assert!(rows.may_have_residents());
+        rows.write_existing(&key, word(91)).unwrap();
+        assert_eq!(home.read().unwrap(), word(91));
+        assert!(!moved.may_have_residents());
     }
 
     #[test]

@@ -644,13 +644,14 @@ impl TerminalExecution<'_> {
             }
             PrimitiveStorageEndpoint::ScalarField(field) => {
                 self.invalidate_stored_provenance(&field.parent);
-                let stored = self.scalar_field_cell_mut(&field)?.ok_or(
-                    TerminalInterpretError::StructuralScalarFieldMissing {
+                if !self.ensure_scalar_field_cell(&field)? {
+                    return Err(TerminalInterpretError::StructuralScalarFieldMissing {
                         source: destination,
                         field: field.field,
-                    },
-                )?;
-                stored.write(scalar)?;
+                    });
+                }
+                self.structural_scalar_fields
+                    .write_existing(&field, scalar)?;
             }
             PrimitiveStorageEndpoint::ArrayElement { array, index } => {
                 let TerminalScalarValue::Integer {

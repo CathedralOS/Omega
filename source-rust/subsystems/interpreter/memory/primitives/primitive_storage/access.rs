@@ -429,9 +429,11 @@ impl TerminalExecution<'_> {
                 ));
             }
         }
-        if self.structural_byte_storage.keys().any(|array| {
-            array.opaque_identity == view.opaque_identity && view.path.starts_with(&array.path)
-        }) {
+        if StructuralRuntimePlace::has_prefix_in(
+            self.structural_byte_storage.as_map(),
+            view.opaque_identity,
+            &view.path,
+        ) {
             return Err(malformed());
         }
         if let Some((StructuralPathSegment::Field(identity), parent_path)) = view.path.split_last()
