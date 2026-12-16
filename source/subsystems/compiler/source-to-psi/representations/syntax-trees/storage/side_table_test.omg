@@ -1,0 +1,324 @@
+// Unit & parity tests for `storage/side_table.omg`, mirroring
+// `source-rust/subsystems/compiler/source-to-psi/representations/syntax-trees/storage/side_table/tests.rs`.
+
+use storage/relocation.omg as rel;
+use storage/side_table.omg as st;
+
+public data SideTableTestBufs {
+    item_handles: [|rel|::PageHandle; 4];
+    expr_handles: [|rel|::PageHandle; 6];
+    stmt_handles: [|rel|::PageHandle; 4];
+    tref_handles: [|rel|::PageHandle; 4];
+    item_ranges: [|st|::PageDenseRange; 8];
+    expr_ranges: [|st|::PageDenseRange; 8];
+    stmt_ranges: [|st|::PageDenseRange; 8];
+    tref_ranges: [|st|::PageDenseRange; 8];
+    collected: [|rel|::PageHandle; 8];
+    side_u64: [u64; 8];
+    sentinel_u32: [u32; 8];
+    bad_handles: [|rel|::PageHandle; 4];
+}
+
+public trait SideTableTests {
+    machine run(
+        bufs: @mutable SideTableTestBufs
+    )
+        crashes? Trap;
+}
+
+public data SideTableTestFn = machine(bufs: @mutable SideTableTestBufs) crashes? Trap;
+
+public machine with_side_table_bufs<const Test: SideTableTestFn>()
+    crashes? Trap
+{
+    mutable bufs: SideTableTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine same_handle(
+    a: |rel|::PageHandle,
+    b: |rel|::PageHandle
+) -> bool
+    reaches none
+{
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+// Populates the same multi-page forest with leading empty page (type refs start
+// at gen 2), interior empty page (gen 2 has no items/statements), and skipped
+// generation (gen 3 unused across all four arenas; gen 4 populated).
+machine populate_multi_page_forest(
+    bufs: @mutable SideTableTestBufs
+) -> |st|::DenseSyntaxIndex
+    crashes? Trap
+{
+    // Items: gen 1 (slots 1, 2), gen 4 (slot 1) -> 3 items
+    bufs.item_handles[0u64] = |rel|::PageHandle { arena_index: 1u32, generation: 1u32 };
+    bufs.item_handles[1u64] = |rel|::PageHandle { arena_index: 2u32, generation: 1u32 };
+    bufs.item_handles[2u64] = |rel|::PageHandle { arena_index: 1u32, generation: 4u32 };
+
+    // Expressions: gen 1 (slots 1, 2), gen 2 (slot 1), gen 4 (slots 1, 2) -> 5 exprs
+    bufs.expr_handles[0u64] = |rel|::PageHandle { arena_index: 1u32, generation: 1u32 };
+    bufs.expr_handles[1u64] = |rel|::PageHandle { arena_index: 2u32, generation: 1u32 };
+    bufs.expr_handles[2u64] = |rel|::PageHandle { arena_index: 1u32, generation: 2u32 };
+    bufs.expr_handles[3u64] = |rel|::PageHandle { arena_index: 1u32, generation: 4u32 };
+    bufs.expr_handles[4u64] = |rel|::PageHandle { arena_index: 2u32, generation: 4u32 };
+
+    // Statements: gen 1 (slot 1), gen 4 (slots 1, 2) -> 3 stmts
+    bufs.stmt_handles[0u64] = |rel|::PageHandle { arena_index: 1u32, generation: 1u32 };
+    bufs.stmt_handles[1u64] = |rel|::PageHandle { arena_index: 1u32, generation: 4u32 };
+    bufs.stmt_handles[2u64] = |rel|::PageHandle { arena_index: 2u32, generation: 4u32 };
+
+    // Type references: gen 2 (slots 1, 2), gen 4 (slot 1) -> 3 type refs (leading empty page 1)
+    bufs.tref_handles[0u64] = |rel|::PageHandle { arena_index: 1u32, generation: 2u32 };
+    bufs.tref_handles[1u64] = |rel|::PageHandle { arena_index: 2u32, generation: 2u32 };
+    bufs.tref_handles[2u64] = |rel|::PageHandle { arena_index: 1u32, generation: 4u32 };
+
+    let r_items: |st|::BuildDenseIndexResult = |st|::dense_handle_index_build(@bufs.item_handles[..3u64], @mutable bufs.item_ranges[..]);
+    let r_exprs: |st|::BuildDenseIndexResult = |st|::dense_handle_index_build(@bufs.expr_handles[..5u64], @mutable bufs.expr_ranges[..]);
+    let r_stmts: |st|::BuildDenseIndexResult = |st|::dense_handle_index_build(@bufs.stmt_handles[..3u64], @mutable bufs.stmt_ranges[..]);
+    let r_trefs: |st|::BuildDenseIndexResult = |st|::dense_handle_index_build(@bufs.tref_handles[..3u64], @mutable bufs.tref_ranges[..]);
+
+    require_true(r_items.ok && r_exprs.ok && r_stmts.ok && r_trefs.ok);
+
+    |st|::DenseSyntaxIndex {
+        items: r_items.header,
+        expressions: r_exprs.header,
+        statements: r_stmts.header,
+        type_references: r_trefs.header
+    }
+}
+
+public machine test_table_counts_and_bijection_across_multi_page_forest(
+    bufs: @mutable SideTableTestBufs
+)
+    satisfies SideTableTests::run
+    crashes? Trap
+{
+    // Empty counts and empty index.
+    let empty_hdr: |st|::DenseHandleIndexHeader = |st|::dense_handle_index_empty();
+    require_true(|st|::dense_handle_index_is_empty(empty_hdr));
+    let empty_counts: |st|::SyntaxTableCounts = |st|::SyntaxTableCounts { .. };
+    let empty_total: |st|::OptU64 = |st|::syntax_table_total_count(empty_counts);
+    require_true(empty_total.has && empty_total.value == 0u64);
+
+    let dense: |st|::DenseSyntaxIndex = populate_multi_page_forest(bufs);
+    let counts: |st|::SyntaxTableCounts = |st|::dense_syntax_table_counts(dense);
+    require_true(counts.item_count == 3u64);
+    require_true(counts.expression_count == 5u64);
+    require_true(counts.statement_count == 3u64);
+    require_true(counts.type_reference_count == 3u64);
+    let total: |st|::OptU64 = |st|::syntax_table_total_count(counts);
+    require_true(total.has && total.value == 14u64);
+
+    // Overflow guard on syntax_table_total_count.
+    let ov_counts: |st|::SyntaxTableCounts = |st|::SyntaxTableCounts {
+        item_count: 18446744073709551615u64,
+        expression_count: 1u64,
+        statement_count: 0u64,
+        type_reference_count: 0u64
+    };
+    require_true(!|st|::syntax_table_total_count(ov_counts).has);
+
+    // Bijection checks for all four arenas: dense_index, dense_slot_index, dense_contains, dense_handle_at.
+    verify_bijection(dense.items, @bufs.item_ranges[..], @bufs.item_handles[..3u64], 0u64);
+    verify_bijection(dense.expressions, @bufs.expr_ranges[..], @bufs.expr_handles[..5u64], 0u64);
+    verify_bijection(dense.statements, @bufs.stmt_ranges[..], @bufs.stmt_handles[..3u64], 0u64);
+    verify_bijection(dense.type_references, @bufs.tref_ranges[..], @bufs.tref_handles[..3u64], 0u64);
+
+    // dense_collect_handles order matches expected expression & type_ref order.
+    let n_expr: u64 = |st|::dense_collect_handles(dense.expressions, @bufs.expr_ranges[..], @mutable bufs.collected[..]);
+    require_true(n_expr == 5u64);
+    verify_collected(@bufs.collected[..5u64], @bufs.expr_handles[..5u64], 0u64);
+
+    let n_tref: u64 = |st|::dense_collect_handles(dense.type_references, @bufs.tref_ranges[..], @mutable bufs.collected[..]);
+    require_true(n_tref == 3u64);
+    verify_collected(@bufs.collected[..3u64], @bufs.tref_handles[..3u64], 0u64);
+
+    machine verify_bijection(
+        hdr: |st|::DenseHandleIndexHeader,
+        ranges: @[|st|::PageDenseRange],
+        handles: @[|rel|::PageHandle],
+        idx: u64
+    )
+        requires idx <= handles.length
+        terminates by handles.length - idx
+        crashes? Trap
+    {
+        match idx >= handles.length {
+            true -> {},
+            false -> {
+                let h: |rel|::PageHandle = handles[idx];
+                let d: |st|::OptU64 = |st|::dense_index(hdr, ranges, h);
+                let s: |st|::OptU32 = |st|::dense_slot_index(hdr, ranges, h);
+                let inv: |st|::OptPageHandle = |st|::dense_handle_at(hdr, ranges, idx);
+                require_true(d.has && d.value == idx);
+                require_true(s.has && (s.value as u64) == idx);
+                require_true(|st|::dense_contains(hdr, ranges, h));
+                require_true(inv.has && same_handle(inv.handle, h));
+                verify_bijection(hdr, ranges, handles, idx + 1u64)
+            }
+        }
+    }
+
+    machine verify_collected(
+        got: @[|rel|::PageHandle],
+        want: @[|rel|::PageHandle],
+        idx: u64
+    )
+        requires got.length == want.length && idx <= got.length
+        terminates by got.length - idx
+        crashes? Trap
+    {
+        match idx >= got.length {
+            true -> {},
+            false -> {
+                require_true(same_handle(got[idx], want[idx]));
+                verify_collected(got, want, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_rejects_invalid_out_of_bounds_and_malformed_inputs(
+    bufs: @mutable SideTableTestBufs
+)
+    satisfies SideTableTests::run
+    crashes? Trap
+{
+    let dense: |st|::DenseSyntaxIndex = populate_multi_page_forest(bufs);
+    let invalid: |rel|::PageHandle = |rel|::PageHandle { .. };
+
+    // Invalid (zero) handles rejected.
+    require_true(!|st|::dense_index(dense.items, @bufs.item_ranges[..], invalid).has);
+    require_true(!|st|::dense_index(dense.expressions, @bufs.expr_ranges[..], invalid).has);
+    require_true(!|st|::dense_index(dense.statements, @bufs.stmt_ranges[..], invalid).has);
+    require_true(!|st|::dense_index(dense.type_references, @bufs.tref_ranges[..], invalid).has);
+
+    // Generation before first_generation (type_references starts at gen 2).
+    require_true(!|st|::dense_index(dense.type_references, @bufs.tref_ranges[..], |rel|::PageHandle { arena_index: 1u32, generation: 1u32 }).has);
+
+    // Absent interior generations (gen 3 unused; gen 2 has no items or statements).
+    require_true(!|st|::dense_index(dense.items, @bufs.item_ranges[..], |rel|::PageHandle { arena_index: 1u32, generation: 2u32 }).has);
+    require_true(!|st|::dense_index(dense.items, @bufs.item_ranges[..], |rel|::PageHandle { arena_index: 1u32, generation: 3u32 }).has);
+    require_true(!|st|::dense_index(dense.expressions, @bufs.expr_ranges[..], |rel|::PageHandle { arena_index: 1u32, generation: 3u32 }).has);
+    require_true(!|st|::dense_index(dense.statements, @bufs.stmt_ranges[..], |rel|::PageHandle { arena_index: 1u32, generation: 2u32 }).has);
+    require_true(!|st|::dense_index(dense.statements, @bufs.stmt_ranges[..], |rel|::PageHandle { arena_index: 1u32, generation: 3u32 }).has);
+    require_true(!|st|::dense_index(dense.type_references, @bufs.tref_ranges[..], |rel|::PageHandle { arena_index: 1u32, generation: 3u32 }).has);
+
+    // Generation past highest populated page.
+    require_true(!|st|::dense_index(dense.expressions, @bufs.expr_ranges[..], |rel|::PageHandle { arena_index: 1u32, generation: 5u32 }).has);
+
+    // Slot past the end of a populated page.
+    require_true(!|st|::dense_index(dense.expressions, @bufs.expr_ranges[..], |rel|::PageHandle { arena_index: 3u32, generation: 1u32 }).has);
+    require_true(!|st|::dense_index(dense.expressions, @bufs.expr_ranges[..], |rel|::PageHandle { arena_index: 2u32, generation: 2u32 }).has);
+    require_true(!|st|::dense_index(dense.expressions, @bufs.expr_ranges[..], |rel|::PageHandle { arena_index: 3u32, generation: 4u32 }).has);
+
+    // Reverse lookup past total_count returns none.
+    require_true(!|st|::dense_handle_at(dense.items, @bufs.item_ranges[..], 3u64).has);
+    require_true(!|st|::dense_handle_at(dense.expressions, @bufs.expr_ranges[..], 5u64).has);
+    require_true(!|st|::dense_handle_at(dense.statements, @bufs.stmt_ranges[..], 3u64).has);
+    require_true(!|st|::dense_handle_at(dense.type_references, @bufs.tref_ranges[..], 3u64).has);
+
+    // Empty index rejects all handles and indices.
+    let empty_res: |st|::BuildDenseIndexResult = |st|::dense_handle_index_build(@bufs.bad_handles[..0u64], @mutable bufs.item_ranges[..]);
+    require_true(empty_res.ok && |st|::dense_handle_index_is_empty(empty_res.header));
+    require_true(!|st|::dense_index(empty_res.header, @bufs.item_ranges[..], |rel|::PageHandle { arena_index: 1u32, generation: 1u32 }).has);
+    require_true(!|st|::dense_handle_at(empty_res.header, @bufs.item_ranges[..], 0u64).has);
+
+    // Build fails closed on non-contiguous slots (starting at 2) or non-ascending generations.
+    bufs.bad_handles[0u64] = |rel|::PageHandle { arena_index: 2u32, generation: 1u32 };
+    require_true(!|st|::dense_handle_index_build(@bufs.bad_handles[..1u64], @mutable bufs.item_ranges[..]).ok);
+
+    bufs.bad_handles[0u64] = |rel|::PageHandle { arena_index: 1u32, generation: 3u32 };
+    bufs.bad_handles[1u64] = |rel|::PageHandle { arena_index: 1u32, generation: 2u32 };
+    require_true(!|st|::dense_handle_index_build(@bufs.bad_handles[..2u64], @mutable bufs.item_ranges[..]).ok);
+
+    // Capacity overflow fails closed when page_ranges_out is too short for generation span.
+    bufs.bad_handles[0u64] = |rel|::PageHandle { arena_index: 1u32, generation: 1u32 };
+    bufs.bad_handles[1u64] = |rel|::PageHandle { arena_index: 1u32, generation: 5u32 };
+    require_true(!|st|::dense_handle_index_build(@bufs.bad_handles[..2u64], @mutable bufs.item_ranges[..3u64]).ok);
+}
+
+public machine test_side_table_and_sentinel_table_round_trip(
+    bufs: @mutable SideTableTestBufs
+)
+    satisfies SideTableTests::run
+    crashes? Trap
+{
+    let dense: |st|::DenseSyntaxIndex = populate_multi_page_forest(bufs);
+    let invalid: |rel|::PageHandle = |rel|::PageHandle { .. };
+
+    // DenseSideTable over expressions (5 slots).
+    |st|::dense_side_table_init_u64(@mutable bufs.side_u64[..5u64], 5u64, 0u64);
+    require_true(|st|::dense_side_table_set_u64(dense.expressions, @bufs.expr_ranges[..], @mutable bufs.side_u64[..5u64], bufs.expr_handles[0u64], 100u64));
+    require_true(|st|::dense_side_table_set_u64(dense.expressions, @bufs.expr_ranges[..], @mutable bufs.side_u64[..5u64], bufs.expr_handles[2u64], 300u64));
+    require_true(|st|::dense_side_table_set_u64(dense.expressions, @bufs.expr_ranges[..], @mutable bufs.side_u64[..5u64], bufs.expr_handles[4u64], 500u64));
+
+    let g0: |st|::OptU64 = |st|::dense_side_table_get_u64(dense.expressions, @bufs.expr_ranges[..], @bufs.side_u64[..5u64], bufs.expr_handles[0u64]);
+    let g2: |st|::OptU64 = |st|::dense_side_table_get_u64(dense.expressions, @bufs.expr_ranges[..], @bufs.side_u64[..5u64], bufs.expr_handles[2u64]);
+    let g4: |st|::OptU64 = |st|::dense_side_table_get_slot_u64(@bufs.side_u64[..5u64], 4u64);
+    require_true(g0.has && g0.value == 100u64);
+    require_true(g2.has && g2.value == 300u64);
+    require_true(g4.has && g4.value == 500u64);
+
+    // Mutate in place & reject invalid / out-of-bounds handles and slots.
+    require_true(|st|::dense_side_table_set_u64(dense.expressions, @bufs.expr_ranges[..], @mutable bufs.side_u64[..5u64], bufs.expr_handles[2u64], 999u64));
+    let g2b: |st|::OptU64 = |st|::dense_side_table_get_u64(dense.expressions, @bufs.expr_ranges[..], @bufs.side_u64[..5u64], bufs.expr_handles[2u64]);
+    require_true(g2b.has && g2b.value == 999u64);
+    require_true(!|st|::dense_side_table_set_u64(dense.expressions, @bufs.expr_ranges[..], @mutable bufs.side_u64[..5u64], invalid, 1u64));
+    require_true(!|st|::dense_side_table_get_u64(dense.expressions, @bufs.expr_ranges[..], @bufs.side_u64[..5u64], invalid).has);
+    require_true(!|st|::dense_side_table_set_slot_u64(@mutable bufs.side_u64[..5u64], 5u64, 1u64));
+    require_true(!|st|::dense_side_table_get_slot_u64(@bufs.side_u64[..5u64], 5u64).has);
+
+    // DenseSentinelTable over statements (3 slots): starts absent (SENTINEL_NONE = 0).
+    |st|::dense_sentinel_init(@mutable bufs.sentinel_u32[..3u64], 3u64);
+    require_true(!|st|::dense_sentinel_is_present(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[0u64]));
+    require_true(!|st|::dense_sentinel_get_raw(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[0u64]).has);
+    require_true(!|st|::dense_sentinel_get_encoded_index(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[0u64]).has);
+
+    // Encoded index 0 is stored as raw 1 (distinct from SENTINEL_NONE = 0).
+    require_true(|st|::dense_sentinel_set_encoded_index(
+        dense.statements,
+        @bufs.stmt_ranges[..],
+        @mutable bufs.sentinel_u32[..3u64],
+        bufs.stmt_handles[0u64],
+        0u32
+    ));
+    require_true(|st|::dense_sentinel_is_present(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[0u64]));
+    let r0: |st|::OptU32 = |st|::dense_sentinel_get_raw(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[0u64]);
+    let e0: |st|::OptU32 = |st|::dense_sentinel_get_encoded_index(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[0u64]);
+    require_true(r0.has && r0.value == 1u32);
+    require_true(e0.has && e0.value == 0u32);
+
+    // Raw nonzero tag round-trips and clears back to SENTINEL_NONE.
+    require_true(|st|::dense_sentinel_set_raw(dense.statements, @bufs.stmt_ranges[..], @mutable bufs.sentinel_u32[..3u64], bufs.stmt_handles[2u64], 42u32));
+    let r2: |st|::OptU32 = |st|::dense_sentinel_get_raw(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[2u64]);
+    require_true(r2.has && r2.value == 42u32);
+    require_true(|st|::dense_sentinel_clear(dense.statements, @bufs.stmt_ranges[..], @mutable bufs.sentinel_u32[..3u64], bufs.stmt_handles[2u64]));
+    require_true(!|st|::dense_sentinel_is_present(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], bufs.stmt_handles[2u64]));
+
+    // Reject SENTINEL_NONE in set_raw_slot, u32::MAX in set_encoded_index_slot, and invalid handles.
+    require_true(!|st|::dense_sentinel_set_raw_slot(@mutable bufs.sentinel_u32[..3u64], 0u64, |st|::SENTINEL_NONE));
+    require_true(!|st|::dense_sentinel_set_encoded_index_slot(@mutable bufs.sentinel_u32[..3u64], 0u64, 4294967295u32));
+    require_true(!|st|::dense_sentinel_set_raw(dense.statements, @bufs.stmt_ranges[..], @mutable bufs.sentinel_u32[..3u64], invalid, 7u32));
+    require_true(!|st|::dense_sentinel_get_raw(dense.statements, @bufs.stmt_ranges[..], @bufs.sentinel_u32[..3u64], invalid).has);
+}
