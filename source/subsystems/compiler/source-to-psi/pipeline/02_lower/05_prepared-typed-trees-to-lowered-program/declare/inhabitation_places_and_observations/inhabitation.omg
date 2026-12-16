@@ -52,11 +52,11 @@ public machine empty_contract_table(
 }
 
 machine is_empty_record_id(
-    statuses: @[u64; 8],
+    statuses: @[u64],
     len: u64,
     rec_id: u64
 ) -> bool {
-    match (rec_id > 0u64) && (rec_id <= len) && (rec_id <= 8u64) {
+    match (rec_id > 0u64) && (rec_id <= len) && (rec_id <= statuses.length) {
         false -> false,
         true -> statuses[rec_id - 1u64] == 1u64
     }
@@ -64,7 +64,7 @@ machine is_empty_record_id(
 
 machine record_has_empty_field(
     ct: ContractType,
-    statuses: @[u64; 8],
+    statuses: @[u64],
     len: u64,
     idx: u64
 ) -> bool
@@ -87,7 +87,7 @@ machine record_has_empty_field(
 
 machine sum_case_is_empty(
     ct: ContractType,
-    statuses: @[u64; 8],
+    statuses: @[u64],
     len: u64,
     target_case: u64,
     idx: u64
@@ -111,7 +111,7 @@ machine sum_case_is_empty(
 
 machine all_sum_cases_empty(
     ct: ContractType,
-    statuses: @[u64; 8],
+    statuses: @[u64],
     len: u64,
     case_idx: u64
 ) -> bool
@@ -134,7 +134,7 @@ machine all_sum_cases_empty(
 
 machine type_is_now_empty(
     ct: ContractType,
-    statuses: @[u64; 8],
+    statuses: @[u64],
     len: u64
 ) -> bool {
     match ct.has_unsat_requires {
@@ -161,11 +161,11 @@ machine type_is_now_empty(
 
 machine propagate_pass(
     tbl: @ContractTable,
-    statuses: @mutable [u64; 8],
+    statuses: @mutable [u64],
     idx: u64,
     changed: bool
 ) -> bool
-    requires idx <= 8u64
+    requires idx <= 8u64 && statuses.length >= 8u64
     terminates by 8u64 - idx
 {
     match (idx < tbl.len) && (idx < 8u64) {
@@ -176,7 +176,7 @@ machine propagate_pass(
                 true -> changed,
                 false -> {
                     let ct: ContractType = tbl.types[idx];
-                    match type_is_now_empty(ct, statuses, tbl.len) {
+                    match type_is_now_empty(ct, @statuses[..], tbl.len) {
                         true -> {
                             statuses[idx] = 1u64;
                             true
@@ -195,9 +195,10 @@ machine propagate_pass(
 
 machine fixpoint_loop(
     tbl: @ContractTable,
-    statuses: @mutable [u64; 8],
+    statuses: @mutable [u64],
     rounds_left: u64
 ) -> bool
+    requires statuses.length >= 8u64
     terminates by rounds_left
 {
     match rounds_left == 0u64 {
@@ -214,7 +215,7 @@ public machine compute_inhabitation(
     tbl: @ContractTable
 ) -> InhabitationResult {
     mutable statuses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    _ = fixpoint_loop(tbl, @mutable statuses, 8u64);
+    _ = fixpoint_loop(tbl, @mutable statuses[..], 8u64);
     InhabitationResult { status: statuses, len: tbl.len }
 }
 

@@ -35,10 +35,10 @@ public data ObservedLocation [copy] {
 
 machine copy_fields_loop(
     src: @RecordSourceSpec,
-    out: @mutable [u64; 10],
+    out: @mutable [u64],
     idx: u64
 ) -> bool
-    requires idx <= 6u64
+    requires idx <= 6u64 && out.length >= 6u64
     terminates by 6u64 - idx
 {
     match (idx < src.field_count) && (idx < 6u64) {
@@ -55,7 +55,7 @@ machine copy_fields_loop(
 
 machine append_erased_loop(
     src: @RecordSourceSpec,
-    out: @mutable [u64; 10],
+    out: @mutable [u64],
     erased_idx: u64,
     write_idx: u64
 ) -> u64
@@ -65,7 +65,7 @@ machine append_erased_loop(
     match (erased_idx < src.erased_count) && (erased_idx < 4u64) {
         false -> write_idx,
         true -> {
-            let next_w: u64 = match !src.erased_is_value_index[erased_idx] && (write_idx < 10u64) {
+            let next_w: u64 = match !src.erased_is_value_index[erased_idx] && (write_idx < out.length) {
                 true -> {
                     out[write_idx] = src.erased_symbols[erased_idx];
                     write_idx + 1u64
@@ -84,7 +84,7 @@ public machine record_members(
     src: @RecordSourceSpec
 ) -> RecordMembersResult {
     mutable out: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    _ = copy_fields_loop(src, @mutable out, 0u64);
+    _ = copy_fields_loop(src, @mutable out[..], 0u64);
     let f_len: u64 = match src.field_count <= 6u64 {
         true -> src.field_count,
         false -> 6u64
@@ -92,7 +92,7 @@ public machine record_members(
     match src.erased_count == 0u64 {
         true -> RecordMembersResult { members: out, len: f_len, used_fast_path: true },
         false -> {
-            let total: u64 = append_erased_loop(src, @mutable out, 0u64, f_len);
+            let total: u64 = append_erased_loop(src, @mutable out[..], 0u64, f_len);
             RecordMembersResult { members: out, len: total, used_fast_path: false }
         }
     }
