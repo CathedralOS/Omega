@@ -934,58 +934,6 @@ public data PackedFloatReduceKind [copy] {
     case MaxF64x2;
 }
 
-machine append_float_minmax_num_at(
-    output: @mutable [u8],
-    position: u64,
-    is_max: bool,
-    is_f64: bool,
-    destination_xmm: u8
-) -> |sfe|::AppendResult
-    requires position <= output.length && destination_xmm < 16u8
-    ensures result.next_len <= output.length
-{
-    let pp: u8 = match is_f64 {
-        true -> |ps|::VEX_PP_66,
-        false -> |ps|::VEX_PP_NONE
-    };
-    let minmax_opcode: u8 = match is_max {
-        true -> 95u8,
-        false -> 93u8
-    };
-    match is_max {
-        false -> {
-            let seq: [|ps|::VexSpec; 10] = [
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, pp, false, minmax_opcode, 2u8, 0u8, 1u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, pp, false, minmax_opcode, 3u8, 1u8, 0u8),
-                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, pp, false, 194u8, 0u8, 2u8, 2u8, 0u8),
-                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, pp, false, 194u8, 1u8, 3u8, 3u8, 0u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 3u8, 3u8, 1u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, 1u8, 1u8, 0u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 1u8, 1u8, 2u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 2u8, 2u8, 0u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, 2u8, 2u8, 3u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_xmm, 2u8, 1u8)
-            ];
-            append_vex_sequence(output, position, @seq[..], 0u64, 10u64)
-        },
-        true -> {
-            let seq: [|ps|::VexSpec; 10] = [
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, pp, false, minmax_opcode, 2u8, 0u8, 1u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, pp, false, minmax_opcode, 3u8, 1u8, 0u8),
-                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, pp, false, 194u8, 0u8, 2u8, 2u8, 0u8),
-                |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, pp, false, 194u8, 1u8, 3u8, 3u8, 0u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 0u8, 0u8, 3u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 3u8, 3u8, 2u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, 3u8, 3u8, 0u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 219u8, 3u8, 3u8, 1u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 223u8, 2u8, 1u8, 2u8),
-                |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 235u8, destination_xmm, 3u8, 2u8)
-            ];
-            append_vex_sequence(output, position, @seq[..], 0u64, 10u64)
-        }
-    }
-}
-
 // Mirrors `PackedReduceFloatReg { op }` for Sum/Min/Max across f32x4 and f64x2.
 public machine encode_packed_reduce_float_reg(
     kind: PackedFloatReduceKind,
@@ -1028,14 +976,14 @@ public machine encode_packed_reduce_float_reg(
                             let step1: |sfe|::AppendResult = |ps|::append_vex_spec(output, prefix.next_len, shuf_4e);
                             transition step1.ok {
                                 false -> step1,
-                                true -> append_float_minmax_num_at(output, step1.next_len, false, true, destination_xmm)
+                                true -> |ps|::append_float_minmax_num_at(output, step1.next_len, false, true, false, destination_xmm)
                             }
                         },
                         PackedFloatReduceKind::MaxF64x2 -> {
                             let step1: |sfe|::AppendResult = |ps|::append_vex_spec(output, prefix.next_len, shuf_4e);
                             transition step1.ok {
                                 false -> step1,
-                                true -> append_float_minmax_num_at(output, step1.next_len, true, true, destination_xmm)
+                                true -> |ps|::append_float_minmax_num_at(output, step1.next_len, true, true, false, destination_xmm)
                             }
                         },
                         _ -> {
@@ -1047,14 +995,14 @@ public machine encode_packed_reduce_float_reg(
                             transition step1.ok {
                                 false -> step1,
                                 true -> {
-                                    let step2: |sfe|::AppendResult = append_float_minmax_num_at(output, step1.next_len, is_max, false, 0u8);
+                                    let step2: |sfe|::AppendResult = |ps|::append_float_minmax_num_at(output, step1.next_len, is_max, false, false, 0u8);
                                     transition step2.ok {
                                         false -> step2,
                                         true -> {
                                             let step3: |sfe|::AppendResult = |ps|::append_vex_spec(output, step2.next_len, shuf_4e);
                                             transition step3.ok {
                                                 false -> step3,
-                                                true -> append_float_minmax_num_at(output, step3.next_len, is_max, false, destination_xmm)
+                                                true -> |ps|::append_float_minmax_num_at(output, step3.next_len, is_max, false, false, destination_xmm)
                                             }
                                         }
                                     }
@@ -1068,7 +1016,7 @@ public machine encode_packed_reduce_float_reg(
     }
 }
 
-// Mirrors `PackedMinF32x4Reg`/`MaxF32x4Reg`/`MinF64x2Reg`/`MaxF64x2Reg` (alias-safe pair move + 10-insn IEEE minNum/maxNum).
+// Mirrors `PackedMinF32x4Reg`/`MaxF32x4Reg`/`MinF64x2Reg`/`MaxF64x2Reg` (alias-safe pair move + 8-insn IEEE minNum/maxNum).
 public machine encode_minmax_128_reg(
     is_max: bool,
     is_f64: bool,
@@ -1085,7 +1033,7 @@ public machine encode_minmax_128_reg(
             let prefix: |sfe|::AppendResult = append_pair_to_xmm01(output, 0u64, left_xmm, right_xmm);
             transition prefix.ok {
                 false -> prefix,
-                true -> append_float_minmax_num_at(output, prefix.next_len, is_max, is_f64, destination_xmm)
+                true -> |ps|::append_float_minmax_num_at(output, prefix.next_len, is_max, is_f64, false, destination_xmm)
             }
         }
     }
