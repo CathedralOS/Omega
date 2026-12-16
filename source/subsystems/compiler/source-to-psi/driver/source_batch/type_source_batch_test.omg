@@ -1351,6 +1351,51 @@ public trait StoredApplicationTests {
         crashes? Trap;
 }
 
+public machine test_constant_widths_reach_unread_nested_case_fields()
+    satisfies StoredApplicationTests::run
+    crashes? Trap
+{
+    // No expression reads or constructs either case. The only concrete
+    // Locator types are introduced by substituting the outer widths.
+    let source: @[u8] = "data Choices { a: Binding<9>; b: Binding<0>; } data Binding<const N: u64> { case Direct; case Named(locator: Locator<N>); } data Locator<const Size: u64> { case Import(symbol: [u8; Size]); }";
+    mutable parsed: |syntax|::ParsedText;
+    mutable resolved: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete);
+    |envelope|::resolve_parsed_file(source, @parsed.roots, @mutable resolved);
+    check(|side|::is_ok(@resolved));
+    |envelope|::type_resolved_file(source, @parsed.roots, @resolved, @mutable typed);
+    check(|types|::is_ok(@typed));
+    let choices: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 0, |side|::KIND_DATA);
+    let binding: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 1, |side|::KIND_DATA);
+    let locator: u32 = |side|::find_child_by_decl_and_kind(@resolved, |side|::ROOT_SYMBOL, 2, |side|::KIND_DATA);
+    let named: u32 = |side|::find_child_by_name_and_kind(@resolved, binding, |side|::lookup_name_id(@resolved.names, "Named"), |side|::KIND_VARIANT);
+    let imported: u32 = |side|::find_child_by_name_and_kind(@resolved, locator, |side|::lookup_name_id(@resolved.names, "Import"), |side|::KIND_VARIANT);
+    let payload: u32 = |side|::find_child_by_name_and_kind(@resolved, named, |side|::lookup_name_id(@resolved.names, "locator"), |side|::KIND_FIELD);
+    let symbol: u32 = |side|::find_child_by_name_and_kind(@resolved, imported, |side|::lookup_name_id(@resolved.names, "symbol"), |side|::KIND_FIELD);
+    check_width(@resolved, @typed, choices, 0, payload, symbol, 9);
+    check_width(@resolved, @typed, choices, 1, payload, symbol, 0);
+
+    machine check_width(
+        resolved: @|side|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        choices: u32,
+        index: u32,
+        payload: u32,
+        symbol: u32,
+        width: u64
+    )
+        crashes? Trap
+    {
+        let field: u32 = |side|::find_child_by_decl_and_kind(resolved, choices, index, |side|::KIND_FIELD);
+        check(field > 0 && (field as u64) <= typed.sym_types.length);
+        let outer: u32 = typed.sym_types[(field - 1) as u64];
+        let inner: u32 = |types|::applied_field_type(typed, outer, payload);
+        let array: u32 = |types|::applied_field_type(typed, inner, symbol);
+        check(|types|::accepts_byte_literal(@typed.pool, array, width) && |types|::type_kind(@typed.pool, array) == |types|::TY_KIND_ARRAY);
+    }
+}
+
 public machine test_unread_payload_types_follow_each_stored_application()
     satisfies StoredApplicationTests::run
     crashes? Trap

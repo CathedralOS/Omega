@@ -1450,8 +1450,10 @@ machine check_case_arity(
 
 // A closed data application may occur only in storage, for example as an
 // array element. Index the declarations once, after every page has supplied
-// its fields. Only visit applications present at this boundary. Substitution
-// may intern new types, including references to larger recursive applications.
+// its fields. Substitution may introduce further stored applications such
+// as DllImport<N, M, V> inside ForeignBinding<N, M, V>. Follow new
+// applications only for concrete integer arguments. Expanding recursive
+// type arguments still stop at the original boundary.
 public machine complete_stored_fields(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @mutable |tside|::TypedSyntaxSideTable
@@ -1514,24 +1516,40 @@ public machine complete_stored_fields(
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= |tside|::MAX_TYPES
-        terminates by limit - slot
+        requires slot <= |tside|::MAX_TYPES && limit <= |tside|::MAX_TYPES
+        terminates by |tside|::MAX_TYPES - slot
     {
-        transition slot < limit && |tside|::is_ok(typed) {
+        transition slot < (typed.pool.count as u64) && slot < |tside|::MAX_TYPES && |tside|::is_ok(typed) {
             false -> {},
             true -> {
                 let receiver: u32 = (slot + 1) as u32;
                 let owner: u64 = typed.pool.data_a[slot] as u64;
-                match owner > 0 && owner <= heads.length && heads[owner - 1] > 0 && |tside|::valid_data_application(typed, receiver) && |tside|::structured_argument(
-                        resolved,
-                        @typed.pool,
-                        receiver
-                    ) == receiver {
+                let eligible: bool = slot < limit || (typed.pool.kind[slot] == |tside|::TY_KIND_GENERIC_INSTANCE && typed.pool.data_c[slot] > 0
+                    && constant_arguments(@typed.pool, typed.pool.data_b[slot] as u64, typed.pool.data_c[slot] as u64));
+                match eligible && owner > 0 && owner <= heads.length && heads[owner - 1] > 0 && |tside|::valid_data_application(typed, receiver)
+                        && |tside|::structured_argument(resolved, @typed.pool, receiver) == receiver {
                     true -> fields(resolved, typed, next, receiver, heads[owner - 1], next.length),
                     false -> {}
                 };
                 apply(resolved, typed, heads, next, slot + 1, limit)
             }
+        }
+    }
+
+    // Literal arguments cannot build a growing tree of nested type
+    // arguments. The pool interns each distinct application once.
+    machine constant_arguments(
+        pool: @|tside|::TypePool,
+        first: u64,
+        count: u64
+    ) -> bool
+        terminates by count
+    {
+        transition {
+            count == 0 -> true,
+            first >= pool.args.length || first >= (pool.args_count as u64) -> false,
+            !(|tside|::argument_extent(pool, pool.args[first]) in |tside|::FixedArrayLength::Literal) -> false,
+            _ -> constant_arguments(pool, first + 1, count - 1)
         }
     }
 
