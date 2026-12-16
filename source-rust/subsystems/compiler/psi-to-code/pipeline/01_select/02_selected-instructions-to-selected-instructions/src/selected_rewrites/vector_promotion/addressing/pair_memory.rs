@@ -828,16 +828,19 @@ pub(super) fn pair_aarch64_loads_and_stores(
     let mut has_origin_remaps = false;
     let mut mem_remaps: StampMap<(bool, SelectedInstructionId)> = StampMap::new();
     let mut has_mem_remaps = false;
+    let (has_settlements, settled_blocks) = super::cleanup::collect_settled_blocks(function);
     let mut changed = false;
 
     for block in &mut function.blocks {
-        if !block_has_two_pair_candidates(
-            &block.instructions,
-            has_load64,
-            has_store64,
-            has_vec_load,
-            has_vec_store,
-        ) {
+        if (has_settlements && settled_blocks.contains(block.id.0))
+            || !block_has_two_pair_candidates(
+                &block.instructions,
+                has_load64,
+                has_store64,
+                has_vec_load,
+                has_vec_store,
+            )
+        {
             continue;
         }
         disjoint.reset_for_block(&block.instructions, &multi_def);

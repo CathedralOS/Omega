@@ -111,6 +111,17 @@ pub(super) fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstr
     }
 }
 
+pub(super) fn collect_settled_blocks(function: &SelectedFunction) -> (bool, StampSet) {
+    let has_settlements = !function.boundary_settlements.is_empty();
+    let mut settled_blocks = StampSet::new();
+    if has_settlements {
+        for settlement in &function.boundary_settlements {
+            settled_blocks.insert(settlement.block.0);
+        }
+    }
+    (has_settlements, settled_blocks)
+}
+
 /// Eliminate dead `MaterializeBoolean*` / `CompareI64*` pairs (such as fallthrough
 /// `cmp x, #0; cset dead, eq`) and fuse `Compare + MaterializeBoolean + CompareZero +
 /// ConditionalBranch` directly into `Compare + ConditionalBranch*`.
@@ -144,6 +155,7 @@ pub(super) fn fold_boolean_branches(
         return false;
     }
 
+    let (has_settlements, settled_blocks) = collect_settled_blocks(function);
     let keys = environment.selected_keys();
     let flag_units = environment
         .constraint(keys.compare_i64)
@@ -170,6 +182,9 @@ pub(super) fn fold_boolean_branches(
         selected_instructions::compaction::OriginInstructionIndex::from_function(function);
 
     for block in &mut function.blocks {
+        if has_settlements && settled_blocks.contains(block.id.0) {
+            continue;
+        }
         let can_transfer_to_term = !matches!(
             block.terminator,
             SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -356,7 +371,8 @@ pub(super) fn fold_boolean_branches(
     let cond_branch_row = environment.constraint(keys.conditional_branch);
 
     for block in &mut function.blocks {
-        if flag_units.is_empty()
+        if (has_settlements && settled_blocks.contains(block.id.0))
+            || flag_units.is_empty()
             || !flags_dead_into_successors(&block.terminator, &flags_live_on_entry)
         {
             continue;
@@ -1056,9 +1072,13 @@ pub(super) fn eliminate_dead_local_stores_cfg(
         );
     }
 
+    let (has_settlements, settled_blocks) = collect_settled_blocks(function);
     let mut any_removed = false;
     let mut removed: Vec<bool> = Vec::new();
     for b_idx in 0..n {
+        if has_settlements && settled_blocks.contains(function.blocks[b_idx].id.0) {
+            continue;
+        }
         let can_transfer_to_term = !matches!(
             function.blocks[b_idx].terminator,
             SelectedTerminator::OperationInvokeNoNormal { .. }
@@ -1246,6 +1266,13 @@ pub(super) fn eliminate_entry_block_dead_zero_init(
         return false;
     };
     let entry_id = function.entry_block;
+    if function
+        .boundary_settlements
+        .iter()
+        .any(|s| s.block == entry_id)
+    {
+        return false;
+    }
     let entry_has_preds = function.blocks.iter().any(|b| {
         terminator_successors(&b.terminator)
             .into_iter()
@@ -2810,7 +2837,11 @@ pub(super) fn dce_and_copy_prop_with_policy(
             }
         }
 
+        let (has_settlements, settled_blocks) = collect_settled_blocks(function);
         for block in &mut function.blocks {
+            if has_settlements && settled_blocks.contains(block.id.0) {
+                continue;
+            }
             let orig_len = block.instructions.len();
             let can_transfer_to_term = !matches!(
                 block.terminator,
@@ -3061,6 +3092,21 @@ pub(super) fn dce_and_copy_prop_with_policy(
 pub(super) fn collect_used_vregs_into(function: &SelectedFunction, used: &mut StampSet) {
     used.clear();
     used.prepare_len(function.virtual_registers.len());
+    for reg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
+            used.insert(register.0);
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let LocalStorageSlotId::Spill { register } = slot.id {
+            used.insert(register.0);
+        }
+    }
+    for access in &function.memory_accesses {
+        if let Some(register) = spill_register_of_memory_access(access.role) {
+            used.insert(register.0);
+        }
+    }
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -4117,6 +4163,12 @@ mod liveness_worklist_tests {
         assert_eq!(counts.get(1).copied(), Some(1));
         assert_eq!(counts.get(2).copied(), Some(1));
         assert_eq!(counts.get(3).copied(), None);
+
+        let used = collect_used_vregs(&func);
+        assert!(used.contains(0));
+        assert!(used.contains(1));
+        assert!(used.contains(2));
+        assert!(!used.contains(3));
     }
 
     #[test]

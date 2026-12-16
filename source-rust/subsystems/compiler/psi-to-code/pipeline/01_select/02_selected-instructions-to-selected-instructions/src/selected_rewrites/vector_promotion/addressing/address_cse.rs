@@ -21,13 +21,15 @@ use register_environment::ValidatedTargetRegisterEnvironment;
 use register_model::{RegisterClassId, RegisterOperandAccess};
 use selected_instructions::compaction::{EdgeRegister, successor_registers};
 use selected_instructions::{
-    SelectedFunction, SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_successors,
+    LocalStorageSlotId, SelectedFunction, SelectedInstruction, SelectedInstructionId,
+    SelectedInstructionKind, VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction,
+    terminator_successors,
 };
 use semantic_vocabulary::{IntegerValue, ScalarType};
 
 use super::block_promotion::is_call_like_inst;
-use super::cleanup::merge_provenance_into;
+use super::cleanup::{collect_settled_blocks, merge_provenance_into};
+use super::strength_reduce::spill_register_of_memory_access;
 
 const MAX_MAT_CSE_DISTANCE: usize = 32;
 const MAX_ADDR_CSE_DISTANCE: usize = 64;
@@ -345,6 +347,22 @@ pub(super) fn split_aarch64_large_address_offsets(
             }
         };
 
+    for reg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
+            disqualify(&cand_by_vreg, &mut candidates, register);
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let LocalStorageSlotId::Spill { register } = slot.id {
+            disqualify(&cand_by_vreg, &mut candidates, register);
+        }
+    }
+    for access in &function.memory_accesses {
+        if let Some(register) = spill_register_of_memory_access(access.role) {
+            disqualify(&cand_by_vreg, &mut candidates, register);
+        }
+    }
+
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for (i_idx, inst) in block.instructions.iter().enumerate() {
             let mut mem_spec_eval: Option<Option<(u32, u32)>> = None;
@@ -489,6 +507,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
 
     use selected_instructions::scratch::{StampMap, StampSet};
 
+    let (has_settlements, settled_blocks) = collect_settled_blocks(function);
     let protected = collect_protected_sets(function);
 
     let mut mem_access_insts = StampSet::new();
@@ -544,6 +563,22 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
         }
     };
 
+    for reg in &function.virtual_registers {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
+            mark_nonlocal(&mut use_scope, register);
+        }
+    }
+    for slot in &function.local_storage_slots {
+        if let LocalStorageSlotId::Spill { register } = slot.id {
+            mark_nonlocal(&mut use_scope, register);
+        }
+    }
+    for access in &function.memory_accesses {
+        if let Some(register) = spill_register_of_memory_access(access.role) {
+            mark_nonlocal(&mut use_scope, register);
+        }
+    }
+
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -598,7 +633,7 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
         let len = block.instructions.len();
-        if len < 2 {
+        if len < 2 || (has_settlements && settled_blocks.contains(block.id.0)) {
             continue;
         }
 
@@ -739,4 +774,350 @@ pub(super) fn cse_same_block_address_offsets_and_immediates(
     }
 
     any_changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use register_environment::baseline_target_register_environment;
+    use register_model::RegisterConstraintKey;
+    use selected_instructions::{
+        SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBoundarySettlement,
+        SelectedFunctionContracts, SelectedInstructionProvenance, SelectedLocalStorageSlot,
+        SelectedOperand, SelectedTerminator, VirtualRegister,
+    };
+    use semantic_vocabulary::{BlockId, EdgeId, IntegerSign, IntegerType, MachineId, ValueId};
+    use target::NativeTarget;
+
+    #[test]
+    fn cse_respects_spill_references_and_boundary_settlements() {
+        let env = baseline_target_register_environment(NativeTarget::linux_arm64()).unwrap();
+        let keys = env.selected_keys();
+        let gpr = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+        let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let make_func = |spill_vreg1: bool, with_settlement: bool| SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: if spill_vreg1 {
+                    vec![SelectedLocalStorageSlot {
+                        id: LocalStorageSlotId::Spill {
+                            register: VirtualRegisterId(1),
+                        },
+                        byte_size: 8,
+                        alignment: 8,
+                    }]
+                } else {
+                    vec![]
+                },
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: if with_settlement {
+                    vec![SelectedBoundarySettlement {
+                        block: SelectedBlockId(0),
+                        instruction_index: 2,
+                        settlement:
+                            selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                                edge: EdgeId::new(1).unwrap(),
+                                execution: target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                                    target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                                ),
+                                boundary: semantic_vocabulary::BoundaryMachineId::new(1).unwrap(),
+                                source: ValueId::new(1).unwrap(),
+                            },
+                    }]
+                } else {
+                    vec![]
+                },
+                structural_block_parameters: vec![],
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        class: gpr,
+                        scalar_type: ty,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        class: gpr,
+                        scalar_type: ty,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(2),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(42),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(0),
+                            access: RegisterOperandAccess::Def,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::MaterializeI64 {
+                            value: IntegerValue::Unsigned(42),
+                        },
+                        constraint: keys.materialize_i64,
+                        operands: vec![SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(1),
+                            access: RegisterOperandAccess::Def,
+                            class: gpr,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        }],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::CompareI64,
+                        constraint: RegisterConstraintKey::instruction(1),
+                        operands: vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: VirtualRegisterId(0),
+                                access: RegisterOperandAccess::Use,
+                                class: gpr,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: VirtualRegisterId(1),
+                                access: RegisterOperandAccess::Use,
+                                class: gpr,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(4),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+
+        let mut func_spill = make_func(true, false);
+        assert!(
+            !cse_same_block_address_offsets_and_immediates(&mut func_spill),
+            "must not eliminate duplicate MaterializeI64 when its register has a spill slot"
+        );
+        let mut func_settled = make_func(false, true);
+        assert!(
+            !cse_same_block_address_offsets_and_immediates(&mut func_settled),
+            "must not delete instructions in a block with boundary_settlements"
+        );
+        let mut func_plain = make_func(false, false);
+        assert!(
+            cse_same_block_address_offsets_and_immediates(&mut func_plain),
+            "should deduplicate MaterializeI64 when neither spill nor settlement blocks it"
+        );
+        assert_eq!(func_plain.blocks[0].instructions.len(), 2);
+
+        // Positive/negative twin for split_aarch64_large_address_offsets with SpillAddress.
+        let make_split_func = |with_spill: bool| SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                structural_block_parameters: vec![],
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        class: gpr,
+                        scalar_type: ty,
+                        origin: VirtualRegisterOrigin::EntryParameter {
+                            source_value: ValueId::new(1).unwrap(),
+                            parameter_index: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        class: gpr,
+                        scalar_type: ty,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(2),
+                        class: gpr,
+                        scalar_type: ty,
+                        origin: if with_spill {
+                            VirtualRegisterOrigin::SpillAddress {
+                                instruction: SelectedInstructionId(3),
+                                register: VirtualRegisterId(1),
+                            }
+                        } else {
+                            VirtualRegisterOrigin::InstructionScratch {
+                                instruction: SelectedInstructionId(2),
+                                operand: 1,
+                            }
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    SelectedInstruction {
+                        id: SelectedInstructionId(1),
+                        kind: SelectedInstructionKind::AddressOffset {
+                            byte_offset: 0x1008,
+                        },
+                        constraint: keys.address_offset.unwrap(),
+                        operands: vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: VirtualRegisterId(0),
+                                access: RegisterOperandAccess::Use,
+                                class: gpr,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: VirtualRegisterId(1),
+                                access: RegisterOperandAccess::Def,
+                                class: gpr,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    SelectedInstruction {
+                        id: SelectedInstructionId(2),
+                        kind: SelectedInstructionKind::Load64 { byte_offset: 0 },
+                        constraint: keys.load64.unwrap(),
+                        operands: vec![
+                            SelectedOperand {
+                                operand: 0,
+                                virtual_register: VirtualRegisterId(1),
+                                access: RegisterOperandAccess::Use,
+                                class: gpr,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                            SelectedOperand {
+                                operand: 1,
+                                virtual_register: VirtualRegisterId(2),
+                                access: RegisterOperandAccess::Def,
+                                class: gpr,
+                                fixed_view: None,
+                                tied_to: None,
+                                early_clobber: false,
+                            },
+                        ],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: SelectedInstruction {
+                        id: SelectedInstructionId(3),
+                        kind: SelectedInstructionKind::ReturnUnit,
+                        constraint: keys.return_unit,
+                        operands: vec![],
+                        implicit_uses: vec![],
+                        implicit_defs: vec![],
+                        clobbers: vec![],
+                        provenance: SelectedInstructionProvenance::default(),
+                    },
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+
+        let mut split_spilled = make_split_func(true);
+        assert!(
+            !split_aarch64_large_address_offsets(&mut split_spilled, &env),
+            "must not split AddressOffset whose result is referenced by SpillAddress"
+        );
+        let mut split_plain = make_split_func(false);
+        assert!(
+            split_aarch64_large_address_offsets(&mut split_plain, &env),
+            "should split large AddressOffset when not spill-referenced"
+        );
+    }
 }
