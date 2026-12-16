@@ -6756,4 +6756,85 @@ public machine test_non_codec_fragment_ensures_omitted_while_checked_invariants_
     program_b.result_ranges[0] = |lowered_ir|::EntryRange::Unrestricted;
     program_b.residual_ensures[0] = true;
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved_b, @typed_b, @program_b, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Positive 4: `bool` parameter with checked `requires direct == false` (`[0, 0]`) publishes cleanly; out-of-range `[0, 2]` stays refused.
+    program_b.residual_ensures[0] = false;
+    let p_bool: u32 = |lowered_ir|::append_local(@mutable program_b, 101u32, |typed_table|::TYPE_BOOL, true, false);
+    program_b.machines[0].local_count = 1u32;
+    program_b.machines[0].param_count = 1u32;
+    match p_bool > 0u32 && (p_bool as u64) <= program_b.locals.length {
+        true -> {
+            program_b.locals[(p_bool as u64) - 1u64].entry_range = |lowered_ir|::EntryRange::Bounded { minimum: 0i128, maximum: 0i128 };
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    let ok_bool_param: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved_b,
+        @typed_b,
+        @program_b,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(ok_bool_param.ok && ok_bool_param.written > 0u64);
+    match p_bool > 0u32 && (p_bool as u64) <= program_b.locals.length {
+        true -> {
+            program_b.locals[(p_bool as u64) - 1u64].entry_range = |lowered_ir|::EntryRange::Bounded { minimum: 0i128, maximum: 2i128 };
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved_b, @typed_b, @program_b, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+
+    // Positive 5: `TYPE_UNTYPED_INT -> TYPE_U32` exact narrowing cast publishes cleanly; `TYPE_USIZE -> TYPE_U32` stays refused.
+    mutable resolved_c: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed_c: |typed_table|::TypedSyntaxSideTable;
+    mutable program_c: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved_c, @mutable typed_c, @mutable program_c);
+    program_c.machines[0].return_type = |typed_table|::TYPE_U32;
+    let cb0: u32 = program_c.machines[0].entry_block;
+    let untyped_lit: u32 = |lowered_ir|::append_inst(@mutable program_c, cb0, |lowered_ir|::OP_CONST_UINT, |typed_table|::TYPE_UNTYPED_INT, 0u32, 0u32, 21u64);
+    let cast_u32: u32 = |lowered_ir|::append_inst(@mutable program_c, cb0, |lowered_ir|::OP_CAST, |typed_table|::TYPE_U32, untyped_lit, 0u32, 0u64);
+    |lowered_ir|::set_block_terminator(@mutable program_c, cb0, |lowered_ir|::TERM_RETURN, cast_u32, 0u32, 0u32, 0u32);
+    mutable verdict_c: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict_c);
+    verdict_c.admitted = true;
+    verdict_c.checked_machine_count = 1u32;
+    match untyped_lit > 0u32 && (untyped_lit as u64) <= verdict_c.ranges.length && cast_u32 > 0u32 && (cast_u32 as u64) <= verdict_c.exact_arithmetic_proved.length {
+        true -> {
+            verdict_c.ranges[(untyped_lit as u64) - 1u64] = |checked_verdict|::unsigned_interval(21u64, 21u64);
+            verdict_c.exact_arithmetic_proved[(cast_u32 as u64) - 1u64] = true;
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    let ok_untyped_cast: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved_c,
+        @typed_c,
+        @program_c,
+        @verdict_c,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(ok_untyped_cast.ok && ok_untyped_cast.written > 0u64);
+    match untyped_lit > 0u32 && (untyped_lit as u64) <= program_c.insts.length {
+        true -> {
+            program_c.insts[(untyped_lit as u64) - 1u64].type_id = |typed_table|::TYPE_USIZE;
+        },
+        false -> {
+            require_ok(false);
+        }
+    };
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(
+        @resolved_c,
+        @typed_c,
+        @program_c,
+        @verdict_c,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    ).ok);
 }
