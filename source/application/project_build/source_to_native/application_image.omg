@@ -2,6 +2,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // A default Build selects main in the named file. Use its checked publication
 // for each target. The general scalar compiler also accepts non-application
 // results, so it cannot stand in for entry-contract admission here.
+use installed_application.omg as installed;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {canonical_native_pipeline}/canonical_native_pipeline.omg as canonical_native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
@@ -27,6 +28,7 @@ public data SharedPsi {
 }
 
 public data Workspace {
+    installed_policy: |installed|::Workspace;
     publication: |frontend|::ApplicationPublicationWorkspace;
     verification: |verify|::PsiVerifyWorkspace;
     artifact: [u8; MAX_ARTIFACT_BYTES];
@@ -81,7 +83,16 @@ public machine emit_default_application(
                 @mutable workspace.artifact[..]
             );
             transition {
-                portable -> verify_portable_application(published, slot.owner, workspace),
+                portable -> {
+                    let combined: |frontend|::ApplicationPublication = |installed|::publish(
+                        slot,
+                        published,
+                        @mutable workspace.installed_policy,
+                        @mutable workspace.publication.publication,
+                        @mutable workspace.artifact[..]
+                    );
+                    verify_portable_application(combined, slot.owner, workspace)
+                },
                 !published.ok || published.written == 0 || published.written > workspace.artifact.length -> Outcome::PublicationFailed,
                 _ ->
                     emit_image(
