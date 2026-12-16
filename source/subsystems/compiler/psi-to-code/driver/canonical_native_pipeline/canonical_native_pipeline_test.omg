@@ -2,6 +2,8 @@
 // canonical Omega-written `psi-to-code` pipeline (Stages 00 -> 01 -> 02 -> 03 -> 04)
 // across Linux ELF64 (x86-64 + ARM64), Windows PE64 (x86-64), and signed macOS Mach-O (ARM64).
 
+use {function_identity}/function_identity.omg as fi;
+use {target_vocabulary}/publication.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
@@ -501,10 +503,12 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
     );
     require_ok(!bad_profile.admitted && bad_profile.failed_stage == |driver|::STAGE_ALLOCATE);
     require_ok(bad_profile.image_byte_length == 0u64);
+    mutable fingerprint: [u8; 32];
+    fingerprint[31] = 99;
     // A checked Linux entry cannot be replayed for another x86-64 ABI.
     bufs.bridge_workspace.input_program.entry = |abstract_ir|::EntryInput::Published {
-        entry: |abstract_ir|::PublishedEntry {
-            vocabulary_marker: 143,
+        entry: |publication|::PublishedEntry {
+            terminal: |fi|::TerminalPsiIdentity { vocabulary_marker: 143, program_fingerprint: fingerprint },
             target_profile: |target_profile_mod|::PROFILE_LINUX_X64,
             ..
         }

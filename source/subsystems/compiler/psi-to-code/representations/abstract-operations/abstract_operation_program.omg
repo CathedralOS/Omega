@@ -2,6 +2,7 @@
 // Stage 00 validates admitted native inputs and writes `AbstractOperationProgram`;
 // Stage 01 reads `AbstractOperationProgram` by immutable reference with zero cross-stage imports.
 
+use {target_vocabulary}/publication.omg;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use calls.omg as call_defs;
 use control_flow.omg as control_defs;
@@ -302,24 +303,11 @@ public data AdmittedOpInput [copy] {
     alias_other_path_1: u32;
 }
 
-// Scalar inspection has already selected the entry and checked any
-// installed calling policy against its own schema and ABI signatures.
-// A portable program has no target contract (contract_entry is zero).
-public data PublishedEntry [copy] {
-    vocabulary_marker: u16;
-    program_fingerprint: [u8; 32];
-    target_profile: u8;
-    contract_entry: u64;
-    schema_declaration: u32;
-    schema_application: u32;
-    physical_source_digest: [u8; 32];
-}
-
 // A declaration awaiting resolution and a published entry cannot supply
 // competing calling policies for the same program.
 public data EntryInput [copy] {
     case Declared(custody: AdmittedEntryCustodyInput, policy: AdmittedCallingPolicyInput);
-    case Published(entry: PublishedEntry);
+    case Published(entry: |publication|::PublishedEntry);
 }
 
 public data AdmittedNativeInputProgram {
@@ -397,11 +385,7 @@ public data AbstractOperationProgram {
     refusal_site: u64;
     target_arch: u8;
     entry_machine_id: u64;
-    published_entry: PublishedEntry;
-    calling_policy_verdict: u64;
-    selected_application_id: u64;
-    leaf_key_declaration_hash: u64;
-    leaf_key_callable_hash: u64;
+    entry: |publication|::AdmittedEntry;
     function_count: u64;
     block_count: u64;
     operation_count: u64;

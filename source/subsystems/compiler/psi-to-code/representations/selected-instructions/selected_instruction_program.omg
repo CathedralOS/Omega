@@ -1,3 +1,4 @@
+use {target_vocabulary}/publication.omg;
 use {target_vocabulary}/arithmetic.omg;
 
 // Canonical flat handoff contract produced by Stage 01 (`01_abstract-operations-to-selected-instructions`)
@@ -206,6 +207,7 @@ public data SelectedInstructionProgram {
     refusal_site: u64;
     target_arch: u8;
     entry_machine_id: u64;
+    entry: |publication|::AdmittedEntry;
     function_count: u64;
     block_count: u64;
     instruction_count: u64;
@@ -218,7 +220,6 @@ public data SelectedInstructionProgram {
     redundant_copies_removed: u64;
     slp_lane_matches: u64;
     published_flag_units: u64;
-    body_facts_digest: u64;
     functions: [SelectedFunctionEntry; MAX_SELECTED_FUNCTIONS];
     blocks: [SelectedBlockEntry; MAX_SELECTED_BLOCKS];
     instructions: [SelectedInstructionEntry; MAX_SELECTED_INSTRUCTIONS];

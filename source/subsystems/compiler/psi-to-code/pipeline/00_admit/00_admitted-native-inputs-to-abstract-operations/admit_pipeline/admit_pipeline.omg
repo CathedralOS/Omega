@@ -3,6 +3,8 @@
 // `calling-policy-selection`, `machine-and-scalar-lowering`, `storage-lowering`,
 // `abstract-lowering`, `target-supply`) into `representations/abstract-operations`.
 
+use {function_identity}/function_identity.omg as fi;
+use {target_vocabulary}/publication.omg;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {admit_abstract_lowering}/establishment_and_atomics.omg as abstract_lower;
 use {admit_calling_policy_plans}/calling_policies.omg as call_plans;
@@ -758,31 +760,20 @@ machine resolve_declaration(
                                 custody.callable_identity_hash
                             );
 
-                            out_program.published_entry = |abstract_ir|::PublishedEntry { .. };
-                            out_program.calling_policy_verdict = selection.status_code;
-                            out_program.selected_application_id = selection.selected_application_identifier;
-                            out_program.leaf_key_declaration_hash = leaf_key.declaration_identity_hash;
-                            out_program.leaf_key_callable_hash = leaf_key.callable_identity_hash;
+                            out_program.entry = |publication|::AdmittedEntry::Declared {
+                                entry: |publication|::DeclaredEntry {
+                                    policy_verdict: selection.status_code,
+                                    application: selection.selected_application_identifier,
+                                    declaration_hash: leaf_key.declaration_identity_hash,
+                                    callable_hash: leaf_key.callable_identity_hash
+                                }
+                            };
                             |abstract_ir|::ADMIT_OK
                         }
                     }
                 }
             }
         }
-    }
-}
-
-machine has_commitment(
-    digest: @[u8],
-    index: u64
-) -> bool
-    requires index <= digest.length
-    terminates by digest.length - index
-{
-    transition {
-        index == digest.length -> false,
-        digest[index] != 0 -> true,
-        _ -> has_commitment(digest, index + 1)
     }
 }
 
@@ -795,23 +786,16 @@ machine admit_entry(
         |abstract_ir|::EntryInput::Declared { custody, policy } -> resolve_declaration(custody, policy, input.target_arch, policy_arch, out_program),
         |abstract_ir|::EntryInput::Published { entry } -> {
             let installed: bool = entry.contract_entry != 0;
-            let committed: bool = has_commitment(@entry.physical_source_digest[..], 0);
+            let committed: bool = |fi|::fingerprint_is_nonzero(@entry.physical_source_digest[..]);
             transition {
-                entry.target_profile == 0 || entry.vocabulary_marker == 0 ->
+                entry.target_profile == 0 || entry.terminal.vocabulary_marker == 0 || !|fi|::fingerprint_is_nonzero(@entry.terminal.program_fingerprint[..]) ->
                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, input.entry_machine_id),
                 installed && entry.contract_entry != input.entry_machine_id ->
                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, entry.contract_entry),
                 installed != committed || installed != (entry.schema_declaration != 0) || installed != (entry.schema_application != 0) ->
                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, input.entry_machine_id),
                 _ -> {
-                    out_program.published_entry = entry;
-                    out_program.calling_policy_verdict = match installed {
-                        true -> |call_select|::CALLING_SELECT_SETTLED,
-                        false -> |call_select|::CALLING_SELECT_DEFAULT_FALLBACK
-                    };
-                    out_program.selected_application_id = entry.schema_application as u64;
-                    out_program.leaf_key_declaration_hash = 0;
-                    out_program.leaf_key_callable_hash = 0;
+                    out_program.entry = |publication|::AdmittedEntry::Published { entry: entry };
                     |abstract_ir|::ADMIT_OK
                 }
             }

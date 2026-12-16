@@ -1,3 +1,4 @@
+use {target_vocabulary}/publication.omg;
 use {target_vocabulary}/arithmetic.omg;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith_policy;
 use {operation_operands}/integer_arithmetic.omg as integer;
@@ -48,8 +49,9 @@ machine seed_shifted_add_abstract(
     program.refusal_code = |abstract_ir|::ADMIT_OK;
     program.target_arch = target_arch;
     program.entry_machine_id = 1u64;
-    program.leaf_key_declaration_hash = 900u64;
-    program.selected_application_id = 77u64;
+    program.entry = |publication|::AdmittedEntry::Declared {
+        entry: |publication|::DeclaredEntry { declaration_hash: 900, application: 77, .. }
+    };
     program.function_count = 1u64;
     program.block_count = 1u64;
     program.operation_count = 2u64;

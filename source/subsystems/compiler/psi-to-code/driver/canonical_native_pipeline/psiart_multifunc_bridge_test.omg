@@ -2,6 +2,7 @@
 // local calls (`SCALAR_CALL`) compiled through all 5 canonical `psi-to-code`
 // stages (00 admit -> 01 select -> 02 rewrite -> 03 allocate -> 04 emit).
 
+use {target_vocabulary}/publication.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -214,10 +215,19 @@ public machine test_multimachine_psiart_v4_direct_call_five_stage_native(
         @mutable bufs.image_output[..]
     );
     require_ok(elf_res.admitted && elf_res.failed_stage == |driver|::STAGE_NONE);
-    let entry: |abstract_ir|::PublishedEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.published_entry;
-    require_ok(entry.target_profile == |target_profile_mod|::PROFILE_LINUX_X64 && entry.contract_entry == 0);
-    require_ok(entry.vocabulary_marker != 0 && entry.program_fingerprint[31] == elf_res.program_fingerprint[31]);
-    require_ok(bufs.bridge_workspace.pipeline_workspace.abstract_program.selected_application_id == 0);
+    let admitted: |publication|::AdmittedEntry = bufs.bridge_workspace.pipeline_workspace.abstract_program.entry;
+    require_ok(|publication|::same_entry(admitted, bufs.bridge_workspace.pipeline_workspace.selected_program.entry));
+    require_ok(|publication|::same_entry(admitted, bufs.bridge_workspace.pipeline_workspace.bound_program.entry));
+    match admitted {
+        |publication|::AdmittedEntry::Published { entry } -> {
+            require_ok(entry.target_profile == |target_profile_mod|::PROFILE_LINUX_X64 && entry.contract_entry == 0);
+            require_ok(entry.terminal.vocabulary_marker != 0 && |publication|::digest32_eq(@entry.terminal.program_fingerprint, @elf_res.program_fingerprint));
+            require_ok(entry.schema_application == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
     require_ok(elf_res.abstract_operation_count == 4u64);
     require_ok(elf_res.object_format == |target_profile_mod|::FMT_ELF);
     require_ok(bufs.image_output[0] == 127u8 && bufs.image_output[1] == 69u8 && bufs.image_output[2] == 76u8 && bufs.image_output[3] == 70u8);

@@ -1,3 +1,5 @@
+use {function_identity}/function_identity.omg as fi;
+use {target_vocabulary}/publication.omg;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {admit_calling_policy_plans}/calling_policies.omg as call_plans;
 use {admit_machine_and_scalar_lowering}/machine_and_scalar_lowering.omg as scalar_lower;
@@ -138,6 +140,32 @@ machine seed_valid_input(
     };
 }
 
+machine declared(
+    facts: |publication|::AdmittedEntry
+) -> |publication|::DeclaredEntry
+    crashes? Trap
+{
+    transition facts {
+        |publication|::AdmittedEntry::Declared { entry } -> entry,
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine published_entry(
+    facts: |publication|::AdmittedEntry
+) -> |publication|::PublishedEntry
+    crashes? Trap
+{
+    transition facts {
+        |publication|::AdmittedEntry::Published { entry } -> entry,
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
 public machine test_admits_valid_x86_64_and_aarch64_inputs(
     bufs: @mutable AdmitTestBufs
 )
@@ -148,8 +176,8 @@ public machine test_admits_valid_x86_64_and_aarch64_inputs(
     let x64_status: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
     require_ok(x64_status == |abstract_ir|::ADMIT_OK);
     require_ok(bufs.abstract_program.admitted);
-    require_ok(bufs.abstract_program.selected_application_id == 501u64);
-    require_ok(bufs.abstract_program.leaf_key_declaration_hash == 222u64);
+    require_ok(declared(bufs.abstract_program.entry).application == 501u64);
+    require_ok(declared(bufs.abstract_program.entry).declaration_hash == 222u64);
     require_ok(|abstract_ir|::abstract_program_total_operations(@bufs.abstract_program) == 2u64);
 
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
@@ -166,20 +194,22 @@ public machine test_selected_entry_keeps_the_checked_application_and_rejects_par
     crashes? Trap
 {
     seed_valid_input(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    mutable published: |abstract_ir|::PublishedEntry = |abstract_ir|::PublishedEntry {
+    mutable published: |publication|::PublishedEntry = |publication|::PublishedEntry {
         target_profile: 1,
-        vocabulary_marker: 143,
         contract_entry: 1,
         schema_declaration: 31,
         schema_application: 47,
         ..
     };
-    published.program_fingerprint[31] = 51;
+    published.terminal = |fi|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
     published.physical_source_digest[31] = 73;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA);
+    published.terminal.program_fingerprint[31] = 51;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.selected_application_id == 47 && bufs.abstract_program.published_entry.schema_declaration == 31);
-    require_ok(bufs.abstract_program.published_entry.program_fingerprint[31] == 51 && bufs.abstract_program.published_entry.physical_source_digest[31] == 73);
+    require_ok(published_entry(bufs.abstract_program.entry).schema_application == 47 && published_entry(bufs.abstract_program.entry).schema_declaration == 31);
+    require_ok(published_entry(bufs.abstract_program.entry).terminal.program_fingerprint[31] == 51 && published_entry(bufs.abstract_program.entry).physical_source_digest[31] == 73);
     published.contract_entry = 2;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY);
@@ -194,7 +224,7 @@ public machine test_selected_entry_keeps_the_checked_application_and_rejects_par
     published.schema_application = 0;
     bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: published };
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
-    require_ok(bufs.abstract_program.selected_application_id == 0 && bufs.abstract_program.published_entry.contract_entry == 0);
+    require_ok(published_entry(bufs.abstract_program.entry).schema_application == 0 && published_entry(bufs.abstract_program.entry).contract_entry == 0);
 }
 
 public machine test_uses_only_live_calling_policy_rows(
@@ -212,7 +242,7 @@ public machine test_uses_only_live_calling_policy_rows(
             next.policy_declaring_app_0 = 100;
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
             let fallback: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
-            require_ok(fallback == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted && bufs.abstract_program.selected_application_id == 0);
+            require_ok(fallback == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted && declared(bufs.abstract_program.entry).application == 0);
             next.policy_instance_count = 1;
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
             let missing: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
@@ -220,7 +250,7 @@ public machine test_uses_only_live_calling_policy_rows(
             next.settled_count = 1;
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
             let selected: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
-            require_ok(selected == |abstract_ir|::ADMIT_OK && bufs.abstract_program.selected_application_id == 501);
+            require_ok(selected == |abstract_ir|::ADMIT_OK && declared(bufs.abstract_program.entry).application == 501);
             next.settled_count = 3;
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
             let oversized: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
@@ -538,7 +568,7 @@ public machine test_competing_applications_and_oversized_policy_instance_count(
             next.settled_app_1 = 502;
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
             require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
-            require_ok(bufs.abstract_program.selected_application_id == 501);
+            require_ok(declared(bufs.abstract_program.entry).application == 501);
             next.settled_count = 2;
             bufs.input_program.entry = |abstract_ir|::EntryInput::Declared { custody: custody, policy: next };
             let competing: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
