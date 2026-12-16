@@ -458,7 +458,13 @@ fn types_attached_methods_multi_state_transitions_and_overloads_end_to_end() {
     let source = "
         data Counter { value: i32; }
 
-        machine Counter::read(counter: @Counter) -> i32 { counter.value }
+        trait Readable<T> {
+            machine read(counter: @T) -> i32;
+        }
+
+        CounterReadable satisfies Readable<Counter> {
+            machine read(counter: @Counter) -> i32 { counter.value }
+        }
 
         machine convert(x: i32) -> i32 { x + 1 }
         machine convert(flag: bool) -> i32 {
@@ -1455,6 +1461,112 @@ fn types_address_offset_old_contract_layout_storage_atomic_once_and_lexicographi
             .iter()
             .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
         "non-diverging block without tail returning Unit for u64 must fail closed, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+}
+
+#[test]
+fn disambiguates_lifetime_parameterized_and_distinct_arity_machine_overloads() {
+    let valid = "
+        data AccessPlan<'text> { tag: u64; }
+        data AccessRegion<'text> { tag: u64; }
+        data TypeSchema<'text> [copy] { storage: @'text [u8]; }
+        data CallableInfo<'text> [copy] { tag: u64; }
+
+        machine allow_writers<'text>(
+            plan: @mutable AccessPlan<'text>,
+            region: AccessRegion<'text>,
+            callers: [CallableInfo<'text>]
+        ) {}
+        machine allow_writers<'text>(
+            plan: @mutable AccessPlan<'text>,
+            schema: TypeSchema<'text>,
+            callers: [CallableInfo<'text>]
+        ) {}
+
+        machine emit(a: u64) -> u64 { a }
+        machine emit(a: u64, b: u64) -> u64 { a + b }
+
+        machine main(schema: TypeSchema) -> u64 {
+            mutable plan: AccessPlan;
+            allow_writers(@mutable plan, schema, [CallableInfo { tag: 1 }]);
+            allow_writers(@mutable plan, schema, []);
+            emit(1u64) + emit(2u64, 3u64)
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "lifetime-parameterized and distinct-arity overloads must disambiguate cleanly, got stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+
+    // Negative twin: calling an overloaded machine with an unsupported arity must still refuse.
+    let invalid = "
+        machine emit(a: u64) -> u64 { a }
+        machine emit(a: u64, b: u64) -> u64 { a + b }
+        machine main() -> u64 { emit(1u64, 2u64, 3u64) }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::ArityMismatch),
+        "calling overloaded machine with unsupported arity must fail closed with ArityMismatch, got stage02={:?}, stage03={:?}",
+        typed_invalid.resolved.refusals(),
+        typed_invalid.refusals()
+    );
+}
+
+#[test]
+fn types_str_indexing_never_data_float_literal_unification_and_nested_shadowing() {
+    let valid = "
+        data Never requires false {}
+        data Boxed { value: u64; }
+
+        machine abort_now() -> Never { abort_now() }
+        machine open(a: u64, b: u64, c: u64) -> u64 { a + b + c }
+
+        machine driver(flag: bool, sample: f64) -> f64 {
+            let byte: u8 = \"abc\"[0];
+            let shifted: f64 = 0 - sample;
+            let _unused: u64 = nested_caller(byte as u64);
+            transition flag {
+                true -> abort_now(),
+                false -> (shifted)
+            }
+
+            machine nested_caller(seed: u64) -> u64 {
+                open(seed, 1u64)
+
+                machine open(x: u64, y: u64) -> u64 { x + y }
+            }
+        }
+    ";
+    let typed_valid = parse_resolve_and_type(valid);
+    assert!(
+        typed_valid.is_ok(),
+        "Str indexing, uninhabited data Never, UntypedInt/Float binary ops, and nested machine shadowing must type cleanly, got stage02={:?}, stage03={:?}",
+        typed_valid.resolved.refusals(),
+        typed_valid.refusals()
+    );
+
+    // Negative twin: an inhabited empty-looking struct not named Never must still fail TypeMismatch.
+    let invalid = "
+        data UnitLike { value: u64; }
+        machine produce() -> UnitLike { UnitLike { value: 1u64 } }
+        machine bad() -> f64 { produce() }
+    ";
+    let typed_invalid = parse_resolve_and_type(invalid);
+    assert!(
+        typed_invalid
+            .refusals()
+            .iter()
+            .any(|r| r.kind == TypeRefusalKind::TypeMismatch),
+        "returning an inhabited Data type where f64 is expected must still refuse with TypeMismatch, got stage02={:?}, stage03={:?}",
         typed_invalid.resolved.refusals(),
         typed_invalid.refusals()
     );
