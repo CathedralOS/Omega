@@ -1002,3 +1002,36 @@ public machine test_scalar_entry_closure()
     require_true(|scalar_scope|::machine_index(@graph, 3) == 2);
     require_true(graph.rows[0].first_call == 0 && graph.rows[1].first_call == 1 && graph.rows[1].call_count == 2);
 }
+
+public machine test_scalar_closure_preserves_high_catalog_ids()
+    satisfies PsiArtifactWireTests::run
+    crashes? Trap
+{
+    mutable graph: |scalar_scope|::ScalarGraph;
+    graph.count = 512;
+    graph.call_count = 2;
+    graph.rows[128].decl.
+    machine = 129;
+    graph.rows[128].first_call = 0;
+    graph.rows[128].call_count = 1;
+    graph.rows[128].owns_obligations = true;
+    graph.rows[511].decl.
+    machine = 512;
+    graph.rows[511].first_call = 1;
+    graph.rows[511].call_count = 1;
+    graph.sites[0].callee = 512;
+    graph.sites[1].callee = 129;
+    let evidence: [|prefix|::IdentitySlot; 2] = [
+        |prefix|::IdentitySlot { start: 511, end: 1 },
+        |prefix|::IdentitySlot { start: 129, end: 1 }
+    ];
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..]));
+    graph.sites[1].callee = 513;
+    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..0]));
+    graph.sites[1].callee = 129;
+    require_true(|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..1]));
+    require_true(graph.count == 2 && graph.obligation_owner_count == 1);
+    require_true(|scalar_scope|::machine_index(@graph, 129) == 0);
+    require_true(|scalar_scope|::machine_index(@graph, 512) == 1);
+    require_true(graph.rows[0].first_call == 0 && graph.rows[1].first_call == 1);
+}
