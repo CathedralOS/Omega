@@ -1112,7 +1112,7 @@ machine establishes_storage(
 
 // Trace collects segments from the leaf back to the root. Start at
 // the selected element for both reads and writes.
-machine emit_indexed_record(
+machine emit_selected_element(
     typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
@@ -1155,6 +1155,23 @@ machine emit_indexed_record(
                         false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND)
                     }
                 },
+                !|projection|::nominal(@typed.pool, inst.type_id) -> {
+                    let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
+                        id: state.next_value_id,
+                        scalar_type: |storage|::scalar_type_for_type_id(typed, inst.type_id)
+                    };
+                    transition {
+                        path.count > 16 || !|projection|::append_path(@path, @mutable workspace.input, path.count, false) ->
+                            block_state_error(CANONICAL_PUB_CAPACITY),
+                        !|canonical_publish|::push_indexed_scalar_read(@mutable workspace.input, state.next_op_id, place, segment, result) ->
+                            block_state_error(CANONICAL_PUB_CAPACITY),
+                        _ -> {
+                            workspace.val_remap[slot] = result.id;
+                            workspace.val_types[slot] = result.scalar_type;
+                            block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), increment_u64_clamped(state.next_value_id))
+                        }
+                    }
+                },
                 workspace.needs_value[slot] -> capture_field(inst.type_id, |declaration|::ACCESS_OWNED, slot, place, @path, state, workspace),
                 segment >= workspace.input.path_segs.length -> block_state_error(CANONICAL_PUB_CAPACITY),
                 _ -> {
@@ -1192,7 +1209,6 @@ machine emit_array_access(
             let collection: u32 = program.insts[a - 1].type_id;
             let record: bool = |projection|::nominal(@typed.pool, inst.type_id);
             let index: |lowered_ir|::LoweredInst = program.insts[b - 1];
-            let place: u64 = |projection|::whole(workspace.value_places[a - 1]);
             let extent: u64 = match |typed_table|::array_length(@typed.pool, collection) {
                 |typed_table|::FixedArrayLength::Literal { value } -> value,
                 _ -> 0
@@ -1205,20 +1221,16 @@ machine emit_array_access(
                 true -> |canonical_publish|::ArrayIndex::Fixed { offset: index.imm_u64 },
                 false -> |canonical_publish|::ArrayIndex::Runtime { value: selector, obligation: state.next_obligation_id }
             };
-            let result: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue {
-                id: state.next_value_id,
-                scalar_type: |storage|::scalar_type_for_type_id(typed, inst.type_id)
-            };
             transition {
                 extent == 0 || inst.type_id == |typed_table|::TYPE_NONE || |typed_table|::type_kind(@typed.pool, collection) != |typed_table|::TY_KIND_ARRAY ->
                     invalid,
                 record && |typed_table|::type_data_a(@typed.pool, collection) != inst.type_id -> invalid,
-                !record && (inst.op == |lowered_ir|::OP_INDEX_WRITE || place == 0 || fixed_scalar_element(typed, collection) != inst.type_id) -> invalid,
+                !record && (inst.op == |lowered_ir|::OP_INDEX_WRITE || fixed_scalar_element(typed, collection) != inst.type_id) -> invalid,
                 selector == 0 || !is_local_integer(ty) || (fixed && index.imm_u64 >= extent) -> invalid,
                 index.op == |lowered_ir|::OP_CONST_INTEGER128 && (index.arg_a != 0 || index.arg_b != 0) -> invalid,
                 !fixed && !|canonical_publish|::canonical_push_runtime_index_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, selector, ty, extent, fact) ->
                     invalid,
-                record -> {
+                _ -> {
                     mutable next: MachineBlockState = state;
                     match !fixed {
                         true -> {
@@ -1226,25 +1238,7 @@ machine emit_array_access(
                         },
                         false -> {}
                     };
-                    emit_indexed_record(typed, program, slot, a - 1, path, next, workspace)
-                },
-                !|canonical_publish|::push_indexed_scalar_read(@mutable workspace.input, state.next_op_id, place, path, result) ->
-                    block_state_error(CANONICAL_PUB_CAPACITY),
-                _ -> {
-                    workspace.val_remap[slot] = result.id;
-                    workspace.val_types[slot] = result.scalar_type;
-                    mutable next: MachineBlockState = block_state_with_op_and_value(
-                        state,
-                        increment_u64_clamped(state.next_op_id),
-                        increment_u64_clamped(state.next_value_id)
-                    );
-                    match !fixed {
-                        true -> {
-                            next.next_obligation_id = increment_u64_clamped(state.next_obligation_id);
-                        },
-                        false -> {}
-                    };
-                    next
+                    emit_selected_element(typed, program, slot, a - 1, path, next, workspace)
                 }
             }
         }
