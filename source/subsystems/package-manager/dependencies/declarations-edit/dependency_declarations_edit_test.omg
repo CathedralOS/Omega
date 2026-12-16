@@ -336,3 +336,34 @@ machine test_layout_insert_statement_and_source_digest(
     let d2: [u8; 32] = |rl|::source_digest(@exp_empty[..]);
     require_true(!slice_eq(@d1[..], @d2[..]));
 }
+
+// ExternalSourceContext::derive frames lengths little-endian. PackageKey::new
+// frames lengths big-endian and includes the raw context digest.
+machine test_local_project_package_key_binds_the_name_and_canonical_root(
+    bufs: @mutable EditTestBufs
+)
+    satisfies DependencyDeclarationsEditTests::run
+    crashes? Trap
+{
+    check_key(bufs, "example", "/work/demo", "f63f386b6b96309516180da464357a42692c77aa33716747079b8601893a201f");
+    check_key(bufs, "other", "/work/demo", "f8c218dd8b8796ebe9f0afc65140b02e1f2e6fcba69a5125bafb5649bd6a7225");
+    check_key(
+        bufs,
+        "example",
+        "/a/project/with/a/path/longer/than/the/fixed/lineage/buffer/demo/root",
+        "f81252a5c32595bcfa002cdd7b7d57a5dadac46bdba79f6ea78360a97e8ec2b6"
+    );
+
+    machine check_key(
+        scratch: @mutable EditTestBufs,
+        name: @[u8],
+        root: @[u8],
+        expected: @[u8]
+    )
+        crashes? Trap
+    {
+        let key: [u8; 32] = |id|::package_key_identity_local_project(name, root);
+        let encoded: |dde|::HexEncodeResult = |dde|::hex_encode(@key[..], @mutable scratch.hex[..]);
+        require_true(encoded.ok && encoded.out_len == 64 && slice_eq(@scratch.hex[..], expected));
+    }
+}

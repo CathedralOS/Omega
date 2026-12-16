@@ -2,6 +2,7 @@
 // Mirrors `source-rust/subsystems/package-manager/dependencies/declarations/identity.rs` 1:1.
 
 use {omega}/language/core/cryptography/blake3.omg;
+use {wire}/hashes/digest_encoder.omg as digest;
 
 const DOMAIN_PACKAGE_KEY_V1: [u8; 29] = "omega-package-key-identity-v1";
 const TAG_GITHUB: [u8; 6] = "github";
@@ -174,4 +175,19 @@ public machine package_key_identity_external_local(
     hash_field_be(hasher, source_context);
     hash_field_be(hasher, canonical_path);
     |blake3|::finalize(hasher)
+}
+
+// The local project context is independent of the selected package name.
+// Rust derives ExternalSourceContext from two length-prefixed fields before
+// PackageKey hashes the lineage. The caller supplies the acquired root.
+public machine package_key_identity_local_project(
+    name: @[u8],
+    canonical_root: @[u8]
+) -> [u8; 32] {
+    mutable encoder: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable encoder, "");
+    |digest|::dde_bytes(@mutable encoder, "omega-external-source-context-v1");
+    |digest|::dde_bytes(@mutable encoder, "omega-local-project-v1");
+    let context: [u8; 32] = |digest|::dde_finish(@encoder);
+    package_key_identity_external_local(@mutable encoder.hasher, name, @context[..], canonical_root)
 }
