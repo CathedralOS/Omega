@@ -89,24 +89,24 @@ impl PreparedBuildExecution {
         invocation: source_compiler::SideTableBuildInvocation,
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
         filesystem_scope: package_compilation::BuildMachineFilesystemScope,
+        providers: crate::build_execution::admission::provider_execution::BuildProviderInstallation,
+        programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
+        network: package_compilation::build_execution::BuildNetworkInvocation,
         evaluation_sponsor: Option<BuildEvaluationSponsor>,
-        diagnostic_output_bytes: Option<u64>,
         execution_profile: Option<target::TargetProfile>,
         default_source: bool,
         arguments: Arc<[String]>,
     ) -> Result<Self, Vec<Diagnostic>> {
         let account = begin_invocation_account(&invocation.entry_name, evaluation_sponsor)?;
-        let providers = crate::build_execution::admission::provider_execution::BuildProviderInstallation::for_summary(
-            &invocation.produced,
-            diagnostic_output_bytes,
-        )
-        .map_err(|reason| failed(&invocation.entry_name, &reason))?;
+        let filesystem_reachable = invocation
+            .produced
+            .build_filesystem()
+            .calls_for(invocation.produced.view())
+            .is_some_and(|calls| !calls.is_empty());
         Ok(Self {
             arguments,
-            network: package_compilation::build_execution::BuildNetworkInvocation::Offline,
-            programs: Arc::new(
-                crate::build_execution::host::programs::ProgramInstallation::default(),
-            ),
+            network,
+            programs,
             original_sources: None,
             execution_purpose,
             accepted: super::AcceptedBuildOwner::Summary(invocation.accepted),
@@ -116,7 +116,7 @@ impl PreparedBuildExecution {
             machine: super::HostBuildMachine::Summary {
                 name: invocation.entry_name,
                 entry_span: Some(invocation.entry_span),
-                filesystem_reachable: false,
+                filesystem_reachable,
             },
             filesystem_scope,
             host_issued: false,
@@ -155,18 +155,18 @@ impl PreparedBuildExecution {
             ),
             (
                 super::AcceptedBuildOwner::Summary(summary),
-                super::HostBuildMachine::Summary {
-                    name, entry_span, ..
-                },
-            ) => crate::build_execution::TerminalBuildHost::from_accepted_summary(
+                super::HostBuildMachine::Summary { entry_span, .. },
+            ) => crate::build_execution::TerminalBuildHost::from_admitted_summary(
                 self.execution_purpose,
                 Arc::clone(&self.produced),
                 Arc::clone(summary),
-                name.clone(),
-                *entry_span,
+                Arc::clone(&self.providers),
                 &self.account,
+                self.machine.clone(),
+                *entry_span,
                 &self.filesystem_scope,
-                self.providers.diagnostic_output_bytes,
+                Arc::clone(&self.programs),
+                self.network,
                 self.execution_profile,
                 self.default_source,
                 self.arguments.clone(),

@@ -102,42 +102,25 @@ pub(crate) struct BuildProviderInstallation {
 }
 
 impl BuildProviderInstallation {
-    /// Admit a boundary-free side-table Build invocation directly against the
-    /// interpreter's runtime supply and reachability checks without legacy `TypedTrees`.
+    /// Admit a side-table Build invocation's interpreted providers, host boundary
+    /// bindings (`Request`, `Binding`, `Filesystem`), awaited provider readiness
+    /// boundaries, network/diagnostic/filesystem grants, and runtime supplies
+    /// directly from [`source_compiler::publication::ProducedTerminalProgram`]
+    /// without touching legacy `TypedTrees`.
     pub(crate) fn for_summary(
         produced: &source_compiler::publication::ProducedTerminalProgram,
         diagnostic_output_bytes: Option<u64>,
-    ) -> Result<Self, String> {
-        let artifact = produced.view();
-        let program = terminal_interpreter::TerminalProgram::borrow(artifact)
-            .map_err(|error| error.to_string())?;
-        let supplies = program
-            .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
-                installation: None,
-                native_code_layouts: None,
-                host_imports: &[],
-                external_completions: &[],
-                entry: None,
-                x86_flags: None,
-                memory_ordering: None,
-                target_machines: None,
-                target_layouts: None,
-            })
-            .map_err(|reason| format!("side-table Build supplies: {reason:?}"))?;
-        let demand = program
-            .execution_requirements(Some(&supplies))
-            .map_err(|reason| format!("side-table Build execution closure: {reason:?}"))?;
-        if !demand.imports.is_empty() {
-            return Err("side-table Build host does not yet admit boundary imports".into());
-        }
-        Ok(Self {
-            imports: Vec::new(),
-            host_bindings: Vec::new(),
+        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
+        network: &BuildNetworkInvocation,
+        root_path: &std::path::Path,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        BuildProviderScope::default().admit_for_summary(
+            produced,
             diagnostic_output_bytes,
-            network: Vec::new(),
-            supplies,
-            awaited: Vec::new(),
-        })
+            filesystem_scope,
+            network,
+            root_path,
+        )
     }
 }
 
@@ -212,6 +195,44 @@ impl BuildProviderScope {
         network: &BuildNetworkInvocation,
         root_path: &std::path::Path,
     ) -> Result<BuildProviderInstallation, Vec<Diagnostic>> {
+        let unsafe_services = prepared.unsafe_services()?;
+        self.admit_with_unsafe_services(
+            program,
+            Some(&unsafe_services),
+            diagnostic_output_bytes,
+            filesystem_scope,
+            network,
+            root_path,
+        )
+    }
+
+    pub(crate) fn admit_for_summary(
+        &self,
+        program: &source_compiler::publication::ProducedTerminalProgram,
+        diagnostic_output_bytes: Option<u64>,
+        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
+        network: &BuildNetworkInvocation,
+        root_path: &std::path::Path,
+    ) -> Result<BuildProviderInstallation, Vec<Diagnostic>> {
+        self.admit_with_unsafe_services(
+            program,
+            None,
+            diagnostic_output_bytes,
+            filesystem_scope,
+            network,
+            root_path,
+        )
+    }
+
+    fn admit_with_unsafe_services(
+        &self,
+        program: &source_compiler::publication::ProducedTerminalProgram,
+        unsafe_services: Option<&semantic_vocabulary::dependency_reach::UnsafeServices>,
+        diagnostic_output_bytes: Option<u64>,
+        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
+        network: &BuildNetworkInvocation,
+        root_path: &std::path::Path,
+    ) -> Result<BuildProviderInstallation, Vec<Diagnostic>> {
         let artifact = program.view();
         let module = artifact.module();
         let entry = module
@@ -232,40 +253,44 @@ impl BuildProviderScope {
                 }
             })
             .collect::<Vec<_>>();
-        let selections = program
-            .source_selections()
-            .and_then(|selections| selections.questions_for(artifact))
-            .ok_or_else(|| failure("Build lost the source choices for its executable"))?;
-        let _ = psi_provider_selections::dependency_reach::check(
-            module,
-            entry,
-            &implementations,
-            None,
-            psi_provider_selections::dependency_reach::SourceReach {
-                policy: &self.reach_policy,
-                unsafe_services: &prepared.unsafe_services()?,
-                imported_calls: &selections.dependency_calls,
-            },
-            psi_provider_selections::dependency_reach::Findings::Admission,
-        )?;
-        let authority =
-            self.selection_scope(package_compilation::build_declarations::DependencyPurpose::Build);
-        let pending = build_model::admission::admit_declaration_selections(
-            artifact,
-            None,
-            entry,
-            &checked,
-            self.owner,
-            authority
-                .as_ref()
-                .map(|a| a as &dyn declaration_scope::DeclarationSelectionAuthority),
-        )
-        .map_err(failure)?;
-        program
-            .source_selections()
-            .ok_or_else(|| failure("Build lost its source-issued declarations"))?
-            .admit_captured_execution(artifact, pending.entry, &pending.calls)
+        let has_source_selections = program.source_selections().is_some();
+        if has_source_selections || unsafe_services.is_some() {
+            let selections = program
+                .source_selections()
+                .and_then(|selections| selections.questions_for(artifact))
+                .ok_or_else(|| failure("Build lost the source choices for its executable"))?;
+            let empty_unsafe = semantic_vocabulary::dependency_reach::UnsafeServices::default();
+            let _ = psi_provider_selections::dependency_reach::check(
+                module,
+                entry,
+                &implementations,
+                None,
+                psi_provider_selections::dependency_reach::SourceReach {
+                    policy: &self.reach_policy,
+                    unsafe_services: unsafe_services.unwrap_or(&empty_unsafe),
+                    imported_calls: &selections.dependency_calls,
+                },
+                psi_provider_selections::dependency_reach::Findings::Admission,
+            )?;
+            let authority = self
+                .selection_scope(package_compilation::build_declarations::DependencyPurpose::Build);
+            let pending = build_model::admission::admit_declaration_selections(
+                artifact,
+                None,
+                entry,
+                &checked,
+                self.owner,
+                authority
+                    .as_ref()
+                    .map(|a| a as &dyn declaration_scope::DeclarationSelectionAuthority),
+            )
             .map_err(failure)?;
+            program
+                .source_selections()
+                .ok_or_else(|| failure("Build lost its source-issued declarations"))?
+                .admit_captured_execution(artifact, pending.entry, &pending.calls)
+                .map_err(failure)?;
+        }
         let requests = program
             .build_requests()
             .calls_for(artifact)
