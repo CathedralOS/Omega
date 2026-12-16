@@ -142,6 +142,7 @@ public const WIRE_ERR_NONE: u8 = 0u8;
 public const WIRE_ERR_UNKNOWN_ARCH: u8 = 1u8;
 public const WIRE_ERR_UNKNOWN_FORMAT: u8 = 2u8;
 public const WIRE_ERR_LAYOUT_OVERFLOW: u8 = 3u8;
+public const WIRE_ERR_INVALID_LENGTH: u8 = 4u8;
 
 // HostedApplicationIntent tags.
 public const INTENT_NONE: u8 = 0u8;
@@ -928,52 +929,61 @@ public machine native_target_wire_identity_bytes(
 }
 
 public machine native_target_from_wire_identity_bytes(
-    encoded: @[u8; 18]
+    encoded: @[u8]
 ) -> WireTargetResult {
-    let arch_tag: u8 = encoded[0u64];
-    transition arch_tag >= 1u8 && arch_tag <= 5u8 {
+    transition encoded.length == 18u64 {
+        false -> WireTargetResult {
+            error: WIRE_ERR_INVALID_LENGTH,
+            bad_tag: 0u8,
+            target: target_linux_x64()
+        },
         true -> {
-            let fmt_tag: u8 = encoded[1u64];
-            transition fmt_tag >= 1u8 && fmt_tag <= 6u8 {
+            let arch_tag: u8 = encoded[0u64];
+            transition arch_tag >= 1u8 && arch_tag <= 5u8 {
                 true -> {
-                    let ps: u64 = |cb|::u64_from_le_bytes(
-                        encoded[2u64],
-                        encoded[3u64],
-                        encoded[4u64],
-                        encoded[5u64],
-                        encoded[6u64],
-                        encoded[7u64],
-                        encoded[8u64],
-                        encoded[9u64]
-                    );
-                    let pa: u64 = |cb|::u64_from_le_bytes(
-                        encoded[10u64],
-                        encoded[11u64],
-                        encoded[12u64],
-                        encoded[13u64],
-                        encoded[14u64],
-                        encoded[15u64],
-                        encoded[16u64],
-                        encoded[17u64]
-                    );
-                    WireTargetResult {
-                        error: WIRE_ERR_NONE,
-                        bad_tag: 0u8,
-                        target: native_target(arch_tag - 1u8, fmt_tag - 1u8, ps, pa)
+                    let fmt_tag: u8 = encoded[1u64];
+                    transition fmt_tag >= 1u8 && fmt_tag <= 6u8 {
+                        true -> {
+                            let ps: u64 = |cb|::u64_from_le_bytes(
+                                encoded[2u64],
+                                encoded[3u64],
+                                encoded[4u64],
+                                encoded[5u64],
+                                encoded[6u64],
+                                encoded[7u64],
+                                encoded[8u64],
+                                encoded[9u64]
+                            );
+                            let pa: u64 = |cb|::u64_from_le_bytes(
+                                encoded[10u64],
+                                encoded[11u64],
+                                encoded[12u64],
+                                encoded[13u64],
+                                encoded[14u64],
+                                encoded[15u64],
+                                encoded[16u64],
+                                encoded[17u64]
+                            );
+                            WireTargetResult {
+                                error: WIRE_ERR_NONE,
+                                bad_tag: 0u8,
+                                target: native_target(arch_tag - 1u8, fmt_tag - 1u8, ps, pa)
+                            }
+                        },
+                        _ -> WireTargetResult {
+                                error: WIRE_ERR_UNKNOWN_FORMAT,
+                                bad_tag: fmt_tag,
+                                target: target_linux_x64()
+                            }
                     }
                 },
                 _ -> WireTargetResult {
-                        error: WIRE_ERR_UNKNOWN_FORMAT,
-                        bad_tag: fmt_tag,
+                        error: WIRE_ERR_UNKNOWN_ARCH,
+                        bad_tag: arch_tag,
                         target: target_linux_x64()
                     }
             }
-        },
-        _ -> WireTargetResult {
-                error: WIRE_ERR_UNKNOWN_ARCH,
-                bad_tag: arch_tag,
-                target: target_linux_x64()
-            }
+        }
     }
 }
 

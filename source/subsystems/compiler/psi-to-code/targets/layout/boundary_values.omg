@@ -419,14 +419,14 @@ machine opaque_contains(
 }
 
 machine hfa_offsets_contiguous(
-    scratch: @[BoundaryValueField; 256],
+    scratch: @[BoundaryValueField],
     base: u64,
     count: u64,
     member_size: u64,
     i: u64,
     expected_off: u64
 ) -> bool
-    requires base <= 256u64 && count <= 256u64 - base && i <= count && member_size <= 65535u64 && expected_off <= 16777216u64
+    requires base <= scratch.length && count <= scratch.length - base && i <= count && member_size <= 65535u64 && expected_off <= 16777216u64
     terminates by count - i
 {
     transition i < count {
@@ -441,14 +441,14 @@ machine hfa_offsets_contiguous(
 }
 
 machine copy_fields(
-    dst: @mutable [BoundaryValueField; 256],
+    dst: @mutable [BoundaryValueField],
     dst_base: u64,
-    src: @[BoundaryValueField; 256],
+    src: @[BoundaryValueField],
     src_base: u64,
     count: u64,
     i: u64
 ) -> u64
-    requires dst_base <= 256u64 && src_base <= 256u64 && count <= 256u64 - dst_base && count <= 256u64 - src_base && i <= count
+    requires dst_base <= dst.length && src_base <= src.length && count <= dst.length - dst_base && count <= src.length - src_base && i <= count
     terminates by count - i
 {
     transition i < count {
@@ -465,7 +465,7 @@ machine copy_fields(
 machine finalize_record_frame(
     state: @mutable BoundaryValueLayoutState,
     frame: @LayoutFrame,
-    scratch: @[BoundaryValueField; 256]
+    scratch: @[BoundaryValueField]
 ) -> ValueTypeResult {
     let final_size: u64 = match frame.has_storage {
         true -> frame.storage_byte_size,
@@ -481,7 +481,8 @@ machine finalize_record_frame(
             transition final_align == 0u64 || (final_align & (final_align - 1u64)) != 0u64 {
                 true -> fail_value_type(BV_ERR_INVALID_ALIGNMENT),
                 _ -> {
-                    transition final_size <= 65535u64 && final_align <= 65535u64 && frame.scratch_base <= 256u64 && frame.fields_len <= 256u64 - frame.scratch_base {
+                    transition final_size <= 65535u64 && final_align <= 65535u64 && frame.scratch_base <= scratch.length
+                            && frame.fields_len <= scratch.length - frame.scratch_base {
                         true -> {
                             let is_hfa: bool = !frame.float_broken && frame.has_float_size && frame.float_members >= 1u64 && frame.float_members <= 4u64
                                 && frame.float_member_size <= 65535u32 && final_align == (frame.float_member_size as u64) && final_size == (frame.float_member_size as u64) * frame.float_members
@@ -499,7 +500,7 @@ machine finalize_record_frame(
                                             match frame.fields_len > 0u64 {
                                                 true -> {
                                                     let _n: u64 = copy_fields(
-                                                        @mutable state.fields,
+                                                        @mutable state.fields[..],
                                                         cur_fl,
                                                         scratch,
                                                         frame.scratch_base,
@@ -542,7 +543,7 @@ public machine layout_value_type(
     let limit: u64 = (32u8 - initial_depth) as u64;
     // At most 256 shapes can be appended and stack depth is <= 32, so any valid
     // tree traversal completes well within 32768 enter/deliver transitions.
-    let res: ValueTypeResult = enter_recipe(state, recipes, recipe_fields, @mutable frames, @mutable scratch, 0u64, 0u64, limit, recipe_index, 32768u64);
+    let res: ValueTypeResult = enter_recipe(state, recipes, recipe_fields, @mutable frames[..], @mutable scratch[..], 0u64, 0u64, limit, recipe_index, 32768u64);
     transition res.error == BV_OK {
         true -> res,
         _ -> {
@@ -557,15 +558,15 @@ public machine layout_value_type(
         state: @mutable BoundaryValueLayoutState,
         recipes: @[BoundaryValueRecipe],
         recipe_fields: @[BoundaryFieldRecipe],
-        frames: @mutable [LayoutFrame; 32],
-        scratch: @mutable [BoundaryValueField; 256],
+        frames: @mutable [LayoutFrame],
+        scratch: @mutable [BoundaryValueField],
         sp: u64,
         scratch_top: u64,
         limit: u64,
         recipe_index: u16,
         remaining_steps: u64
     ) -> ValueTypeResult
-        requires sp <= 32u64 && scratch_top <= 256u64 && limit <= 32u64
+        requires sp <= frames.length && scratch_top <= scratch.length && limit <= frames.length
         terminates by remaining_steps
     {
         transition remaining_steps == 0u64 {
@@ -656,7 +657,7 @@ public machine layout_value_type(
                             rec.kind == RECIPE_RECORD -> {
                                 let fs: u64 = rec.fields_start as u64;
                                 let fl: u64 = rec.fields_len as u64;
-                                transition fs <= recipe_fields.length && fl <= recipe_fields.length - fs && fl <= 256u64 - scratch_top {
+                                transition fs <= recipe_fields.length && fl <= recipe_fields.length - fs && fl <= scratch.length - scratch_top {
                                     true -> {
                                         let frame: LayoutFrame = LayoutFrame {
                                             kind: RECIPE_RECORD,
@@ -677,7 +678,7 @@ public machine layout_value_type(
                                         };
                                         transition fl == 0u64 {
                                             true -> {
-                                                let r: ValueTypeResult = finalize_record_frame(state, @frame, scratch);
+                                                let r: ValueTypeResult = finalize_record_frame(state, @frame, @scratch[..]);
                                                 deliver(state, recipes, recipe_fields, frames, scratch, sp, scratch_top, limit, r, next_steps)
                                             },
                                             _ -> {
@@ -718,15 +719,15 @@ public machine layout_value_type(
         state: @mutable BoundaryValueLayoutState,
         recipes: @[BoundaryValueRecipe],
         recipe_fields: @[BoundaryFieldRecipe],
-        frames: @mutable [LayoutFrame; 32],
-        scratch: @mutable [BoundaryValueField; 256],
+        frames: @mutable [LayoutFrame],
+        scratch: @mutable [BoundaryValueField],
         sp: u64,
         scratch_top: u64,
         limit: u64,
         child_res: ValueTypeResult,
         remaining_steps: u64
     ) -> ValueTypeResult
-        requires sp <= 32u64 && scratch_top <= 256u64 && limit <= 32u64
+        requires sp <= frames.length && scratch_top <= scratch.length && limit <= frames.length
         terminates by remaining_steps
     {
         transition child_res.error != BV_OK || sp == 0u64 {
@@ -790,7 +791,7 @@ public machine layout_value_type(
                                 transition fs <= recipe_fields.length && fl <= recipe_fields.length - fs && fi < fl {
                                     true -> {
                                         let rf: @[BoundaryFieldRecipe] = recipe_fields[fs..fs + fl];
-                                        transition sb <= 256u64 && fl <= 256u64 - sb {
+                                        transition sb <= scratch.length && fl <= scratch.length - sb {
                                             true -> {
                                                 let f: BoundaryFieldRecipe = rf[fi];
                                                 let f_align: u64 = child_res.shape.alignment as u64;
@@ -852,7 +853,7 @@ public machine layout_value_type(
                                                                 )
                                                             },
                                                             _ -> {
-                                                                let r: ValueTypeResult = finalize_record_frame(state, @frames[top], scratch);
+                                                                let r: ValueTypeResult = finalize_record_frame(state, @frames[top], @scratch[..]);
                                                                 deliver(state, recipes, recipe_fields, frames, scratch, top, sb, limit, r, next_steps)
                                                             }
                                                         }
@@ -924,7 +925,7 @@ machine match_worklist(
     // Every laid-out shape tree in `expected_state` contains at most
     // `BOUNDARY_VALUE_SHAPE_CAPACITY` (256) nodes; bounding steps fails closed on
     // cyclic malformed graphs.
-    step(expected_state, actual_shapes, actual_fields, collect_opaques, matched_out, @mutable work, 1u64, initial_len, BOUNDARY_VALUE_SHAPE_CAPACITY)
+    step(expected_state, actual_shapes, actual_fields, collect_opaques, matched_out, @mutable work[..], 1u64, initial_len, BOUNDARY_VALUE_SHAPE_CAPACITY)
 
     machine push_record_pairs_rev(
         expected_state: @BoundaryValueLayoutState,
@@ -932,17 +933,17 @@ machine match_worklist(
         ef: u64,
         pf: u64,
         rem: u64,
-        work: @mutable [MatchPair; 256],
+        work: @mutable [MatchPair],
         sp: u64
     ) -> u64
-        requires ef <= 256u64 && rem <= 256u64 - ef && pf <= actual_fields.length && rem <= actual_fields.length - pf && rem <= 256u64 && sp <= 256u64 - rem
-        ensures result <= 257u64
+        requires ef <= 256u64 && rem <= 256u64 - ef && pf <= actual_fields.length && rem <= actual_fields.length - pf
+            && work.length < 18446744073709551615u64 && rem <= work.length && sp <= work.length - rem
         terminates by rem
     {
         transition rem > 0u64 {
             true -> {
                 let field_offset: u64 = rem - 1u64;
-                transition field_offset < 256u64 - ef && field_offset < actual_fields.length - pf && sp < 256u64 {
+                transition field_offset < 256u64 - ef && field_offset < actual_fields.length - pf && sp < work.length {
                     true -> {
                         let p_pos: u64 = pf + field_offset;
                         transition p_pos < actual_fields.length {
@@ -954,13 +955,13 @@ machine match_worklist(
                                         work[sp] = MatchPair { expected_root: efld.shape, actual_root: pfld.shape };
                                         push_record_pairs_rev(expected_state, actual_fields, ef, pf, field_offset, work, sp + 1u64)
                                     },
-                                    _ -> 257u64
+                                    _ -> work.length + 1u64
                                 }
                             },
-                            _ -> 257u64
+                            _ -> work.length + 1u64
                         }
                     },
-                    _ -> 257u64
+                    _ -> work.length + 1u64
                 }
             },
             _ -> sp
@@ -1014,12 +1015,12 @@ machine match_worklist(
         actual_fields: @[BoundaryValueField],
         collect_opaques: bool,
         matched_out: @mutable [BoundaryOpaqueOccurrence],
-        work: @mutable [MatchPair; 256],
+        work: @mutable [MatchPair],
         sp: u64,
         cur_opaque_len: u64,
         remaining_steps: u64
     ) -> MatchResult
-        requires sp <= 256u64 && cur_opaque_len <= matched_out.length
+        requires sp <= work.length && work.length < 18446744073709551615u64 && cur_opaque_len <= matched_out.length
         ensures result.next_opaque_len <= matched_out.length
         terminates by remaining_steps
     {
@@ -1060,7 +1061,7 @@ machine match_worklist(
                                             true -> {
                                                 transition {
                                                     es.class_kind == BV_CLASS_FIXED_ARRAY -> {
-                                                        transition es.aux1 == ps.aux1 && top < 256u64 {
+                                                        transition es.aux1 == ps.aux1 && top < work.length {
                                                             true -> {
                                                                 work[top] = MatchPair { expected_root: es.aux0, actual_root: ps.aux0 };
                                                                 step(
@@ -1086,13 +1087,13 @@ machine match_worklist(
                                                                 && fc <= expected_state.field_len - ef {
                                                             true -> {
                                                                 transition ef <= 256u64 && fc <= 256u64 - ef && pf <= actual_fields.length && fc <= actual_fields.length - pf
-                                                                        && fc <= 256u64 && top <= 256u64 - fc {
+                                                                        && fc <= work.length && top <= work.length - fc {
                                                                     true -> {
                                                                         let nsp: u64 = match fc > 0u64 {
                                                                             true -> push_record_pairs_rev(expected_state, actual_fields, ef, pf, fc, work, top),
                                                                             _ -> top
                                                                         };
-                                                                        transition nsp <= 256u64 {
+                                                                        transition nsp <= work.length {
                                                                             true ->
                                                                                 step(
                                                                                     expected_state,

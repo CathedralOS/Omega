@@ -349,7 +349,7 @@ public machine append_canonical_materialization(
             };
             let r0: AppendBytesResult = append_word(out, pos, head_word);
             transition r0.ok {
-                true -> emit_tail(out, r0.next_len, rd, @chunks, skip_val, first + 1u8),
+                true -> emit_tail(out, r0.next_len, rd, @chunks[..], skip_val, first + 1u8),
                 _ -> r0
             }
         }
@@ -359,11 +359,11 @@ public machine append_canonical_materialization(
         out: @mutable [u8],
         pos: u64,
         rd: u8,
-        chunks: @[u16; 4],
+        chunks: @[u16],
         skip_val: u16,
         shift: u8
     ) -> AppendBytesResult
-        requires pos <= out.length && rd < 32u8 && shift <= 4u8
+        requires chunks.length >= 4u64 && pos <= out.length && rd < 32u8 && shift <= 4u8
         ensures result.next_len <= out.length
         terminates by 4u8 - shift
     {

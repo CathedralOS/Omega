@@ -521,12 +521,13 @@ machine test_selected_form_encoding_branches_plan_memory_and_calls(
             extra_store_words: 2u8
         }
     ];
-    let fc_res: |sfe|::ForeignCallResult = |sfe|::encode_normalized_foreign_call_bytes_and_fixups(@dests[..], @mutable bufs.buf_a[..], @mutable bufs.cb_fixups);
+    let fc_res: |sfe|::ForeignCallResult = |sfe|::encode_normalized_foreign_call_bytes_and_fixups(@dests[..], @mutable bufs.buf_a[..], @mutable bufs.cb_fixups[..]);
     // Callback 0: adrp+add (8B at off 0); Callback 1: adrp+add+2*str (16B at off 8); trailing bl #0 (4B at off 24) => 28B total.
     assert_true(fc_res.ok && fc_res.next_len == 28u64 && fc_res.opcode_byte_offset == 24u16 && fc_res.callback_count == 2u64);
     assert_true(bufs.cb_fixups[0u64].byte_offset == 0u16 && bufs.cb_fixups[0u64].byte_count == 8u16);
     assert_true(bufs.cb_fixups[1u64].byte_offset == 8u16 && bufs.cb_fixups[1u64].byte_count == 16u16);
     assert_true(word_at(@bufs.buf_a[0u64..28u64], 24u64) == |sfe|::BL_ZERO);
+    assert_true(!|sfe|::encode_normalized_foreign_call_bytes_and_fixups(@dests[..], @mutable bufs.buf_a[..], @mutable bufs.cb_fixups[0u64..1u64]).ok);
 }
 
 machine test_scalar_and_materialization_forms(
@@ -1352,9 +1353,10 @@ machine test_packed_neon_forms(
     assert_true(!|pn|::encode_packed_shuffle_u32x4_reg(1u8, 1u8, 27u8, @mutable bufs.buf_a[..]).ok);
 
     let glanes: [u8; 8] = [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 15u8];
-    let sg: |io|::AppendBytesResult = |pn|::encode_packed_shuffle_general_i16x8_reg(@glanes, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    let sg: |io|::AppendBytesResult = |pn|::encode_packed_shuffle_general_i16x8_reg(@glanes[..], 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
     assert_true(sg.ok && sg.next_len == 32u64);
-    assert_true(!|pn|::encode_packed_shuffle_general_i16x8_reg(@glanes, 0u8, 1u8, 0u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pn|::encode_packed_shuffle_general_i16x8_reg(@glanes[..], 0u8, 1u8, 0u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pn|::encode_packed_shuffle_general_i16x8_reg(@glanes[0u64..7u64], 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]).ok);
 
     // Accumulators (FMA in-place 4B, copy+acc 8B, alias v31 12B, baseline SDOT fallback 24B).
     let acc1: |io|::AppendBytesResult = |pn|::encode_packed_acc_reg(|pn|::ACC_FMA_F32X4, false, 0u8, 1u8, 2u8, 2u8, @mutable bufs.buf_a[..]);
@@ -1723,9 +1725,10 @@ machine test_packed_neon_memory_ops(
     let shuf_fast: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_shuffle_fast_i16x8(|pn|::FAST_LO_PAIR_DUP_HI, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
     assert_true(shuf_fast.ok && shuf_fast.next_len == 20u64);
     let lanes: [u8; 8] = [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8];
-    let shuf_gen: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_shuffle_general_i16x8(@lanes, 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    let shuf_gen: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_shuffle_general_i16x8(@lanes[..], 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
     assert_true(shuf_gen.ok && shuf_gen.next_len == 44u64);
-    assert_true(!|pnmo|::encode_packed_mem_shuffle_general_i16x8(@lanes, 0u8, 1u8, 2u8, 2u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pnmo|::encode_packed_mem_shuffle_general_i16x8(@lanes[..], 0u8, 1u8, 2u8, 2u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|pnmo|::encode_packed_mem_shuffle_general_i16x8(@lanes[0u64..7u64], 0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
     let shuf_32: |io|::AppendBytesResult = |pnmo|::encode_packed_mem_shuffle_u32x4(27u8, 0u8, 1u8, @mutable bufs.buf_a[..]);
     assert_true(shuf_32.ok && shuf_32.next_len == 16u64);
 

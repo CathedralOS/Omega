@@ -642,9 +642,9 @@ machine encode_callbacks_loop(
     i: u64,
     pos: u64,
     out: @mutable [u8],
-    fixups: @mutable [CallbackMatFixup; 16]
+    fixups: @mutable [CallbackMatFixup]
 ) -> ForeignCallResult
-    requires i <= dests.length && dests.length <= 16u64 && pos <= out.length && pos <= 65000u64
+    requires i <= dests.length && dests.length <= fixups.length && pos <= out.length && pos <= 65000u64
     ensures result.next_len <= out.length
     terminates by dests.length - i
 {
@@ -728,11 +728,11 @@ machine encode_callbacks_loop(
 public machine encode_normalized_foreign_call_bytes_and_fixups(
     dests: @[CallbackDest],
     out: @mutable [u8],
-    fixups: @mutable [CallbackMatFixup; 16]
+    fixups: @mutable [CallbackMatFixup]
 ) -> ForeignCallResult
     ensures result.next_len <= out.length
 {
-    match dests.length <= 16u64 {
+    match dests.length <= fixups.length {
         true -> encode_callbacks_loop(dests, 0u64, 0u64, out, fixups),
         _ -> ForeignCallResult {
                 ok: false,

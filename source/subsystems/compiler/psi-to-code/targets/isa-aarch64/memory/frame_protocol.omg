@@ -444,7 +444,7 @@ public machine encode_aapcs64_frame_protocol(
                     let lower_bytes: u64 = plan.split_lower_bytes;
                     let upper_bytes: u64 = frame_size_bytes - lower_bytes;
                     mutable transfers: [SlotTransfer; 64];
-                    let planned: PlanTransfersResult = plan_transfers(slots, lower_bytes, 0u64, @mutable transfers, 0u64);
+                    let planned: PlanTransfersResult = plan_transfers(slots, lower_bytes, 0u64, @mutable transfers[..], 0u64);
                     transition planned.error != ISA_FRAME_OK || planned.count > 64u64 {
                         true -> frame_err(planned.error),
                         _ -> {
@@ -453,7 +453,7 @@ public machine encode_aapcs64_frame_protocol(
                                 true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
                                 _ -> {
                                     let p1: AppendStepResult = emit_transfers_fwd(
-                                        @transfers,
+                                        @transfers[..],
                                         planned.count,
                                         0u64,
                                         prologue_out,
@@ -479,7 +479,7 @@ public machine encode_aapcs64_frame_protocol(
                                                 true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
                                                 _ -> {
                                                     let e1: AppendStepResult = emit_transfers_rev(
-                                                        @transfers,
+                                                        @transfers[..],
                                                         planned.count,
                                                         epilogue_out,
                                                         e0.next_len,
@@ -529,11 +529,11 @@ public machine encode_aapcs64_frame_protocol(
         slots: @[|tfp|::Aarch64FrameSlot],
         lower_bytes: u64,
         idx: u64,
-        out: @mutable [SlotTransfer; 64],
+        out: @mutable [SlotTransfer],
         count: u64
     ) -> PlanTransfersResult
-        requires idx <= slots.length && slots.length <= 64u64 && count <= idx
-        ensures result.count <= 64u64
+        requires idx <= slots.length && slots.length <= out.length && count <= idx
+        ensures result.count <= out.length
         terminates by slots.length - idx
     {
         transition idx < slots.length {
@@ -740,7 +740,7 @@ public machine encode_aapcs64_frame_protocol(
     }
 
     machine emit_transfers_fwd(
-        transfers: @[SlotTransfer; 64],
+        transfers: @[SlotTransfer],
         count: u64,
         idx: u64,
         out: @mutable [u8],
@@ -750,7 +750,7 @@ public machine encode_aapcs64_frame_protocol(
         has_scratch: bool,
         scratch: u8
     ) -> AppendStepResult
-        requires count <= 64u64 && idx <= count && pos <= out.length && step_count <= steps.length && scratch < 32u8
+        requires count <= transfers.length && idx <= count && pos <= out.length && step_count <= steps.length && scratch < 32u8
         ensures result.next_len <= out.length && result.next_steps <= steps.length
         terminates by count - idx
     {
@@ -767,7 +767,7 @@ public machine encode_aapcs64_frame_protocol(
     }
 
     machine emit_transfers_rev(
-        transfers: @[SlotTransfer; 64],
+        transfers: @[SlotTransfer],
         rem: u64,
         out: @mutable [u8],
         pos: u64,
@@ -776,7 +776,7 @@ public machine encode_aapcs64_frame_protocol(
         has_scratch: bool,
         scratch: u8
     ) -> AppendStepResult
-        requires rem <= 64u64 && pos <= out.length && step_count <= steps.length && scratch < 32u8
+        requires rem <= transfers.length && pos <= out.length && step_count <= steps.length && scratch < 32u8
         ensures result.next_len <= out.length && result.next_steps <= steps.length
         terminates by rem
     {

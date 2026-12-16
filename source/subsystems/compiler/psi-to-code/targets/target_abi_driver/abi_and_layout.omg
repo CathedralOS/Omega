@@ -132,7 +132,7 @@ public machine plan_hosted_target_profile(
                         _ -> {
                             let native_target: |target_profile|::NativeTarget = layout_target.native;
                             let wire_bytes: |target_profile|::WireIdentityBytesResult = |target_profile|::native_target_wire_identity_bytes(native_target);
-                            let decoded: |target_profile|::WireTargetResult = |target_profile|::native_target_from_wire_identity_bytes(@wire_bytes.bytes);
+                            let decoded: |target_profile|::WireTargetResult = |target_profile|::native_target_from_wire_identity_bytes(@wire_bytes.bytes[..]);
                             transition !wire_bytes.ok || decoded.error != 0u8 || !|target_profile|::native_target_eq(decoded.target, native_target) {
                                 true -> fail_hosted_target_plan(|refusals|::ABI_DRIVER_ERR_TARGET_REALIZATION_MISMATCH, 1u8),
                                 _ -> {
