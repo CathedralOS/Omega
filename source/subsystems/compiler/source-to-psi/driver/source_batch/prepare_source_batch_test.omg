@@ -763,3 +763,44 @@ public machine test_forwarded_type_arguments_close_per_copy()
         }
     }
 }
+
+public machine test_named_conformance_member_machines_prepare_and_close_dispatch()
+    satisfies PrepareSourceBatchTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "trait Arithmetic<Value> { machine combine(left: Value, right: Value) -> Value; } Selected satisfies Arithmetic<i32> { machine combine(left: i32, right: i32) -> i32 { left + right } } machine main() -> i32 { Selected::combine(20, 22) }";
+    mutable file: |syntax|::ParsedText;
+    mutable symbols: |side|::ResolvedSyntaxSideTable;
+    mutable typed: |types|::TypedSyntaxSideTable;
+    mutable prepared: |prep|::PreparedSyntaxSideTable;
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(source, @file.roots, @mutable symbols);
+    check(|side|::is_ok(@symbols));
+    |type_batch|::type_resolved_file(source, @file.roots, @symbols, @mutable typed);
+    check(|types|::is_ok(@typed));
+    |prepare|::prepare_typed_file(@file.roots, @symbols, @mutable typed, @mutable prepared);
+    check(|prep|::is_ok(@prepared));
+    let conf_sym: u32 = |side|::find_child_by_name_and_kind(
+        @symbols,
+        |side|::ROOT_SYMBOL,
+        |side|::lookup_name_id(@symbols.names, "Selected"),
+        |side|::KIND_CONFORMANCE
+    );
+    let member_sym: u32 = |side|::find_child_by_name_and_kind(@symbols, conf_sym, |side|::lookup_name_id(@symbols.names, "combine"), |side|::KIND_MACHINE);
+    let member_spec: u32 = |prep|::find_monomorphic_spec(@prepared.specs, member_sym);
+    check(conf_sym != 0 && member_sym != 0 && member_spec != |prep|::SPEC_NONE);
+    let call_count: u64 = file.roots.tables.expressions.count;
+    check(call_count > 0 && call_count <= prepared.calls.length);
+    let bound_spec: u32 = match prepared.calls[call_count - 1].target {
+        |prep|::CallTarget::Machine { spec } -> spec,
+        _ -> 0
+    };
+    check(bound_spec == member_spec);
+
+    // Fail-closed negative twin: a conformance that omits `combine` must refuse
+    // resolution rather than binding a missing member.
+    let missing_member: @[u8] = "trait Arithmetic { machine combine(left: i32, right: i32) -> i32; } Empty satisfies Arithmetic {} machine main() -> i32 { Empty::combine(20, 22) }";
+    check(|syntax|::parse_text(missing_member, @mutable file) in |syntax|::ParseResult::Complete);
+    |resolve_batch|::resolve_parsed_file(missing_member, @file.roots, @mutable symbols);
+    check(symbols.refusal.kind == |side|::REFUSAL_UNDECLARED_IDENTIFIER);
+}

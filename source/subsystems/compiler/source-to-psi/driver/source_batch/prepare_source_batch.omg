@@ -174,6 +174,13 @@ machine prepare_roots(
                         _ -> |stage04_prepare|::prepare_machine_body(@roots.tables, resolved, typed, @roots.clauses, declaration, sym, prepared)
                     }
                 },
+                |parser|::Root::Conformance { declaration } -> {
+                    let owner: u32 = lookup(resolved, symbols, index, |rside|::KIND_CONFORMANCE, prepared);
+                    match owner != |rside|::SYMBOL_NONE && |pside|::is_ok(prepared) {
+                        true -> prepare_conformance_members(roots, resolved, typed, declaration.members, owner, phase, 0, prepared),
+                        false -> {}
+                    };
+                },
                 _ if phase in Pass::Requested -> {},
                 |parser|::Root::Data { item } ->
                     match item {
@@ -249,6 +256,69 @@ machine prepare_roots(
             false -> {}
         };
         sym
+    }
+
+    machine prepare_conformance_members(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        members: |rel|::PageHandleSpan,
+        owner: u32,
+        phase: Pass,
+        offset: u32,
+        prepared: @mutable |pside|::PreparedSyntaxSideTable
+    )
+        requires offset <= members.count
+        terminates by members.count - offset
+    {
+        let at: u64 = (members.start.arena_index as u64) + (offset as u64);
+        transition {
+            offset == members.count || !|pside|::is_ok(prepared) -> {},
+            members.start.arena_index == 0 || members.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.conformances.used as u64) || at > roots.conformances.items.length ->
+                |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+            _ -> {
+                let slot: u64 = at - 1;
+                transition slot < roots.conformances.items.length {
+                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                    true -> {
+                        let item: |machine_decl|::ConformanceMember = roots.conformances.items[slot];
+                        match item {
+                            |machine_decl|::ConformanceMember::Machine { declaration as member_decl,.. } -> {
+                                let member_symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_MACHINE);
+                                match {
+                                    member_symbol == |rside|::SYMBOL_NONE ->
+                                        |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, owner),
+                                    |rside|::body_deferred(resolved, member_symbol) -> {},
+                                    phase in Pass::Declarations ->
+                                        |stage04_prepare|::prepare_machine_spec(
+                                            @roots.tables,
+                                            resolved,
+                                            typed,
+                                            member_decl,
+                                            member_symbol,
+                                            slot as u32,
+                                            prepared
+                                        ),
+                                    !take_body(resolved, member_symbol, phase, prepared) -> {},
+                                    _ ->
+                                        |stage04_prepare|::prepare_machine_body(
+                                            @roots.tables,
+                                            resolved,
+                                            typed,
+                                            @roots.clauses,
+                                            member_decl,
+                                            member_symbol,
+                                            prepared
+                                        )
+                                };
+                            },
+                            _ -> {}
+                        };
+                        prepare_conformance_members(roots, resolved, typed, members, owner, phase, offset + 1, prepared)
+                    }
+                }
+            }
+        }
     }
 }
 
