@@ -5,6 +5,7 @@
 //
 // Mirrors `source-rust/subsystems/compiler/build/inputs/package/package.rs`.
 
+use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
 use {wire}/hashes/digest_encoder.omg as dde;
 
 public const PURPOSE_PRODUCT: u8 = 0u8;
@@ -41,7 +42,7 @@ public data PackageSourceRecord [copy] {
     package_digest: [u8; 32];
     source_root: NameSpan;
     canonical_name: NameSpan;
-    build_entries_digest: [u8; 32];
+    build_entries: |entries|::EntryRange;
     lineage_digest: [u8; 32];
     resolution_digest: [u8; 32];
     captured_source_digest: [u8; 32];
@@ -234,28 +235,32 @@ machine lookup_package_index(
     }
 }
 
+data EdgeCount [copy] {
+    case Invalid;
+    case Valid(count: u64);
+}
+
 machine hash_package_rows(
     enc: @mutable |dde|::DomainDigestEncoder,
+    pool: @[u8],
     packages: @[PackageSourceRecord],
-    pkg_len: u64,
+    entries: @[|entries|::PackageBuildEntryRow],
     idx: u64,
     dep_total: u64
-) -> u64
-    requires pkg_len <= packages.length
-    requires idx <= pkg_len
-    terminates by pkg_len - idx
+) -> EdgeCount
+    requires idx <= packages.length
+    terminates by packages.length - idx
 {
-    transition idx == pkg_len {
-        true -> dep_total,
+    transition idx == packages.length {
+        true -> EdgeCount::Valid { count: dep_total },
         _ -> {
             let p: PackageSourceRecord = packages[idx];
             |dde|::dde_raw(enc, @p.package_digest[..]);
-            |dde|::dde_raw(enc, @p.build_entries_digest[..]);
-            let next_total: u64 = match p.product_dep_len <= 18446744073709551615u64 - dep_total {
-                true -> dep_total + p.product_dep_len,
-                _ -> dep_total
-            };
-            hash_package_rows(enc, packages, pkg_len, idx + 1u64, next_total)
+            transition {
+                !|entries|::hash_into(enc, pool, entries, p.build_entries) -> EdgeCount::Invalid,
+                p.product_dep_len > 18446744073709551615u64 - dep_total -> EdgeCount::Invalid,
+                _ -> hash_package_rows(enc, pool, packages, entries, idx + 1, dep_total + p.product_dep_len)
+            }
         }
     }
 }
@@ -454,18 +459,23 @@ public machine hash_source_consumption_graph(
     domain: @[u8],
     pool: @[u8],
     packages: @[PackageSourceRecord],
+    entries: @[|entries|::PackageBuildEntryRow],
     pkg_len: u64,
     edges: @[PackageEdgeRecord]
-) -> [u8; 32]
+) -> GraphHashOutcome
     requires pkg_len <= packages.length
 {
     mutable enc: |dde|::DomainDigestEncoder;
     |dde|::dde_init(@mutable enc, domain);
     |dde|::dde_u64(@mutable enc, pkg_len);
-    let dep_total: u64 = hash_package_rows(@mutable enc, packages, pkg_len, 0u64, 0u64);
-    |dde|::dde_u64(@mutable enc, dep_total);
-    hash_all_package_edges(@mutable enc, pool, packages, pkg_len, edges, 0u64);
-    |dde|::dde_finish(@enc)
+    transition hash_package_rows(@mutable enc, pool, @packages[..pkg_len], entries, 0, 0) {
+        EdgeCount::Invalid -> GraphHashOutcome { ok: false, .. },
+        EdgeCount::Valid { count } -> {
+            |dde|::dde_u64(@mutable enc, count);
+            hash_all_package_edges(@mutable enc, pool, packages, pkg_len, edges, 0u64);
+            GraphHashOutcome { ok: true, digest: |dde|::dde_finish(@enc) }
+        }
+    }
 }
 
 // Fail-closed checked variant of `hash_source_consumption_graph` that verifies
@@ -474,6 +484,7 @@ public machine try_hash_source_consumption_graph(
     domain: @[u8],
     pool: @[u8],
     packages: @[PackageSourceRecord],
+    entries: @[|entries|::PackageBuildEntryRow],
     pkg_len: u64,
     edges: @[PackageEdgeRecord]
 ) -> GraphHashOutcome
@@ -482,10 +493,7 @@ public machine try_hash_source_consumption_graph(
     let zero_digest: [u8; 32] = zero_value::<[u8; 32]>();
     match packages_strictly_sorted(packages, pkg_len, 0u64) && validate_graph_inputs_loop(pool, packages, pkg_len, edges, 0u64, 0u64) {
         false -> GraphHashOutcome { ok: false, digest: zero_digest },
-        true -> GraphHashOutcome {
-                ok: true,
-                digest: hash_source_consumption_graph(domain, pool, packages, pkg_len, edges)
-            }
+        true -> hash_source_consumption_graph(domain, pool, packages, entries, pkg_len, edges)
     }
 }
 
@@ -524,14 +532,17 @@ machine edges_slices_equal(
 
 machine package_records_match(
     pool: @[u8],
+    entries: @[|entries|::PackageBuildEntryRow],
     a: PackageSourceRecord,
     edges_a: @[PackageEdgeRecord],
     b: PackageSourceRecord,
     edges_b: @[PackageEdgeRecord]
 ) -> bool {
-    let hdr: bool = name_spans_equal(pool, a.source_root, b.source_root) && name_spans_equal(pool, a.canonical_name, b.canonical_name) && digest32_eq(
-        @a.build_entries_digest,
-        @b.build_entries_digest
+    let hdr: bool = name_spans_equal(pool, a.source_root, b.source_root) && name_spans_equal(pool, a.canonical_name, b.canonical_name) && |entries|::same_entries(
+        pool,
+        entries,
+        a.build_entries,
+        b.build_entries
     ) && digest32_eq(@a.lineage_digest, @b.lineage_digest) && digest32_eq(@a.resolution_digest, @b.resolution_digest) && digest32_eq(
         @a.captured_source_digest,
         @b.captured_source_digest
@@ -579,6 +590,7 @@ machine other_owns_same_root(
 // Mirrors `PackageCompilationInputs::require_same_shared_product_sources`.
 public machine require_same_shared_product_sources(
     pool: @[u8],
+    entries: @[|entries|::PackageBuildEntryRow],
     pkgs_a: @[PackageSourceRecord],
     len_a: u64,
     edges_a: @[PackageEdgeRecord],
@@ -596,10 +608,11 @@ public machine require_same_shared_product_sources(
             0u64
         ) || !all_source_roots_in_bounds(pool, pkgs_b, len_b, 0u64) {
         true -> PKG_ERR_INVALID_INPUT,
-        _ -> walk(pool, pkgs_a, len_a, edges_a, pkgs_b, len_b, edges_b, 0u64)
+        _ -> walk(pool, entries, pkgs_a, len_a, edges_a, pkgs_b, len_b, edges_b, 0u64)
     }
     machine walk(
         pool: @[u8],
+        entries: @[|entries|::PackageBuildEntryRow],
         pkgs_a: @[PackageSourceRecord],
         len_a: u64,
         edges_a: @[PackageEdgeRecord],
@@ -619,7 +632,7 @@ public machine require_same_shared_product_sources(
                 let rec: PackageSourceRecord = pkgs_a[idx];
                 let hit: SortedLookupResult = lookup_package_index(pkgs_b, len_b, rec.package_id);
                 let agrees: bool = match hit.found && hit.index < len_b {
-                    true -> package_records_match(pool, rec, edges_a, pkgs_b[hit.index], edges_b),
+                    true -> package_records_match(pool, entries, rec, edges_a, pkgs_b[hit.index], edges_b),
                     _ -> true
                 };
                 transition !agrees {
@@ -627,7 +640,7 @@ public machine require_same_shared_product_sources(
                     _ -> {
                         transition other_owns_same_root(pool, rec.package_id, rec.source_root, pkgs_b, len_b, 0u64) {
                             true -> PKG_ERR_SHARED_ROOT_DIFFERENT_OWNER,
-                            _ -> walk(pool, pkgs_a, len_a, edges_a, pkgs_b, len_b, edges_b, idx + 1u64)
+                            _ -> walk(pool, entries, pkgs_a, len_a, edges_a, pkgs_b, len_b, edges_b, idx + 1u64)
                         }
                     }
                 }

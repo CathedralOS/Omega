@@ -1,3 +1,4 @@
+use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/hashes/digest_encoder.omg as dde;
 use source_provenance.omg as sp;
@@ -121,7 +122,8 @@ machine test_source_consumption_commitment_and_conflicts()
         |sp|::SegmentSpan { start: 16u64, len: 7u64 } // "gen.omg"
     ];
 
-    let pkgs: [|sc|::PackageEntryDigestRow; 1] = [|sc|::PackageEntryDigestRow { package_digest: pkg_a, build_entries_hash_present: false, build_entries_digest: pkg_a }];
+    mutable empty: [|entries|::PackageBuildEntryRow; 1];
+    let pkgs: [|sc|::PackageEntryDigestRow; 1] = [|sc|::PackageEntryDigestRow { package_digest: pkg_a, build_entries: |entries|::EntryRange { .. } }];
     let deps: [|sc|::DependencyEdgeRow; 1] = [|sc|::DependencyEdgeRow { requester_digest: pkg_a, alias_start: 0u64, alias_len: 5u64, // "dep_b"
     target_digest: pkg_b }];
 
@@ -159,6 +161,7 @@ machine test_source_consumption_commitment_and_conflicts()
         pkg_a,
         |sc|::CONSUMPTION_ROLE_PACKAGE,
         @pkgs[..],
+        @empty[..0],
         @deps[..],
         @ordered[..],
         pool,
@@ -169,6 +172,7 @@ machine test_source_consumption_commitment_and_conflicts()
         pkg_a,
         |sc|::CONSUMPTION_ROLE_PACKAGE,
         @pkgs[..],
+        @empty[..0],
         @deps[..],
         @ordered[..],
         pool,
@@ -183,6 +187,7 @@ machine test_source_consumption_commitment_and_conflicts()
         pkg_a,
         |sc|::CONSUMPTION_ROLE_APPLICATION,
         @pkgs[..],
+        @empty[..0],
         @deps[..],
         @ordered[..],
         pool,
@@ -197,6 +202,7 @@ machine test_source_consumption_commitment_and_conflicts()
         pkg_a,
         |sc|::CONSUMPTION_ROLE_PACKAGE,
         @pkgs[..],
+        @empty[..0],
         @deps[..],
         @unordered[..],
         pool,
@@ -213,6 +219,7 @@ machine test_source_consumption_commitment_and_conflicts()
         pkg_a,
         |sc|::CONSUMPTION_ROLE_PACKAGE,
         @pkgs[..],
+        @empty[..0],
         @deps[..],
         @conflict[..],
         pool,
@@ -267,4 +274,174 @@ machine test_generated_join_and_sorted_source_lookup()
     require_true(!m_lo.found && m_lo.index == 0u64);
     require_true(!m_mid.found && m_mid.index == 3u64);
     require_true(!m_hi.found && m_hi.index == 5u64);
+}
+
+machine test_package_entry_commitment_matches_v5()
+    satisfies SourceConsumptionTests::run
+    crashes? Trap
+{
+    // The same source has two commitments. Entry identity uses raw
+    // BLAKE3. The consumed unit uses the source-content domain.
+    let body: @[u8] = "machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: \"arch\" }; }";
+    let root: [u8; 32] = [
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8,
+        9u8
+    ];
+    let path: @[u8] = "build.omg";
+    let segments: [|sp|::SegmentSpan; 1] = [|sp|::SegmentSpan { start: 0, len: 9 }];
+    mutable enc: |dde|::DomainDigestEncoder;
+    mutable units: [|sp|::ConsumedSourceUnitRow; 1];
+    units[0].kind = |sp|::UNIT_KIND_PACKAGE_AUTHORED;
+    units[0].has_package = true;
+    units[0].package_digest = root;
+    units[0].seg_len = 1;
+    units[0].byte_count = body.length;
+    units[0].content_digest = |sp|::source_content_digest(@mutable enc, body);
+    mutable graph: [|sc|::PackageEntryDigestRow; 1];
+    graph[0].package_digest = root;
+    mutable none: [|sc|::DependencyEdgeRow; 1];
+    mutable roster: [|entries|::PackageBuildEntryRow; 1];
+    roster[0] = |entries|::PackageBuildEntryRow {
+        name_start: 0,
+        name_length: 9,
+        content_digest: |dde|::content_identity(body),
+        span_start: 8,
+        span_end: 13
+    };
+    let empty: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+        @mutable enc,
+        root,
+        |sc|::CONSUMPTION_ROLE_PACKAGE,
+        @graph[..],
+        @roster[..0],
+        @none[..0],
+        @units[..],
+        path,
+        @segments[..]
+    );
+    let expected_empty: [u8; 32] = [
+        242u8,
+        194u8,
+        134u8,
+        119u8,
+        196u8,
+        219u8,
+        163u8,
+        167u8,
+        49u8,
+        129u8,
+        245u8,
+        168u8,
+        215u8,
+        46u8,
+        70u8,
+        2u8,
+        208u8,
+        18u8,
+        163u8,
+        27u8,
+        220u8,
+        218u8,
+        131u8,
+        193u8,
+        187u8,
+        78u8,
+        67u8,
+        148u8,
+        72u8,
+        184u8,
+        47u8,
+        126u8
+    ];
+    require_true(empty.status == |sc|::CONSUMPTION_OK && bytes_eq(@empty.digest[..], @expected_empty[..]));
+    graph[0].build_entries.count = 1;
+    let selected: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+        @mutable enc,
+        root,
+        |sc|::CONSUMPTION_ROLE_PACKAGE,
+        @graph[..],
+        @roster[..],
+        @none[..0],
+        @units[..],
+        path,
+        @segments[..]
+    );
+    let expected_selected: [u8; 32] = [
+        128u8,
+        184u8,
+        19u8,
+        235u8,
+        199u8,
+        174u8,
+        17u8,
+        127u8,
+        155u8,
+        196u8,
+        35u8,
+        169u8,
+        145u8,
+        176u8,
+        97u8,
+        81u8,
+        170u8,
+        12u8,
+        45u8,
+        43u8,
+        234u8,
+        209u8,
+        169u8,
+        248u8,
+        214u8,
+        4u8,
+        69u8,
+        226u8,
+        87u8,
+        135u8,
+        129u8,
+        54u8
+    ];
+    require_true(selected.status == |sc|::CONSUMPTION_OK && bytes_eq(@selected.digest[..], @expected_selected[..]));
+    roster[0].name_length = 10;
+    let invalid: |sc|::ConsumptionCommitmentResult = |sc|::derive_source_consumption_commitment(
+        @mutable enc,
+        root,
+        |sc|::CONSUMPTION_ROLE_PACKAGE,
+        @graph[..],
+        @roster[..],
+        @none[..0],
+        @units[..],
+        path,
+        @segments[..]
+    );
+    require_true(invalid.status == |sc|::CONSUMPTION_ERR_INVALID_SPAN);
 }
