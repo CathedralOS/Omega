@@ -102,7 +102,6 @@ impl ValidatedX86_64SelectedFormEncoding {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum X86_64SelectedFormEncodingError {
     InstalledTable(Box<crate::X86InstalledTableEncodingError>),
-    UnsupportedAtomicForm,
     NonCanonicalPhysicalModel,
     LayoutDependentForm,
     AlternativeMismatch,

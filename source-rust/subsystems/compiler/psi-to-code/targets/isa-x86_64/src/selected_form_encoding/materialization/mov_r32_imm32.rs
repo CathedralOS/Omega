@@ -4,7 +4,6 @@ use register_model::RegisterViewId;
 pub enum X86_64MovR32Imm32I64MaterializationError {
     NonCanonicalPhysicalModel,
     UnknownOrNonGpr64View(RegisterViewId),
-    IntegerOutsideZeroExtendedU32Bits,
     MalformedEncoding,
     EncodedFormMismatch,
 }
