@@ -2187,6 +2187,18 @@ fn type_id_references_any_symbol(
     type_id: TypeId,
     symbols: &[u32],
 ) -> bool {
+    type_id_references_any_symbol_depth(context, type_id, symbols, 0)
+}
+
+fn type_id_references_any_symbol_depth(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    symbols: &[u32],
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return false;
+    }
     let Some(row) = context.typed.type_pool.row(type_id) else {
         return false;
     };
@@ -2194,16 +2206,30 @@ fn type_id_references_any_symbol(
         typed_trees::side_table::TypeKind::Data => symbols.contains(&row.data_first),
         typed_trees::side_table::TypeKind::Reference
         | typed_trees::side_table::TypeKind::Slice
-        | typed_trees::side_table::TypeKind::Array => TypeId::new(row.data_first)
-            .is_some_and(|inner| type_id_references_any_symbol(context, inner, symbols)),
-        typed_trees::side_table::TypeKind::Tuple
-        | typed_trees::side_table::TypeKind::GenericInstance => context
+        | typed_trees::side_table::TypeKind::Array => {
+            TypeId::new(row.data_first).is_some_and(|inner| {
+                type_id_references_any_symbol_depth(context, inner, symbols, depth + 1)
+            })
+        }
+        typed_trees::side_table::TypeKind::Tuple => context
             .typed
             .type_pool
             .arguments_slice(row.data_first, row.data_second)
             .iter()
             .filter_map(|&raw| TypeId::new(raw))
-            .any(|inner| type_id_references_any_symbol(context, inner, symbols)),
+            .any(|inner| type_id_references_any_symbol_depth(context, inner, symbols, depth + 1)),
+        typed_trees::side_table::TypeKind::GenericInstance => {
+            symbols.contains(&row.data_first)
+                || context
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third)
+                    .iter()
+                    .filter_map(|&raw| TypeId::new(raw))
+                    .any(|inner| {
+                        type_id_references_any_symbol_depth(context, inner, symbols, depth + 1)
+                    })
+        }
         _ => false,
     }
 }
@@ -2238,6 +2264,18 @@ fn type_id_has_uninstantiated_generic_param(
     type_id: TypeId,
     spec_type_args: &[u32],
 ) -> bool {
+    type_id_has_uninstantiated_generic_param_depth(context, type_id, spec_type_args, 0)
+}
+
+fn type_id_has_uninstantiated_generic_param_depth(
+    context: &SideTableContext<'_>,
+    type_id: TypeId,
+    spec_type_args: &[u32],
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return false;
+    }
     let Some(row) = context.typed.type_pool.row(type_id) else {
         return false;
     };
@@ -2251,17 +2289,42 @@ fn type_id_has_uninstantiated_generic_param(
         | typed_trees::side_table::TypeKind::Slice
         | typed_trees::side_table::TypeKind::Array => {
             TypeId::new(row.data_first).is_some_and(|inner| {
-                type_id_has_uninstantiated_generic_param(context, inner, spec_type_args)
+                type_id_has_uninstantiated_generic_param_depth(
+                    context,
+                    inner,
+                    spec_type_args,
+                    depth + 1,
+                )
             })
         }
-        typed_trees::side_table::TypeKind::Tuple
-        | typed_trees::side_table::TypeKind::GenericInstance => context
+        typed_trees::side_table::TypeKind::Tuple => context
             .typed
             .type_pool
             .arguments_slice(row.data_first, row.data_second)
             .iter()
             .filter_map(|&raw| TypeId::new(raw))
-            .any(|inner| type_id_has_uninstantiated_generic_param(context, inner, spec_type_args)),
+            .any(|inner| {
+                type_id_has_uninstantiated_generic_param_depth(
+                    context,
+                    inner,
+                    spec_type_args,
+                    depth + 1,
+                )
+            }),
+        typed_trees::side_table::TypeKind::GenericInstance => context
+            .typed
+            .type_pool
+            .arguments_slice(row.data_second, row.data_third)
+            .iter()
+            .filter_map(|&raw| TypeId::new(raw))
+            .any(|inner| {
+                type_id_has_uninstantiated_generic_param_depth(
+                    context,
+                    inner,
+                    spec_type_args,
+                    depth + 1,
+                )
+            }),
         _ => false,
     }
 }
