@@ -20248,6 +20248,225 @@ machine bad(x: i8) -> i8 {
     )
 
 
+def alias_rank_guarded_div_mod_and_affine_discard_cases():
+    from compiler_cases import application_packet
+
+    def neg_case(name, src_bytes, expected_status, needle):
+        pkt = application_packet(src_bytes.decode())
+        return (name, pkt, (expected_status, 7 + src_bytes.index(needle)))
+
+    pos_src = b"""
+data Scratch {
+    buf: [u64; 4];
+    len: u64;
+}
+
+machine make_scratch(v: u64) -> Scratch {
+    Scratch { buf: [v, v, v, v], len: 4u64 }
+}
+
+machine walk_alias(cnt: u64, idx: u64) -> u64
+    requires idx <= cnt, cnt <= 100u64
+    terminates by cnt - idx
+{
+    let next_idx: u64 = idx;
+    transition next_idx < cnt {
+        true -> {
+            _ = make_scratch(next_idx);
+            walk_alias(cnt, next_idx + 1u64)
+        },
+        false -> next_idx
+    }
+}
+
+machine need_at_most_64(x: u64) -> u64
+    requires x <= 64u64
+{
+    x
+}
+
+machine need_at_least_2(x: u64) -> u64
+    requires x >= 2u64
+{
+    x
+}
+
+machine guarded_quot_and_rem(n: u64, width: u16) -> u64 {
+    let words: u64 = ((width as u64) + 63u64) / 64u64;
+    match width == 0u16 || words == 0u64 || n / words > 64u64 || n / words < 2u64 {
+        true -> 0u64,
+        false -> {
+            let q: u64 = n / words;
+            let a: u64 = need_at_most_64(q);
+            let b: u64 = need_at_least_2(q);
+            let r: u64 = match n % words <= 64u64 {
+                true -> need_at_most_64(n % words),
+                false -> 0u64
+            };
+            a +% b +% r
+        }
+    }
+}
+
+machine main() -> u8 {
+    _ = make_scratch(7u64);
+    let r1: u64 = walk_alias(12u64, 2u64);
+    // width=100 => words=(100+63)/64=2 => 15/2=7 (a=7, b=7), 15%2=1 (r=1) => 15
+    let r2: u64 = guarded_quot_and_rem(15u64, 100u16);
+    transition r1 == 12u64 && r2 == 15u64 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "mutable-alias-rank-guard-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(cnt: u64, idx: u64) -> u64
+    requires idx <= cnt
+    terminates by cnt - idx
+{
+    mutable next_idx: u64 = idx;
+    transition next_idx < cnt {
+        true -> bad(cnt, next_idx + 1u64),
+        false -> cnt
+    }
+}
+""",
+            2,
+            b"bad(cnt, next_idx + 1u64)",
+        ),
+        neg_case(
+            "alias-rank-unguarded-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(cnt: u64, idx: u64) -> u64
+    requires idx <= cnt
+    terminates by cnt - idx
+{
+    let next_idx: u64 = idx;
+    transition next_idx <= cnt {
+        true -> bad(cnt, next_idx + 1u64),
+        false -> cnt
+    }
+}
+""",
+            2,
+            b"+ 1u64",
+        ),
+        neg_case(
+            "div-guard-too-loose-ceiling-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(n: u64, d: u64) -> u64
+    requires d >= 1u64
+{
+    match n / d > 65u64 {
+        true -> 0u64,
+        false -> {
+            let q: u64 = n / d;
+            need_64(q)
+        }
+    }
+}
+""",
+            2,
+            b"need_64(q)",
+        ),
+        neg_case(
+            "div-guard-wrong-divisor-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(n: u64, d1: u64, d2: u64) -> u64
+    requires d1 >= 1u64, d2 >= 1u64
+{
+    match n / d1 > 64u64 {
+        true -> 0u64,
+        false -> {
+            let q: u64 = n / d2;
+            need_64(q)
+        }
+    }
+}
+""",
+            2,
+            b"need_64(q)",
+        ),
+        neg_case(
+            "div-guard-mutable-divisor-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(n: u64, init: u64) -> u64 {
+    mutable d: u64 = init;
+    match d == 0u64 || n / d > 64u64 {
+        true -> 0u64,
+        false -> {
+            let q: u64 = n / d;
+            need_64(q)
+        }
+    }
+}
+""",
+            2,
+            b"need_64(q)",
+        ),
+        neg_case(
+            "div-guard-wrong-operator-mod-vs-div-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(n: u64, d: u64) -> u64
+    requires d >= 1u64
+{
+    match n % d > 64u64 {
+        true -> 0u64,
+        false -> {
+            let q: u64 = n / d;
+            need_64(q)
+        }
+    }
+}
+""",
+            2,
+            b"need_64(q)",
+        ),
+        neg_case(
+            "discard-linear-record-call-refused",
+            b"""data Token [linear] { id: u64; }
+machine main() -> u8 { 42u8 }
+machine make_tok() -> Token { Token { id: 1u64 } }
+machine bad() -> u8 {
+    _ = make_tok();
+    0u8
+}
+""",
+            2,
+            b"machine make_tok()",
+        ),
+        neg_case(
+            "discard-non-call-affine-refused",
+            b"""data Scratch { x: u64; }
+machine main() -> u8 { 42u8 }
+machine bad() -> u8 {
+    let s: Scratch = Scratch { x: 1u64 };
+    _ = s;
+    0u8
+}
+""",
+            2,
+            b"machine bad()",
+        ),
+    ]
+
+    return (
+        [
+            ("alias-rank-guarded-div-mod-and-affine-discard",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -20581,6 +20800,9 @@ if __name__ == "__main__":
     sa_pr110_pos, sa_pr110_neg = scalar_alias_guard_unsigned_interval_and_narrow_signed_cases()
     programs.extend(sa_pr110_pos)
     refusals.extend(sa_pr110_neg)
+    ar_pr111_pos, ar_pr111_neg = alias_rank_guarded_div_mod_and_affine_discard_cases()
+    programs.extend(ar_pr111_pos)
+    refusals.extend(ar_pr111_neg)
     run_cases(__doc__, programs, refusals)
 
 
