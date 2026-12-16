@@ -326,9 +326,7 @@ machine insert_unique_symbol(
         // Its own data declaration wins there, just as it does inside a
         // source module. Keep one binding for both direct and lexical lookup.
         parent_symbol == ROOT_SYMBOL && kind == |rside|::KIND_DATA && slot < |rside|::MAX_SYMBOLS && resolved.symbol_kind[slot] == |rside|::KIND_BUILTIN_TYPE && resolved.symbol_decl_index[slot] == |rside|::NO_ROOT_DECLARATION && (|rside|::name_equals(@resolved.names, name_id, "Never") || |rside|::name_equals(@resolved.names, name_id, "Unit")) -> {
-            resolved.symbol_kind[slot] = kind;
-            resolved.symbol_is_public[slot] = is_public;
-            resolved.symbol_decl_index[slot] = decl_index;
+            |rside|::rebind_symbol_kind_and_decl(resolved, slot, kind, is_public, decl_index);
             duplicate
         },
         _ -> {

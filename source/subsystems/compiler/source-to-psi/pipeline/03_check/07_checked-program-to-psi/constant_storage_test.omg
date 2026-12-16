@@ -25,7 +25,7 @@ machine parameter(
 {
     let id: u32 = |fixtures|::declare_symbol(resolved, |symbols|::KIND_GENERIC_PARAM, owner, name);
     |fixtures|::require_ok(id > 0 && (id as u64) <= typed.sym_types.length && (id as u64) <= resolved.symbol_decl_index.length);
-    resolved.symbol_decl_index[(id - 1) as u64] = index;
+    |symbols|::set_symbol_decl_index(resolved, id, index);
     typed.sym_types[(id - 1) as u64] = |types|::TYPE_U64;
     id
 }
@@ -151,8 +151,8 @@ public machine test_locator_widths_authenticate_nested_application_and_array(
     |fixtures|::require_ok(scope > |symbols|::ROOT_SYMBOL && x < resolved.core_vocabulary.length && y < resolved.core_vocabulary.length);
     resolved.build_prelude_data[x] = false;
     resolved.build_prelude_data[y] = false;
-    resolved.symbol_parent[x] = scope;
-    resolved.symbol_parent[y] = scope;
+    |symbols|::set_symbol_parent(@mutable resolved, outer, scope);
+    |symbols|::set_symbol_parent(@mutable resolved, inner, scope);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     resolved.core_vocabulary[x] = |vocabulary|::CoreVocabularyResult {
         found: true,
@@ -194,6 +194,6 @@ public machine test_locator_widths_authenticate_nested_application_and_array(
     typed.field_applications[0].type_id = dll;
     typed.field_applications[1].receiver = dll;
     |fixtures|::require_ok(width > 0 && (width as u64) <= resolved.symbol_parent.length);
-    resolved.symbol_parent[(width - 1) as u64] = outer;
+    |symbols|::set_symbol_parent(@mutable resolved, width, outer);
     |fixtures|::require_ok(!|publisher|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }

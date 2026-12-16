@@ -252,12 +252,14 @@ public data ResolvedSyntaxSideTable {
     symbol_parent: [u32; MAX_SYMBOLS];
     symbol_name: [u32; MAX_SYMBOLS];
     // Open-addressed (parent, name_id) index pointing to head/tail of each
-    // key's intrusive doubly-linked chain. `parent_name_first` packs
+    // key's intrusive doubly-linked chain, plus an open-addressed
+    // (parent, decl_index, kind) first-match index. Both pack
     // `(symbol_epoch << 16) | first_id` so resets bump `symbol_epoch` in O(1).
     parent_name_first: [u32; SYMBOL_HASH_BUCKETS];
     parent_name_last: [u16; SYMBOL_HASH_BUCKETS];
     parent_name_next: [u16; MAX_SYMBOLS];
     parent_name_prev: [u16; MAX_SYMBOLS];
+    parent_decl_kind_first: [u32; SYMBOL_HASH_BUCKETS];
     indexed_symbol_count: u32;
     symbol_epoch: u16;
     module_is_toolchain: [bool; MAX_SYMBOLS];
@@ -549,6 +551,15 @@ machine hash_parent_name(
     name_id: u32
 ) -> u64 {
     mix_u64(((parent_symbol as u64) << 32u64) | (name_id as u64))
+}
+
+machine hash_parent_decl_kind(
+    parent_symbol: u32,
+    decl_index: u32,
+    kind: u8
+) -> u64 {
+    let h0: u64 = mix_u64(((parent_symbol as u64) << 32u64) | (decl_index as u64));
+    mix_u64(h0 ^ (kind as u64))
 }
 
 machine name_index_fresh(
@@ -870,6 +881,19 @@ machine symbol_bucket_first(
     }
 }
 
+machine decl_kind_bucket_first(
+    resolved: @ResolvedSyntaxSideTable,
+    bucket: u64
+) -> u16
+    requires bucket < SYMBOL_HASH_BUCKETS
+{
+    let word: u32 = resolved.parent_decl_kind_first[bucket];
+    transition (word >> 16u32) == (resolved.symbol_epoch as u32) {
+        true -> (word & 65535u32) as u16,
+        false -> 0u16
+    }
+}
+
 machine bump_symbol_epoch(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
@@ -879,6 +903,7 @@ machine bump_symbol_epoch(
         },
         false -> {
             resolved.parent_name_first = zero_value::<[u32; SYMBOL_HASH_BUCKETS]>();
+            resolved.parent_decl_kind_first = zero_value::<[u32; SYMBOL_HASH_BUCKETS]>();
             resolved.symbol_epoch = 1u16;
         }
     };
@@ -920,11 +945,59 @@ machine lookup_parent_name_bucket(
     }
 }
 
+machine link_symbol_decl_kind(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    slot: u64,
+    parent_symbol: u32,
+    decl_index: u32,
+    kind: u8
+)
+    requires slot < MAX_SYMBOLS
+{
+    place(resolved, slot, parent_symbol, decl_index, kind, hash_parent_decl_kind(parent_symbol, decl_index, kind) & SYMBOL_HASH_MASK, 0u64)
+
+    machine place(
+        resolved: @mutable ResolvedSyntaxSideTable,
+        slot: u64,
+        parent_symbol: u32,
+        decl_index: u32,
+        kind: u8,
+        bucket: u64,
+        steps: u64
+    )
+        requires slot < MAX_SYMBOLS && bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
+        terminates by SYMBOL_HASH_BUCKETS - steps
+    {
+        transition steps == SYMBOL_HASH_BUCKETS {
+            true -> {},
+            false -> {
+                let first: u16 = decl_kind_bucket_first(resolved, bucket);
+                transition first == 0u16 {
+                    true -> {
+                        resolved.parent_decl_kind_first[bucket] = ((resolved.symbol_epoch as u32) << 16u32) | ((slot + 1u64) as u32);
+                    },
+                    false -> {
+                        let existing_slot: u64 = (first as u64) - 1u64;
+                        transition existing_slot < MAX_SYMBOLS && resolved.symbol_parent[existing_slot] == parent_symbol && resolved.symbol_decl_index[existing_slot] == decl_index
+                                && resolved.symbol_kind[existing_slot] == kind {
+                            // Preserve first-match semantics matching forward linear scans.
+                            true -> {},
+                            false -> place(resolved, slot, parent_symbol, decl_index, kind, (bucket + 1u64) & SYMBOL_HASH_MASK, steps + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine link_symbol_into_index(
     resolved: @mutable ResolvedSyntaxSideTable,
     slot: u64,
     parent_symbol: u32,
-    name_id: u32
+    name_id: u32,
+    decl_index: u32,
+    kind: u8
 )
     requires slot < MAX_SYMBOLS
 {
@@ -934,6 +1007,7 @@ machine link_symbol_into_index(
         true -> {},
         false -> place(resolved, slot, parent_symbol, name_id, hash_parent_name(parent_symbol, name_id) & SYMBOL_HASH_MASK, 0u64)
     };
+    link_symbol_decl_kind(resolved, slot, parent_symbol, decl_index, kind);
 
     machine place(
         resolved: @mutable ResolvedSyntaxSideTable,
@@ -1004,7 +1078,9 @@ public machine rebuild_symbol_index(
             true -> {
                 let parent_symbol: u32 = resolved.symbol_parent[slot];
                 let name_id: u32 = resolved.symbol_name[slot];
-                link_symbol_into_index(resolved, slot, parent_symbol, name_id);
+                let decl_index: u32 = resolved.symbol_decl_index[slot];
+                let kind: u8 = resolved.symbol_kind[slot];
+                link_symbol_into_index(resolved, slot, parent_symbol, name_id, decl_index, kind);
                 link_all(resolved, slot + 1u64, limit)
             }
         }
@@ -1449,9 +1525,42 @@ public machine find_child_by_decl_and_kind(
     kind: u8
 ) -> u32 {
     let limit: u64 = resolved.symbol_count as u64;
-    transition limit <= MAX_SYMBOLS {
-        true -> scan(resolved, parent_symbol, decl_index, kind, 0u64, limit),
-        false -> SYMBOL_NONE
+    transition {
+        limit == 0u64 || limit > MAX_SYMBOLS -> SYMBOL_NONE,
+        symbol_index_fresh(resolved) ->
+            probe(resolved, parent_symbol, decl_index, kind, hash_parent_decl_kind(parent_symbol, decl_index, kind) & SYMBOL_HASH_MASK, 0u64, limit),
+        _ -> scan(resolved, parent_symbol, decl_index, kind, 0u64, limit)
+    }
+
+    machine probe(
+        resolved: @ResolvedSyntaxSideTable,
+        parent_symbol: u32,
+        decl_index: u32,
+        kind: u8,
+        bucket: u64,
+        steps: u64,
+        limit: u64
+    ) -> u32
+        requires limit <= MAX_SYMBOLS && bucket < SYMBOL_HASH_BUCKETS && steps <= SYMBOL_HASH_BUCKETS
+        terminates by SYMBOL_HASH_BUCKETS - steps
+    {
+        transition steps == SYMBOL_HASH_BUCKETS {
+            true -> SYMBOL_NONE,
+            false -> {
+                let first: u16 = decl_kind_bucket_first(resolved, bucket);
+                transition first == 0u16 {
+                    true -> SYMBOL_NONE,
+                    false -> {
+                        let slot: u64 = (first as u64) - 1u64;
+                        transition slot < limit && resolved.symbol_parent[slot] == parent_symbol && resolved.symbol_decl_index[slot] == decl_index
+                                && resolved.symbol_kind[slot] == kind {
+                            true -> first as u32,
+                            false -> probe(resolved, parent_symbol, decl_index, kind, (bucket + 1u64) & SYMBOL_HASH_MASK, steps + 1u64, limit)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     machine scan(
@@ -1552,11 +1661,59 @@ public machine insert_symbol_raw(
             resolved.alias_target_name[slot] = 0u32;
             let new_id: u32 = (slot + 1u64) as u32;
             resolved.symbol_count = new_id;
-            link_symbol_into_index(resolved, slot, parent_symbol, name_id);
+            link_symbol_into_index(resolved, slot, parent_symbol, name_id, decl_index, kind);
             resolved.indexed_symbol_count = new_id;
             new_id
         }
     }
+}
+
+public machine rebind_symbol_kind_and_decl(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    slot: u64,
+    kind: u8,
+    is_public: bool,
+    decl_index: u32
+) {
+    match slot < MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
+        true -> {
+            resolved.symbol_kind[slot] = kind;
+            resolved.symbol_is_public[slot] = is_public;
+            resolved.symbol_decl_index[slot] = decl_index;
+            rebuild_symbol_index(resolved);
+        },
+        false -> {}
+    };
+}
+
+public machine set_symbol_decl_index(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    symbol: u32,
+    decl_index: u32
+) {
+    let slot: u64 = (symbol as u64) -| 1u64;
+    match symbol > 0u32 && slot < MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
+        true -> {
+            resolved.symbol_decl_index[slot] = decl_index;
+            rebuild_symbol_index(resolved);
+        },
+        false -> {}
+    };
+}
+
+public machine set_symbol_parent(
+    resolved: @mutable ResolvedSyntaxSideTable,
+    symbol: u32,
+    parent_symbol: u32
+) {
+    let slot: u64 = (symbol as u64) -| 1u64;
+    match symbol > 0u32 && slot < MAX_SYMBOLS && slot < (resolved.symbol_count as u64) {
+        true -> {
+            resolved.symbol_parent[slot] = parent_symbol;
+            rebuild_symbol_index(resolved);
+        },
+        false -> {}
+    };
 }
 
 // Root declaration indices are zero-based. Seeds must never satisfy a

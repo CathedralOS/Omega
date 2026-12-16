@@ -363,4 +363,24 @@ public machine test_indexed_symbol_chains_and_rebuild_parity(
     require_true(|side|::live_binding(@table, fn_scope, x_name) == x_param);
     require_true(|side|::lookup_lexical(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_const);
     require_true(|side|::find_direct_child_in_namespace(@table, |side|::ROOT_SYMBOL, item_name, |side|::NS_VALUE) == item_data);
+    require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 1u32, |side|::KIND_DATA) == item_data);
+    require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 2u32, |side|::KIND_CONSTANT) == item_const);
+    require_true(|side|::find_child_by_decl_and_kind(@table, |side|::ROOT_SYMBOL, 3u32, |side|::KIND_DOMAIN) == item_domain);
+    require_true(|side|::find_child_by_decl_and_kind(@table, fn_scope, 0u32, |side|::KIND_PARAMETER) == x_param);
+    require_true(|side|::find_child_by_decl_and_kind(@table, blk_a, 1u32, |side|::KIND_LOCAL) == x_local_a);
+    require_true(|side|::find_child_by_decl_and_kind(@table, blk_a, 2u32, |side|::KIND_LOCAL) == |side|::SYMBOL_NONE);
+
+    // Duplicate (parent, decl_index, kind) preserves first-match semantics, and
+    // mutation helpers reindex cleanly.
+    let dup_param: u32 = |side|::insert_symbol_raw(@mutable table, |side|::KIND_PARAMETER, fn_scope, x_name, false, 0u32, 0u64, 0u64);
+    require_true(dup_param > x_param);
+    require_true(|side|::find_child_by_decl_and_kind(@table, fn_scope, 0u32, |side|::KIND_PARAMETER) == x_param);
+    |side|::set_symbol_decl_index(@mutable table, dup_param, 7u32);
+    require_true(|side|::find_child_by_decl_and_kind(@table, fn_scope, 7u32, |side|::KIND_PARAMETER) == dup_param);
+    |side|::set_symbol_parent(@mutable table, dup_param, item_data);
+    require_true(|side|::find_child_by_decl_and_kind(@table, fn_scope, 7u32, |side|::KIND_PARAMETER) == |side|::SYMBOL_NONE);
+    require_true(|side|::find_child_by_decl_and_kind(@table, item_data, 7u32, |side|::KIND_PARAMETER) == dup_param);
+    |side|::rebind_symbol_kind_and_decl(@mutable table, (dup_param as u64) -| 1u64, |side|::KIND_FIELD, true, 9u32);
+    require_true(|side|::find_child_by_decl_and_kind(@table, item_data, 7u32, |side|::KIND_PARAMETER) == |side|::SYMBOL_NONE);
+    require_true(|side|::find_child_by_decl_and_kind(@table, item_data, 9u32, |side|::KIND_FIELD) == dup_param);
 }
