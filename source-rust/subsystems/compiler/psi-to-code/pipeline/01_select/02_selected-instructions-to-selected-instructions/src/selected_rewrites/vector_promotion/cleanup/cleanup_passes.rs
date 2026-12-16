@@ -598,7 +598,7 @@ pub(super) fn split_x86_tbl_u8x16(
     publication: Option<&target_vocabulary::NativePublicationFacts>,
     vec128_class: RegisterClassId,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    (next_inst_id, next_vreg_id): (&mut u32, &mut u32),
+    (next_inst_id, next_vreg_id, folded_loads): (&mut u32, &mut u32, &mut InstSet),
 ) -> bool {
     let (Some(sanitize_key), Some(raw_key)) = (
         keys.packed_sanitize_tbl_indices_u8x16_reg,
@@ -678,6 +678,7 @@ pub(super) fn split_x86_tbl_u8x16(
     // its high bit and leave an invalid index. Only a low-nibble bound
     // survives AND with an arbitrary operand.
     let mut low_nibbles = StampSet::new();
+    let mut widening_masks = StampMap::new();
     let high_bits = 0xf0f0_f0f0_f0f0_f0f0u64;
     let mut def_sites: StampMap<DefSite> = StampMap::new();
     for vreg in &function.virtual_registers {
@@ -736,6 +737,17 @@ pub(super) fn split_x86_tbl_u8x16(
                         && bytes.iter().all(|b| !(16..128).contains(b))
                     {
                         already_sanitized.insert(dst.virtual_register.0);
+                        // A low-half byte in each even position and a zero
+                        // in each odd position extend eight bytes to words.
+                        if bytes
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .enumerate()
+                            .all(|(lane, pair)| usize::from(pair[0]) == lane && pair[1] >= 128)
+                        {
+                            widening_masks.insert(dst.virtual_register.0, inst.id);
+                        }
                         if bytes.iter().all(|&b| b < 16) {
                             low_nibbles.insert(dst.virtual_register.0);
                         }
@@ -887,6 +899,22 @@ pub(super) fn split_x86_tbl_u8x16(
             {
                 let table = inst.operands[0].virtual_register;
                 let dst = inst.operands[2].virtual_register;
+                if let Some(&load) = widening_masks.get(mapped_idx.0)
+                    && let Some(key) = keys.packed_widen_u8x8_to_i16x8_reg
+                    && let Some(row) = environment.constraint(key)
+                {
+                    // The full literal window was proved readable above.
+                    // Let DCE check remaining uses and transfer provenance.
+                    folded_loads.insert(load);
+                    inst.kind = SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg;
+                    inst.constraint = key;
+                    inst.operands = make_operands(row, &[table, dst]);
+                    inst.implicit_uses = row.implicit_uses.clone();
+                    inst.implicit_defs = row.implicit_defs.clone();
+                    inst.clobbers = row.clobbers.clone();
+                    changed = true;
+                    continue;
+                }
                 inst.kind = SelectedInstructionKind::PackedTblU8x16RawReg;
                 inst.constraint = raw_key;
                 inst.operands = make_operands(raw_row, &[table, mapped_idx, dst]);
