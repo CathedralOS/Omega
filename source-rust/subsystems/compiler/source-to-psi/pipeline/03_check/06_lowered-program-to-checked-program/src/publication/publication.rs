@@ -811,7 +811,40 @@ mod tests {
     fn elaboration(
         publication: terminal_codec::TerminalPublication,
     ) -> crate::lowering::Elaboration {
-        elaboration_with(publication, "machine entry() {}")
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0xa7; 32]).unwrap();
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let text = "machine entry() {}";
+        let source = sources
+            .add_checked_instance(
+                "accepted/source.omg".into(),
+                text,
+                "accepted".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(text)
+            .tokenize()
+            .unwrap();
+        let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
+        let mut elaboration =
+            crate::lower_request_via_side_tables(crate::resolution::ResolutionRequest {
+                syntax,
+                sources: Some(Arc::new(sources)),
+                top_level_bindings: Vec::new(),
+                retained_base: None,
+            })
+            .unwrap();
+        if publication != terminal_codec::TerminalPublication::Portable {
+            let mut builder = terminal_psi::TerminalIdentityTableBuilder::for_invocation();
+            for entry in elaboration.module.identities.entries() {
+                builder.intern(entry);
+            }
+            elaboration.module.identities = builder.build();
+        }
+        elaboration
     }
 
     fn elaboration_with(
@@ -1118,39 +1151,15 @@ machine pause() suspends? {}
             .tokenize()
             .unwrap();
         let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens).unwrap();
-        let resolved = crate::resolution::test_support::resolve_complete(
-            crate::resolution::ResolutionRequest {
+        let elaboration =
+            crate::lower_request_via_side_tables(crate::resolution::ResolutionRequest {
                 syntax,
                 sources: Some(Arc::new(sources)),
                 top_level_bindings: Vec::new(),
                 retained_base: None,
-            },
-        )
-        .unwrap();
-        let typed = crate::typing::lower_symbol_resolved_trees(&resolved).unwrap();
-        let entry = typed
-            .machines()
-            .iter()
-            .find(|machine| machine.name.as_str() == "entry")
-            .unwrap_or_else(|| typed.machines().at(0))
-            .symbol;
-        let prepared = crate::prepare_fixture(typed);
-        crate::lowering::lower(crate::lowering::CompilationLowering {
-            owner: prepared,
-            compilation: crate::lowering::Compilation {
-                declaration_metadata: &[],
-                entries: &[entry],
-                subjects: &[],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                calling: None,
-                providers: None,
-                supplies: &[],
-            },
-            publication: terminal_codec::TerminalPublication::Portable,
-        })
-        .expect("fixture must lower")
+            })
+            .expect("fixture must lower");
+        crate::SideTableTestCompilation::from_elaboration(elaboration)
     }
 
     #[test]
