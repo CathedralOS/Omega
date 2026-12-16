@@ -126,6 +126,10 @@ public data LeafCell [copy] {
     root_id: u64;
     path: PathKey;
     val: |vals|::ScalarVal;
+    // A host-returned opaque value is a leaf even when its record has
+    // no visible fields. It travels with the payload, never as a scalar.
+    opaque_identity: u64;
+    opaque_type: u64;
 }
 
 // Indexed by structural catalog slot. Only the first alternative's payload
@@ -688,7 +692,7 @@ public machine cell_get(
         false -> ScalarLookupResult { found: false, val: |vals|::zero_val() },
         true -> {
             let found: IndexLookupResult = cell_find_loop(vm, root_id, path, 0u64, count);
-            transition found.found && found.index < MAX_LEAF_CELLS {
+            transition found.found && found.index < MAX_LEAF_CELLS && vm.cells[found.index].opaque_identity == 0 {
                 true -> ScalarLookupResult { found: true, val: vm.cells[found.index].val },
                 false -> ScalarLookupResult { found: false, val: |vals|::zero_val() }
             }
@@ -702,22 +706,92 @@ public machine cell_set(
     path: PathKey,
     val: |vals|::ScalarVal
 ) -> bool {
+    write_leaf(vm, LeafCell { root_id: root_id, path: path, val: val,.. })
+}
+
+machine write_leaf(
+    vm: @mutable InterpreterState,
+    leaf: LeafCell
+) -> bool {
     transition vm.cell_count <= MAX_LEAF_CELLS {
         false -> false,
         true -> {
             let count: u64 = vm.cell_count;
-            let found: IndexLookupResult = cell_find_loop(vm, root_id, path, 0u64, count);
+            let found: IndexLookupResult = cell_find_loop(vm, leaf.root_id, leaf.path, 0u64, count);
             transition {
+                found.found && (found.index >= MAX_LEAF_CELLS || leaf.opaque_identity != 0 || vm.cells[found.index].opaque_identity != 0) -> false,
                 found.found && found.index < MAX_LEAF_CELLS -> {
-                    vm.cells[found.index].val = val;
+                    vm.cells[found.index] = leaf;
                     true
                 },
                 count < MAX_LEAF_CELLS -> {
-                    vm.cells[count] = LeafCell { root_id: root_id, path: path, val: val };
+                    vm.cells[count] = leaf;
                     vm.cell_count = count + 1u64;
                     true
                 },
                 _ -> false
+            }
+        }
+    }
+}
+
+// The embedding supplies this identity after accepting a call. Allocating
+// an ordinary record, including a zero-field one, never issues an identity.
+public machine bind_opaque_result(
+    vm: @mutable InterpreterState,
+    place_id: u64,
+    type_id: u64,
+    identity: u64
+) -> bool {
+    let count: u64 = vm.cell_count;
+    let previous: u64 = vm.next_root_id;
+    transition {
+        place_id == 0 || type_id == 0 || identity == 0 || frame_get_place(vm, place_id).found -> false,
+        previous == |bs_store|::U64_MAX_VALUE || count >= MAX_LEAF_CELLS -> false,
+        _ -> {
+            let root: u64 = previous + 1;
+            let home: PlaceBinding = PlaceBinding {
+                root_id: root,
+                type_id: type_id,
+                kind: PLACE_HOME,
+                access: |tags|::ACCESS_OWNED,
+                path: empty_path(),
+                ..
+            };
+            transition frame_set_place(vm, place_id, home) {
+                false -> false,
+                true -> {
+                    vm.next_root_id = root;
+                    vm.cells[count] = LeafCell {
+                        root_id: root,
+                        path: empty_path(),
+                        opaque_type: type_id,
+                        opaque_identity: identity,
+                        ..
+                    };
+                    vm.cell_count = count + 1;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Resolve only the exact typed home or selected field. The embedding still
+// has to authenticate the returned identity against its own issue table.
+public machine opaque_identity(
+    vm: @InterpreterState,
+    binding: PlaceBinding
+) -> u64 {
+    let count: u64 = vm.cell_count;
+    transition {
+        binding.kind != PLACE_HOME || binding.root_id == 0 || binding.root_id > vm.next_root_id || binding.type_id == 0 -> 0,
+        count > MAX_LEAF_CELLS || (binding.path.len as u64) > MAX_PATH_DEPTH -> 0,
+        _ -> {
+            let found: IndexLookupResult = cell_find_loop(vm, binding.root_id, binding.path, 0, count);
+            transition found.found && found.index < MAX_LEAF_CELLS && vm.cells[found.index].opaque_type == binding.type_id {
+                true -> vm.cells[found.index].opaque_identity,
+                false -> 0
             }
         }
     }
@@ -906,8 +980,10 @@ machine copy_subtree_cells_loop(
                 false -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count),
                 true -> {
                     let plen: u64 = src_prefix.len as u64;
-                    let new_path: PathKey = path_append_suffix_loop(dst_prefix, cell.path, plen);
-                    match fits_at_destination(cell.path, src_prefix, dst_prefix) && cell_set(vm, dst_root, new_path, cell.val) {
+                    mutable copy: LeafCell = cell;
+                    copy.root_id = dst_root;
+                    copy.path = path_append_suffix_loop(dst_prefix, cell.path, plen);
+                    match fits_at_destination(cell.path, src_prefix, dst_prefix) && write_leaf(vm, copy) {
                         false -> false,
                         true -> copy_subtree_cells_loop(vm, src_root, src_prefix, dst_root, dst_prefix, idx + 1u64, orig_count)
                     }
