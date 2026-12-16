@@ -6,6 +6,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "application_source_to_native" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/source" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/source-to-psi/representations/checked-program" })
@@ -68,6 +69,7 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-code/driver/canonical_native_pipeline" })
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/psi-to-alpha" }));
+    _ = builder.tests.group::<|tests|::NativeDiagnosticTests::run>();
     _ = builder.tests.group::<|tests|::SourceToNativeTests::run, |tests|::with_source_to_native_bufs>();
     _ = builder.tests.group::<|contract_tests|::EntryCandidateTests::run, |contract_tests|::with_workspace>();
 }

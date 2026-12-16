@@ -10,6 +10,7 @@ use {psi_artifact_codec}/module_inspection.omg as inspection;
 use {backend_target}/target_profile.omg as targets;
 use {psi_verify}/verify.omg;
 use {psi_verify}/refusals.omg;
+use {omega_source}/source.omg as text;
 
 // Use the same artifact envelope as hosted run and inspect. The caller's
 // output quota applies to the written prefix, independently of workspace size.
@@ -37,7 +38,7 @@ public data Outcome [copy] {
     case PublicationFailed;
     case MissingEntryContract;
     case ImageBufferTooSmall;
-    case EmissionFailed;
+    case EmissionFailed(stage: u8, code: u32, site: u64);
     case UnsupportedAlpha;
     case IdentityMismatch;
     case ManifestMismatch;
@@ -218,15 +219,68 @@ machine emit_native(
         workspace,
         image
     );
+    native_outcome(emitted, target, entry, fingerprint, image.length)
+}
+
+public machine native_outcome(
+    emitted: |canonical_native|::CanonicalNativeResult,
+    target: u8,
+    entry: u64,
+    fingerprint: [u8; 32],
+    capacity: u64
+) -> Outcome {
     transition {
         emitted.failed_stage == |canonical_native|::STAGE_EMIT && emitted.status_code == |canonical_native|::EMIT_REFUSAL_BUFFER_TOO_SMALL ->
             Outcome::ImageBufferTooSmall,
-        !emitted.admitted || emitted.failed_stage != |canonical_native|::STAGE_NONE || emitted.image_byte_length == 0 || emitted.image_byte_length > image.length ->
-            Outcome::EmissionFailed,
+        !emitted.admitted || emitted.failed_stage != |canonical_native|::STAGE_NONE || emitted.image_byte_length == 0 || emitted.image_byte_length > capacity ->
+            Outcome::EmissionFailed {
+                stage: emitted.failed_stage,
+                code: emitted.status_code,
+                site: emitted.refusal_site
+            },
         emitted.target_profile != target || emitted.entry_machine_id != entry || !|closed|::digest32_eq(@emitted.program_fingerprint, @fingerprint) ->
             Outcome::IdentityMismatch,
         _ -> Outcome::Ready { length: emitted.image_byte_length }
     }
+}
+
+// Sites belong to the failing stage. Only the bridge identifies these
+// particular values as a block or profile. Other stages use opaque sites.
+public machine format_native_failure(
+    message: @mutable [u8],
+    stage: u8,
+    code: u32,
+    site: u64
+) -> u64
+    ensures result <= message.length
+{
+    let label: @[u8] = match stage {
+        |psiart_bridge|::BRIDGE_STAGE_DECODE -> "decode",
+        |canonical_native|::STAGE_ADMIT -> "admission",
+        |canonical_native|::STAGE_SELECT -> "instruction selection",
+        |canonical_native|::STAGE_REWRITE -> "instruction rewriting",
+        |canonical_native|::STAGE_ALLOCATE -> "register allocation",
+        |canonical_native|::STAGE_EMIT -> "emission",
+        _ -> "output validation"
+    };
+    let site_label: @[u8] = match stage == |psiart_bridge|::BRIDGE_STAGE_DECODE {
+        true ->
+            match code {
+                |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_OP -> ", block ",
+                |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE -> ", profile ",
+                _ -> ", site "
+            },
+        false -> ", site "
+    };
+    let prefix: u64 = |text|::append_bytes(message, 0, "omega: native build failed during ");
+    let named: u64 = |text|::append_bytes(message, prefix, label);
+    let stage_label: u64 = |text|::append_bytes(message, named, " (stage ");
+    let stage_end: u64 = |text|::append_u64_decimal(message, stage_label, stage as u64);
+    let code_label: u64 = |text|::append_bytes(message, stage_end, ", code ");
+    let code_end: u64 = |text|::append_u64_decimal(message, code_label, code as u64);
+    let labelled: u64 = |text|::append_bytes(message, code_end, site_label);
+    let site_end: u64 = |text|::append_u64_decimal(message, labelled, site);
+    |text|::append_bytes(message, site_end, ")")
 }
 
 public machine retain_portable(

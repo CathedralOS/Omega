@@ -4,6 +4,7 @@
 // executable images.
 
 use {backend_target}/target_profile.omg as target_profile_mod;
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use source_to_native.omg as pipeline;
 use canonical_thirteen_stage.omg as canonical_thirteen;
@@ -925,4 +926,64 @@ public machine test_alpha_refuses_unsupported_operations_and_unbound_saved_psi(
         @mutable buffers.application_workspace,
         @mutable buffers.image_output[..]
     ) in |application|::Outcome::MissingEntryContract);
+}
+
+public trait NativeDiagnosticTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine native_refusal_preserves_stage_code_and_site()
+    satisfies NativeDiagnosticTests::run
+    crashes? Trap
+{
+    mutable message: [u8; 160];
+    let decode: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult {
+        failed_stage: |psiart_bridge|::BRIDGE_STAGE_DECODE,
+        status_code: |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_OP,
+        refusal_site: 91u64,
+        ..
+    };
+    check_message(decode, @mutable message[..], "omega: native build failed during decode (stage 10, code 503, block 91)");
+    let allocation: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult {
+        failed_stage: |native|::STAGE_ALLOCATE,
+        status_code: 137u32,
+        refusal_site: 18446744073709551615u64,
+        ..
+    };
+    check_message(allocation, @mutable message[..], "omega: native build failed during register allocation (stage 4, code 137, site 18446744073709551615)");
+    let profile: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult {
+        failed_stage: |psiart_bridge|::BRIDGE_STAGE_DECODE,
+        status_code: |psiart_bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE,
+        ..
+    };
+    check_message(profile, @mutable message[..], "omega: native build failed during decode (stage 10, code 504, profile 0)");
+
+    let full: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult {
+        failed_stage: |native|::STAGE_EMIT,
+        status_code: |native|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+        ..
+    };
+    require_ok(|application|::native_outcome(full, 0, 0, full.program_fingerprint, 0) in |application|::Outcome::ImageBufferTooSmall);
+    let complete: |native|::CanonicalNativeResult = |native|::CanonicalNativeResult { admitted: true, image_byte_length: 1, .. };
+    require_ok(|application|::native_outcome(complete, 0, 0, complete.program_fingerprint, 1) in |application|::Outcome::Ready);
+    require_ok(|application|::native_outcome(complete, 0, 1, complete.program_fingerprint, 1) in |application|::Outcome::IdentityMismatch);
+
+    machine check_message(
+        result: |native|::CanonicalNativeResult,
+        output: @mutable [u8],
+        expected: @[u8]
+    )
+        crashes? Trap
+    {
+        match |application|::native_outcome(result, 0, 0, result.program_fingerprint, 1) {
+            |application|::Outcome::EmissionFailed { stage, code, site } -> {
+                let end: u64 = |application|::format_native_failure(output, stage, code, site);
+                require_ok(|target_profile_mod|::bytes_eq(@output[..end], expected));
+            },
+            _ -> {
+                crash Trap;
+            }
+        }
+    }
 }
