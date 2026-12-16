@@ -1,3 +1,5 @@
+use {native_optimization_unit}/proof_and_graph.omg as proof;
+use {operation_operands}/integer_arithmetic.omg as integer;
 use native_geometry_and_bindings.omg as geometry_bindings;
 use legalization_and_projection.omg as legalization_projection;
 use invariant_block_params.omg as invariant_parameters;
@@ -45,6 +47,18 @@ machine require_true(
             crash Trap;
         }
     }
+}
+
+// Keep the leading 24 bytes identical so truncating the key cannot
+// preserve the distinctions exercised by projection.
+machine fact_id(
+    suffix: u64
+) -> [u8; 32] {
+    mutable id: [u8; 32];
+    id[0] = 17;
+    id[30] = ((suffix >> 8) & 255) as u8;
+    id[31] = (suffix & 255) as u8;
+    id
 }
 
 public machine test_accepted_closed_module_types_and_obligations(
@@ -103,47 +117,51 @@ public machine test_accepted_closed_module_types_and_obligations(
     require_true(!|geometry_bindings|::accepted_closed_type(accepted_module, 9002u64, 4242u64, @catalog[..], 4u64, query_u13));
     require_true(!|geometry_bindings|::accepted_closed_type(accepted_module, 9001u64, 9999u64, @catalog[..], 4u64, query_u13));
 
+    // High bits in any coordinate must participate in the search.
+    let wide: [|proof|::AcceptedObligationFactRecord; 1] = [|proof|::AcceptedObligationFactRecord { machine: 4294967297, owner_kind: |proof|::OWNER_TERMINATOR, owner_id: 4294967306, obligation: 4294967396, identity: fact_id(101),.. }];
+    let hit: |proof|::ObligationLookup = |proof|::retained_fact(@wide[..], 4294967297, |proof|::OWNER_TERMINATOR, 4294967306, 4294967396);
+    require_true(hit.found && |proof|::bytes32_eq(hit.identity, fact_id(101)));
+    require_true(!|proof|::retained_fact(@wide[..], 1, |proof|::OWNER_TERMINATOR, 4294967306, 4294967396).found);
+    require_true(!|proof|::retained_fact(@wide[..], 4294967297, |proof|::OWNER_TERMINATOR, 10, 4294967396).found);
+    require_true(!|proof|::retained_fact(@wide[..], 4294967297, |proof|::OWNER_TERMINATOR, 4294967306, 100).found);
+
     // Sorted obligation fact table for binary search + runtime index resolution.
-    let facts: [|geometry_bindings|::ObligationFactRow; 3] = [
-        |geometry_bindings|::ObligationFactRow {
-            machine_identifier: 1u32,
-            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
-            owner_identifier: 10u32,
-            obligation_identifier: 100u32,
-            fact_identity: 7001u64
+    let facts: [|proof|::AcceptedObligationFactRecord; 3] = [
+        |proof|::AcceptedObligationFactRecord {
+            machine: 1u64,
+            owner_kind: |proof|::OWNER_OPERATION,
+            owner_id: 10u64,
+            obligation: 100u64,
+            identity: fact_id(7001),
+            ..
         },
-        |geometry_bindings|::ObligationFactRow {
-            machine_identifier: 1u32,
-            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
-            owner_identifier: 10u32,
-            obligation_identifier: 101u32,
-            fact_identity: 7002u64
+        |proof|::AcceptedObligationFactRecord {
+            machine: 1u64,
+            owner_kind: |proof|::OWNER_OPERATION,
+            owner_id: 10u64,
+            obligation: 101u64,
+            identity: fact_id(7002),
+            ..
         },
-        |geometry_bindings|::ObligationFactRow {
-            machine_identifier: 2u32,
-            owner_kind: |geometry_bindings|::OWNER_KIND_EDGE,
-            owner_identifier: 5u32,
-            obligation_identifier: 200u32,
-            fact_identity: 7003u64
+        |proof|::AcceptedObligationFactRecord {
+            machine: 2u64,
+            owner_kind: |proof|::OWNER_EDGE,
+            owner_id: 5u64,
+            obligation: 200u64,
+            identity: fact_id(7003),
+            ..
         }
     ];
 
-    let found_lookup: |geometry_bindings|::ObligationLookup = |geometry_bindings|::lookup_retained_obligation_fact(
-        @facts[..],
-        3u64,
-        1u32,
-        |geometry_bindings|::OWNER_KIND_OPERATION,
-        10u32,
-        101u32
-    );
+    let found_lookup: |proof|::ObligationLookup = |proof|::retained_fact(@facts[..3], 1, |proof|::OWNER_OPERATION, 10, 101);
     require_true(found_lookup.found);
-    require_true(found_lookup.fact_identity == 7002u64);
+    require_true(|proof|::bytes32_eq(found_lookup.identity, fact_id(7002)));
 
     // Negative twins: wrong machine, wrong owner kind (Terminator vs Operation), wrong obligation, empty facts.
-    require_true(!|geometry_bindings|::lookup_retained_obligation_fact(@facts[..], 3u64, 9u32, |geometry_bindings|::OWNER_KIND_OPERATION, 10u32, 101u32).found);
-    require_true(!|geometry_bindings|::lookup_retained_obligation_fact(@facts[..], 3u64, 1u32, |geometry_bindings|::OWNER_KIND_TERMINATOR, 10u32, 101u32).found);
-    require_true(!|geometry_bindings|::lookup_retained_obligation_fact(@facts[..], 3u64, 1u32, |geometry_bindings|::OWNER_KIND_OPERATION, 10u32, 999u32).found);
-    require_true(!|geometry_bindings|::lookup_retained_obligation_fact(@facts[..], 0u64, 1u32, |geometry_bindings|::OWNER_KIND_OPERATION, 10u32, 100u32).found);
+    require_true(!|proof|::retained_fact(@facts[..3], 9, |proof|::OWNER_OPERATION, 10, 101).found);
+    require_true(!|proof|::retained_fact(@facts[..3], 1, |proof|::OWNER_TERMINATOR, 10, 101).found);
+    require_true(!|proof|::retained_fact(@facts[..3], 1, |proof|::OWNER_OPERATION, 10, 999).found);
+    require_true(!|proof|::retained_fact(@facts[..0], 1, |proof|::OWNER_OPERATION, 10, 100).found);
 
     let runtime_indices: [|geometry_bindings|::RuntimeIndexRow; 2] = [
         |geometry_bindings|::RuntimeIndexRow {
@@ -152,7 +170,7 @@ public machine test_accepted_closed_module_types_and_obligations(
             stride: 4u32,
             has_extent: true,
             extent: 16u64,
-            obligation_identifier: 100u32
+            obligation_identifier: 100u64
         },
         |geometry_bindings|::RuntimeIndexRow {
             operand_value: 12u32,
@@ -160,31 +178,31 @@ public machine test_accepted_closed_module_types_and_obligations(
             stride: 8u32,
             has_extent: false,
             extent: 0u64,
-            obligation_identifier: 101u32
+            obligation_identifier: 101u64
         }
     ];
     let resolved: |geometry_bindings|::IndexResolutionResult = |geometry_bindings|::resolve_retained_runtime_indices(
         @facts[..],
         3u64,
-        1u32,
-        |geometry_bindings|::OWNER_KIND_OPERATION,
-        10u32,
+        1u64,
+        |proof|::OWNER_OPERATION,
+        10u64,
         @runtime_indices[..],
         2u64,
         @mutable test_buffers.legalized_indices[..]
     );
     require_true(resolved.ok);
     require_true(resolved.resolved_count == 2u64);
-    require_true(test_buffers.legalized_indices[0u64].accepted_fact == 7001u64);
-    require_true(test_buffers.legalized_indices[1u64].accepted_fact == 7002u64);
+    require_true(|proof|::bytes32_eq(test_buffers.legalized_indices[0u64].accepted_fact, fact_id(7001)));
+    require_true(|proof|::bytes32_eq(test_buffers.legalized_indices[1u64].accepted_fact, fact_id(7002)));
 
     // Negative twin: wrong operation identifier fails closed on runtime index resolution.
     let wrong_operation_resolved: |geometry_bindings|::IndexResolutionResult = |geometry_bindings|::resolve_retained_runtime_indices(
         @facts[..],
         3u64,
-        1u32,
-        |geometry_bindings|::OWNER_KIND_OPERATION,
-        99u32,
+        1u64,
+        |proof|::OWNER_OPERATION,
+        99u64,
         @runtime_indices[..],
         2u64,
         @mutable test_buffers.legalized_indices[..]
@@ -846,125 +864,153 @@ public machine test_normalized_foreign_callbacks_and_trapping_arithmetic(
     ).ok);
 
     // Arithmetic projection: Wrapping / Saturating / Exact rules.
-    let arithmetic_facts: [|geometry_bindings|::ObligationFactRow; 2] = [
-        |geometry_bindings|::ObligationFactRow {
-            machine_identifier: 4u32,
-            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
-            owner_identifier: 20u32,
-            obligation_identifier: 5u32,
-            fact_identity: 8005u64
+    let arithmetic_facts: [|proof|::AcceptedObligationFactRecord; 2] = [
+        |proof|::AcceptedObligationFactRecord {
+            machine: 4u64,
+            owner_kind: |proof|::OWNER_OPERATION,
+            owner_id: 20u64,
+            obligation: 5u64,
+            identity: fact_id(8005),
+            ..
         },
-        |geometry_bindings|::ObligationFactRow {
-            machine_identifier: 4u32,
-            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
-            owner_identifier: 21u32,
-            obligation_identifier: 6u32,
-            fact_identity: 8006u64
+        |proof|::AcceptedObligationFactRecord {
+            machine: 4u64,
+            owner_kind: |proof|::OWNER_OPERATION,
+            owner_id: 21u64,
+            obligation: 6u64,
+            identity: fact_id(8006),
+            ..
         }
     ];
-    let wrapping_subtract: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
-        policy: |legalization_projection|::ARITHMETIC_POLICY_WRAPPING,
-        operator: |legalization_projection|::ARITHMETIC_OPERATOR_SUBTRACT,
+    let wrapping_subtract: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
+        policy: |integer|::OVERFLOW_WRAPPING,
+        operator: |integer|::OP_SUBTRACT,
         has_obligation: false,
-        obligation_identifier: 0u32,
-        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
-        scalar_bits: 32u16,
-        scalar_sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+        obligation: 0
     };
-    require_true(|legalization_projection|::project_arithmetic_operation(wrapping_subtract, @arithmetic_facts[..], 2u64, 4u32, 20u32).ok);
+    let wrapping_subtract_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        bits: 32u16,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+    };
+    require_true(|legalization_projection|::project_arithmetic_operation(wrapping_subtract, wrapping_subtract_type, @arithmetic_facts[..], 4, 20).ok);
 
     // Positive: Wrapping Divide on u128 with valid retained obligation fact accepted.
-    let wrapping_divide_u128: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
-        policy: |legalization_projection|::ARITHMETIC_POLICY_WRAPPING,
-        operator: |legalization_projection|::ARITHMETIC_OPERATOR_DIVIDE,
+    let wrapping_divide_u128: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
+        policy: |integer|::OVERFLOW_WRAPPING,
+        operator: |integer|::OP_DIVIDE,
         has_obligation: true,
-        obligation_identifier: 5u32,
-        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
-        scalar_bits: 128u16,
-        scalar_sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+        obligation: 5
+    };
+    let wrapping_divide_u128_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        bits: 128u16,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
     };
     let wrapping_divide_u128_result: |legalization_projection|::ProjectionStatus = |legalization_projection|::project_arithmetic_operation(
         wrapping_divide_u128,
+        wrapping_divide_u128_type,
         @arithmetic_facts[..],
-        2u64,
-        4u32,
-        20u32
+        4,
+        20
     );
     require_true(wrapping_divide_u128_result.ok);
-    require_true(wrapping_divide_u128_result.accepted_fact == 8005u64);
+    require_true(|proof|::bytes32_eq(wrapping_divide_u128_result.accepted_fact, fact_id(8005)));
 
     // Negative twin: Wrapping Divide on width 4097 rejected with PROJECTION_ERR_INVALID_CARRIER_OR_TYPE.
-    let wrapping_divide_oversized: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
-        policy: |legalization_projection|::ARITHMETIC_POLICY_WRAPPING,
-        operator: |legalization_projection|::ARITHMETIC_OPERATOR_DIVIDE,
+    let wrapping_divide_oversized: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
+        policy: |integer|::OVERFLOW_WRAPPING,
+        operator: |integer|::OP_DIVIDE,
         has_obligation: true,
-        obligation_identifier: 5u32,
-        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
-        scalar_bits: 4097u16,
-        scalar_sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+        obligation: 5
     };
-    require_true(|legalization_projection|::project_arithmetic_operation(wrapping_divide_oversized, @arithmetic_facts[..], 2u64, 4u32, 20u32).error_code == |legalization_projection|::PROJECTION_ERR_INVALID_CARRIER_OR_TYPE);
+    let wrapping_divide_oversized_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        bits: 4097u16,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+    };
+    require_true(|legalization_projection|::project_arithmetic_operation(
+        wrapping_divide_oversized,
+        wrapping_divide_oversized_type,
+        @arithmetic_facts[..],
+        4,
+        20
+    ).error_code == |legalization_projection|::PROJECTION_ERR_INVALID_CARRIER_OR_TYPE);
 
-    let exact_subtract_specification: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
-        policy: |legalization_projection|::ARITHMETIC_POLICY_EXACT,
-        operator: |legalization_projection|::ARITHMETIC_OPERATOR_SUBTRACT,
+    let exact_subtract_specification: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
+        policy: |integer|::OVERFLOW_EXACT,
+        operator: |integer|::OP_SUBTRACT,
         has_obligation: true,
-        obligation_identifier: 5u32,
-        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
-        scalar_bits: 64u16,
-        scalar_sign: |geometry_bindings|::INTEGER_SIGN_SIGNED
+        obligation: 5
+    };
+    let exact_subtract_specification_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        bits: 64u16,
+        sign: |geometry_bindings|::INTEGER_SIGN_SIGNED
     };
     let exact_result: |legalization_projection|::ProjectionStatus = |legalization_projection|::project_arithmetic_operation(
         exact_subtract_specification,
+        exact_subtract_specification_type,
         @arithmetic_facts[..],
-        2u64,
-        4u32,
-        20u32
+        4,
+        20
     );
     require_true(exact_result.ok);
-    require_true(exact_result.accepted_fact == 8005u64);
+    require_true(|proof|::bytes32_eq(exact_result.accepted_fact, fact_id(8005)));
 
-    let saturating_remainder_specification: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
-        policy: |legalization_projection|::ARITHMETIC_POLICY_SATURATING,
-        operator: |legalization_projection|::ARITHMETIC_OPERATOR_REMAINDER,
+    let saturating_remainder_specification: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
+        policy: |integer|::OVERFLOW_SATURATING,
+        operator: |integer|::OP_REMAINDER,
         has_obligation: true,
-        obligation_identifier: 6u32,
-        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
-        scalar_bits: 32u16,
-        scalar_sign: |geometry_bindings|::INTEGER_SIGN_SIGNED
+        obligation: 6
+    };
+    let saturating_remainder_specification_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        bits: 32u16,
+        sign: |geometry_bindings|::INTEGER_SIGN_SIGNED
     };
     let saturating_result: |legalization_projection|::ProjectionStatus = |legalization_projection|::project_arithmetic_operation(
         saturating_remainder_specification,
+        saturating_remainder_specification_type,
         @arithmetic_facts[..],
-        2u64,
-        4u32,
-        21u32
+        4,
+        21
     );
     require_true(saturating_result.ok);
-    require_true(saturating_result.accepted_fact == 8006u64);
+    require_true(|proof|::bytes32_eq(saturating_result.accepted_fact, fact_id(8006)));
 
     // Negative twins: ExactSub missing obligation and WrappingDiv missing obligation rejected.
-    let exact_missing_obligation: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
-        policy: |legalization_projection|::ARITHMETIC_POLICY_EXACT,
-        operator: |legalization_projection|::ARITHMETIC_OPERATOR_SUBTRACT,
+    let exact_missing_obligation: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
+        policy: |integer|::OVERFLOW_EXACT,
+        operator: |integer|::OP_SUBTRACT,
         has_obligation: false,
-        obligation_identifier: 0u32,
-        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
-        scalar_bits: 64u16,
-        scalar_sign: |geometry_bindings|::INTEGER_SIGN_SIGNED
+        obligation: 0
     };
-    require_true(|legalization_projection|::project_arithmetic_operation(exact_missing_obligation, @arithmetic_facts[..], 2u64, 4u32, 20u32).error_code == |legalization_projection|::PROJECTION_ERR_MISSING_OBLIGATION_FACT);
+    let exact_missing_obligation_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        bits: 64u16,
+        sign: |geometry_bindings|::INTEGER_SIGN_SIGNED
+    };
+    require_true(|legalization_projection|::project_arithmetic_operation(exact_missing_obligation, exact_missing_obligation_type, @arithmetic_facts[..], 4, 20).error_code == |legalization_projection|::PROJECTION_ERR_MISSING_OBLIGATION_FACT);
 
-    let wrapping_divide_missing_fact: |legalization_projection|::ArithmeticSpecification = |legalization_projection|::ArithmeticSpecification {
-        policy: |legalization_projection|::ARITHMETIC_POLICY_WRAPPING,
-        operator: |legalization_projection|::ARITHMETIC_OPERATOR_DIVIDE,
+    let wrapping_divide_missing_fact: |integer|::IntegerArithmetic = |integer|::IntegerArithmetic {
+        policy: |integer|::OVERFLOW_WRAPPING,
+        operator: |integer|::OP_DIVIDE,
         has_obligation: true,
-        obligation_identifier: 999u32,
-        scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
-        scalar_bits: 32u16,
-        scalar_sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+        obligation: 999
     };
-    require_true(|legalization_projection|::project_arithmetic_operation(wrapping_divide_missing_fact, @arithmetic_facts[..], 2u64, 4u32, 20u32).error_code == |legalization_projection|::PROJECTION_ERR_MISSING_OBLIGATION_FACT);
+    let wrapping_divide_missing_fact_type: |geometry_bindings|::ClosedScalarEntry = |geometry_bindings|::ClosedScalarEntry {
+        kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
+        bits: 32u16,
+        sign: |geometry_bindings|::INTEGER_SIGN_UNSIGNED
+    };
+    require_true(|legalization_projection|::project_arithmetic_operation(
+        wrapping_divide_missing_fact,
+        wrapping_divide_missing_fact_type,
+        @arithmetic_facts[..],
+        4,
+        20
+    ).error_code == |legalization_projection|::PROJECTION_ERR_MISSING_OBLIGATION_FACT);
 }
 
 public machine test_retained_instruction_and_terminator_projection(
@@ -973,34 +1019,36 @@ public machine test_retained_instruction_and_terminator_projection(
     satisfies PreparationTests::run
     crashes? Trap
 {
-    let facts: [|geometry_bindings|::ObligationFactRow; 2] = [
-        |geometry_bindings|::ObligationFactRow {
-            machine_identifier: 5u32,
-            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
-            owner_identifier: 30u32,
-            obligation_identifier: 70u32,
-            fact_identity: 9070u64
+    let facts: [|proof|::AcceptedObligationFactRecord; 2] = [
+        |proof|::AcceptedObligationFactRecord {
+            machine: 5u64,
+            owner_kind: |proof|::OWNER_OPERATION,
+            owner_id: 30u64,
+            obligation: 70u64,
+            identity: fact_id(9070),
+            ..
         },
-        |geometry_bindings|::ObligationFactRow {
-            machine_identifier: 5u32,
-            owner_kind: |geometry_bindings|::OWNER_KIND_OPERATION,
-            owner_identifier: 31u32,
-            obligation_identifier: 71u32,
-            fact_identity: 9071u64
+        |proof|::AcceptedObligationFactRecord {
+            machine: 5u64,
+            owner_kind: |proof|::OWNER_OPERATION,
+            owner_id: 31u64,
+            obligation: 71u64,
+            identity: fact_id(9071),
+            ..
         }
     ];
-    let empty_indices: [|geometry_bindings|::RuntimeIndexRow; 1] = [|geometry_bindings|::RuntimeIndexRow { operand_value: 0u32, scalar_kind: 0u8, stride: 0u32, has_extent: false, extent: 0u64, obligation_identifier: 0u32 }];
+    let empty_indices: [|geometry_bindings|::RuntimeIndexRow; 1] = [|geometry_bindings|::RuntimeIndexRow { operand_value: 0u32, scalar_kind: 0u8, stride: 0u32, has_extent: false, extent: 0u64, obligation_identifier: 0u64 }];
 
     // Positive: StructuralCaseMembership (bool result, tag size 4, valid pointer slots).
     let valid_case_membership: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
         operation_kind: |legalization_projection|::OPERATION_KIND_STRUCTURAL_CASE_MEMBERSHIP,
-        psi_operation: 30u32,
+        psi_operation: 30u64,
         has_source_metadata: true,
-        source_operation: 30u32,
+        source_operation: 30u64,
         source_has_result: true,
         source_result_value: 1u32,
         source_result_scalar_kind: |geometry_bindings|::SCALAR_KIND_BOOL,
-        home_defining_operation: 30u32,
+        home_defining_operation: 30u64,
         home_place: 1u32,
         result_place: 1u32,
         home_type: 1u32,
@@ -1012,7 +1060,7 @@ public machine test_retained_instruction_and_terminator_projection(
         scalar_bits: 1u16,
         has_static_path_only: true,
         view_region_kind: 0u8,
-        obligation_identifier: 0u32,
+        obligation_identifier: 0u64,
         pointer_slot_has_scalar_descriptor: false,
         pointer_slot_bounds_valid: true,
         settlement_kind: 0u8,
@@ -1025,7 +1073,7 @@ public machine test_retained_instruction_and_terminator_projection(
     };
     require_true(|legalization_projection|::project_retained_instruction(
         valid_case_membership,
-        5u32,
+        5u64,
         @facts[..],
         2u64,
         @empty_indices[..],
@@ -1036,13 +1084,13 @@ public machine test_retained_instruction_and_terminator_projection(
     // Negative twin: missing source metadata rejected.
     let missing_source_operation: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
         operation_kind: |legalization_projection|::OPERATION_KIND_STRUCTURAL_CASE_MEMBERSHIP,
-        psi_operation: 30u32,
+        psi_operation: 30u64,
         has_source_metadata: false,
-        source_operation: 30u32,
+        source_operation: 30u64,
         source_has_result: true,
         source_result_value: 1u32,
         source_result_scalar_kind: |geometry_bindings|::SCALAR_KIND_BOOL,
-        home_defining_operation: 30u32,
+        home_defining_operation: 30u64,
         home_place: 1u32,
         result_place: 1u32,
         home_type: 1u32,
@@ -1054,7 +1102,7 @@ public machine test_retained_instruction_and_terminator_projection(
         scalar_bits: 1u16,
         has_static_path_only: true,
         view_region_kind: 0u8,
-        obligation_identifier: 0u32,
+        obligation_identifier: 0u64,
         pointer_slot_has_scalar_descriptor: false,
         pointer_slot_bounds_valid: true,
         settlement_kind: 0u8,
@@ -1067,7 +1115,7 @@ public machine test_retained_instruction_and_terminator_projection(
     };
     require_true(|legalization_projection|::project_retained_instruction(
         missing_source_operation,
-        5u32,
+        5u64,
         @facts[..],
         2u64,
         @empty_indices[..],
@@ -1078,13 +1126,13 @@ public machine test_retained_instruction_and_terminator_projection(
     // Positive + Negative twin: ElementViewFixedArray unconditionally requires obligation lookup.
     let valid_fixed_array_view: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
         operation_kind: |legalization_projection|::OPERATION_KIND_ELEMENT_VIEW_FIXED_ARRAY,
-        psi_operation: 30u32,
+        psi_operation: 30u64,
         has_source_metadata: true,
-        source_operation: 30u32,
+        source_operation: 30u64,
         source_has_result: false,
         source_result_value: 0u32,
         source_result_scalar_kind: 0u8,
-        home_defining_operation: 30u32,
+        home_defining_operation: 30u64,
         home_place: 1u32,
         result_place: 2u32,
         home_type: 1u32,
@@ -1096,7 +1144,7 @@ public machine test_retained_instruction_and_terminator_projection(
         scalar_bits: 0u16,
         has_static_path_only: true,
         view_region_kind: 0u8,
-        obligation_identifier: 70u32,
+        obligation_identifier: 70u64,
         pointer_slot_has_scalar_descriptor: false,
         pointer_slot_bounds_valid: true,
         settlement_kind: 0u8,
@@ -1109,25 +1157,25 @@ public machine test_retained_instruction_and_terminator_projection(
     };
     let fixed_array_view_result: |legalization_projection|::ProjectionStatus = |legalization_projection|::project_retained_instruction(
         valid_fixed_array_view,
-        5u32,
+        5u64,
         @facts[..],
         2u64,
         @empty_indices[..],
         0u64,
         @mutable test_buffers.legalized_indices[..]
     );
-    require_true(fixed_array_view_result.ok && fixed_array_view_result.accepted_fact == 9070u64);
+    require_true(fixed_array_view_result.ok && |proof|::bytes32_eq(fixed_array_view_result.accepted_fact, fact_id(9070)));
 
     // Negative twin: ElementViewFixedArray with missing obligation fact unconditionally fails closed.
     let missing_fixed_array_obligation: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
         operation_kind: |legalization_projection|::OPERATION_KIND_ELEMENT_VIEW_FIXED_ARRAY,
-        psi_operation: 30u32,
+        psi_operation: 30u64,
         has_source_metadata: true,
-        source_operation: 30u32,
+        source_operation: 30u64,
         source_has_result: false,
         source_result_value: 0u32,
         source_result_scalar_kind: 0u8,
-        home_defining_operation: 30u32,
+        home_defining_operation: 30u64,
         home_place: 1u32,
         result_place: 2u32,
         home_type: 1u32,
@@ -1139,7 +1187,7 @@ public machine test_retained_instruction_and_terminator_projection(
         scalar_bits: 0u16,
         has_static_path_only: true,
         view_region_kind: 0u8,
-        obligation_identifier: 999u32,
+        obligation_identifier: 999u64,
         pointer_slot_has_scalar_descriptor: false,
         pointer_slot_bounds_valid: true,
         settlement_kind: 0u8,
@@ -1152,7 +1200,7 @@ public machine test_retained_instruction_and_terminator_projection(
     };
     require_true(|legalization_projection|::project_retained_instruction(
         missing_fixed_array_obligation,
-        5u32,
+        5u64,
         @facts[..],
         0u64,
         @empty_indices[..],
@@ -1163,13 +1211,13 @@ public machine test_retained_instruction_and_terminator_projection(
     // Positive: ByteSequenceRead (u32 + obligation 70 -> accepted_fact 9070).
     let valid_byte_read: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
         operation_kind: |legalization_projection|::OPERATION_KIND_BYTE_SEQUENCE_READ,
-        psi_operation: 30u32,
+        psi_operation: 30u64,
         has_source_metadata: true,
-        source_operation: 30u32,
+        source_operation: 30u64,
         source_has_result: true,
         source_result_value: 2u32,
         source_result_scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
-        home_defining_operation: 30u32,
+        home_defining_operation: 30u64,
         home_place: 0u32,
         result_place: 0u32,
         home_type: 0u32,
@@ -1181,7 +1229,7 @@ public machine test_retained_instruction_and_terminator_projection(
         scalar_bits: 32u16,
         has_static_path_only: true,
         view_region_kind: 0u8,
-        obligation_identifier: 70u32,
+        obligation_identifier: 70u64,
         pointer_slot_has_scalar_descriptor: false,
         pointer_slot_bounds_valid: true,
         settlement_kind: 0u8,
@@ -1194,7 +1242,7 @@ public machine test_retained_instruction_and_terminator_projection(
     };
     let byte_read_result: |legalization_projection|::ProjectionStatus = |legalization_projection|::project_retained_instruction(
         valid_byte_read,
-        5u32,
+        5u64,
         @facts[..],
         2u64,
         @empty_indices[..],
@@ -1202,18 +1250,18 @@ public machine test_retained_instruction_and_terminator_projection(
         @mutable test_buffers.legalized_indices[..]
     );
     require_true(byte_read_result.ok);
-    require_true(byte_read_result.accepted_fact == 9070u64);
+    require_true(|proof|::bytes32_eq(byte_read_result.accepted_fact, fact_id(9070)));
 
     // Positive & Negative twin: ElementViewRead static path accepted, dynamic path rejected.
     let valid_view_read: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
         operation_kind: |legalization_projection|::OPERATION_KIND_ELEMENT_VIEW_READ,
-        psi_operation: 31u32,
+        psi_operation: 31u64,
         has_source_metadata: true,
-        source_operation: 31u32,
+        source_operation: 31u64,
         source_has_result: true,
         source_result_value: 3u32,
         source_result_scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
-        home_defining_operation: 31u32,
+        home_defining_operation: 31u64,
         home_place: 0u32,
         result_place: 0u32,
         home_type: 0u32,
@@ -1225,7 +1273,7 @@ public machine test_retained_instruction_and_terminator_projection(
         scalar_bits: 64u16,
         has_static_path_only: true,
         view_region_kind: 0u8,
-        obligation_identifier: 71u32,
+        obligation_identifier: 71u64,
         pointer_slot_has_scalar_descriptor: false,
         pointer_slot_bounds_valid: true,
         settlement_kind: 0u8,
@@ -1238,13 +1286,13 @@ public machine test_retained_instruction_and_terminator_projection(
     };
     let dynamic_view_read: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
         operation_kind: |legalization_projection|::OPERATION_KIND_ELEMENT_VIEW_READ,
-        psi_operation: 31u32,
+        psi_operation: 31u64,
         has_source_metadata: true,
-        source_operation: 31u32,
+        source_operation: 31u64,
         source_has_result: true,
         source_result_value: 3u32,
         source_result_scalar_kind: |geometry_bindings|::SCALAR_KIND_INTEGER,
-        home_defining_operation: 31u32,
+        home_defining_operation: 31u64,
         home_place: 0u32,
         result_place: 0u32,
         home_type: 0u32,
@@ -1256,7 +1304,7 @@ public machine test_retained_instruction_and_terminator_projection(
         scalar_bits: 64u16,
         has_static_path_only: false,
         view_region_kind: 0u8,
-        obligation_identifier: 71u32,
+        obligation_identifier: 71u64,
         pointer_slot_has_scalar_descriptor: false,
         pointer_slot_bounds_valid: true,
         settlement_kind: 0u8,
@@ -1267,18 +1315,21 @@ public machine test_retained_instruction_and_terminator_projection(
         interrupt_slot1_argument_count: 0u32,
         select_machine_shape_valid: false
     };
-    require_true(|legalization_projection|::project_retained_instruction(
-        valid_view_read,
-        5u32,
-        @facts[..],
-        2u64,
-        @empty_indices[..],
-        0u64,
-        @mutable test_buffers.legalized_indices[..]
-    ).accepted_fact == 9071u64);
+    require_true(|proof|::bytes32_eq(
+        |legalization_projection|::project_retained_instruction(
+            valid_view_read,
+            5u64,
+            @facts[..],
+            2u64,
+            @empty_indices[..],
+            0u64,
+            @mutable test_buffers.legalized_indices[..]
+        ).accepted_fact,
+        fact_id(9071)
+    ));
     require_true(!|legalization_projection|::project_retained_instruction(
         dynamic_view_read,
-        5u32,
+        5u64,
         @facts[..],
         2u64,
         @empty_indices[..],
@@ -1391,13 +1442,13 @@ public machine test_retained_instruction_and_terminator_projection(
     // and control-only CleanupCall rejection.
     let hosted_write_valid: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
         operation_kind: |legalization_projection|::OPERATION_KIND_BOUNDARY_SETTLEMENT,
-        psi_operation: 30u32,
+        psi_operation: 30u64,
         has_source_metadata: true,
-        source_operation: 30u32,
+        source_operation: 30u64,
         source_has_result: false,
         source_result_value: 0u32,
         source_result_scalar_kind: 0u8,
-        home_defining_operation: 30u32,
+        home_defining_operation: 30u64,
         home_place: 0u32,
         result_place: 0u32,
         home_type: 0u32,
@@ -1409,7 +1460,7 @@ public machine test_retained_instruction_and_terminator_projection(
         scalar_bits: 0u16,
         has_static_path_only: true,
         view_region_kind: 0u8,
-        obligation_identifier: 0u32,
+        obligation_identifier: 0u64,
         pointer_slot_has_scalar_descriptor: false,
         pointer_slot_bounds_valid: true,
         settlement_kind: |legalization_projection|::SETTLEMENT_HOSTED_WRITE_BYTE_I32,
@@ -1422,7 +1473,7 @@ public machine test_retained_instruction_and_terminator_projection(
     };
     require_true(|legalization_projection|::project_retained_instruction(
         hosted_write_valid,
-        5u32,
+        5u64,
         @facts[..],
         2u64,
         @empty_indices[..],
@@ -1432,13 +1483,13 @@ public machine test_retained_instruction_and_terminator_projection(
 
     let install_seven_arguments_valid: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
         operation_kind: |legalization_projection|::OPERATION_KIND_INSTALL_STATIC_INTERRUPT,
-        psi_operation: 30u32,
+        psi_operation: 30u64,
         has_source_metadata: true,
-        source_operation: 30u32,
+        source_operation: 30u64,
         source_has_result: false,
         source_result_value: 0u32,
         source_result_scalar_kind: 0u8,
-        home_defining_operation: 30u32,
+        home_defining_operation: 30u64,
         home_place: 0u32,
         result_place: 0u32,
         home_type: 0u32,
@@ -1450,7 +1501,7 @@ public machine test_retained_instruction_and_terminator_projection(
         scalar_bits: 0u16,
         has_static_path_only: true,
         view_region_kind: 0u8,
-        obligation_identifier: 0u32,
+        obligation_identifier: 0u64,
         pointer_slot_has_scalar_descriptor: false,
         pointer_slot_bounds_valid: true,
         settlement_kind: 0u8,
@@ -1463,13 +1514,13 @@ public machine test_retained_instruction_and_terminator_projection(
     };
     let install_seven_arguments_invalid: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
         operation_kind: |legalization_projection|::OPERATION_KIND_INSTALL_STATIC_INTERRUPT,
-        psi_operation: 30u32,
+        psi_operation: 30u64,
         has_source_metadata: true,
-        source_operation: 30u32,
+        source_operation: 30u64,
         source_has_result: false,
         source_result_value: 0u32,
         source_result_scalar_kind: 0u8,
-        home_defining_operation: 30u32,
+        home_defining_operation: 30u64,
         home_place: 0u32,
         result_place: 0u32,
         home_type: 0u32,
@@ -1481,7 +1532,7 @@ public machine test_retained_instruction_and_terminator_projection(
         scalar_bits: 0u16,
         has_static_path_only: true,
         view_region_kind: 0u8,
-        obligation_identifier: 0u32,
+        obligation_identifier: 0u64,
         pointer_slot_has_scalar_descriptor: false,
         pointer_slot_bounds_valid: true,
         settlement_kind: 0u8,
@@ -1494,7 +1545,7 @@ public machine test_retained_instruction_and_terminator_projection(
     };
     require_true(|legalization_projection|::project_retained_instruction(
         install_seven_arguments_valid,
-        5u32,
+        5u64,
         @facts[..],
         2u64,
         @empty_indices[..],
@@ -1503,7 +1554,7 @@ public machine test_retained_instruction_and_terminator_projection(
     ).ok);
     require_true(!|legalization_projection|::project_retained_instruction(
         install_seven_arguments_invalid,
-        5u32,
+        5u64,
         @facts[..],
         2u64,
         @empty_indices[..],
@@ -1513,13 +1564,13 @@ public machine test_retained_instruction_and_terminator_projection(
 
     let control_only_cleanup: |legalization_projection|::TargetOperationRow = |legalization_projection|::TargetOperationRow {
         operation_kind: |legalization_projection|::OPERATION_KIND_CLEANUP_CALL,
-        psi_operation: 30u32,
+        psi_operation: 30u64,
         has_source_metadata: true,
-        source_operation: 30u32,
+        source_operation: 30u64,
         source_has_result: false,
         source_result_value: 0u32,
         source_result_scalar_kind: 0u8,
-        home_defining_operation: 30u32,
+        home_defining_operation: 30u64,
         home_place: 0u32,
         result_place: 0u32,
         home_type: 0u32,
@@ -1531,7 +1582,7 @@ public machine test_retained_instruction_and_terminator_projection(
         scalar_bits: 0u16,
         has_static_path_only: true,
         view_region_kind: 0u8,
-        obligation_identifier: 0u32,
+        obligation_identifier: 0u64,
         pointer_slot_has_scalar_descriptor: false,
         pointer_slot_bounds_valid: true,
         settlement_kind: 0u8,
@@ -1544,7 +1595,7 @@ public machine test_retained_instruction_and_terminator_projection(
     };
     require_true(|legalization_projection|::project_retained_instruction(
         control_only_cleanup,
-        5u32,
+        5u64,
         @facts[..],
         2u64,
         @empty_indices[..],
@@ -3676,4 +3727,3 @@ public machine test_dominator_euler_into_above_cap_dirty_scratch_and_fail_closed
         }
     }
 }
-

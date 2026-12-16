@@ -1,8 +1,14 @@
+use {omega}/build/dependency.omg;
 use preparation_test.omg as preparation_tests;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "backend_target_lowering_preparation" };
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../../../../representations/abstract-operations/optimization-unit" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/operation-operands" }));
     _ = builder.tests.group::<|preparation_tests|::PreparationTests::run, |preparation_tests|::with_preparation_buffers>();
 }

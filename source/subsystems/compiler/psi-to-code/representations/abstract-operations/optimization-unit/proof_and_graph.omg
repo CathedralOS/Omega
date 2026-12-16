@@ -159,139 +159,16 @@ public machine accepted_obligation_fact_identity(
 ) -> [u8; 32]
     requires proposition.length <= 1048576u64 && receiving_bytes.length <= 1048576u64
 {
-    // Outer `AcceptedObligationFactIdentity` domain:
-    // "omega.accepted-obligation-fact-identity.v1\0" (43 bytes)
-    let outer_domain: [u8; 43] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        97u8,
-        99u8,
-        99u8,
-        101u8,
-        112u8,
-        116u8,
-        101u8,
-        100u8,
-        45u8,
-        111u8,
-        98u8,
-        108u8,
-        105u8,
-        103u8,
-        97u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
-        45u8,
-        102u8,
-        97u8,
-        99u8,
-        116u8,
-        45u8,
-        105u8,
-        100u8,
-        101u8,
-        110u8,
-        116u8,
-        105u8,
-        116u8,
-        121u8,
-        46u8,
-        118u8,
-        49u8,
-        0u8
-    ];
-    // Inner fact domain: "omega.psi-accepted-obligation-fact.v2\0" (38 bytes)
-    let fact_domain: [u8; 38] = [
-        111u8,
-        109u8,
-        101u8,
-        103u8,
-        97u8,
-        46u8,
-        112u8,
-        115u8,
-        105u8,
-        45u8,
-        97u8,
-        99u8,
-        99u8,
-        101u8,
-        112u8,
-        116u8,
-        101u8,
-        100u8,
-        45u8,
-        111u8,
-        98u8,
-        108u8,
-        105u8,
-        103u8,
-        97u8,
-        116u8,
-        105u8,
-        111u8,
-        110u8,
-        45u8,
-        102u8,
-        97u8,
-        99u8,
-        116u8,
-        46u8,
-        118u8,
-        50u8,
-        0u8
-    ];
-    // Scalar receiving suffix: "source-checked-scalar-receiving.v1\0" (35 bytes)
-    let recv_domain: [u8; 35] = [
-        115u8,
-        111u8,
-        117u8,
-        114u8,
-        99u8,
-        101u8,
-        45u8,
-        99u8,
-        104u8,
-        101u8,
-        99u8,
-        107u8,
-        101u8,
-        100u8,
-        45u8,
-        115u8,
-        99u8,
-        97u8,
-        108u8,
-        97u8,
-        114u8,
-        45u8,
-        114u8,
-        101u8,
-        99u8,
-        101u8,
-        105u8,
-        118u8,
-        105u8,
-        110u8,
-        103u8,
-        46u8,
-        118u8,
-        49u8,
-        0u8
-    ];
+    let outer_domain: [u8; 43] = "omega.accepted-obligation-fact-identity.v1\0";
+    let fact_domain: [u8; 38] = "omega.psi-accepted-obligation-fact.v2\0";
+    let recv_domain: [u8; 35] = "source-checked-scalar-receiving.v1\0";
 
-    // Fixed payload: 38 + 32 + 2 + 32 + 8 + 1 + 8 + 8 + 8 = 137 bytes.
     let recv_extra: u64 = match has_scalar_receiving {
-        true -> 35u64 + receiving_bytes.length,
+        true -> recv_domain.length + receiving_bytes.length,
         _ -> 0u64
     };
-    let canonical_len: u64 = 137u64 + proposition.length + recv_extra;
+    // Two fingerprints, vocabulary marker, owner kind and four u64 fields.
+    let canonical_len: u64 = fact_domain.length + 32 + 32 + 2 + 1 + 4 * 8 + proposition.length + recv_extra;
 
     |de|::dde_init(enc, @outer_domain[..]);
     |de|::dde_u64(enc, canonical_len);
@@ -340,6 +217,54 @@ machine fact_key_eq(
 ) -> bool {
     a.
     machine == b.machine && a.owner_kind == b.owner_kind && a.owner_id == b.owner_id && a.obligation == b.obligation
+}
+
+public data ObligationLookup [copy] {
+    found: bool;
+    identity: [u8; 32];
+}
+
+// Attachment sorts on these coordinates and rejects duplicates. Reuse
+// that same ordering for retained_fact in target lowering.
+public machine retained_fact(
+    facts: @[AcceptedObligationFactRecord],
+    machine_id: u64,
+    owner_kind: u8,
+    owner_id: u64,
+    obligation: u64
+) -> ObligationLookup {
+    let key: AcceptedObligationFactRecord = AcceptedObligationFactRecord {
+        machine: machine_id,
+        owner_kind: owner_kind,
+        owner_id: owner_id,
+        obligation: obligation,
+        ..
+    };
+    search(facts, key, 0, facts.length, facts.length)
+
+    machine search(
+        facts: @[AcceptedObligationFactRecord],
+        key: AcceptedObligationFactRecord,
+        lo: u64,
+        hi: u64,
+        remaining: u64
+    ) -> ObligationLookup
+        requires lo <= hi && hi <= facts.length
+        terminates by remaining
+    {
+        transition lo < hi && remaining != 0 {
+            false -> ObligationLookup { .. },
+            true -> {
+                let mid: u64 = lo + (hi - lo) / 2;
+                let fact: AcceptedObligationFactRecord = facts[mid];
+                match {
+                    fact_key_eq(fact, key) -> ObligationLookup { found: true, identity: fact.identity },
+                    fact_key_lt(fact, key) -> search(facts, key, mid + 1, hi, remaining - 1),
+                    _ -> search(facts, key, lo, mid, remaining - 1)
+                }
+            }
+        }
+    }
 }
 
 machine validate_and_copy_facts(

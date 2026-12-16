@@ -204,6 +204,14 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
         true,
         @recv_arena[0u64..4u64]
     );
+    // Independent BLAKE3 vectors using the canonical framing from
+    // optimization-unit/src/proof.rs and optimization-records/src/identities.rs.
+    let expected_op: [u8; 32] = "\xab\x80\xd9\x83\x51\xdf\x8b\xfe\x3f\xc5\x5c\x20\x83\x6a\x60\x67\x31\x98\x0e\x9e\xc9\x97\x85\xc6\x8e\x82\x92\xc6\x20\x34\x8e\x56";
+    require_ok(|pg|::bytes32_eq(id_op, expected_op));
+    let expected_edge: [u8; 32] = "\x44\xf1\x86\x2a\x48\x75\x09\x79\x94\xed\x39\xae\x73\xc0\x8c\x9f\xb0\xb5\xf4\x37\x46\xe6\x30\x8b\x8f\xc9\x3b\xf5\xbd\x33\x17\x04";
+    require_ok(|pg|::bytes32_eq(id_edge, expected_edge));
+    let expected_term_recv: [u8; 32] = "\xff\x5e\x44\x5b\xc7\x42\x39\x1c\x63\xfe\x6f\xb1\x41\x28\xb2\x69\x9d\x5e\xcb\x7c\x87\xdf\x90\x3e\x9c\xe8\xdd\x8e\x18\xda\x08\x50";
+    require_ok(|pg|::bytes32_eq(id_term_recv, expected_term_recv));
     require_ok(!|pg|::bytes32_eq(id_op, id_edge));
     require_ok(!|pg|::bytes32_eq(id_op, id_term_recv));
     require_ok(!|pg|::bytes32_eq(id_edge, id_term_recv));
@@ -249,6 +257,9 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
     require_ok(rc_ok == |pg|::ATTACH_OK);
     require_ok(bufs.sorted_facts[0u64].owner_kind == |pg|::OWNER_OPERATION);
     require_ok(bufs.sorted_facts[1u64].owner_kind == |pg|::OWNER_EDGE);
+    let retained: |pg|::ObligationLookup = |pg|::retained_fact(@bufs.sorted_facts[..2], f_op.machine, f_op.owner_kind, f_op.owner_id, f_op.obligation);
+    require_ok(retained.found && |pg|::bytes32_eq(retained.identity, id_op));
+    require_ok(!|pg|::retained_fact(@bufs.sorted_facts[..2], f_op.machine, |pg|::OWNER_TERMINATOR, f_op.owner_id, f_op.obligation).found);
 
     require_ok(|pg|::attach_accepted_obligation_facts(
         @mutable bufs.enc,
