@@ -130,6 +130,8 @@ public machine test_allocate_x86_64_sysv_and_win64_registers_and_frames(
     // 1. SysV AMD64: params in rdi(7), rsi(6); caller-stack-slot custody; 16-byte aligned frame.
     let sysv_status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_SYSV_AMD64, @mutable bufs.bound);
     require_ok(sysv_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bound.scalar_calls.register_count == 6 && bufs.bound.scalar_calls.shadow_bytes == 0);
+    require_ok(bufs.bound.scalar_calls.registers[0] == 7 && bufs.bound.scalar_calls.registers[5] == 9);
     require_ok(bufs.bound.frame_protocol_codec == |frame_proto|::CODEC_X86_64);
     require_ok(bufs.bound.instructions[0].source_left_preg == 7u8); // rdi
     require_ok(bufs.bound.instructions[0].source_right_preg == 6u8); // rsi
@@ -143,6 +145,8 @@ public machine test_allocate_x86_64_sysv_and_win64_registers_and_frames(
     // 2. Microsoft x64: params in rcx(1), rdx(2); shadow space >= 32 bytes for calls.
     let win_status: u32 = |allocator|::allocate_selected_instructions(@bufs.selected, |frame_proto|::ABI_MICROSOFT_X64, @mutable bufs.bound);
     require_ok(win_status == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bound.scalar_calls.register_count == 4 && bufs.bound.scalar_calls.shadow_bytes == 32);
+    require_ok(bufs.bound.scalar_calls.registers[0] == 1 && bufs.bound.scalar_calls.registers[3] == 9);
     require_ok(bufs.bound.instructions[0].source_left_preg == 1u8); // rcx
     require_ok(bufs.bound.instructions[0].source_right_preg == 2u8); // rdx
     require_ok(bufs.bound.functions[0].frame_size_bytes >= 32u64);

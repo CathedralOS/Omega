@@ -761,13 +761,13 @@ machine emit_parameter_moves(
                     let frame: |bound_ir|::BoundFunctionEntry = program.functions[function_index];
                     match {
                         index >= frame.parameter_count -> INVALID_OFFSET,
-                        program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && program.abi == 1 && index >= 6 -> {
+                        program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && index >= program.scalar_calls.register_count -> {
                             // Slots are one-based. The saved return address sits
                             // between the realized frame and incoming slot zero.
-                            match frame_bytes <= 4080 && source == |bound_ir|::PHYS_REG_NONE {
+                            match frame_bytes <= 4080 && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE {
                                 false -> INVALID_OFFSET,
                                 true -> {
-                                    let incoming: u16 = ((frame_bytes >> 3) + 2 + (index - 6)) as u16;
+                                    let incoming: u16 = ((frame_bytes >> 3) + 2 + ((program.scalar_calls.shadow_bytes as u64) >> 3) + (index - program.scalar_calls.register_count)) as u16;
                                     match {
                                         destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count -> {
                                             let loaded: u64 = emit_spill_load(text_store, program.target_arch, 10, incoming, text_len, workspace);
@@ -1337,29 +1337,15 @@ machine emit_spill_store(
     }
 }
 
-machine x86_call_arg_preg(
-    abi: u8,
-    arg_index: u64
-) -> u8 {
-    match abi == 2u8 {
-        true ->
-            match arg_index {
-                0u64 -> 1u8, // rcx (Microsoft x64)
-                1u64 -> 2u8, // rdx
-                2u64 -> 8u8, // r8
-                3u64 -> 9u8, // r9
-                _ -> |bound_ir|::PHYS_REG_NONE
-            },
-        false ->
-            match arg_index {
-                0u64 -> 7u8, // rdi (System V AMD64)
-                1u64 -> 6u8, // rsi
-                2u64 -> 2u8, // rdx
-                3u64 -> 1u8, // rcx
-                4u64 -> 8u8, // r8
-                5u64 -> 9u8, // r9
-                _ -> |bound_ir|::PHYS_REG_NONE
-            }
+// The caller keeps the stack arguments above the shadow area at the
+// call. Pad above the final word to preserve the 16-byte alignment.
+machine outgoing_slots(
+    count: u64,
+    registers: u64
+) -> u64 {
+    match registers < count && count <= 8 {
+        true -> ((count - registers + 1) >> 1) << 1,
+        false -> 0
     }
 }
 
@@ -1397,22 +1383,21 @@ machine x86_push_call_args_loop(
     spill_slot_count: u64,
     arg_index: u64,
     arg_count: u64,
+    stack_slots: u64,
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires arg_index <= arg_count && arg_count <= 8u64
+    requires arg_index <= arg_count && arg_count <= 8u64 && stack_slots <= arg_count
     terminates by arg_count - arg_index
 {
     transition arg_index >= arg_count || text_len > REL32_SPAN {
         true -> text_len,
         false -> {
-            // For seven/eight arguments push the high stack word (or
-            // padding) first, then argument seven, then the register arguments.
-            let source_index: u64 = match {
-                arg_count <= 6 -> arg_index,
-                arg_index == 0 -> 7,
-                arg_index == 1 -> 6,
-                _ -> arg_index - 2
+            // Push the stack suffix in reverse, then use the stack as a
+            // parallel-copy buffer for the register prefix.
+            let source_index: u64 = match arg_index < stack_slots {
+                true -> arg_count - 1 - arg_index,
+                false -> arg_index - stack_slots
             };
             let src_preg: u8 = inst.call_arguments[source_index].preg;
             let src_spill: u16 = inst.call_arguments[source_index].spill_slot;
@@ -1429,28 +1414,28 @@ machine x86_push_call_args_loop(
                 },
                 _ -> INVALID_OFFSET
             };
-            x86_push_call_args_loop(text_store, inst, spill_slot_count, arg_index + 1u64, arg_count, next_len, workspace)
+            x86_push_call_args_loop(text_store, inst, spill_slot_count, arg_index + 1u64, arg_count, stack_slots, next_len, workspace)
         }
     }
 }
 
 machine x86_pop_call_args_loop(
     text_store: @mutable [u8],
-    abi: u8,
+    layout: |bound_ir|::ScalarCallLayout,
     remaining: u64,
     text_len: u64,
     workspace: @mutable EmitScratch
 ) -> u64
-    requires remaining <= 6u64
+    requires remaining <= 8
     terminates by remaining
 {
     transition remaining == 0u64 || text_len > REL32_SPAN {
         true -> text_len,
         false -> {
             let arg_index: u64 = remaining - 1u64;
-            let dst_preg: u8 = x86_call_arg_preg(abi, arg_index);
+            let dst_preg: u8 = layout.registers[arg_index];
             let next_len: u64 = append_x86_push_pop_reg(text_store, dst_preg, true, text_len, workspace);
-            x86_pop_call_args_loop(text_store, abi, arg_index, next_len, workspace)
+            x86_pop_call_args_loop(text_store, layout, arg_index, next_len, workspace)
         }
     }
 }
@@ -1504,6 +1489,7 @@ machine arm64_store_call_args_loop(
 
 machine arm64_load_call_args_loop(
     text_store: @mutable [u8],
+    layout: |bound_ir|::ScalarCallLayout,
     arg_index: u64,
     arg_count: u64,
     text_len: u64,
@@ -1515,9 +1501,9 @@ machine arm64_load_call_args_loop(
     transition arg_index >= arg_count || text_len > REL32_SPAN {
         true -> text_len,
         false -> {
-            let ldr_word: u32 = ARM64_OPC_LDR_X_OFF | ((arg_index as u32) << 10u32) | (31u32 << 5u32) | (arg_index as u32);
+            let ldr_word: u32 = ARM64_OPC_LDR_X_OFF | ((arg_index as u32) << 10u32) | (31u32 << 5u32) | (layout.registers[arg_index] as u32);
             let next_len: u64 = append_u32_le_text(ldr_word, text_len, text_store);
-            arm64_load_call_args_loop(text_store, arg_index + 1u64, arg_count, next_len, workspace)
+            arm64_load_call_args_loop(text_store, layout, arg_index + 1u64, arg_count, next_len, workspace)
         }
     }
 }
@@ -1525,7 +1511,7 @@ machine arm64_load_call_args_loop(
 machine emit_call_arg_marshaling(
     text_store: @mutable [u8],
     target_arch: u8,
-    abi: u8,
+    layout: |bound_ir|::ScalarCallLayout,
     inst: |bound_ir|::BoundInstructionEntry,
     spill_slot_count: u64,
     text_len: u64,
@@ -1535,30 +1521,39 @@ machine emit_call_arg_marshaling(
     transition arg_count == 0u64 {
         true -> text_len,
         false -> {
-            let max_args: u64 = match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
-                true ->
-                    match {
-                        abi == 2 -> 4,
-                        abi == 1 && inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT -> 8,
-                        _ -> 6
-                    },
-                false -> 8u64
-            };
-            transition arg_count > max_args || text_len > REL32_SPAN {
+            let bank: u64 = layout.register_count;
+            let direct_x86: bool = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT;
+            transition bank == 0 || bank > 8 || arg_count > 8 || (arg_count > bank && !direct_x86) || layout.shadow_bytes > 32 || text_len > REL32_SPAN {
                 true -> INVALID_OFFSET,
                 false ->
                     match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                         true -> {
-                            let pushed: u64 = match arg_count > 6 {
-                                true -> 8,
+                            let registers: u64 = match arg_count > bank {
+                                true -> bank,
                                 false -> arg_count
                             };
-                            let registers: u64 = match arg_count > 6 {
-                                true -> 6,
-                                false -> arg_count
-                            };
-                            let after_push: u64 = x86_push_call_args_loop(text_store, inst, spill_slot_count, 0, pushed, text_len, workspace);
-                            x86_pop_call_args_loop(text_store, abi, registers, after_push, workspace)
+                            let slots: u64 = outgoing_slots(arg_count, registers);
+                            transition registers > 8 || slots > 8 - registers {
+                                true -> INVALID_OFFSET,
+                                false -> {
+                                    let after_push: u64 = x86_push_call_args_loop(
+                                        text_store,
+                                        inst,
+                                        spill_slot_count,
+                                        0,
+                                        registers + slots,
+                                        slots,
+                                        text_len,
+                                        workspace
+                                    );
+                                    let after_pop: u64 = x86_pop_call_args_loop(text_store, layout, registers, after_push, workspace);
+                                    // Without stack words the caller's frame already reserves shadow space.
+                                    match slots == 0 {
+                                        true -> after_pop,
+                                        false -> emit_x86_adjust_rsp(text_store, false, layout.shadow_bytes as u64, after_pop, workspace)
+                                    }
+                                }
+                            }
                         },
                         false -> {
                             // Allocate 32-byte (<= 4 args) or 64-byte (5..8 args) 16-byte-aligned SP scratch for cycle-free arg transfer.
@@ -1585,7 +1580,7 @@ machine emit_call_arg_marshaling(
                                 after_sub,
                                 workspace
                             );
-                            let after_load: u64 = arm64_load_call_args_loop(text_store, 0u64, arg_count, after_store, workspace);
+                            let after_load: u64 = arm64_load_call_args_loop(text_store, layout, 0u64, arg_count, after_store, workspace);
                             append_u32_le_text(add_word, after_load, text_store)
                         }
                     }
@@ -2188,6 +2183,7 @@ machine encode_integer_form(
 }
 
 machine encode_x86_64_instruction(
+    layout: |bound_ir|::ScalarCallLayout,
     text_store: @mutable [u8],
     flags_dead: bool,
     inst: |bound_ir|::BoundInstructionEntry,
@@ -3592,9 +3588,11 @@ machine encode_x86_64_instruction(
             let call_seq: [u8; 5] = [232u8, 0u8, 0u8, 0u8, 0u8];
             let patch_off: u64 = cursor.text_len +% 1u64;
             let returned: u64 = append_text_slice(@call_seq[..], 5u64, cursor.text_len, text_store);
-            let after_call: u64 = match inst.call_arg_count > 6 {
-                true -> emit_x86_adjust_rsp(text_store, true, 16, returned, workspace),
-                false -> returned
+            let slots: u64 = outgoing_slots(inst.call_arg_count, layout.register_count);
+            let after_call: u64 = match {
+                slots == 0 -> returned,
+                slots > 8 || layout.shadow_bytes > 32 -> INVALID_OFFSET,
+                _ -> emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned, workspace)
             };
             let recorded: bool = after_call <= REL32_SPAN && record_call_patch(workspace, patch_off, inst.call_target_id, PATCH_X86_CALL_REL32);
             transition !recorded {
@@ -6601,9 +6599,10 @@ machine emit_hosted_image(
                                     true -> func.frame_size_bytes,
                                     false -> min_frame_bytes
                                 };
-                                // Linux starts the entry on a 16-byte boundary. A
-                                // private caller also has its return address on stack.
-                                let frame_bytes: u64 = match profile == |target_profile_mod|::PROFILE_LINUX_X64 && !is_entry_fn && func.has_calls {
+                                // Linux starts directly on a 16-byte boundary. Other
+                                // x86 callers also have a return address on the stack.
+                                let frame_bytes: u64 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && (!is_entry_fn || profile != |target_profile_mod|::PROFILE_LINUX_X64)
+                                        && func.has_calls {
                                     true -> aligned_frame | 8u64,
                                     false -> aligned_frame
                                 };
@@ -6907,7 +6906,7 @@ machine emit_hosted_image(
                 let is_call_with_args: bool = (inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL)
                     && inst.call_arg_count > 0u64;
                 let after_call_marshal: u64 = match is_call_with_args {
-                    true -> emit_call_arg_marshaling(text_store, prog.target_arch, prog.abi, inst, spill_slot_count, after_right, ws),
+                    true -> emit_call_arg_marshaling(text_store, prog.target_arch, prog.scalar_calls, inst, spill_slot_count, after_right, ws),
                     false -> after_right
                 };
                 match spill_dst {
@@ -6935,7 +6934,7 @@ machine emit_hosted_image(
                             true -> {
                                 let live: |flags|::FlagsLivenessStep = |flags|::flags_dead_step(flags_cursor, events, ioffset + 1, flags_dead_at_end);
                                 next_flags = live.cursor;
-                                encode_x86_64_instruction(text_store, live.dead, inst, islot, pre_cursor, ws)
+                                encode_x86_64_instruction(prog.scalar_calls, text_store, live.dead, inst, islot, pre_cursor, ws)
                             },
                             false -> encode_aarch64_instruction(text_store, inst, islot, pre_cursor, ws)
                         };

@@ -2057,6 +2057,8 @@ public machine test_parameter_move_precedes_first_branch_target(
     crashes? Trap
 {
     seed_bound_add_constants(|bound_ir|::BOUND_ARCH_X86_64, @mutable bufs.bound);
+    bufs.bound.abi = 1;
+    bufs.bound.scalar_calls = |bound_ir|::ScalarCallLayout { register_count: 6, registers: [7, 6, 2, 1, 8, 9, 0, 0], .. };
     bufs.bound.functions[0].parameter_count = 1u64;
     bufs.bound.functions[0].parameter_move_mask = 1u8;
     bufs.bound.functions[0].callee_saved_mask = 8u32;
@@ -2081,6 +2083,8 @@ public machine test_parameter_move_precedes_first_branch_target(
     );
     require_ok(!invalid.admitted);
     bufs.bound.target_arch = |bound_ir|::BOUND_ARCH_AARCH64;
+    bufs.bound.abi = 3;
+    bufs.bound.scalar_calls = |bound_ir|::ScalarCallLayout { register_count: 8, registers: [0, 1, 2, 3, 4, 5, 6, 7], .. };
     bufs.bound.functions[0].callee_saved_mask = 524288u32;
     bufs.bound.parameter_moves[0] = |bound_ir|::ParameterMove { source: 0u8, destination: 19u8, spill_slot: 0u16 };
     let arm: |emitter|::EmittedNativeImage = emit_image(
