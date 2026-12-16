@@ -2638,9 +2638,13 @@ machine finish_lower_expr(
                                                 true -> {
                                                     let lq_kind: u8 = layout_query_kind(source, tables, value);
                                                     let atomic_op: u32 = atomic_op_code(source, tables, typed, value.callee, value.arguments.count);
-                                                    let ind_sig: u32 = indirect_callable_machine_type(typed, value, val_map, program);
+                                                    let is_value_call: bool = target in |pside|::CallTarget::Value;
+                                                    let ind_sig: u32 = match target {
+                                                        |pside|::CallTarget::Value { signature,.. } -> instance_type(@val_map.substitutions, signature, program),
+                                                        _ -> indirect_callable_machine_type(typed, value, val_map, program)
+                                                    };
                                                     match {
-                                                        lq_kind != 0u8 && expr_ty == |tside|::TYPE_U64 -> {
+                                                        !is_value_call && lq_kind != 0u8 && expr_ty == |tside|::TYPE_U64 -> {
                                                             let queried_ty: u32 = layout_query_type(tables, typed, value, val_map, program);
                                                             match queried_ty == |tside|::TYPE_NONE {
                                                                 true -> {
@@ -2662,7 +2666,7 @@ machine finish_lower_expr(
                                                                 }
                                                             }
                                                         },
-                                                        atomic_op != 0u32 -> {
+                                                        !is_value_call && atomic_op != 0u32 -> {
                                                             let recv_h: |rel|::PageHandle = atomic_call_receiver(tables, value.callee);
                                                             let recv_val: u32 = get_expr_val(val_map, recv_h);
                                                             let args_start: u32 = program.arg_count;
@@ -3754,8 +3758,11 @@ machine drain_lower_worklist(
                                                                                 _ -> prepared.calls[slot].target
                                                                             };
                                                                             push_expr_handles(tables, value.arguments, stack, program);
-                                                                            match closed_t in |pside|::CallTarget::Missing {
-                                                                                true -> {
+                                                                            match closed_t {
+                                                                                // Reverse work order evaluates the callee before its operands.
+                                                                                |pside|::CallTarget::Value { .. } ->
+                                                                                    push_work(stack, WORK_EXPR_EXPAND, value.callee, 0u32, program),
+                                                                                |pside|::CallTarget::Missing -> {
                                                                                     let aop: u32 = atomic_op_code(
                                                                                         source,
                                                                                         tables,
@@ -3777,7 +3784,7 @@ machine drain_lower_worklist(
                                                                                         _ -> {}
                                                                                     };
                                                                                 },
-                                                                                false -> {}
+                                                                                _ -> {}
                                                                             };
                                                                         }
                                                                     },

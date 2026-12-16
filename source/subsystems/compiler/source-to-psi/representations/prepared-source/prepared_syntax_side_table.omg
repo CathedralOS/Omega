@@ -143,6 +143,8 @@ public machine argument_const_value(
 public data CallTarget [copy] {
     case Missing;
     case Machine(spec: u32);
+    // The callee expression on the source page supplies this runtime value.
+    case Value(symbol: u32, signature: u32);
     case Boundary(application: u32);
     case Selection(request: u32);
 }

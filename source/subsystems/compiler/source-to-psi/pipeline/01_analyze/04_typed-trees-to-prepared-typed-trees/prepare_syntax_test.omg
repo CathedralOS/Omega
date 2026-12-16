@@ -2064,6 +2064,8 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
     // Expr 0: step, Expr 1: step(arg) [arity 1], Expr 2: arg literal 1
     tables.expressions.nodes[0] = make_name_node();
     resolved.expr_syms[0] = step_sym;
+    typed.expr_types[0] = alias_ty;
+    typed.expr_types[1] = |tside|::TYPE_U64;
     tables.expressions.nodes[2] = make_uint_node(1u64);
     typed.expr_types[2] = |tside|::TYPE_U64;
     tables.expressions.expression_handles[0] = make_handle(2u64);
@@ -2150,6 +2152,10 @@ public machine test_runtime_callables_value_generics_and_const_expr_args()
     |prep|::prepare_machine_body(@tables, @resolved, @typed, @clauses, main_decl, main_sym, @mutable prepared);
     require_ok(|prep|::is_ok(@prepared) && prepared.metrics.call_sites_bound_count == 3u32);
     require_ok(prepared.expr_const[7].kind == |pside|::CONST_UINT && prepared.expr_const[7].u64_val == 7u64);
+    match prepared.calls[1].target {
+        |pside|::CallTarget::Value { symbol, signature } -> require_ok(symbol == step_sym && signature == fn_ty),
+        _ -> require_ok(false)
+    };
 
     // Negative twin 1: runtime callable called with wrong arity (0 != 1) fails closed with CALL_ARITY_MISMATCH.
     tables.expressions.nodes[1] = |exprs|::ExpressionNode::Call {
