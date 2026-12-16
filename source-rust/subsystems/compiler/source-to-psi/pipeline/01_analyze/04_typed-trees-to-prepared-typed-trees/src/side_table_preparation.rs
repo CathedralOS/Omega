@@ -23,7 +23,10 @@ use syntax_trees::expression::{
     BinaryOperator, ExpressionHandle, ExpressionNode, MatchFieldAction, MatchPattern,
     StaticMachineArgument, UnaryOperator,
 };
-use syntax_trees::item::{ConformanceMember, DataMember, Item, ItemHandle, Machine, ProofFact};
+use syntax_trees::item::{
+    ConformanceMember, DataMember, Item, ItemHandle, Machine, MachineParameterContract, ProofFact,
+    TypeParameter, TypeParameterKind,
+};
 use syntax_trees::statement::{StatementHandle, StatementNode, TransitionGuardNode};
 use syntax_trees::types::TypeReferenceNode;
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
@@ -123,6 +126,10 @@ pub fn prepare_syntax_side_table_with_options(
         options.explicit_provider_bindings,
         &mut prepared,
     );
+
+    // Pass 1.5: Validate conformance implementation binder arguments against target
+    // trait parameter bounds (fail closed with `ConformanceMismatch`).
+    validate_conformance_implementation_binders(syntax, dense_index, resolved, &mut prepared);
 
     // Pass 2: Evaluate compile-time constants with cycle detection and checked arithmetic.
     evaluate_all_constants(syntax, dense_index, resolved, typed, &index, &mut prepared);
@@ -720,6 +727,485 @@ fn record_provider_bindings(
             _ => {}
         }
     }
+}
+
+// =============================================================================
+// Pass 1.5: Conformance implementation binder & nominal callback contract checks
+// =============================================================================
+
+fn unqualified_name(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+fn names_match_allowing_module_prefix(left: &str, right: &str) -> bool {
+    left == right
+        || ((left.contains("::") != right.contains("::"))
+            && unqualified_name(left) == unqualified_name(right))
+}
+
+fn type_ref_base_name(
+    syntax: &SyntaxTrees,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+) -> Option<&str> {
+    if !type_reference.is_valid() {
+        return None;
+    }
+    match syntax.type_references.type_reference(type_reference) {
+        TypeReferenceNode::Named(ident) => Some(ident.as_str(syntax)),
+        TypeReferenceNode::Generic { base_name, .. } => Some(base_name.as_str(syntax)),
+        TypeReferenceNode::StaticSelection(static_arg) => {
+            if static_arg.path.len() == 1 {
+                Some(static_arg.path[0].as_str(syntax))
+            } else if static_arg.path.is_empty() && static_arg.type_reference.is_valid() {
+                type_ref_base_name(syntax, static_arg.type_reference)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn nominal_requirement_for_type_param<'a>(
+    syntax: &'a SyntaxTrees,
+    param: &'a TypeParameter,
+) -> Option<(&'a str, &'a str)> {
+    match &param.kind {
+        TypeParameterKind::Machine {
+            contract: Some(MachineParameterContract::Nominal { requirement, .. }),
+        } => {
+            let segments = syntax.items.identifier_path_members(*requirement);
+            if segments.len() >= 2 {
+                Some((
+                    segments[segments.len() - 2].as_str(syntax),
+                    segments[segments.len() - 1].as_str(syntax),
+                ))
+            } else {
+                None
+            }
+        }
+        TypeParameterKind::Const { type_reference } if type_reference.is_valid() => {
+            match syntax.type_references.type_reference(*type_reference) {
+                TypeReferenceNode::Named(ident) => {
+                    let (trait_name, member_name) = ident.as_str(syntax).rsplit_once("::")?;
+                    find_trait_definition(syntax, trait_name).map(|_| (trait_name, member_name))
+                }
+                TypeReferenceNode::StaticSelection(static_arg) => {
+                    let mut prev: Option<&str> = None;
+                    let mut last: Option<&str> = None;
+                    for member in static_arg.selected_members(syntax) {
+                        prev = last;
+                        last = Some(member.as_str(syntax));
+                    }
+                    let (Some(trait_name), Some(member_name)) = (prev, last) else {
+                        return None;
+                    };
+                    find_trait_definition(syntax, trait_name).map(|_| (trait_name, member_name))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn find_trait_definition<'a>(
+    syntax: &'a SyntaxTrees,
+    trait_name: &str,
+) -> Option<&'a syntax_trees::item::TraitDefinition> {
+    syntax
+        .roots
+        .items
+        .iter()
+        .find_map(|&item_handle| match syntax.items.item(item_handle) {
+            Item::Trait(trait_def)
+                if names_match_allowing_module_prefix(
+                    trait_def.name.as_str(syntax),
+                    trait_name,
+                ) =>
+            {
+                Some(trait_def)
+            }
+            _ => None,
+        })
+}
+
+fn trait_inherits_or_equals(syntax: &SyntaxTrees, child_trait: &str, target_trait: &str) -> bool {
+    trait_inherits_or_equals_bounded(syntax, child_trait, target_trait, 0)
+}
+
+fn trait_inherits_or_equals_bounded(
+    syntax: &SyntaxTrees,
+    child_trait: &str,
+    target_trait: &str,
+    depth: usize,
+) -> bool {
+    if names_match_allowing_module_prefix(child_trait, target_trait) {
+        return true;
+    }
+    if depth >= 32 {
+        return false;
+    }
+    let Some(trait_def) = find_trait_definition(syntax, child_trait) else {
+        return false;
+    };
+    for &parent_ref in syntax
+        .type_references
+        .type_reference_handles(trait_def.parents)
+    {
+        if let Some(parent_name) = type_ref_base_name(syntax, parent_ref)
+            && trait_inherits_or_equals_bounded(syntax, parent_name, target_trait, depth + 1)
+        {
+            return true;
+        }
+    }
+    if let Some(refines_ref) = trait_def.refines
+        && let Some(refined_name) = type_ref_base_name(syntax, refines_ref)
+        && trait_inherits_or_equals_bounded(syntax, refined_name, target_trait, depth + 1)
+    {
+        return true;
+    }
+    false
+}
+
+/// Returns true when `refining_trait` is a transparent refinement (`trait A = B { ... }`)
+/// of `base_trait`, so implementations of `base_trait` are eligible candidates for `refining_trait`
+/// (with refinement effect/contract clauses checked in Stage 06).
+fn trait_refines_base(syntax: &SyntaxTrees, refining_trait: &str, base_trait: &str) -> bool {
+    let mut current_name = refining_trait;
+    for _ in 0..32 {
+        let Some(trait_def) = find_trait_definition(syntax, current_name) else {
+            return false;
+        };
+        let Some(refines_ref) = trait_def.refines else {
+            return false;
+        };
+        let Some(refined_name) = type_ref_base_name(syntax, refines_ref) else {
+            return false;
+        };
+        if trait_inherits_or_equals(syntax, base_trait, refined_name) {
+            return true;
+        }
+        current_name = refined_name;
+    }
+    false
+}
+
+fn trait_satisfies_requirement(
+    syntax: &SyntaxTrees,
+    implemented_trait: &str,
+    required_trait: &str,
+) -> bool {
+    trait_inherits_or_equals(syntax, implemented_trait, required_trait)
+        || trait_refines_base(syntax, required_trait, implemented_trait)
+}
+
+fn has_any_conformance_alias(syntax: &SyntaxTrees, alias_name: &str) -> bool {
+    syntax
+        .roots
+        .items
+        .iter()
+        .any(|&item_handle| match syntax.items.item(item_handle) {
+            Item::Conformance(conformance) => conformance.alias.as_ref().is_some_and(|alias| {
+                names_match_allowing_module_prefix(alias.as_str(syntax), alias_name)
+            }),
+            _ => false,
+        })
+}
+
+fn conformance_alias_satisfies_trait(
+    syntax: &SyntaxTrees,
+    alias_name: &str,
+    required_trait: &str,
+) -> bool {
+    syntax
+        .roots
+        .items
+        .iter()
+        .any(|&item_handle| match syntax.items.item(item_handle) {
+            Item::Conformance(conformance)
+                if conformance.alias.as_ref().is_some_and(|alias| {
+                    names_match_allowing_module_prefix(alias.as_str(syntax), alias_name)
+                }) =>
+            {
+                trait_satisfies_requirement(
+                    syntax,
+                    conformance.trait_name.as_str(syntax),
+                    required_trait,
+                )
+            }
+            _ => false,
+        })
+}
+
+fn required_traits_for_type_param<'a>(
+    syntax: &'a SyntaxTrees,
+    param: &TypeParameter,
+    conformance_bounds: &'a [syntax_trees::item::GenericConformanceBound],
+    out: &mut Vec<&'a str>,
+) {
+    out.clear();
+    let param_name = param.name.as_str(syntax);
+    for bound in conformance_bounds {
+        if bound.binder.as_str(syntax) == param_name {
+            out.push(bound.trait_name.as_str(syntax));
+        }
+    }
+    if let TypeParameterKind::Const { type_reference } = param.kind
+        && let Some(type_name) = type_ref_base_name(syntax, type_reference)
+        && find_trait_definition(syntax, type_name).is_some()
+        && !out.contains(&type_name)
+    {
+        out.push(type_name);
+    }
+}
+
+fn validate_conformance_implementation_binders(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    prepared: &mut PreparedSideTable,
+) {
+    let mut required_traits: Vec<&str> = Vec::new();
+    for &item_handle in &syntax.roots.items {
+        let Item::Conformance(conformance) = syntax.items.item(item_handle) else {
+            continue;
+        };
+        let trait_args = syntax
+            .type_references
+            .type_reference_handles(conformance.trait_arguments);
+        if trait_args.is_empty() {
+            continue;
+        }
+        let Some(trait_def) = find_trait_definition(syntax, conformance.trait_name.as_str(syntax))
+        else {
+            continue;
+        };
+        let trait_params = syntax.items.type_parameters(trait_def.type_parameters);
+        let conformance_type_params = syntax.items.type_parameters(conformance.type_parameters);
+        let conformance_symbol_id = resolved
+            .item_symbol(dense_index, item_handle)
+            .map(|symbol| symbol.raw())
+            .unwrap_or(NONE_SENTINEL);
+
+        for (param_index, trait_param) in trait_params.iter().enumerate() {
+            required_traits_for_type_param(
+                syntax,
+                trait_param,
+                &trait_def.conformance_bounds,
+                &mut required_traits,
+            );
+            if required_traits.is_empty() {
+                continue;
+            }
+            let Some(&arg_type_ref) = trait_args.get(param_index) else {
+                continue;
+            };
+            let Some(arg_name) = type_ref_base_name(syntax, arg_type_ref) else {
+                continue;
+            };
+            if conformance_type_params
+                .iter()
+                .any(|conformance_param| conformance_param.name.as_str(syntax) == arg_name)
+            {
+                continue;
+            }
+            if !has_any_conformance_alias(syntax, arg_name) {
+                continue;
+            }
+            let satisfies_all = required_traits
+                .iter()
+                .all(|&req_trait| conformance_alias_satisfies_trait(syntax, arg_name, req_trait));
+            if !satisfies_all {
+                prepared.record_refusal(PrepareRefusal {
+                    kind: PrepareRefusalKind::ConformanceMismatch,
+                    span_start: 0,
+                    span_end: 0,
+                    related_symbol_id: conformance_symbol_id,
+                    specialization: None,
+                });
+            }
+        }
+    }
+}
+
+fn single_static_arg_name<'a>(
+    syntax: &'a SyntaxTrees,
+    static_arg: &'a StaticMachineArgument,
+) -> Option<&'a str> {
+    if static_arg.path.len() == 1 {
+        return Some(static_arg.path[0].as_str(syntax));
+    }
+    if static_arg.path.is_empty() {
+        return type_ref_base_name(syntax, static_arg.type_reference);
+    }
+    None
+}
+
+fn find_machine_by_name<'a>(
+    syntax: &'a SyntaxTrees,
+    enclosing_machine: &'a Machine,
+    machine_name: &str,
+) -> Option<&'a Machine> {
+    for nested_handle in enclosing_machine.nested_machines.handles() {
+        if let Item::Machine(nested_machine) = syntax.items.item(nested_handle)
+            && nested_machine.name.as_str(syntax) == machine_name
+        {
+            return Some(nested_machine);
+        }
+    }
+    syntax
+        .roots
+        .items
+        .iter()
+        .find_map(|&item_handle| match syntax.items.item(item_handle) {
+            Item::Machine(machine) if machine.name.as_str(syntax) == machine_name => Some(machine),
+            _ => None,
+        })
+}
+
+fn machine_satisfies_nominal_requirement(
+    syntax: &SyntaxTrees,
+    candidate_machine: &Machine,
+    required_trait: &str,
+    required_member: &str,
+) -> bool {
+    syntax
+        .items
+        .satisfies_clauses(candidate_machine.satisfies)
+        .iter()
+        .any(|clause| {
+            let trait_matches = trait_satisfies_requirement(
+                syntax,
+                clause.trait_name.as_str(syntax),
+                required_trait,
+            );
+            let member_matches = match clause.requirement.as_ref() {
+                Some(requirement_ident) => requirement_ident.as_str(syntax) == required_member,
+                None => candidate_machine.name.as_str(syntax) == required_member,
+            };
+            trait_matches && member_matches
+        })
+}
+
+fn caller_type_param_satisfies_trait(
+    syntax: &SyntaxTrees,
+    caller_type_params: &[TypeParameter],
+    caller_machine: &Machine,
+    param_name: &str,
+    required_trait: &str,
+) -> bool {
+    let Some(caller_param) = caller_type_params
+        .iter()
+        .find(|param| param.name.as_str(syntax) == param_name)
+    else {
+        return false;
+    };
+    let mut bounds: Vec<&str> = Vec::new();
+    required_traits_for_type_param(
+        syntax,
+        caller_param,
+        &caller_machine.conformance_bounds,
+        &mut bounds,
+    );
+    bounds
+        .iter()
+        .any(|&bound_trait| trait_satisfies_requirement(syntax, bound_trait, required_trait))
+}
+
+fn validate_call_static_binder_contracts(
+    syntax: &SyntaxTrees,
+    caller_machine: &Machine,
+    caller_type_params: &[TypeParameter],
+    callee_machine: &Machine,
+    static_args: &[StaticMachineArgument],
+) -> Option<PrepareRefusalKind> {
+    if static_args.is_empty() {
+        return None;
+    }
+    let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
+    let mut required_traits: Vec<&str> = Vec::new();
+    for (param_index, callee_param) in callee_type_params.iter().enumerate() {
+        let Some(static_arg) = static_args.get(param_index) else {
+            break;
+        };
+        if let Some((required_trait, required_member)) =
+            nominal_requirement_for_type_param(syntax, callee_param)
+        {
+            if static_arg.path.len() >= 2 {
+                let prefix = static_arg.path[static_arg.path.len() - 2].as_str(syntax);
+                let member = static_arg.path[static_arg.path.len() - 1].as_str(syntax);
+                let qualified_ok = member == required_member
+                    && (names_match_allowing_module_prefix(prefix, required_trait)
+                        || conformance_alias_satisfies_trait(syntax, prefix, required_trait)
+                        || caller_type_param_satisfies_trait(
+                            syntax,
+                            caller_type_params,
+                            caller_machine,
+                            prefix,
+                            required_trait,
+                        ));
+                if !qualified_ok {
+                    let resolved_machine_ok = find_machine_by_name(syntax, caller_machine, member)
+                        .is_some_and(|candidate| {
+                            machine_satisfies_nominal_requirement(
+                                syntax,
+                                candidate,
+                                required_trait,
+                                required_member,
+                            )
+                        });
+                    if !resolved_machine_ok && has_any_conformance_alias(syntax, prefix) {
+                        return Some(PrepareRefusalKind::BinderContract);
+                    }
+                }
+            } else if let Some(arg_name) = single_static_arg_name(syntax, static_arg) {
+                if let Some(caller_param) = caller_type_params
+                    .iter()
+                    .find(|param| param.name.as_str(syntax) == arg_name)
+                {
+                    if let Some((caller_trait, caller_member)) =
+                        nominal_requirement_for_type_param(syntax, caller_param)
+                        && (caller_member != required_member
+                            || !trait_satisfies_requirement(syntax, caller_trait, required_trait))
+                    {
+                        return Some(PrepareRefusalKind::BinderContract);
+                    }
+                } else if let Some(arg_machine) =
+                    find_machine_by_name(syntax, caller_machine, arg_name)
+                    && !machine_satisfies_nominal_requirement(
+                        syntax,
+                        arg_machine,
+                        required_trait,
+                        required_member,
+                    )
+                {
+                    return Some(PrepareRefusalKind::BinderContract);
+                }
+            }
+            continue;
+        }
+
+        required_traits_for_type_param(
+            syntax,
+            callee_param,
+            &callee_machine.conformance_bounds,
+            &mut required_traits,
+        );
+        if !required_traits.is_empty()
+            && let Some(arg_name) = single_static_arg_name(syntax, static_arg)
+            && !caller_type_params
+                .iter()
+                .any(|param| param.name.as_str(syntax) == arg_name)
+            && has_any_conformance_alias(syntax, arg_name)
+            && !required_traits
+                .iter()
+                .all(|&req_trait| conformance_alias_satisfies_trait(syntax, arg_name, req_trait))
+        {
+            return Some(PrepareRefusalKind::ConformanceMismatch);
+        }
+    }
+    None
 }
 
 // =============================================================================
@@ -2679,6 +3165,37 @@ fn close_specializations(
                     });
 
                 if let Some(callee_template) = direct_or_conformance_template {
+                    if let Some(callee_machine) = index.machine_syntax(syntax, callee_template) {
+                        let static_args: &[StaticMachineArgument] =
+                            if !call.machine_arguments.is_empty() {
+                                &call.machine_arguments
+                            } else if call.callee.is_valid()
+                                && let ExpressionNode::Name {
+                                    application: Some(application),
+                                    ..
+                                } = syntax.expressions.expression(call.callee)
+                            {
+                                &application.arguments
+                            } else {
+                                &[]
+                            };
+                        if let Some(refusal_kind) = validate_call_static_binder_contracts(
+                            syntax,
+                            machine,
+                            caller_type_params,
+                            callee_machine,
+                            static_args,
+                        ) {
+                            prepared.record_refusal(PrepareRefusal {
+                                kind: refusal_kind,
+                                span_start,
+                                span_end,
+                                related_symbol_id: callee_symbol_id,
+                                specialization: Some(caller_spec),
+                            });
+                            return;
+                        }
+                    }
                     if matches!(
                         callee_template.body_source,
                         MachineBodySource::ConformanceMember { .. }
