@@ -814,7 +814,8 @@ impl<'a> SideTableContext<'a> {
                 return Some(machine_id);
             }
         }
-        // Check sibling state in the same machine (for state-machine loops).
+        // Check sibling state in the same machine (for state-machine loops), then
+        // conformance methods, then top-level/nested machine names.
         if !target_name.is_empty() {
             if let Some(state_machine_id) =
                 self.state_machine_for(current_source, active_spec, target_name)
@@ -823,6 +824,9 @@ impl<'a> SideTableContext<'a> {
             }
             if let Some(method_machine_id) = self.machine_for_method_name(target_name) {
                 return Some(method_machine_id);
+            }
+            if let Some(named_machine_id) = self.machine_for_name(target_name) {
+                return Some(named_machine_id);
             }
         }
         if callee_expression.is_valid()
@@ -836,6 +840,9 @@ impl<'a> SideTableContext<'a> {
                     self.state_machine_for(current_source, active_spec, name)
                 {
                     return Some(state_machine_id);
+                }
+                if let Some(named_machine_id) = self.machine_for_name(name) {
+                    return Some(named_machine_id);
                 }
             }
         }

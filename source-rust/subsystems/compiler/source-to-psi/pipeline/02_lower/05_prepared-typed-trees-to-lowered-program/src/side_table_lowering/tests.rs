@@ -2524,3 +2524,404 @@ fn lowers_requirement_binding_assembly_and_root_binding() {
 
     assert_eq!(elaboration.module.machines.len(), 2);
 }
+
+#[test]
+fn lowers_self_transition_entry_loop_with_ranking_view() {
+    use syntax_trees::expression::MatchPattern;
+    use syntax_trees::statement::{DispatchArm, DispatchPattern, TableDispatch};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_param = make_named_type(&mut syntax, "u64");
+    let u64_ret = make_named_type(&mut syntax, "u64");
+
+    let param_n = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("remaining", 1),
+            type_reference: u64_param,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param_n]);
+
+    // `transition remaining == 0 { true -> 0, false -> countdown(remaining - 1) }`
+    let rem_cmp = make_name_expr(&mut syntax, &["remaining"]);
+    let zero_cmp = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let cond_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: rem_cmp,
+            operator: BinaryOperator::Equal,
+            right: zero_cmp,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let true_pat = syntax.expressions.insert(ExpressionNode::Boolean(true));
+    let false_pat = syntax.expressions.insert(ExpressionNode::Boolean(false));
+    let zero_ret = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let done_target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(zero_ret));
+
+    let rem_sub = make_name_expr(&mut syntax, &["remaining"]);
+    let one_lit = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let next_rem = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            left: rem_sub,
+            operator: BinaryOperator::Subtract,
+            right: one_lit,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let self_args = syntax.expressions.insert_expression_handles([next_rem]);
+    let self_callee = make_name_expr(&mut syntax, &["countdown"]);
+    let self_call =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: self_callee,
+                receiver: ExpressionHandle::invalid(),
+                target: make_ident("countdown", 55),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: self_args,
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let self_target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Named(self_call));
+
+    let subjects = syntax.statements.insert_expression_handles([cond_expr]);
+    let dispatch_handle = syntax.statements.insert_dispatch(TableDispatch {
+        subjects,
+        subjects_span: Some(dummy_span(15, 30)),
+        arms: vec![
+            DispatchArm {
+                patterns: vec![DispatchPattern {
+                    pattern: MatchPattern::Value(true_pat),
+                    ..Default::default()
+                }]
+                .into(),
+                guard: TransitionGuardNode::Always,
+                target: done_target,
+                source_span: dummy_span(32, 42),
+            },
+            DispatchArm {
+                patterns: vec![DispatchPattern {
+                    pattern: MatchPattern::Value(false_pat),
+                    ..Default::default()
+                }]
+                .into(),
+                guard: TransitionGuardNode::Always,
+                target: self_target,
+                source_span: dummy_span(44, 70),
+            },
+        ]
+        .into(),
+        source_span: dummy_span(15, 72),
+    });
+    let dispatch_stmt = syntax
+        .statements
+        .insert(StatementNode::Dispatch(dispatch_handle));
+    let stmts = push_statements(&mut syntax, &[dispatch_stmt]);
+
+    let rank_subject = make_name_expr(&mut syntax, &["remaining"]);
+    let rank_subjects = syntax.expressions.insert_expression_handles([rank_subject]);
+    let rank_view = make_ident_path(&mut syntax, &["Nat", "Descending"]);
+
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("entry", 1),
+        parameters: params,
+        return_type: u64_ret,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("countdown", 1),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        ranking_subjects: rank_subjects,
+        ranking_view: rank_view,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let machine_sym = SymbolId::new(2).unwrap();
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+
+    for ty_ref in [u64_param, u64_ret] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    for expr in [
+        rem_cmp,
+        zero_cmp,
+        zero_ret,
+        rem_sub,
+        one_lit,
+        next_rem,
+        self_call,
+        rank_subject,
+    ] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+    }
+    for expr in [cond_expr, true_pat, false_pat] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::BOOL);
+    }
+
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("self-transition entry loop with ranking view should lower cleanly");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
+    let tables = elaboration
+        .tables
+        .machines
+        .get(semantic_vocabulary::MachineId::new(1).unwrap())
+        .expect("machine tables present");
+    assert!(
+        tables
+            .obligations
+            .iter()
+            .any(|(_, row)| matches!(row.kind, ObligationKind::RankComparison { .. })),
+        "ranked self-transition loop must emit a RankComparison obligation"
+    );
+}
+
+#[test]
+fn lowers_transition_sum_destructuring_with_saved_subject_case_variant() {
+    use syntax_trees::expression::{
+        MatchFieldAction, MatchPattern, TableDestructurePattern, TableMatchField, TableSavedSubject,
+    };
+    use syntax_trees::statement::{DispatchArm, DispatchPattern, TableDispatch};
+
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let payload_ty = make_named_type(&mut syntax, "u64");
+    let payload_field = syntax.items.append_data_payload_field(DataField {
+        name: make_ident("value", 1),
+        type_reference: payload_ty,
+        ..Default::default()
+    });
+    let sum_members = push_data_members(
+        &mut syntax,
+        vec![
+            DataMember::Variant(DataVariant {
+                name: make_ident("Empty", 10),
+                payload: HandleSpan::empty(),
+                ..Default::default()
+            }),
+            DataMember::Variant(DataVariant {
+                name: make_ident("Value", 20),
+                payload: HandleSpan::from_parts(payload_field, 1),
+                ..Default::default()
+            }),
+        ],
+    );
+    let sum_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("Choice", 1),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: sum_members,
+    }));
+
+    let param_ty = make_named_type(&mut syntax, "Choice");
+    let ret_ty = make_named_type(&mut syntax, "u64");
+    let param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("choice", 30),
+            type_reference: param_ty,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param]);
+
+    // Parser-desugared `transition choice { Choice::Value { value } -> value, Choice::Empty {} -> 0 }`
+    let subject_expr = make_name_expr(&mut syntax, &["choice"]);
+    let capture = syntax.expressions.insert_transition_subject(subject_expr);
+    let value_head = make_name_expr(&mut syntax, &["Choice", "Value"]);
+    let empty_head = make_name_expr(&mut syntax, &["Choice", "Empty"]);
+    let bind_field = syntax.expressions.insert_match_fields([TableMatchField {
+        component: language_core::PatternComponent::default(),
+        selector: language_core::PatternSelector::default(),
+        member: make_ident("value", 40),
+        action: MatchFieldAction::Bind(make_ident("value", 40)),
+    }]);
+    let saved_subject =
+        syntax
+            .expressions
+            .insert(ExpressionNode::SavedSubject(TableSavedSubject {
+                component: language_core::PatternComponent::default(),
+                capture,
+                pattern_head: value_head,
+            }));
+    let payload_member = syntax
+        .expressions
+        .insert(ExpressionNode::Member(TableMemberExpression {
+            receiver: saved_subject,
+            access_source_span: dummy_span(50, 56),
+            qualifier: None,
+            member: make_ident("value", 50),
+            position: None,
+            case_variant: Some(Box::new(make_ident("Value", 35))),
+        }));
+    let value_target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(payload_member));
+    let zero_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(0)));
+    let empty_target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(zero_expr));
+
+    let subjects = syntax.statements.insert_expression_handles([subject_expr]);
+    let dispatch_handle = syntax.statements.insert_dispatch(TableDispatch {
+        subjects,
+        subjects_span: Some(dummy_span(32, 38)),
+        arms: vec![
+            DispatchArm {
+                patterns: vec![DispatchPattern {
+                    capture,
+                    pattern: MatchPattern::Destructure(TableDestructurePattern {
+                        subject_binding: ExpressionHandle::invalid(),
+                        application_type: Default::default(),
+                        head: value_head,
+                        fields: bind_field,
+                        has_rest: false,
+                        guard: ExpressionHandle::invalid(),
+                        proof_selectors: HandleSpan::empty(),
+                    }),
+                }]
+                .into(),
+                guard: TransitionGuardNode::Always,
+                target: value_target,
+                source_span: dummy_span(40, 60),
+            },
+            DispatchArm {
+                patterns: vec![DispatchPattern {
+                    capture,
+                    pattern: MatchPattern::Destructure(TableDestructurePattern {
+                        subject_binding: ExpressionHandle::invalid(),
+                        application_type: Default::default(),
+                        head: empty_head,
+                        fields: HandleSpan::empty(),
+                        has_rest: false,
+                        guard: ExpressionHandle::invalid(),
+                        proof_selectors: HandleSpan::empty(),
+                    }),
+                }]
+                .into(),
+                guard: TransitionGuardNode::Always,
+                target: empty_target,
+                source_span: dummy_span(62, 80),
+            },
+        ]
+        .into(),
+        source_span: dummy_span(30, 82),
+    });
+    let dispatch_stmt = syntax
+        .statements
+        .insert(StatementNode::Dispatch(dispatch_handle));
+    let stmts = push_statements(&mut syntax, &[dispatch_stmt]);
+
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("extract", 30),
+        parameters: params,
+        return_type: ret_ty,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("extract", 30),
+        is_public: true,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+    let sum_sym = SymbolId::new(2).unwrap();
+    let machine_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, sum_item, sum_sym);
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+
+    let sum_type = typed.type_pool.intern_data(sum_sym.raw());
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(payload_ty).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_type_reference_type(dense_index.type_reference_slot(param_ty).unwrap(), sum_type);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(ret_ty).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(subject_expr).unwrap(), sum_type);
+    typed.bind_expression_type(
+        dense_index.expression_slot(saved_subject).unwrap(),
+        sum_type,
+    );
+    typed.bind_expression_type(
+        dense_index.expression_slot(payload_member).unwrap(),
+        TypeId::U64,
+    );
+    typed.bind_expression_type(dense_index.expression_slot(zero_expr).unwrap(), TypeId::U64);
+
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("transition sum destructuring with SavedSubject + case_variant should lower");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
+}
