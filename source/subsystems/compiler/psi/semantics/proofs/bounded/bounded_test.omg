@@ -384,6 +384,9 @@ public machine test_equality_and_order_proof_rules()
         left: 10u32,
         right: 20u32
     };
+    let same: |eo|::BinaryRelation = |eo|::BinaryRelation { kind: |eo|::PROP_CONTENT_CONSERVATION, left: 1, right: 1, .. };
+    require_true(|eo|::check_reflexive_equality(same) == |eo|::RULE_CHECK_OK);
+    require_true(|eo|::check_reflexive_equality(eq_ab) == |eo|::RULE_ERR_CONCLUSION_MISMATCH);
     let eq_ba: |eo|::BinaryRelation = |eo|::BinaryRelation {
         kind: |eo|::PROP_EQUAL,
         carrier_id: 1u32,

@@ -1,0 +1,101 @@
+// Adapt the live statement spans to the bounded kernel's relation IDs.
+// These rules use structural equality only. IDs have no ordering meaning.
+use {psi_callable_encoding}/result_and_proof_evidence.omg as rule;
+use {psi_proof_admission}/kernel/equality_and_order_rules.omg as kernel;
+use codecs/proofs/proposition_table.omg as prop;
+use {wire}/record_views.omg as views;
+
+const INVALID: u8 = 255;
+
+// Two premises and one conclusion have at most six distinct endpoints.
+data Terms {
+    entries: [|views|::FieldSpan; 6];
+    count: u64;
+}
+
+machine identify(
+    bytes: @[u8],
+    terms: @mutable Terms,
+    start: u64,
+    end: u64,
+    index: u64
+) -> u32
+    requires index <= terms.entries.length
+    terminates by terms.entries.length - index
+{
+    transition {
+        start >= end || end > bytes.length || index == terms.entries.length -> 0,
+        index == terms.count -> {
+            terms.entries[index] = |views|::FieldSpan { offset: start, length: end - start };
+            terms.count = index + 1;
+            (index + 1) as u32
+        },
+        |views|::view_bytes_equal(bytes, terms.entries[index], @bytes[start..end]) -> (index + 1) as u32,
+        _ -> identify(bytes, terms, start, end, index + 1)
+    }
+}
+
+machine relation(
+    bytes: @[u8],
+    terms: @mutable Terms,
+    statement: |prop|::Statement
+) -> |kernel|::BinaryRelation {
+    let kind: u8 = match statement.tag {
+        |prop|::EQUAL -> |kernel|::PROP_EQUAL,
+        |prop|::LESS -> |kernel|::PROP_LT,
+        |prop|::LESS_OR_EQUAL -> |kernel|::PROP_LE,
+        |prop|::MATH_EQUAL -> |kernel|::PROP_MATH_EQUAL,
+        |prop|::MATH_LESS -> |kernel|::PROP_MATH_LT,
+        |prop|::MATH_LESS_OR_EQUAL -> |kernel|::PROP_MATH_LE,
+        |prop|::CONTENT_CONSERVATION -> |kernel|::PROP_CONTENT_CONSERVATION,
+        _ -> INVALID
+    };
+    let pair: |prop|::Operands = statement.operands;
+    transition kind == INVALID {
+        true -> |kernel|::BinaryRelation { kind: INVALID, .. },
+        false -> {
+            let left: u32 = identify(bytes, terms, pair.left, pair.right, 0);
+            let right: u32 = identify(bytes, terms, pair.right, statement.end, 0);
+            |kernel|::BinaryRelation {
+                kind: match left == 0 || right == 0 {
+                    true -> INVALID,
+                    false -> kind
+                },
+                carrier_id: pair.carrier,
+                is_integer_carrier: pair.carrier != 0,
+                is_address_carrier: pair.address,
+                left: left,
+                right: right
+            }
+        }
+    }
+}
+
+public machine conclusions_match(
+    bytes: @[u8],
+    tag: u8,
+    index: u64,
+    premises: @[|prop|::Statement],
+    conclusion: |prop|::Statement
+) -> bool {
+    mutable terms: Terms;
+    transition {
+        tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_REFLEXIVE_EQ as u64) ->
+            |kernel|::check_reflexive_equality(relation(bytes, @mutable terms, conclusion)) == |kernel|::RULE_CHECK_OK,
+        tag == |rule|::RULE_EQUALITY_SYMMETRY && premises.length == 1 -> {
+            let equality: |kernel|::BinaryRelation = relation(bytes, @mutable terms, premises[0]);
+            let result: |kernel|::BinaryRelation = relation(bytes, @mutable terms, conclusion);
+            |kernel|::check_equality_symmetry(equality, result) == |kernel|::RULE_CHECK_OK
+        },
+        (tag == |rule|::RULE_ORDER_ANTISYMMETRY || tag == |rule|::RULE_STRICT_ORDER_TRANSITIVITY) && premises.length == 2 -> {
+            let first: |kernel|::BinaryRelation = relation(bytes, @mutable terms, premises[0]);
+            let second: |kernel|::BinaryRelation = relation(bytes, @mutable terms, premises[1]);
+            let result: |kernel|::BinaryRelation = relation(bytes, @mutable terms, conclusion);
+            match tag == |rule|::RULE_ORDER_ANTISYMMETRY {
+                true -> |kernel|::check_order_antisymmetry(first, second, result) == |kernel|::RULE_CHECK_OK,
+                false -> |kernel|::check_strict_order_transitivity(first, second, result) == |kernel|::RULE_CHECK_OK
+            }
+        },
+        _ -> false
+    }
+}

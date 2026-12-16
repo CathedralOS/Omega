@@ -11,6 +11,7 @@ public const PROP_LE: u8 = 2u8;
 public const PROP_MATH_EQUAL: u8 = 3u8;
 public const PROP_MATH_LT: u8 = 4u8;
 public const PROP_MATH_LE: u8 = 5u8;
+public const PROP_CONTENT_CONSERVATION: u8 = 6;
 
 public const RULE_CHECK_OK: u8 = 0u8;
 public const RULE_ERR_PREMISE_MISMATCH: u8 = 1u8;
@@ -28,6 +29,18 @@ public data BinaryRelation [copy] {
     is_address_carrier: bool;
     left: u32;
     right: u32;
+}
+
+// ReflexiveEquality in bounded/kernel/kernel.rs compares the two terms
+// in a single equality or content algebra.
+public machine check_reflexive_equality(
+    conclusion: BinaryRelation
+) -> u8 {
+    match {
+        conclusion.kind != PROP_EQUAL && conclusion.kind != PROP_MATH_EQUAL && conclusion.kind != PROP_CONTENT_CONSERVATION -> RULE_ERR_PREMISE_MISMATCH,
+        conclusion.left != conclusion.right -> RULE_ERR_CONCLUSION_MISMATCH,
+        _ -> RULE_CHECK_OK
+    }
 }
 
 // Equality symmetry (`a == b |- b == a`).

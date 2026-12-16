@@ -319,6 +319,112 @@ public machine test_proof_scope_is_local_to_each_branch()
     }
 }
 
+// One-row proposition over two Value terms. Exercise the production
+// proof envelope separately from the goal seal and citation scope.
+machine write_relation(
+    data: @mutable [u8],
+    tag: u8,
+    carrier: u8,
+    left: u64,
+    right: u64
+)
+    requires 39 <= data.length
+    crashes? Trap
+{
+    require_true(|bytes|::write_u32(data, 0, 1).ok);
+    data [4] = tag;
+    write_value(@mutable data [5..22], left, carrier);
+    write_value(@mutable data [22..39], right, carrier);
+
+    machine write_value(
+        data: @mutable [u8],
+        id: u64,
+        carrier: u8
+    )
+        requires 17 <= data.length
+        crashes? Trap
+    {
+        require_true(|bytes|::write_bytes(data, 0, "\x01\0\0\0\x01").ok);
+        require_true(|bytes|::write_u64(data, 5, id).ok);
+        data [13] = |places|::SCALAR_INTEGER;
+        data [14] = carrier;
+        require_true(|bytes|::write_u16(data, 15, 32).ok);
+    }
+}
+
+machine rules_match(
+    data: @[u8]
+) -> bool
+    crashes? Trap
+{
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
+    let proof: |contracts|::ProofEnvelope = |contracts|::decode_proof_evidence_envelope(@mutable reader, data);
+    require_true(proof.status == |codec|::CODEC_OK && reader.offset == data.length);
+    proof.checked_rules_match
+}
+
+public machine test_relation_proofs_preserve_entire_value_id()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 106];
+    data [0] = 1;
+    data [8] = 11;
+    data [10] = 1;
+    data [14] = 2;
+    data [15] = 1;
+    write_relation(@mutable data [16..55], 4, 2, 1, 1);
+    require_true(rules_match(@data [..55]));
+    write_relation(@mutable data [16..55], 4, 2, 1, 4294967297);
+    require_true(!rules_match(@data [..55]));
+
+    // From an assumed a == b derive b == a by symmetry.
+    data [10] = 2;
+    data [14] = 4;
+    require_true(|bytes|::write_u64(@mutable data [..], 15, 0).ok);
+    write_relation(@mutable data [23..62], 4, 2, 1, 4294967297);
+    data [62] = 12;
+    write_relation(@mutable data [63..102], 4, 2, 4294967297, 1);
+    require_true(rules_match(@data [..]));
+    write_relation(@mutable data [63..102], 4, 2, 1, 4294967297);
+    require_true(!rules_match(@data [..]));
+}
+
+public machine test_order_rules_check_middle_strictness_and_carrier()
+    satisfies OperationEvidenceTests::run
+    crashes? Trap
+{
+    mutable data: [u8; 158];
+    data [0] = 1;
+    data [8] = 11;
+    data [10] = 3;
+    data [14] = 4;
+    data [62] = 4;
+    data [63] = 1;
+    data [110] = 21;
+    data [154] = 1;
+    // a < b, b <= c implies a < c.
+    write_relation(@mutable data [23..62], 5, 2, 1, 2);
+    write_relation(@mutable data [71..110], 6, 2, 2, 3);
+    write_relation(@mutable data [111..150], 5, 2, 1, 3);
+    require_true(rules_match(@data [..]));
+    write_relation(@mutable data [71..110], 6, 2, 4, 3);
+    require_true(!rules_match(@data [..]));
+    write_relation(@mutable data [71..110], 6, 2, 2, 3);
+    write_relation(@mutable data [23..62], 6, 2, 1, 2);
+    require_true(!rules_match(@data [..]));
+
+    // Opposite weak orders imply equality on u32 but not addresses.
+    data [110] = 16;
+    write_relation(@mutable data [71..110], 6, 2, 2, 1);
+    write_relation(@mutable data [111..150], 4, 2, 1, 2);
+    require_true(rules_match(@data [..]));
+    write_relation(@mutable data [23..62], 6, 3, 1, 2);
+    write_relation(@mutable data [71..110], 6, 3, 2, 1);
+    write_relation(@mutable data [111..150], 4, 3, 1, 2);
+    require_true(!rules_match(@data [..]));
+}
+
 // All six propositional rules. The second conjunct is itself an implication:
 // its local handles (0,1) become (1,2) inside the conjunction.
 public machine test_nested_proposition_premises_survive_row_rebasing()
