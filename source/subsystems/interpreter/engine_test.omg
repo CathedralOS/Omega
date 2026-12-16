@@ -16,9 +16,11 @@ use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as fields;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {terminal_work}/schedule.omg;
@@ -3592,6 +3594,67 @@ public machine test_zeroed_case_selection_through_record_and_array(
     require_ok(bufs.vm.case_count == 0);
 }
 
+// The constructor uses field 84, storage identity 5. Both scalar opcodes
+// carry the declaration ID in the enclosing path, including all eight bytes.
+public machine test_canonical_nested_field_reads(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    bufs.tables.structural_types[0].header.type_id = 31;
+    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
+    write_word_field(@mutable writer, @mutable bufs.semantic[..], 91, 9, 0);
+    write_record_field(@mutable writer, @mutable bufs.semantic[..], 77, 2, 0, scalar_bool_type());
+    bufs.tables.structural_types[1].header.type_id = 37;
+    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+    write_word_field(@mutable writer, @mutable bufs.semantic[..], 84, 5, 31);
+
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 6);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 101, 1, scalar_u32_type(), 17, 0);
+    write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 102, 2, true);
+    write_word_pair(@mutable writer, @mutable bufs.semantic[..], 103, 1, 1, 2, true);
+    wrap_word_pair(@mutable writer, @mutable bufs.semantic[..], 104, 2, 1);
+    mutable path: [|fields|::CanonicalStructuralSegment; 1];
+    path[0] = |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_FIELD, value: 84 };
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 105, 3, scalar_u32_type());
+    let read: u64 = writer.offset;
+    require_ok(|ops|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 2, @path[..], 91) == 0);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 106, 4, scalar_bool_type());
+    require_ok(|ops|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], true, 2, @path[..], 77) == 0);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    let end: u64 = writer.offset;
+    require_ok(is_complete_unit(run_module_with_types(bufs, end, 0, 0, 2)));
+    require_ok(bufs.vm.scalar_vals[2].lo == 17 && bufs.vm.scalar_vals[3].lo == 1);
+
+    // A Boolean child cannot supply a word result.
+    writer.offset = read;
+    require_ok(|ops|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 2, @path[..], 77) == 0);
+    require_ok(is_malformed(run_module_with_types(bufs, end, 0, 0, 2)));
+
+    // Neither a field on the child nor the outer field's storage identity
+    // designates a field declaration on the outer record.
+    writer.offset = read;
+    path[0].value = 91;
+    require_ok(|ops|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 2, @path[..], 91) == 0);
+    require_ok(is_malformed(run_module_with_types(bufs, end, 0, 0, 2)));
+    writer.offset = read;
+    path[0].value = 5;
+    require_ok(|ops|::encode_structural_scalar_field_read(@mutable writer, @mutable bufs.semantic[..], false, 2, @path[..], 91) == 0);
+    require_ok(is_malformed(run_module_with_types(bufs, end, 0, 0, 2)));
+}
+
 // A mixed constructor keeps common fields at the root. Structural payload
 // fields belong to the chosen case, even when another case reuses their IDs.
 public machine test_constructed_case_projects_nested_selection(
@@ -3621,7 +3684,7 @@ public machine test_constructed_case_projects_nested_selection(
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 81, 8, 21);
 
     let blocks: u64 = writer.offset;
-    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 5);
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 6);
     write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 101, 1, 21);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 94);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
@@ -3658,10 +3721,32 @@ public machine test_constructed_case_projects_nested_selection(
     _ = |places|::encode_path_segment(@mutable writer, @mutable bufs.semantic[..], |places|::StructuralPathSeg { tag: 1, field_index: 9,.. });
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 6003);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 106, 4, 21);
+    mutable path: [|fields|::CanonicalStructuralSegment; 2];
+    path[0] = |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_CASE, value: 5017 };
+    path[1] = |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_FIELD, value: 81 };
+    let copy: u64 = writer.offset;
+    require_ok(|ops|::encode_structural_case_leaf_copy(@mutable writer, @mutable bufs.semantic[..], 3, @path[..]) == 0);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
     register_entry_machine(bufs, 0, blocks, writer.offset);
     require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0, 0, 2)));
     require_ok(bufs.vm.scalar_vals[0].lo == 1 && bufs.vm.scalar_vals[1].lo == 1);
+    require_ok(|st|::case_get(@bufs.vm, bufs.vm.place_bindings[3].root_id, |st|::empty_path()).case_id == 6009);
+
+    let end: u64 = writer.offset;
+    writer.offset = copy;
+    path[0].value = 5001;
+    require_ok(|ops|::encode_structural_case_leaf_copy(@mutable writer, @mutable bufs.semantic[..], 3, @path[..]) == 0);
+    require_ok(is_malformed(run_module_with_types(bufs, end, 0, 0, 2)));
+    // A copy from the common field still needs an actual case selection.
+    writer.offset = copy;
+    path[0] = |fields|::CanonicalStructuralSegment { tag: |fields|::SEG_FIELD, value: 80 };
+    require_ok(|ops|::encode_structural_case_leaf_copy(@mutable writer, @mutable bufs.semantic[..], 3, @path[..1]) == 0);
+    write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+    require_ok(is_malformed(run_module_with_types(bufs, writer.offset, 0, 0, 2)));
 }
 
 // Dispatch a zeroed case into a typed successor. A missing payload cannot be
