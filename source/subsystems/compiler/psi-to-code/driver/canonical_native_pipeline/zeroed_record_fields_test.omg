@@ -647,6 +647,78 @@ public machine test_array_field_projects_the_original_element_value(
     require_ok(!admit(bufs));
 }
 
+// Both constructors and uses must stay on the executed path. The wire
+// order and the source's element type are identical in each pair.
+public machine test_branch_array_dominates_its_reads(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_array(bufs, |scalar_body|::unsigned_type(64));
+    bufs.publish_input.ops[2] = bufs.publish_input.ops[1];
+    bufs.publish_input.ops[1] = bufs.publish_input.ops[0];
+    bufs.publish_input.ops[0] = |scalar_body|::ScalarOperation {
+        id: 3,
+        result: |scalar_body|::ScalarValue { id: 2, scalar_type: |scalar_body|::boolean_type() },
+        kind: |scalar_body|::BOOLEAN_CONSTANT,
+        ..
+    };
+    bufs.publish_input.op_count = 3;
+    bufs.publish_input.blocks.count = 3;
+    bufs.publish_input.machines[0].block_count = 3;
+    bufs.publish_input.blocks.rows[0].op_count = 1;
+    bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
+        id: 2,
+        first_op: 1,
+        op_count: 1,
+        exit: |scalar_body|::ScalarExit::Jump {
+            successor: |scalar_body|::ScalarSuccessor { edge: 3, target: 3, .. }
+        },
+        ..
+    };
+    bufs.publish_input.blocks.rows[2] = |scalar_body|::ScalarBlock {
+        id: 3,
+        first_op: 2,
+        op_count: 1,
+        exit: |scalar_body|::ScalarExit::Return { edge: 4, value: 1 },
+        ..
+    };
+    check_paths(bufs);
+
+    // Folding the length must not erase the same dependency.
+    bufs.publish_input.struct_args[0] = |canonical_publish|::PublishedStructArg { place_id: 1, access: |selectors|::ACCESS_SHARED_BORROW, .. };
+    bufs.publish_input.struct_arg_count = 1;
+    bufs.publish_input.struct_ops[1] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_FIXED_ARRAY_LENGTH,
+        result_kind: |block_wire|::TAG_OP_RESULT_SCALAR,
+        count_a: 1,
+        ..
+    };
+    check_paths(bufs);
+
+    machine check_paths(
+        bufs: @mutable RecordFieldTestBufs
+    )
+        crashes? Trap
+    {
+        bufs.publish_input.blocks.rows[0].exit = branch(2);
+        require_ok(admit_published(bufs, true));
+        bufs.publish_input.blocks.rows[0].exit = branch(3);
+        require_ok(!admit_published(bufs, true));
+    }
+
+    machine branch(
+        otherwise: u64
+    ) -> |scalar_body|::ScalarExit {
+        |scalar_body|::ScalarExit::Conditional {
+            condition: 2,
+            when_true: |scalar_body|::ScalarSuccessor { edge: 1, target: 2, .. },
+            when_false: |scalar_body|::ScalarSuccessor { edge: 2, target: otherwise, .. }
+        }
+    }
+}
+
 machine prepare_array(
     bufs: @mutable RecordFieldTestBufs,
     word: |scalar_body|::ScalarType

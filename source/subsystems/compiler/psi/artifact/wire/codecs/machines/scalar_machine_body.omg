@@ -1029,9 +1029,8 @@ machine read_membership(
     }
 }
 
-// Array constructors establish their places in the entry block. The
-// declared extent is invariant, including after writes to elements.
-// Fold the observation only after checking its exact source and access.
+// The declared extent is invariant. Keep the scalar array source until
+// the enclosing machine checks dominance, even when the extent is zero.
 public machine read_fixed_array_length(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -1052,6 +1051,10 @@ public machine read_fixed_array_length(
                 false -> {
                     pos.offset = reader.offset;
                     op.kind = INTEGER_CONSTANT;
+                    op.left = match home.element.tag != 0 {
+                        true -> source.place,
+                        false -> 0
+                    };
                     op.constant = home.extent;
                     true
                 }
@@ -1171,7 +1174,8 @@ machine read_operands(
                 false -> home.storage
             };
             transition {
-                !entry || !home.live || home.record_element != 0 || home.case_count != 0 || (op.right == 0 && home.element.tag == 0) -> false,
+                (!entry && !scalar_array_constructor(op)) || !home.live || home.record_element != 0 || home.case_count != 0 || (op.right == 0 && home.element.tag == 0) ->
+                    false,
                 op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> true,
                 op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY -> {
                     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
@@ -1182,7 +1186,8 @@ machine read_operands(
                             false,
                         !read_arguments(bytes, pos, arguments, op.argument_start, home.extent) -> false,
                         _ -> {
-                            locals.slots[op.left - 1].explicit_elements = true;
+                            // Record constructors still require entry-block operands.
+                            locals.slots[op.left - 1].explicit_elements = entry;
                             locals.slots[op.left - 1].argument_start = op.argument_start;
                             true
                         }
@@ -2298,6 +2303,82 @@ machine prepare_flow(
     }
 }
 
+machine dominates(
+    table: @ScalarBlocks,
+    head: u64,
+    slot: u64,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition {
+        remaining == 0 || slot >= MAX_BLOCKS -> false,
+        slot == head -> true,
+        _ -> dominates(table, head, table.parents[slot], remaining - 1)
+    }
+}
+
+// A decoded projection can name a place encountered on a sibling path.
+// Save the defining block for each immutable scalar array, then check the
+// same dominator tree used for scalar values before exposing any read.
+// A same-block use already passed the live check in wire order.
+machine check_array_reads(
+    table: @ScalarBlocks,
+    body: @ScalarBodyResult,
+    ops: @mutable [ScalarOperation],
+    definitions: @mutable [u64],
+    index: u64
+) -> bool
+    requires index <= ops.length
+    terminates by ops.length - index
+{
+    transition {
+        index == ops.length -> true,
+        _ -> {
+            let operation: ScalarOperation = ops[index];
+            let place: u64 = operation.left;
+            // Only a folded length retains a place on an integer literal.
+            let measure: bool = operation.kind == INTEGER_CONSTANT && place != 0;
+            let read: bool = measure || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+            let construct: bool = scalar_array_constructor(@operation);
+            transition {
+                !construct && !read -> check_array_reads(table, body, ops, definitions, index + 1),
+                place == 0 || place > definitions.length -> false,
+                _ -> {
+                    let slot: u64 = owner(table, body, index, body.block_count);
+                    let definition: u64 = definitions[place - 1];
+                    transition {
+                        slot >= MAX_BLOCKS -> false,
+                        construct && definition != 0 -> false,
+                        read && (definition == 0 || !dominates(table, definition - 1, slot, body.block_count)) -> false,
+                        _ -> {
+                            match construct {
+                                true -> {
+                                    definitions[place - 1] = slot + 1;
+                                },
+                                false -> {}
+                            };
+                            match measure {
+                                true -> {
+                                    ops[index].left = 0;
+                                },
+                                false -> {}
+                            };
+                            check_array_reads(table, body, ops, definitions, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine scalar_array_constructor(
+    operation: @ScalarOperation
+) -> bool {
+    operation.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY || (operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && operation.constant == 0)
+}
+
 machine owner(
     table: @ScalarBlocks,
     body: @ScalarBodyResult,
@@ -3186,6 +3267,7 @@ public machine read_with_records(
         result: ScalarValue { id: 0, scalar_type: unknown_type() }
     };
     mutable tails: TailSites;
+    mutable array_blocks: [u64; 64];
     mutable locals: |local_records|::Locals;
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable pos);
     transition {
@@ -3200,8 +3282,10 @@ public machine read_with_records(
             body,
         locals.ordered && !ordered_homes(table, body.first_block, body.entry_block, body.block_count) -> body,
         !signature(bytes, @mutable pos, decl_start, decl_end, parameter_types, parameters, @mutable body) -> body,
-        !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) || !check_values(@locals, table, @body, parameters, operations, arguments, native_admission, 0) ->
-            body,
+        !prepare_flow(table, @mutable body) || (locals.count != 0 && body.cyclic) -> body,
+        body.operation_count > operations.length -> body,
+        locals.count != 0 && !check_array_reads(table, @body, @mutable operations[..body.operation_count], @mutable array_blocks[..], 0) -> body,
+        !check_values(@locals, table, @body, parameters, operations, arguments, native_admission, 0) -> body,
         !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
         _ -> {
             body.tail_count = tails.count;
@@ -3348,21 +3432,6 @@ machine validate_tails(
                     }
                 }
             }
-        }
-    }
-
-    machine dominates(
-        table: @ScalarBlocks,
-        head: u64,
-        slot: u64,
-        remaining: u64
-    ) -> bool
-        terminates by remaining
-    {
-        transition {
-            remaining == 0 || slot >= MAX_BLOCKS -> false,
-            slot == head -> true,
-            _ -> dominates(table, head, table.parents[slot], remaining - 1)
         }
     }
 }
