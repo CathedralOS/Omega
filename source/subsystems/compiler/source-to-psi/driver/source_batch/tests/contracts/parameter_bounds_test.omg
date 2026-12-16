@@ -303,7 +303,7 @@ machine identity_case(
         false -> {}
     };
     |lower_batch|::lower_prepared_file(source, @workspace.parsed, @workspace.resolved, @workspace.typed, @workspace.prepared, @mutable workspace.lowered);
-    check(|ir|::is_ok(@workspace.lowered) && workspace.lowered.identity_count == count && workspace.lowered.residual_requires[0] == residual);
+    check(|ir|::is_ok(@workspace.lowered) && workspace.lowered.comparison_count == count && workspace.lowered.residual_requires[0] == residual);
     |checker|::check_lowered_program(@workspace.lowered, @workspace.typed, @mutable workspace.verdict);
     transition admit {
         true -> check(|checker|::is_admitted(@workspace.verdict)),
@@ -350,6 +350,25 @@ public machine test_discharge_direct_parameter_identities()
         false,
         @mutable workspace
     );
+}
+
+public machine test_ordered_parameters_require_all_actual_values_to_fit()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let fail: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    expect("machine f(x: u64, y: u64) requires x < y { } machine g() { f(2, 9); }", ok, @mutable workspace);
+    expect("machine f(x: u64, y: u64) requires y > x { } machine g() { f(2, 9); f(9, 2); }", fail, @mutable workspace);
+    expect("machine f(x: u64, y: u64) requires y >= x { } machine g(z: u64) { f(z, z); }", ok, @mutable workspace);
+    expect("machine f(x: u64, y: u64) requires x < y { } machine g(z: u64) { f(z, z); }", fail, @mutable workspace);
+    expect("machine f(x: u8, y: u8) requires y > x { } machine g(a: u8, b: u8) requires a < 4, b >= 4 { f(a, b); }", ok, @mutable workspace);
+    expect("machine f(x: u8, y: u8) requires x <= y { } machine g(a: u8, b: u8) requires a <= 4, b >= 4 { f(a, b); }", ok, @mutable workspace);
+    expect("machine f(x: u8, y: u8) requires x < y { } machine g(a: u8, b: u8) requires a <= 4, b >= 4 { f(a, b); }", fail, @mutable workspace);
+    expect("machine f(x: u8, y: u8) requires x <= y { } machine g(a: u8, b: u8) requires a <= 5, b >= 4 { f(a, b); }", fail, @mutable workspace);
+    expect("machine f(x: u8, y: u8) requires x < y && y < 10 { } machine g() { f(2, 10); }", fail, @mutable workspace);
+    expect("machine f(x: u64, y: u64) requires x < y { } machine g(a: u64, b: u64) { f(a, b); }", fail, @mutable workspace);
 }
 
 public machine test_parameter_equality_in_conjunctions()
