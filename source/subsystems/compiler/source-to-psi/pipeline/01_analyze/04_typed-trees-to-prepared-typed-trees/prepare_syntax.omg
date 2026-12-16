@@ -2057,6 +2057,7 @@ data CallSite [copy] {
     target_is_static: bool;
     machine_arguments: |rel|::PageHandleSpan;
     arity: u32;
+    lifetime_count: u32;
     evidence_count: u32;
     operational_acknowledgement: |semantics|::CallOperationalAcknowledgement;
 }
@@ -2077,6 +2078,45 @@ machine find_boundary_application_for_sym(
                 true -> (index + 1u64) as u32,
                 false -> find_boundary_application_for_sym(typed, target_sym, index + 1u64)
             }
+        }
+    }
+}
+
+// Keep the named value and its resolved callable signature together. The
+// binding can have a transparent alias as its written type.
+machine prepare_value_call(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    site: u64,
+    call: CallSite,
+    symbol: u32,
+    signature: u32,
+    start: u64,
+    end: u64,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+)
+    requires site < |pside|::MAX_PREPARED_EXPRS
+{
+    let head: u64 = call.callee.arena_index as u64;
+    let id: u64 = symbol as u64;
+    transition {
+        head == 0 || head > typed.expr_types.length || head > resolved.expr_syms.length || id == 0 || id > typed.sym_types.length || site >= typed.expr_types.length ->
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, start, end, symbol),
+        _ -> {
+            match {
+                resolved.expr_syms[head - 1] != symbol || typed.expr_types[head - 1] != typed.sym_types[id - 1] ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, start, end, symbol),
+                call.receiver.arena_index != 0 || call.machine_arguments.count != 0 || call.lifetime_count != 0 || call.evidence_count != 0 ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_UNRESOLVED_CALL_TARGET, start, end, symbol),
+                call.arity != |tside|::type_data_b(@typed.pool, signature) ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, start, end, symbol),
+                typed.expr_types[site] != |tside|::type_data_c(@typed.pool, signature) ->
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_BINDER_CONTRACT, start, end, symbol),
+                _ -> {
+                    prepared.calls[site].target = |pside|::CallTarget::Value { symbol: symbol, signature: signature };
+                    prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
+                }
+            };
         }
     }
 }
@@ -2407,15 +2447,8 @@ machine prepare_call_expression(
                                 }
                             };
                         },
-                        runtime_callable_binding -> {
-                            let expected_callable_arity: u32 = |tside|::type_data_b(@typed.pool, callable_fn_ty);
-                            match call_value.arity != expected_callable_arity {
-                                true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CALL_ARITY_MISMATCH, span_start, span_end, body_sym),
-                                false -> {
-                                    prepared.metrics.call_sites_bound_count = increment_u32_saturating(prepared.metrics.call_sites_bound_count);
-                                }
-                            };
-                        },
+                        runtime_callable_binding ->
+                            prepare_value_call(resolved, typed, expr_slot, call_value, body_sym, callable_fn_ty, span_start, span_end, prepared),
                         open_callable_param -> {
                             match |pside|::append_open_call(
                                     prepared,
@@ -2759,6 +2792,7 @@ machine finish_prep_expr(
                                             target_is_static: value.target_is_static,
                                             machine_arguments: value.machine_arguments,
                                             arity: value.arguments.count,
+                                            lifetime_count: value.lifetime_arguments.count,
                                             evidence_count: value.evidence_arguments.count,
                                             operational_acknowledgement: value.operational_acknowledgement
                                         },

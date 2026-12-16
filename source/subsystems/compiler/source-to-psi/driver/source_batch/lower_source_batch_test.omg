@@ -278,6 +278,31 @@ public trait MachineValueTests {
         crashes? Trap;
 }
 
+public machine test_runtime_call_keeps_the_loaded_callee_ahead_of_its_arguments()
+    satisfies MachineValueTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage05Workspace;
+    let local: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine fetch() -> i32 { let op: Read = read; op(next()) } machine read(x: i32) -> i32 { x } machine next() -> i32 { 7 }";
+    check(|envelope|::parse_through_lower_text(local, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
+    check(work.lowered.insts[0].op == |ir|::OP_MACHINE_VALUE && work.lowered.insts[1].op == |ir|::OP_STORE_LOCAL);
+    check(work.lowered.insts[2].op == |ir|::OP_LOAD_LOCAL && work.lowered.insts[2].type_id == work.lowered.insts[0].type_id);
+    check(work.lowered.insts[3].op == |ir|::OP_CALL);
+    let call: |ir|::LoweredInst = work.lowered.insts[4];
+    check(call.op == |ir|::OP_INDIRECT_CALL && call.type_id == |types|::TYPE_I32 && call.arg_a == 3);
+    check(call.arg_b == 0 && call.imm_u64 == 1 && work.lowered.arg_count == 1 && work.lowered.args[0] == 4);
+
+    let parameter: @[u8] = "data Read = machine(x: i32) -> i32 reaches none; machine via(op: Read, x: i32) -> i32 { op(x) }";
+    check(|envelope|::parse_through_lower_text(parameter, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
+    check(work.lowered.machine_count == 1 && work.lowered.inst_count == 5);
+    check(work.lowered.insts[0].op == |ir|::OP_PARAM && work.lowered.insts[1].op == |ir|::OP_PARAM);
+    check(work.lowered.insts[2].op == |ir|::OP_LOAD_LOCAL && work.lowered.insts[2].arg_a == work.lowered.insts[0].arg_a);
+    check(work.lowered.insts[3].op == |ir|::OP_LOAD_LOCAL && work.lowered.insts[3].arg_a == work.lowered.insts[1].arg_a);
+    let indirect: |ir|::LoweredInst = work.lowered.insts[4];
+    check(indirect.op == |ir|::OP_INDIRECT_CALL && indirect.arg_a == 3 && indirect.imm_u64 == 1);
+    check(work.lowered.arg_count == 1 && work.lowered.args[0] == 4);
+}
+
 public machine test_stored_machine_has_a_value_and_a_checked_declaration()
     satisfies MachineValueTests::run
     crashes? Trap
