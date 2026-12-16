@@ -2942,6 +2942,30 @@ reaches |assembly|::PortIo
 "#,
     );
 
+    // A called helper checks the same exit, with ordinary incoming arguments.
+    let lexical_exit = r#"use {omega}/language/core/hardware/assembly.omg;
+
+machine main()
+reaches |assembly|::MachineControl + |assembly|::InterruptControl
+{
+    resume(4096u64, 65536u64);
+
+    asm machine resume(instruction: u64, stack: u64)
+    requires instruction == 4096u64 && stack == 65536u64
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq instruction, 27u64, 514u64, stack, 35u64;
+    }
+}
+"#;
+    assert_accepted("lexical iretq helper with ordinary arguments", lexical_exit);
+    assert_unproved_check(
+        "lexical iretq helper still checks RIP",
+        &lexical_exit.replace("4096u64", "140737488355328u64"),
+        Check::IretCanonicalRip,
+    );
+
     // 2. `iretq`: Ring-0, Ring-3, `@frame`, linear ack, and negative twins.
     assert_accepted(
         "iretq Ring-0 5-operand exit",
