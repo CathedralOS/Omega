@@ -2019,7 +2019,7 @@ CLI_DEPENDENCIES = {
     'stage05_typing_quotients': (),
     'stage05_typing_values_and_order': (),
     'lowered_program_to_checked_program': (
-        'checked_program', 'lowered_program_names', 'typed_trees_type_system_indices',
+        'compiler_foundation', 'checked_program', 'lowered_program_names', 'typed_trees_type_system_indices',
         'stage06_arrivals_and_captured_contracts', 'stage06_calls_and_storage_check',
         'stage06_control_flow_check', 'stage06_joins_scope', 'stage06_discharge_knowledge_index',
         'stage06_effects', 'stage06_effects_check', 'stage06_formation',
