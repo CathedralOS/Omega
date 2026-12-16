@@ -1,0 +1,127 @@
+// A whole array lends its elements to a call. The parameter names the
+// slice, while the temporary place holds the shared reference descriptor.
+use production/field_projection.omg as projection;
+use production/storage_types.omg as storage;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
+use {psi_artifact_codec}/publication/declaration_tags.omg as tags;
+
+machine sequence(
+    ids: @mutable [u64],
+    ty: u32,
+    input: @mutable |codec|::CanonicalPublishInput,
+    element: u64,
+    shape: |codec|::NominalSequence
+) -> u64 {
+    let key: u64 = (ty as u64) -| 1;
+    transition {
+        ty == 0 || key >= ids.length -> 0,
+        ids[key] != 0 -> ids[key],
+        _ -> {
+            let id: u64 = |codec|::nominal_sequence_type(input, element, shape);
+            ids[key] = id;
+            id
+        }
+    }
+}
+
+public machine establish(
+    pool: @|types|::TypePool,
+    program: @|ir|::LoweredProgram,
+    slot: u64,
+    producer: u64,
+    places: @mutable [|projection|::Place],
+    map: @mutable |storage|::TypeMap,
+    input: @mutable |codec|::CanonicalPublishInput
+) -> bool
+    requires slot < program.insts.length
+{
+    let inst: |ir|::LoweredInst = program.insts[slot];
+    let base: u64 = inst.arg_a as u64;
+    let at: u64 = base -| 1;
+    let slice: u32 = |types|::type_data_a(pool, inst.type_id);
+    transition {
+        base == 0 || base > slot -> false,
+        at >= program.insts.length || at >= places.length -> false,
+        inst.arg_b != 0 || inst.imm_u64 != 0 -> false,
+        |types|::type_kind(pool, inst.type_id) != |types|::TY_KIND_REFERENCE -> false,
+        |types|::type_data_b(pool, inst.type_id) != |types|::REF_ACCESS_SHARED || |types|::type_data_c(pool, inst.type_id) != 0 -> false,
+        |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE -> false,
+        _ -> {
+            let array: u32 = program.insts[at].type_id;
+            let source: |projection|::Place = places[at];
+            let element: u32 = |types|::type_data_a(pool, slice);
+            let index: u64 = (element as u64) -| 1;
+            transition {
+                |projection|::whole(source) == 0 || source.access != |tags|::ACCESS_OWNED -> false,
+                |types|::type_kind(pool, array) != |types|::TY_KIND_ARRAY || |types|::type_data_a(pool, array) != element -> false,
+                element == 0 || index >= map.ids.length -> false,
+                map.ids[index] == 0 -> false,
+                _ -> {
+                    let id: u64 = map.ids[index];
+                    let formal: u64 = sequence(@mutable map.ids[..], slice, input, id, |codec|::NominalSequence::Slice);
+                    let descriptor: u64 = sequence(@mutable map.ids[..], inst.type_id, input, id, |codec|::NominalSequence::SharedView);
+                    let place: u64 = |codec|::push_collection_view(input, producer, source.id, source.storage, descriptor);
+                    transition place != 0 && formal != 0 && slot < places.length {
+                        false -> false,
+                        true -> {
+                            places[slot] = |projection|::Place {
+                                id: place,
+                                storage: formal,
+                                access: |tags|::ACCESS_SHARED_BORROW,
+                                ..
+                            };
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Retire just this call's temporaries. A nested call can run while a
+// previous argument of its enclosing call is still live.
+// Return the next unused operation id, or zero if publication failed.
+public machine after_call(
+    program: @|ir|::LoweredProgram,
+    call: |ir|::LoweredInst,
+    places: @mutable [|projection|::Place],
+    input: @mutable |codec|::CanonicalPublishInput,
+    producer: u64,
+    pending: u64
+) -> u64 {
+    transition pending == 0 {
+        true -> producer,
+        false -> release_arguments(program, call.arg_b as u64, call.imm_u64, places, input, producer)
+    }
+}
+
+machine release_arguments(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    count: u64,
+    places: @mutable [|projection|::Place],
+    input: @mutable |codec|::CanonicalPublishInput,
+    producer: u64
+) -> u64
+    terminates by count
+{
+    transition {
+        count == 0 -> producer,
+        start >= program.args.length -> 0,
+        _ -> {
+            let value: u64 = program.args[start] as u64;
+            transition {
+                value == 0 || value > program.insts.length || value > places.length -> 0,
+                program.insts[value - 1].op != |ir|::OP_COLLECTION_WINDOW -> release_arguments(program, start + 1, count - 1, places, input, producer),
+                !|codec|::release_reference(input, producer, places[value - 1].id) -> 0,
+                _ -> {
+                    places[value - 1] = |projection|::Place { .. };
+                    release_arguments(program, start + 1, count - 1, places, input, producer +| 1)
+                }
+            }
+        }
+    }
+}

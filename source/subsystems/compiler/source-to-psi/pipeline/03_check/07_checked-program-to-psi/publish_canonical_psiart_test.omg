@@ -712,6 +712,88 @@ public machine test_structural_arrays_use_owned_places_in_source_order(
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
 }
 
+public machine test_whole_array_view_borrows_until_the_consuming_call(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::run
+    crashes? Trap
+{
+    mutable resolved: |resolved_table|::ResolvedSyntaxSideTable;
+    mutable typed: |typed_table|::TypedSyntaxSideTable;
+    mutable program: |lowered_ir|::LoweredProgram;
+    build_constant_add_program(@mutable resolved, @mutable typed, @mutable program);
+    let token: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Token");
+    require_ok(token > 0 && (token as u64) <= program.records.length);
+    require_ok((token as u64) <= resolved.multiplicity.length);
+    resolved.multiplicity[(token - 1) as u64] = |semantics|::MULTIPLICITY_UNRESTRICTED;
+    program.records[(token - 1) as u64] = |lowered_ir|::SourceRecord::Fields { first: 0, count: 0 };
+    let element: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, token, 0, 0);
+    let array: u32 = |typed_table|::intern_array(@mutable typed.pool, element, |typed_table|::FixedArrayLength::Literal { value: 2 });
+    let slice: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_SLICE, element, 0, 0);
+    let shared: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, slice, |typed_table|::REF_ACCESS_SHARED, 0);
+    let helper: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "observe");
+    _ = |lowered_ir|::append_local(@mutable program, 101, shared, true, false);
+    let first: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STRUCT_INIT, element, 0, 0, 0);
+    let second: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_STRUCT_INIT, element, 0, 0, 0);
+    require_ok(|lowered_ir|::append_arg(@mutable program, first));
+    require_ok(|lowered_ir|::append_arg(@mutable program, second));
+    let items: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_ARRAY_INIT, array, 0, 2, 2);
+    let loan: u32 = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_COLLECTION_WINDOW, shared, items, 0, 0);
+    require_ok(|lowered_ir|::append_arg(@mutable program, loan));
+    _ = |lowered_ir|::append_inst(@mutable program, 1, |lowered_ir|::OP_CALL, |typed_table|::TYPE_UNIT, 2, 2, 1);
+    let observe: u32 = |lowered_ir|::append_block(@mutable program);
+    |lowered_ir|::set_block_terminator(@mutable program, observe, |lowered_ir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[1] = |lowered_ir|::LoweredMachine {
+        sym_id: helper,
+        spec_id: 2,
+        param_start: 0,
+        param_count: 1,
+        local_start: 0,
+        local_count: 1,
+        return_type: |typed_table|::TYPE_UNIT,
+        entry_block: observe,
+        block_start: 1,
+        block_count: 1
+    };
+    program.machine_count = 2;
+    mutable verdict: |checked_verdict|::CheckedProgramVerdict;
+    |checked_verdict|::init_checked_verdict(@mutable verdict);
+    verdict.admitted = true;
+    verdict.exact_arithmetic_proved[2] = true;
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.struct_op_count == 6 && bufs.workspace.input.struct_op_result_count == 4);
+    let op: |canonical_publish|::PublishedStructOp = bufs.workspace.input.struct_ops[3];
+    require_ok(op.op_tag == |structural|::OP_ESTABLISH_ELEMENT_VIEW && op.sub_tag == |structural|::ELEMENT_VIEW_REGION_WHOLE_COLLECTION);
+    require_ok(op.id_a == 4 && op.id_b == 1 && op.count_a == 1 && op.first_a == 0);
+    require_ok(bufs.workspace.input.struct_arg_count == 2 && bufs.workspace.input.struct_args[0].place_id == 3);
+    require_ok(bufs.workspace.input.struct_args[0].access == |declaration|::ACCESS_SHARED_BORROW);
+    let descriptor: u64 = bufs.workspace.input.struct_op_results[3].structural_type;
+    let formal: u64 = bufs.workspace.input.structural_params[0].structural_type;
+    require_ok(descriptor != formal && descriptor > 0 && descriptor <= bufs.workspace.input.structural_types.length);
+    require_ok(formal > 0 && formal <= bufs.workspace.input.structural_types.length);
+    let row: |canonical_publish|::PublishedStructuralTypeSpec = bufs.workspace.input.structural_types[descriptor - 1];
+    require_ok(row.shape_tag == |type_wire|::TAG_ELEMENT_VIEW && row.has_target_access && row.target_access == |declaration|::ACCESS_SHARED_BORROW);
+    require_ok(row.target_type == op.id_b && !bufs.workspace.input.structural_types[formal - 1].has_target_access);
+    require_ok(bufs.workspace.input.struct_ops[4].op_tag == |structural|::OP_CALL_UNIT && bufs.workspace.input.struct_args[1].place_id == 4);
+    require_ok(bufs.workspace.input.struct_args[1].access == |declaration|::ACCESS_SHARED_BORROW);
+    require_ok(bufs.workspace.input.struct_ops[5].op_tag == |structural|::OP_RELEASE_REFERENCE && bufs.workspace.input.struct_ops[5].id_a == 4);
+    // Like a dependency registration, an owned result survives the end of the borrow.
+    require_ok(loan == 7 && program.inst_count == 8);
+    program.insts[7].type_id = element;
+    program.machines[1].return_type = element;
+    let result: u32 = |lowered_ir|::append_inst(@mutable program, observe, |lowered_ir|::OP_STRUCT_INIT, element, 0, 0, 0);
+    |lowered_ir|::set_block_terminator(@mutable program, observe, |lowered_ir|::TERM_RETURN, result, 0, 0, 0);
+    require_ok(|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    require_ok(bufs.workspace.input.struct_ops[4].op_tag == |structural|::OP_CALL_STRUCTURAL && bufs.workspace.input.struct_op_results[4].place_id == 5);
+    require_ok(bufs.workspace.input.struct_ops[5].op_tag == |structural|::OP_RELEASE_REFERENCE && bufs.workspace.input.struct_ops[5].id_a == 4);
+    // A nonempty range operand needs bounds evidence. A record is not an array.
+    program.insts[6].imm_u64 = 1;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+    program.insts[6].imm_u64 = 0;
+    program.insts[6].arg_a = first;
+    require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved, @typed, @program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
 public machine test_fixed_array_places_and_constant_projections(
     bufs: @mutable CanonicalPsiartTestBufs
 )
