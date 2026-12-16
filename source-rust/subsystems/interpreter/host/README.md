@@ -29,9 +29,11 @@ streamed output and WASI preview1/preview2 I/O. These may wait on the
 external environment. Both versions of WASI can read host stdin.
 Fact `11` covers captured output, invocation-owned allocation and virtual
 memory, local WASI operations and `WasmMemory::grow_pages`. Fact `12`
-requires a generated field accessor in a checked access-view plan or a
-placement operation with a matching resolved lifecycle plan. Neither can
-have an installed provider or host binding. Other unbound slots retain
+covers a checked generated field accessor, placement with a matching
+lifecycle plan, or sealed run storage. Run initialization, borrowed views
+and retirement require the interpreter's byte or plain element contracts
+and the same invocation's installed storage resolver. A provider, host
+binding or competing supply prevents local admission. Other unbound slots retain
 fact `253` and cannot occur in a live body. A timer poll
 or wait requires zero descriptors and a nonnegative duration
 representable in nanoseconds. It refuses a busy clock.
