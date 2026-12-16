@@ -63,12 +63,11 @@ public machine project(
                     mutable projected: |contents|::Aggregate;
                     transition {
                         count == 0 || count > layout.length || start == 0 || start >= end || end > row.payload_end || row.payload_end > semantic.length -> false,
-                        !read_fields(semantic, identities, start, end, @mutable layout[..count], 0) -> false,
+                        !read_fields(semantic, identities, start, end, @mutable layout[..], 0, count) -> false,
                         !|contents|::project(query, result_type, semantic, @layout[..count], answer, payload, @mutable projected) -> false,
-                        projected.count != count || projected.structural_type != result_type || count > projected.fields.length || count > output.fields.length ->
-                            false,
+                        projected.count != count || projected.structural_type != result_type -> false,
+                        !copy_fields(@projected.fields[..], @mutable output.fields[..], count) -> false,
                         _ -> {
-                            copy_fields(@projected.fields[..count], @mutable output.fields[..count], 0);
                             output.count = count;
                             output.structural_type = result_type;
                             output.serial = call.serial;
@@ -84,14 +83,15 @@ public machine project(
 machine copy_fields(
     cells: @[|contents|::Cell],
     fields: @mutable [|aggregate|::Field],
-    index: u64
-)
-    requires index <= cells.length && cells.length == fields.length
-    terminates by cells.length - index
+    count: u64
+) -> bool
+    terminates by count
 {
-    transition index < cells.length {
-        false -> {},
-        true -> {
+    transition {
+        count == 0 -> true,
+        count > cells.length || count > fields.length -> false,
+        _ -> {
+            let index: u64 = count - 1;
             let cell: |contents|::Cell = cells[index];
             let value: |aggregate|::Value = match cell.contents {
                 |contents|::Contents::Bytes { span } -> |aggregate|::Value::Bytes { offset: span.start, length: span.len },
@@ -99,7 +99,7 @@ machine copy_fields(
                 |contents|::Contents::Boolean { value as flag } -> |aggregate|::Value::Boolean { value: flag }
             };
             fields[index] = |aggregate|::Field { id: cell.id, value: value };
-            copy_fields(cells, fields, index + 1)
+            copy_fields(cells, fields, index)
         }
     }
 }
@@ -147,14 +147,16 @@ machine read_fields(
     offset: u64,
     end: u64,
     layout: @mutable [|contents|::Field],
-    index: u64
+    index: u64,
+    remaining: u64
 ) -> bool
-    requires index <= layout.length && end <= semantic.length
-    terminates by layout.length - index
+    terminates by remaining
 {
     mutable field: |fields|::FieldDeclaration;
     transition {
-        index == layout.length -> offset == end,
+        end > semantic.length -> false,
+        remaining == 0 -> offset == end,
+        index >= layout.length -> false,
         offset >= end || |fields|::decode_field(@semantic[..end], offset, @mutable field) != |codec|::CODEC_OK -> false,
         _ -> {
             let id: u64 = field.header.identity as u64;
@@ -171,7 +173,7 @@ machine read_fields(
                                 name: |views|::FieldSpan { offset: name.start, length: name.end - name.start },
                                 shape: kind
                             };
-                            read_fields(semantic, identities, field.end, end, layout, index + 1)
+                            read_fields(semantic, identities, field.end, end, layout, index + 1, remaining - 1)
                         }
                     }
                 }
