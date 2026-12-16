@@ -450,3 +450,70 @@ fn loader_mapping_rejects_malformed_command_envelopes() {
         );
     }
 }
+
+#[test]
+fn loader_mapping_rejects_out_of_bounds_dyld_info_and_code_signature() {
+    let mut image = storage_image(13, 24, 16);
+    crate::codec_bytes::patch_encoded(&mut image.memory.text, 0, 0x9400_0000u32.to_le_bytes());
+    let imported = image.symbol_table.symbols.insert(FinalImageSymbol {
+        name: "_write".into(),
+        kind: SymbolKind::Import,
+        ..Default::default()
+    });
+    image.symbol_table.imports.insert(image::FinalImageImport {
+        symbol_handle: imported,
+        import: dylib_import(
+            TargetProfile::MacosArm64,
+            b"/usr/lib/libSystem.B.dylib",
+            "_write",
+        ),
+    });
+    image::test_support::install_imports(&mut image);
+    image
+        .relocation_table
+        .relocations
+        .insert(FinalImageRelocation {
+            section: FinalImageSection::Text,
+            byte_width: 4,
+            symbol_handle: imported,
+            kind: RelocationKind::Aarch64Branch26,
+            ..Default::default()
+        });
+    let original = super::emit_macho_executable(image).expect("emit import image");
+    validate_mapping(&original).expect("baseline import image passes");
+
+    let read_u32 =
+        |bytes: &[u8], off: usize| u32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
+    let mut cursor = 32usize;
+    let mut dyld_at = None;
+    let mut sig_at = None;
+    for _ in 0..read_u32(&original.bytes, 16) {
+        let cmd = read_u32(&original.bytes, cursor);
+        let size = read_u32(&original.bytes, cursor + 4) as usize;
+        if cmd == 0x8000_0022 {
+            dyld_at = Some(cursor);
+        } else if cmd == 0x1d {
+            sig_at = Some(cursor);
+        }
+        cursor += size;
+    }
+    let dyld = dyld_at.expect("LC_DYLD_INFO_ONLY command");
+    let sig = sig_at.expect("LC_CODE_SIGNATURE command");
+    let past_eof = (original.bytes.len() as u32) + 8;
+
+    for (label, offset, value) in [
+        ("rebase past EOF", dyld + 8, past_eof),
+        ("bind past EOF", dyld + 16, past_eof),
+        ("zero code signature size", sig + 12, 0u32),
+        ("code signature past EOF", sig + 8, past_eof),
+    ] {
+        let mut output = original.clone();
+        let mut bytes = output.bytes.to_vec();
+        crate::codec_bytes::patch_encoded(&mut bytes, offset, value.to_le_bytes());
+        output.bytes = bytes.into();
+        assert!(
+            validate_mapping(&output).is_err(),
+            "loader mapping should reject {label}"
+        );
+    }
+}

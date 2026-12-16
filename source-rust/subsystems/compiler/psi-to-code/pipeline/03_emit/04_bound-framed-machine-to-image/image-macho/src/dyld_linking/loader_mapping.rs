@@ -224,6 +224,14 @@ pub(crate) fn validate_macho_container_mapping(
                     }
                     entry_file_offset = Some(wide(command, 8)?);
                 }
+                if kind == 0x8000_0022 {
+                    let rebase_off = usize::try_from(word(command, 8)?).map_err(|_| invalid())?;
+                    let rebase_size = usize::try_from(word(command, 12)?).map_err(|_| invalid())?;
+                    let bind_off = usize::try_from(word(command, 16)?).map_err(|_| invalid())?;
+                    let bind_size = usize::try_from(word(command, 20)?).map_err(|_| invalid())?;
+                    region(bytes, rebase_off, rebase_size)?;
+                    region(bytes, bind_off, bind_size)?;
+                }
                 if kind == 0x2 {
                     let symoff = usize::try_from(word(command, 8)?).map_err(|_| invalid())?;
                     let nsyms = usize::try_from(word(command, 12)?).map_err(|_| invalid())?;
@@ -250,6 +258,14 @@ pub(crate) fn validate_macho_container_mapping(
                     {
                         return Err(invalid());
                     }
+                }
+                if kind == 0x1d {
+                    let sig_off = usize::try_from(word(command, 8)?).map_err(|_| invalid())?;
+                    let sig_size = usize::try_from(word(command, 12)?).map_err(|_| invalid())?;
+                    if sig_size == 0 {
+                        return Err(invalid());
+                    }
+                    region(bytes, sig_off, sig_size)?;
                 }
             }
         }
