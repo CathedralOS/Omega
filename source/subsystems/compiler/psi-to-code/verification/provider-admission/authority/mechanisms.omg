@@ -1,7 +1,7 @@
 // Role-tagged identities of physical terminal operations and canonical encoding.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/provider-admission/authority/mechanisms.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {backend_target}/target_profile.omg as tp;
 
 // TerminalMechanismIdentity variant discriminants (wire tags 0..=4).

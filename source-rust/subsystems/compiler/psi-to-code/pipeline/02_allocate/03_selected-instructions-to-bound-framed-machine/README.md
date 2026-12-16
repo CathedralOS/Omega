@@ -4,7 +4,7 @@
 [`SelectedBody`](../../../representations/selected-instructions/published), assigns
 physical homes, lowers the admitted allocation onto concrete physical
 alternatives, runs post-allocation optimizations, and publishes a sealed
-[`MachineBody`](../../../representations/post-allocation-machine/published).
+[`MachineBody`](../../../representations/post-allocation-machine/src/lib.rs).
 Its constructor requires the machine-body issuer; later stages cannot
 manufacture the product from bare plans.
 

@@ -5,9 +5,9 @@
 // observation_profile/{model.rs, derive.rs, wire.rs, observation_profile.rs}` 1:1.
 
 use loading_and_sections.omg as wire;
-use scalar_machine_body.omg as scalar;
+use codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_declaration_encoding}/wire.omg as record;
-use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/error.omg as err;
 
 // "omega.terminal.observation-profile.v2" (37 bytes).

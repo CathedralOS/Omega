@@ -1,8 +1,8 @@
-use descriptor_io_and_process.omg as proc;
+use io/descriptor_io_and_process.omg as proc;
 use host_imports_dispatch.omg as hid;
-use native_provider_original_homes.omg as npoh;
-use native_provider_shapes.omg as nps;
-use topology_and_wasm_intrinsics.omg as topo;
+use native_provider/native_provider_original_homes.omg as npoh;
+use native_provider/native_provider_shapes.omg as nps;
+use wasm/topology_and_wasm_intrinsics.omg as topo;
 
 public trait InterpreterHostImportsExtraTests {
     machine run()

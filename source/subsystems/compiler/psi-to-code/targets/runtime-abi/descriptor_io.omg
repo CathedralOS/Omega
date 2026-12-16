@@ -2,7 +2,7 @@
 // `DescriptorOperation`) shared by admission and host execution guards.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/runtime-abi/src/descriptor_io.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use runtime_abi.omg as ra;
 
 // DescriptorOperation tags.

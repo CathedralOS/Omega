@@ -6,11 +6,11 @@
 use codec.omg as legacy_codec;
 use codec_bytes.omg as cb;
 use cursor.omg as cur;
-use fnv1a.omg as fnv;
-use digest_encoder.omg as dde;
-use sha1_checked.omg as sha1;
-use sha256.omg;
-use blake3.omg as b3;
+use hashes/fnv1a.omg as fnv;
+use hashes/digest_encoder.omg as dde;
+use hashes/sha1_checked.omg as sha1;
+use hashes/sha256.omg;
+use hashes/blake3.omg as b3;
 use record_views.omg as rv;
 use tagged_vocabulary.omg as tv;
 use error_display.omg as ed;

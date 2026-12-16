@@ -1,10 +1,10 @@
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/lexer.omg;
-use arguments/arguments.omg as args;
-use commands/read_file.omg as input;
-use {cli_command_policies}/cli_command_policies.omg as cmd_policies;
-use {cli_subcommand_arguments}/cli_subcommand_arguments.omg as tokens;
+use arguments/invocation.omg as args;
+use read_file.omg as input;
+use {cli_command_policies}/policy.omg as cmd_policies;
+use {cli_options}/subcommands.omg as tokens;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/memory/extent.omg;

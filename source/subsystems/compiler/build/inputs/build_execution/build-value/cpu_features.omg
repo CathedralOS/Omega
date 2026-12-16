@@ -2,10 +2,10 @@
 // Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/build_value/cpu_features.rs` 1:1.
 
 use {backend_target}/target_profile.omg as tp;
-use {backend_target}/x86_features.omg as xf;
-use {backend_target}/aarch64_features.omg as af;
-use {backend_target}/simd_features.omg as sf;
-use {backend_target}/cpu_feature_policies.omg as cfp;
+use {backend_target}/features/x86_features.omg as xf;
+use {backend_target}/features/aarch64_features.omg as af;
+use {backend_target}/features/simd_features.omg as sf;
+use {backend_target}/features/cpu_feature_policies.omg as cfp;
 use {compiler_build_settings}/normalized_settings.omg as ns;
 
 // CPU feature decoding status codes (`cpu_features.rs`).

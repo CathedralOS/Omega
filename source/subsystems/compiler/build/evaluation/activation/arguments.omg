@@ -3,8 +3,8 @@
 // into the activation's span table, including duplicates and empty tokens.
 // Psi owns validation of the declared views and charging their backing.
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use {psi_artifact_wire}/semantic_prefix.omg as prefix;
-use {psi_artifact_wire}/structural_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
 use {wire}/record_views.omg as views;
 use {wire}/codec_bytes.omg as storage;
 

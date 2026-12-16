@@ -1,4 +1,4 @@
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;

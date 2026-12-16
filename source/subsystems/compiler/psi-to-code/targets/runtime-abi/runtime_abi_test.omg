@@ -1,9 +1,9 @@
 use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/cursor.omg as cur;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/numerics/integer_carrier.omg as ic;
-use {compiler_foundation}/semantic-records/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
 
 use runtime_abi.omg as ra;
 use activation_owners.omg as ao;

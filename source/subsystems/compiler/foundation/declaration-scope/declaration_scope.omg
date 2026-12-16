@@ -3,7 +3,7 @@
 // and `semantic-records/src/source/compiler_evaluation.rs::declaration_authority_request` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use source-provenance/source_provenance.omg as prov;
 
 public const SCOPE_MAX_PACKAGES: u64 = 64u64;

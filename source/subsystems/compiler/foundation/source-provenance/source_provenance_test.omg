@@ -1,6 +1,6 @@
 // Unit tests for `source/subsystems/compiler/foundation/source-provenance/`.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use source-provenance/source_provenance.omg as prov;
 
 public data ProvTestBufs {

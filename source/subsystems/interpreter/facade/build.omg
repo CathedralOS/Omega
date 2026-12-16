@@ -10,26 +10,26 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../embedding/boundary-inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../embedding/boundary-values" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../embedding/boundary-effects" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/activation-funding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/execution/activation-funding" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/execution-capabilities" }));
     // VM/processor dispatch, call frames, cleanup, block bindings, terminators, and components.
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/vm-and-processor" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/call-frames" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/frame-and-cleanup" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/block-bindings" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/terminators" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/calls-and-components" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/execution/vm-and-processor" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/execution/call-frames" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/execution/frame-and-cleanup" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/execution/block-bindings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/execution/terminators" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/execution/calls-and-components" }));
     // Memory custody, extents, references, storage, original homes, records, and structural operations.
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/custody" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/extents" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/references" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/storage" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../host/original-homes" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/record-constructors" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/record-operands" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/record-storage-bytes" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/structural-storage" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural-copy-observe" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural-establish-mutate" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/memory-custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/memory-extents" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/memory-references" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../memory/memory-storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/original-homes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/record-constructors" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/record-operands" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/record-storage-bytes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/structural-storage" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/structural-copy-observe" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instructions/structural/structural-establish-mutate" }));
     _ = builder.tests.group::<|iftest|::InterpreterFacadeTests::run>();
 }

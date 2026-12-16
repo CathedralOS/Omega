@@ -1,0 +1,1087 @@
+// expressions/postfix.rs::try_parse_static_machine_arguments. The enclosing
+// expression checkpoint owns all appends, including names and qualifiers.
+use {source_parser_token_input}/token_input.omg as input;
+use {source_parser_token_input}/literals.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/token_stream.omg as text;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg as punct;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use primary/paths.omg;
+use operators/operators.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+
+const LESS: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS;
+const GREATER: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
+const APOSTROPHE: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_APOSTROPHE;
+
+public data StaticCallArguments [copy] {
+    lifetimes: |rel|::PageHandleSpan;
+    arguments: |rel|::PageHandleSpan;
+}
+
+// Type operands and const expressions both publish a type reference.
+// The suspended list owns all earlier siblings until the outer >.
+public data TypeOperand [copy] {
+    selection: Selection;
+    list: ArgumentList;
+    cursor: |input|::ParserCursor;
+    as_value: bool;
+}
+
+// A suspended argument can belong to a later member of a selection.
+// The first list has no parent and no pending member path.
+data Selection [copy] {
+    separator: u64;
+    root: |values|::StaticSymbolApplication;
+    parent: |rel|::PageHandle;
+    path: |rel|::PageHandleSpan;
+}
+
+public data Result [copy] {
+    case TypeArgument(operand: TypeOperand);
+    case InvalidMember(separator: u64);
+    case Call(items: StaticCallArguments, opening: |input|::ParserCursor);
+    case Uninvoked(application: |values|::StaticSymbolApplication, end: u64, after: |input|::ParserCursor);
+    case Invalid;
+    case Incomplete;
+}
+
+public machine at_expression_arguments(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor
+) -> bool {
+    |input|::cursor_code(stream, cursor) == |input|::PUNCT_COLON_COLON && |input|::cursor_code(stream, |input|::cursor_advance(stream, cursor)) == LESS
+}
+
+// expressions/primary.rs::applied_requirement_member. Only a called
+// member transfers the receiver to the type parser. Keep the closing angle
+// separate from the following separator, which may have trivia before it.
+public data RequirementHead [copy] {
+    case Absent;
+    case Uninvoked(rest: |input|::ParserCursor);
+    case Called(separator: u64, head_end: u64, receiver_end: u64, target: |ids|::Identifier, rest: |input|::ParserCursor);
+}
+
+public machine try_applied_requirement_head(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32
+) -> RequirementHead {
+    transition after_static_path(stream, cursor, generation) {
+        PathEnd::Invalid -> RequirementHead::Absent,
+        PathEnd::Found { rest as separator,.. } -> {
+            transition at_expression_arguments(stream, separator) {
+                false -> RequirementHead::Absent,
+                true -> {
+                    transition |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, separator)) {
+                        |input|::StaticArgumentEnd::Closed { closing, rest } -> applied_requirement_member(stream, separator, closing, rest, generation),
+                        _ -> RequirementHead::Absent
+                    }
+                }
+            }
+        }
+    }
+}
+
+data PathEnd [copy] {
+    case Invalid;
+    case Found(rest: |input|::ParserCursor, single_member: bool);
+}
+
+// token_input/cursor.rs::after_static_path. The parser that owns the
+// operand records its qualifier and stores the members.
+machine after_static_path(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32
+) -> PathEnd {
+    transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+        |input|::FileQualifierResult::Expected { .. } -> PathEnd::Invalid,
+        |input|::FileQualifierResult::Taken { rest,.. } -> after_members(stream, rest, true, |tokens|::COMPACT_MAX_TOKENS)
+    }
+
+    machine after_members(
+        stream: @|tokens|::CompactTokenStream,
+        cursor: |input|::ParserCursor,
+        single_member: bool,
+        remaining: u64
+    ) -> PathEnd
+        terminates by remaining
+    {
+        let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+        transition {
+            !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) -> PathEnd::Invalid,
+            remaining > 0 && |input|::at_path_member(stream, rest) -> after_members(stream, |input|::cursor_advance(stream, rest), false, remaining - 1),
+            _ -> PathEnd::Found { rest: rest, single_member: single_member }
+        }
+    }
+}
+
+// Start at the end of the first application. Both a primary expression and
+// a static value operand can call a member further along the same path.
+machine applied_requirement_member(
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    closing: u64,
+    rest: |input|::ParserCursor,
+    generation: u32
+) -> RequirementHead {
+    let head_end: u64 = closing +| 1;
+    called_member(stream, rest, generation, separator.pos, head_end, head_end, |tokens|::COMPACT_MAX_TOKENS)
+}
+
+machine called_member(
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    generation: u32,
+    root: u64,
+    head_end: u64,
+    receiver_end: u64,
+    remaining: u64
+) -> RequirementHead
+    terminates by remaining
+{
+    transition remaining > 0 && |input|::at_path_member(stream, separator) {
+        false -> RequirementHead::Uninvoked { rest: separator },
+        true -> {
+            let start: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
+            transition |input|::take_identifier(stream, start, generation) {
+                |input|::IdentifierResult::Refused { .. } -> RequirementHead::Absent,
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    let boundary: |input|::StaticArgumentEnd = match at_expression_arguments(stream, rest) {
+                        true -> |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, rest)),
+                        false -> |input|::StaticArgumentEnd::Closed { closing: start.pos, rest: rest }
+                    };
+                    transition boundary {
+                        |input|::StaticArgumentEnd::Unclosed -> RequirementHead::Absent,
+                        |input|::StaticArgumentEnd::Closed { closing, rest as after } -> {
+                            transition |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
+                                true -> RequirementHead::Called {
+                                        separator: root,
+                                        head_end: head_end,
+                                        receiver_end: receiver_end,
+                                        target: member,
+                                        rest: rest
+                                    },
+                                false -> called_member(stream, after, generation, root, head_end, closing +| 1, remaining - 1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine try_parse_static_machine_arguments(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    generation: u32,
+    pending: @mutable Pending,
+    table: @mutable |values|::ExpressionTable,
+    callee: |rel|::PageHandle
+) -> Result {
+    let index: u64 = callee.arena_index as u64;
+    // A rewind shortens the published prefix without clearing its tail.
+    // The default handle requests only the argument list of an invoked call.
+    transition {
+        index > table.count || index > table.nodes.length || (index != 0 && callee.generation != generation) -> Result::Invalid,
+        index > 0 && table.nodes[index - 1] in |values|::ExpressionNode::Name ->
+            parse_application(source, stream, separator, generation, pending, table, SelectionPosition::Expression),
+        _ -> parse_static_argument_list(source, stream, separator, generation, pending, table, SelectionPosition::Expression, false)
+    }
+}
+
+// expressions/postfix.rs::SelectionPosition. Type applications open with
+// <, expression applications with ::<. Only names permit an uninvoked list.
+public data SelectionPosition [copy] {
+    case Expression;
+    case Type;
+    case Declaration;
+}
+
+// Keep the root beside its selected members on the static argument page.
+public data StaticSelectionResult [copy] {
+    case Parsed(selection: |rel|::PageHandle, rest: |input|::ParserCursor);
+    case Invalid(site: |input|::ParserCursor);
+    case Incomplete;
+}
+
+public machine parse_static_name_selection(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    position: SelectionPosition
+) -> StaticSelectionResult {
+    mutable pending: Pending;
+    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::LastMember) {
+        |paths|::PathResult::Full -> StaticSelectionResult::Incomplete,
+        |paths|::PathResult::Expected { site,.. } -> StaticSelectionResult::Invalid { site: site },
+        |paths|::PathResult::Parsed { members, rest,.. } -> {
+            transition parse_application(source, stream, rest, generation, @mutable pending, table, position) {
+                Result::Incomplete -> StaticSelectionResult::Incomplete,
+                Result::Uninvoked { application, after,.. } -> {
+                    transition application.member.arena_index != 0 && (position in SelectionPosition::Type || after.pos == cursor.end) {
+                        false -> StaticSelectionResult::Invalid { site: rest },
+                        true -> {
+                            let root: |values|::StaticMachineArgument = |values|::StaticMachineArgument::Name { path: members, application: application };
+                            let handle: |rel|::PageHandle = |values|::insert_static_argument(table, generation, root);
+                            transition handle.arena_index == 0 {
+                                true -> StaticSelectionResult::Incomplete,
+                                false -> StaticSelectionResult::Parsed { selection: handle, rest: after }
+                            }
+                        }
+                    }
+                },
+                _ -> StaticSelectionResult::Invalid { site: rest }
+            }
+        }
+    }
+}
+
+machine parse_application(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    generation: u32,
+    pending: @mutable Pending,
+    table: @mutable |values|::ExpressionTable,
+    position: SelectionPosition
+) -> Result {
+    let head: Result = parse_static_argument_list(source, stream, separator, generation, pending, table, position, true);
+    let limit: u64 = table.static_arguments.length;
+    finish_selection(source, stream, generation, pending, table, Selection { .. }, head, position, limit)
+}
+
+public machine parse_static_argument_list(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    generation: u32,
+    pending: @mutable Pending,
+    table: @mutable |values|::ExpressionTable,
+    position: SelectionPosition,
+    allows_selection: bool
+) -> Result {
+    let less: |input|::ParserCursor = match position {
+        SelectionPosition::Expression -> |input|::cursor_advance(stream, separator),
+        _ -> separator
+    };
+    transition |input|::after_static_argument_list(stream, less) {
+        |input|::StaticArgumentEnd::Unclosed -> Result::Invalid,
+        |input|::StaticArgumentEnd::Closed { rest,.. } -> {
+            // Only names can carry an application without a call. Check
+            // their arguments too, so malformed selections remain errors.
+            let invoked: bool = position in SelectionPosition::Expression && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN;
+            transition invoked || allows_selection {
+                false -> Result::Invalid,
+                true -> {
+                    let first: |input|::ParserCursor = |input|::cursor_advance(stream, less);
+                    let list: ArgumentList = ArgumentList {
+                        site: match {
+                            invoked -> ListSite::Call,
+                            position in SelectionPosition::Declaration -> ListSite::Declaration,
+                            position in SelectionPosition::Expression -> ListSite::Expression,
+                            _ -> ListSite::Type
+                        },
+                        root_first: pending.count,
+                        root_depth: pending.depth,
+                        first: pending.count,
+                        lifetime_base: table.lifetime_count,
+                        lifetime_end: table.lifetime_count,
+                        ..
+                    };
+                    let step: ArgumentStep = ArgumentStep::Read { cursor: first, list: list };
+                    let result: Result = run_arguments(source, stream, generation, table, pending, step, 3 * |tokens|::COMPACT_MAX_TOKENS);
+                    finish_pending(pending, list, result)
+                }
+            }
+        }
+    }
+}
+
+// expressions/postfix.rs::parse_name_selection. Immediate and resumed
+// operands finish the same list. Link each owner only after all its
+// arguments have been published, then continue at the next separator.
+machine finish_selection(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    pending: @mutable Pending,
+    table: @mutable |values|::ExpressionTable,
+    selection: Selection,
+    result: Result,
+    position: SelectionPosition,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    transition result {
+        Result::Invalid -> {
+            transition selection.path.count != 0 && position in SelectionPosition::Expression {
+                true -> Result::InvalidMember { separator: selection.separator },
+                false -> result
+            }
+        },
+        Result::TypeArgument { operand } -> {
+            mutable suspended: TypeOperand = operand;
+            suspended.selection = selection;
+            Result::TypeArgument { operand: suspended }
+        },
+        Result::Uninvoked { application, end, after } -> {
+            let first: bool = selection.path.count == 0;
+            mutable root: |values|::StaticSymbolApplication = match first {
+                true -> application,
+                false -> selection.root
+            };
+            let parent: |rel|::PageHandle = match first {
+                true -> |rel|::PageHandle { .. },
+                false ->
+                    |values|::insert_static_argument(
+                        table,
+                        generation,
+                        |values|::StaticMachineArgument::Name { path: selection.path, application: application }
+                    )
+            };
+            transition {
+                !first && (parent.arena_index == 0 || !attach_member(table, @mutable root, selection.parent, parent)) -> Result::Incomplete,
+                |input|::cursor_code(stream, after) != |input|::PUNCT_COLON_COLON -> Result::Uninvoked { application: root, end: end, after: after },
+                !|input|::at_path_member(stream, after) -> Result::Invalid,
+                remaining == 0 -> Result::Incomplete,
+                _ -> {
+                    let start: |input|::ParserCursor = |input|::cursor_advance(stream, after);
+                    transition |paths|::parse_path_handle_span(source, stream, start, generation, table, |paths|::PathSpelling::LastMember) {
+                        |paths|::PathResult::Expected { .. } -> Result::Invalid,
+                        |paths|::PathResult::Full -> Result::Incomplete,
+                        |paths|::PathResult::Parsed { name, members, rest } -> {
+                            let applied: bool = match position {
+                                SelectionPosition::Type -> |input|::cursor_code(stream, rest) == LESS,
+                                _ -> at_expression_arguments(stream, rest)
+                            };
+                            let next: Result = match {
+                                applied -> parse_static_argument_list(source, stream, rest, generation, pending, table, position, true),
+                                !(position in SelectionPosition::Type) && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN -> Result::Incomplete,
+                                _ -> Result::Uninvoked {
+                                        application: |values|::StaticSymbolApplication { .. },
+                                        end: name.source_span.span.end,
+                                        after: rest
+                                    }
+                            };
+                            let owner: Selection = Selection {
+                                root: root,
+                                parent: parent,
+                                path: members,
+                                separator: rest.pos
+                            };
+                            finish_selection(source, stream, generation, pending, table, owner, next, position, remaining - 1)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> result
+    }
+}
+
+machine attach_member(
+    table: @mutable |values|::ExpressionTable,
+    root: @mutable |values|::StaticSymbolApplication,
+    parent: |rel|::PageHandle,
+    member: |rel|::PageHandle
+) -> bool {
+    let index: u64 = parent.arena_index as u64;
+    transition {
+        index == 0 -> {
+            root.member = member;
+            true
+        },
+        index > table.static_arguments.length -> false,
+        _ -> {
+            transition table.static_arguments[index - 1] {
+                |values|::StaticMachineArgument::Name { path, application } -> {
+                    mutable linked: |values|::StaticSymbolApplication = application;
+                    linked.member = member;
+                    table.static_arguments[index - 1] = |values|::StaticMachineArgument::Name { path: path, application: linked };
+                    true
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// A path may be an inline name, the head of a type or part of a value.
+data Route [copy] {
+    case Inline;
+    case Type;
+    case Value;
+}
+
+// expressions/postfix.rs::application_starts_value. Direct calls need no
+// member lookup. Otherwise inspect the token after the last selection.
+machine application_starts_value(
+    stream: @|tokens|::CompactTokenStream,
+    separator: |input|::ParserCursor,
+    closing: u64,
+    after: |input|::ParserCursor,
+    generation: u32
+) -> bool {
+    transition |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
+        true -> true,
+        false -> {
+            match applied_requirement_member(stream, separator, closing, after, generation) {
+                RequirementHead::Called { .. } -> true,
+                RequirementHead::Uninvoked { rest } -> |operators|::is_arithmetic_punctuation(|input|::cursor_code(stream, rest)),
+                RequirementHead::Absent -> false
+            }
+        }
+    }
+}
+
+machine path_route(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32
+) -> Route {
+    transition after_static_path(stream, cursor, generation) {
+        PathEnd::Invalid -> Route::Value,
+        PathEnd::Found { rest, single_member } -> {
+            let tail: u8 = |input|::cursor_code(stream, rest);
+            transition {
+                tail == GREATER || tail == |input|::PUNCT_COMMA || tail == LESS -> Route::Inline,
+                single_member && tail == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT -> {
+                    // A complete evidence projection needs no path members.
+                    let member: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    let after: u8 = |input|::cursor_code(stream, |input|::cursor_advance(stream, member));
+                    match |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, member)) && (after == GREATER || after == |input|::PUNCT_COMMA) {
+                        true -> Route::Inline,
+                        false -> Route::Value
+                    }
+                },
+                at_expression_arguments(stream, rest) -> {
+                    transition |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, rest)) {
+                        |input|::StaticArgumentEnd::Closed { closing, rest as after } -> {
+                            match application_starts_value(stream, rest, closing, after, generation) {
+                                true -> Route::Value,
+                                false -> Route::Inline
+                            }
+                        },
+                        _ -> Route::Inline
+                    }
+                },
+                tail == |input|::PUNCT_LEFT_BRACKET -> Route::Type,
+                |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, rest.pos)), "in") -> Route::Type,
+                _ -> Route::Value
+            }
+        }
+    }
+}
+
+// A failed value probe leaves the member name intact. A committed
+// type error rejects the whole selection at its original separator.
+public machine rejected_operand_site(
+    stream: @|tokens|::CompactTokenStream,
+    operand: TypeOperand,
+    original: |input|::ParserCursor
+) -> |input|::ParserCursor {
+    let retried: bool = operand.as_value || |input|::cursor_code(stream, operand.cursor) == |input|::PUNCT_LEFT_BRACKET;
+    mutable site: |input|::ParserCursor = original;
+    match retried && operand.selection.path.count != 0 {
+        true -> {
+            site.pos = operand.selection.separator;
+        },
+        false -> {}
+    };
+    site
+}
+
+public machine is_expression_selection(
+    operand: TypeOperand
+) -> bool {
+    operand.list.site in ListSite::Expression
+}
+
+public machine finish_operand(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    pending: @mutable Pending,
+    table: @mutable |values|::ExpressionTable,
+    operand: TypeOperand,
+    argument: |values|::StaticMachineArgument,
+    generation: u32,
+    rest: |input|::ParserCursor
+) -> Result {
+    let value: Taken = Taken::Value { item: argument, rest: rest };
+    let step: ArgumentStep = store_argument(stream, generation, table, pending, value, operand.list);
+    let result: Result = run_arguments(source, stream, generation, table, pending, step, 3 * |tokens|::COMPACT_MAX_TOKENS);
+    let completed: Result = finish_pending(pending, operand.list, result);
+    transition is_expression_selection(operand) {
+        false -> completed,
+        true -> {
+            let limit: u64 = table.static_arguments.length;
+            finish_selection(source, stream, generation, pending, table, operand.selection, completed, SelectionPosition::Expression, limit)
+        }
+    }
+}
+
+machine finish_list(
+    stream: @|tokens|::CompactTokenStream,
+    closing: |input|::ParserCursor,
+    after: |input|::ParserCursor,
+    invoked: bool,
+    arguments: |rel|::PageHandleSpan,
+    lifetimes: |rel|::PageHandleSpan
+) -> Result {
+    transition invoked {
+        true -> Result::Call {
+                items: StaticCallArguments { arguments: arguments, lifetimes: lifetimes },
+                opening: after
+            },
+        false ->
+            Result::Uninvoked {
+                application: |values|::StaticSymbolApplication { arguments: arguments, lifetime_arguments: lifetimes, .. },
+                end: |tokens|::stream_span(stream, closing.pos).end as u64,
+                after: after
+            }
+    }
+}
+
+// Each list owns a pending suffix. Children publish first so a call
+// inside a constant cannot split the parent's argument span.
+data ListSite [copy] {
+    case Call;
+    case Declaration;
+    case Expression;
+    case Type;
+}
+
+public data ArgumentList [copy] {
+    site: ListSite;
+    root_first: u64;
+    root_depth: u64;
+    first: u64;
+    lifetime_base: u32;
+    lifetime_end: u32;
+    owner_count: u64;
+}
+
+public data Pending {
+    items: [|values|::StaticMachineArgument; 128];
+    ends: [u32; 128];
+    count: u64;
+    parents: [ArgumentList; 128];
+    depth: u64;
+}
+
+data ArgumentStep [copy] {
+    case Read(cursor: |input|::ParserCursor, list: ArgumentList);
+    case Suffix(cursor: |input|::ParserCursor, list: ArgumentList);
+    case Stop(result: Result);
+}
+
+machine copy_arguments(
+    items: @[|values|::StaticMachineArgument],
+    destination: @mutable [|values|::StaticMachineArgument],
+    ends: @[u32],
+    out_ends: @mutable [u32],
+    index: u64
+)
+    requires index <= items.length, items.length == destination.length, ends.length == items.length, out_ends.length == items.length
+    terminates by items.length - index
+{
+    transition index == items.length {
+        true -> {},
+        false -> {
+            destination[index] = items[index];
+            out_ends[index] = ends[index];
+            copy_arguments(items, destination, ends, out_ends, index + 1)
+        }
+    }
+}
+
+// Only a suspended type operand owns pending rows across this boundary.
+// A refused list may already have appended children before its root fills.
+machine finish_pending(
+    pending: @mutable Pending,
+    list: ArgumentList,
+    result: Result
+) -> Result {
+    match result {
+        Result::TypeArgument { .. } -> {},
+        _ -> {
+            pending.count = list.root_first;
+            pending.depth = list.root_depth;
+        }
+    };
+    result
+}
+
+machine run_arguments(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    step: ArgumentStep,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    transition step {
+        ArgumentStep::Stop { result } -> result,
+        _ -> {
+            transition remaining > 0 {
+                false -> Result::Incomplete,
+                true -> {
+                    let next: ArgumentStep = match step {
+                        ArgumentStep::Read { cursor, list } -> read_argument(source, stream, cursor, generation, table, pending, list),
+                        ArgumentStep::Suffix { cursor, list } -> argument_suffix(stream, cursor, generation, table, pending, list),
+                        _ -> step
+                    };
+                    run_arguments(source, stream, generation, table, pending, next, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+machine read_argument(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    list: ArgumentList
+) -> ArgumentStep {
+    let head: u8 = |input|::cursor_code(stream, cursor);
+    let can_suspend: bool = !(list.site in ListSite::Type) && list.owner_count == 0;
+    transition {
+        head == APOSTROPHE -> read_lifetime(stream, cursor, generation, table, pending, list),
+        head >= |tokens|::INT_BASE && head < |tokens|::FLOAT_BASE -> {
+            // expressions/postfix.rs::try_parse_static_argument. Only a standalone
+            // integer is decoded here. The expression parser owns a larger value.
+            let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            let tail: u8 = |input|::cursor_code(stream, rest);
+            transition can_suspend && tail != GREATER && tail != |input|::PUNCT_COMMA {
+                true -> suspend_operand(list, cursor, Route::Value),
+                false -> {
+                    let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, cursor.pos);
+                    transition |literals|::parse_integer_literal(source, span, |tokens|::decode_integer_literal_kind(head), rest) {
+                        |literals|::IntegerResult::Taken { value, digits,.. } -> {
+                            let item: |values|::StaticMachineArgument = |values|::StaticMachineArgument::ConstLiteral { value: value, digits: digits };
+                            store_argument(stream, generation, table, pending, Taken::Value { item: item, rest: rest }, list)
+                        },
+                        _ -> ArgumentStep::Stop { result: Result::Invalid }
+                    }
+                }
+            }
+        },
+        head == |input|::PUNCT_LEFT_BRACKET || head == |tokens|::PUNCT_BASE + |punct|::PUNCT_AT -> {
+            transition can_suspend {
+                true -> suspend_operand(list, cursor, Route::Type),
+                false -> ArgumentStep::Stop { result: Result::Incomplete }
+            }
+        },
+        can_suspend && head != |input|::PUNCT_PIPE && !|tokens|::compact_is_identifier_for_parser(head) -> suspend_operand(list, cursor, Route::Value),
+        _ -> {
+            let route: Route = match can_suspend {
+                true -> path_route(source, stream, cursor, generation),
+                false -> Route::Inline
+            };
+            transition route {
+                Route::Inline -> {
+                    let taken: Taken = take_path_argument(source, stream, cursor, generation, table);
+                    store_argument(stream, generation, table, pending, taken, list)
+                },
+                _ -> suspend_operand(list, cursor, route)
+            }
+        }
+    }
+}
+
+machine suspend_operand(
+    list: ArgumentList,
+    cursor: |input|::ParserCursor,
+    route: Route
+) -> ArgumentStep {
+    ArgumentStep::Stop {
+        result: Result::TypeArgument {
+            operand: TypeOperand {
+                list: list,
+                cursor: cursor,
+                as_value: route in Route::Value,
+                ..
+            }
+        }
+    }
+}
+
+// Lifetimes precede every operand and cannot take a member or application.
+// Keep the end on this list before any nested list appends its lifetimes.
+machine read_lifetime(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    list: ArgumentList
+) -> ArgumentStep {
+    let slot: u32 = table.lifetime_count;
+    transition {
+        pending.count != list.first -> ArgumentStep::Stop { result: Result::Invalid },
+        slot >= 4294967295u32 || (slot as u64) >= table.lifetimes.length -> ArgumentStep::Stop { result: Result::Incomplete },
+        _ -> {
+            transition |input|::take_identifier(stream, |input|::cursor_advance(stream, cursor), generation) {
+                |input|::IdentifierResult::Refused { .. } -> ArgumentStep::Stop { result: Result::Invalid },
+                |input|::IdentifierResult::Taken { member, rest } -> {
+                    let comma: bool = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+                    let next: |input|::ParserCursor = match comma {
+                        true -> |input|::cursor_advance(stream, rest),
+                        false -> rest
+                    };
+                    table.lifetimes[slot as u64] = member;
+                    table.lifetime_count = slot + 1u32;
+                    mutable current: ArgumentList = list;
+                    current.lifetime_end = table.lifetime_count;
+                    transition {
+                        |input|::cursor_code(stream, next) == GREATER ->
+                            finish_arguments(stream, next, generation, pending, current, |rel|::PageHandleSpan { .. }),
+                        comma -> ArgumentStep::Read { cursor: next, list: current },
+                        _ -> ArgumentStep::Stop { result: Result::Invalid }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine store_argument(
+    stream: @|tokens|::CompactTokenStream,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    taken: Taken,
+    list: ArgumentList
+) -> ArgumentStep {
+    let slot: u64 = pending.count;
+    transition taken {
+        Taken::Invalid -> ArgumentStep::Stop { result: Result::Invalid },
+        Taken::Incomplete -> ArgumentStep::Stop { result: Result::Incomplete },
+        Taken::Value { item, rest } -> {
+            // At a delimiter only selected members still need linking.
+            // Keep the final operand out of the pending sibling prefix.
+            let comma: bool = list.owner_count == 0 && |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
+            let next: |input|::ParserCursor = match comma {
+                true -> |input|::cursor_advance(stream, rest),
+                false -> rest
+            };
+            transition {
+                list.owner_count == 0 && |input|::cursor_code(stream, next) == GREATER -> close_arguments(stream, next, generation, table, pending, list, item),
+                slot >= pending.items.length -> ArgumentStep::Stop { result: Result::Incomplete },
+                _ -> {
+                    pending.items[slot] = item;
+                    pending.ends[slot] = |tokens|::stream_span(stream, rest.pos).start;
+                    pending.count = slot + 1;
+                    match comma {
+                        true -> ArgumentStep::Read { cursor: next, list: list },
+                        false -> ArgumentStep::Suffix { cursor: rest, list: list }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Members after an application belong to that argument, never to its
+// sibling span. Publish from the last member back towards the root.
+machine link_members(
+    pending: @mutable Pending,
+    table: @mutable |values|::ExpressionTable,
+    generation: u32,
+    owner_count: u64,
+    count: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        owner_count == 0 || count == owner_count -> true,
+        count < 2 || count > pending.items.length -> false,
+        _ -> {
+            transition pending.items[count - 2] {
+                |values|::StaticMachineArgument::Name { path, application } -> {
+                    let member: |rel|::PageHandle = |values|::insert_static_argument(table, generation, pending.items[count - 1]);
+                    mutable linked: |values|::StaticSymbolApplication = application;
+                    linked.member = member;
+                    pending.items[count - 2] = |values|::StaticMachineArgument::Name { path: path, application: linked };
+                    pending.count = count - 1;
+                    transition member.arena_index == 0 {
+                        true -> false,
+                        false -> link_members(pending, table, generation, owner_count, count - 1)
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// In argument position both Name<T> and Name::<T> apply the name.
+// After the list only a path member can extend this same argument.
+machine extend_argument(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    pending: @mutable Pending,
+    list: ArgumentList,
+    lifetime_base: u32
+) -> ArgumentStep {
+    let count: u64 = pending.count;
+    let depth: u64 = pending.depth;
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+    transition {
+        count <= list.first || count > pending.items.length -> ArgumentStep::Stop { result: Result::Invalid },
+        _ -> {
+            transition pending.items[count - 1] {
+                |values|::StaticMachineArgument::Name { application,.. } -> {
+                    let applied: bool = |values|::has_application(application);
+                    let head: u8 = |input|::cursor_code(stream, after);
+                    transition {
+                        |input|::at_path_member(stream, cursor) -> {
+                            transition applied && (|tokens|::compact_is_identifier_for_parser(head) || head == |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE) {
+                                false -> ArgumentStep::Stop { result: Result::Invalid },
+                                true -> {
+                                    mutable chain: ArgumentList = list;
+                                    match chain.owner_count == 0 {
+                                        true -> {
+                                            chain.owner_count = count;
+                                        },
+                                        false -> {}
+                                    };
+                                    ArgumentStep::Read { cursor: after, list: chain }
+                                }
+                            }
+                        },
+                        applied -> ArgumentStep::Stop { result: Result::Invalid },
+                        depth >= pending.parents.length -> ArgumentStep::Stop { result: Result::Incomplete },
+                        _ -> {
+                            let first: |input|::ParserCursor = match |input|::cursor_code(stream, cursor) == LESS {
+                                true -> after,
+                                false -> |input|::cursor_advance(stream, after)
+                            };
+                            pending.parents[depth] = list;
+                            pending.depth = depth + 1;
+                            ArgumentStep::Read {
+                                cursor: first,
+                                list: ArgumentList {
+                                    site: list.site,
+                                    root_first: list.root_first,
+                                    root_depth: list.root_depth,
+                                    first: count,
+                                    lifetime_base: lifetime_base,
+                                    lifetime_end: lifetime_base,
+                                    ..
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> ArgumentStep::Stop { result: Result::Invalid }
+            }
+        }
+    }
+}
+
+machine argument_suffix(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    list: ArgumentList
+) -> ArgumentStep {
+    let count: u64 = pending.count;
+    let code: u8 = |input|::cursor_code(stream, cursor);
+    transition {
+        code == LESS || code == |input|::PUNCT_COLON_COLON -> extend_argument(stream, cursor, pending, list, table.lifetime_count),
+        code == |input|::PUNCT_LEFT_PAREN -> ArgumentStep::Stop { result: Result::Incomplete },
+        !link_members(pending, table, generation, list.owner_count, count) -> ArgumentStep::Stop { result: Result::Incomplete },
+        _ -> {
+            let closing: |input|::ParserCursor = match code == |input|::PUNCT_COMMA {
+                true -> |input|::cursor_advance(stream, cursor),
+                false -> cursor
+            };
+            transition {
+                |input|::cursor_code(stream, closing) == GREATER -> {
+                    // Linking an application leaves its root on the stack.
+                    let end: u64 = pending.count;
+                    transition end > list.first && end <= pending.items.length {
+                        false -> ArgumentStep::Stop { result: Result::Incomplete },
+                        true -> {
+                            let last: |values|::StaticMachineArgument = pending.items[end - 1];
+                            pending.count = end - 1;
+                            close_arguments(stream, closing, generation, table, pending, list, last)
+                        }
+                    }
+                },
+                code == |input|::PUNCT_COMMA -> {
+                    let end: u64 = pending.count;
+                    match end > 0 && end <= pending.ends.length {
+                        true -> {
+                            pending.ends[end - 1] = |tokens|::stream_span(stream, cursor.pos).start;
+                        },
+                        false -> {}
+                    };
+                    mutable next: ArgumentList = list;
+                    next.owner_count = 0;
+                    ArgumentStep::Read { cursor: closing, list: next }
+                },
+                _ -> ArgumentStep::Stop { result: Result::Invalid }
+            }
+        }
+    }
+}
+
+// Reserve the prefix and the final argument together. A full page must
+// never expose a partial sibling span to the enclosing application.
+machine close_arguments(
+    stream: @|tokens|::CompactTokenStream,
+    closing: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable,
+    pending: @mutable Pending,
+    list: ArgumentList,
+    last: |values|::StaticMachineArgument
+) -> ArgumentStep {
+    let first: u64 = list.first;
+    let end: u64 = pending.count;
+    let base: u64 = table.static_count as u64;
+    transition first <= end && end <= pending.items.length {
+        false -> ArgumentStep::Stop { result: Result::Incomplete },
+        true -> {
+            let last_slot: u64 = base + (end - first);
+            transition last_slot < table.static_arguments.length && last_slot < 4294967295 {
+                false -> ArgumentStep::Stop { result: Result::Incomplete },
+                true -> {
+                    match first < end {
+                        true ->
+                            copy_arguments(
+                                @pending.items[first..end],
+                                @mutable table.static_arguments[base..last_slot],
+                                @pending.ends[first..end],
+                                @mutable table.static_argument_ends[base..last_slot],
+                                0
+                            ),
+                        false -> {}
+                    };
+                    table.static_arguments[last_slot] = last;
+                    table.static_argument_ends[last_slot] = |tokens|::stream_span(stream, closing.pos).start;
+                    pending.count = first;
+                    table.static_count = (last_slot + 1) as u32;
+                    let arguments: |rel|::PageHandleSpan = span(base as u32, table.static_count, generation);
+                    finish_arguments(stream, closing, generation, pending, list, arguments)
+                }
+            }
+        }
+    }
+}
+
+// A nested application attaches to the same pending owner whether its
+// arguments were copied from scratch or written directly to the page.
+machine finish_arguments(
+    stream: @|tokens|::CompactTokenStream,
+    closing: |input|::ParserCursor,
+    generation: u32,
+    pending: @mutable Pending,
+    list: ArgumentList,
+    arguments: |rel|::PageHandleSpan
+) -> ArgumentStep {
+    let first: u64 = list.first;
+    let depth: u64 = pending.depth;
+    let lifetimes: |rel|::PageHandleSpan = span(list.lifetime_base, list.lifetime_end, generation);
+    let after: |input|::ParserCursor = |input|::cursor_advance(stream, closing);
+    transition {
+        depth == list.root_depth -> ArgumentStep::Stop {
+                result: finish_list(stream, closing, after, list.site in ListSite::Call, arguments, lifetimes)
+            },
+        depth > 0 && depth <= pending.parents.length && first > 0 && first <= pending.items.length -> {
+            transition pending.items[first - 1] {
+                |values|::StaticMachineArgument::Name { path,.. } -> {
+                    let application: |values|::StaticSymbolApplication = |values|::StaticSymbolApplication {
+                        arguments: arguments,
+                        lifetime_arguments: lifetimes,
+                        ..
+                    };
+                    pending.items[first - 1] = |values|::StaticMachineArgument::Name { path: path, application: application };
+                    pending.depth = depth - 1;
+                    ArgumentStep::Suffix { cursor: after, list: pending.parents[depth - 1] }
+                },
+                _ -> ArgumentStep::Stop { result: Result::Invalid }
+            }
+        },
+        _ -> ArgumentStep::Stop { result: Result::Incomplete }
+    }
+}
+
+machine span(
+    base: u32,
+    end: u32,
+    generation: u32
+) -> |rel|::PageHandleSpan {
+    transition end > base && base < 4294967295u32 {
+        false -> |rel|::PageHandleSpan { .. },
+        true -> |rel|::PageHandleSpan {
+                start: |rel|::PageHandle { arena_index: base + 1u32, generation: generation },
+                count: end - base
+            }
+    }
+}
+
+data Taken [copy] {
+    case Value(item: |values|::StaticMachineArgument, rest: |input|::ParserCursor);
+    case Invalid;
+    case Incomplete;
+}
+
+machine take_path_argument(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    table: @mutable |values|::ExpressionTable
+) -> Taken {
+    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::StaticArgument) {
+        |paths|::PathResult::Expected { .. } -> Taken::Invalid,
+        |paths|::PathResult::Full -> Taken::Incomplete,
+        |paths|::PathResult::Parsed { name, members, rest } -> {
+            transition members.start.arena_index == 0 {
+                false -> Taken::Value {
+                        item: |values|::StaticMachineArgument::Name { path: members, .. },
+                        rest: rest
+                    },
+                true -> projection(stream, rest, generation, name)
+            }
+        }
+    }
+}
+
+machine projection(
+    stream: @|tokens|::CompactTokenStream,
+    dot: |input|::ParserCursor,
+    generation: u32,
+    term: |ids|::Identifier
+) -> Taken {
+    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, dot), generation) {
+        |input|::IdentifierResult::Refused { .. } -> Taken::Invalid,
+        |input|::IdentifierResult::Taken { member, rest } ->
+            Taken::Value {
+                item: |values|::StaticMachineArgument::EvidenceProjection { term: term, member: member },
+                rest: rest
+            }
+    }
+}

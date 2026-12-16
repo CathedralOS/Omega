@@ -1,0 +1,79 @@
+// File-alias uses on the importing syntax page, in source order within each import.
+use storage/relocation.omg as rel;
+
+// A file can use an alias at every path head. Keep the expression
+// checkpoint, declaration collector and grouped import page in step.
+// The installed rational proofs use 2,865 qualified names on one page.
+public const FILE_QUALIFIER_CAPACITY: u64 = 3072u64;
+
+public data FileQualifierRole [copy] {
+    case Code;
+    case Product;
+    case Description;
+}
+
+public data FileQualifier [copy] {
+    declaration: |rel|::SyntaxSpan;
+    in_machine_body: bool;
+    offset: u64;
+    role: FileQualifierRole;
+}
+
+public machine file_qualifiers(
+    page: @[FileQualifier],
+    generation: u32,
+    span: |rel|::PageHandleSpan
+) -> @[FileQualifier]
+    crashes? Trap
+{
+    let first: u64 = span.start.arena_index as u64;
+    let count: u64 = span.count as u64;
+    transition {
+        count == 0 -> @page[0..0],
+        first == 0 || span.start.generation != generation -> {
+            crash Trap;
+        },
+        first - 1 > page.length || count > page.length - (first - 1) -> {
+            crash Trap;
+        },
+        _ -> @page[first - 1..first - 1 + count]
+    }
+}
+
+public machine insert_file_qualifiers(
+    page: @mutable [FileQualifier],
+    used: u32,
+    generation: u32,
+    qualifiers: @[FileQualifier]
+) -> |rel|::PageHandleSpan
+    requires (used as u64) <= page.length, qualifiers.length <= page.length - (used as u64)
+    requires qualifiers.length <= 4294967295u64 - (used as u64)
+{
+    match used < 4294967295u32 && qualifiers.length > 0u64 {
+        false -> |rel|::PageHandleSpan { .. },
+        true -> {
+            append(@mutable page[(used as u64)..], qualifiers, 0u64);
+            |rel|::PageHandleSpan {
+                start: |rel|::PageHandle { arena_index: used + 1u32, generation: generation },
+                count: qualifiers.length as u32
+            }
+        }
+    }
+
+    machine append(
+        output: @mutable [FileQualifier],
+        qualifiers: @[FileQualifier],
+        index: u64
+    )
+        requires index <= qualifiers.length, qualifiers.length <= output.length
+        terminates by qualifiers.length - index
+    {
+        transition index < qualifiers.length {
+            true -> {
+                output[index] = qualifiers[index];
+                append(output, qualifiers, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}

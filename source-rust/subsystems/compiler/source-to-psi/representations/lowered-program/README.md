@@ -115,11 +115,11 @@ it live outside machine tables in one compilation-wide table,
   operations, missing laws, or a rejected table cause the goal to fail.
 
 Stage 05 builds the table
-([`signature.rs`](../../pipeline/05_prepared-typed-trees-to-lowered-program/src/read/typing/signature/signature.rs);
+([`signature.rs`](../../pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/read/typing/signature/signature.rs);
 Identity tables in
-[`identity_tables.rs`](../../pipeline/05_prepared-typed-trees-to-lowered-program/src/compilation/identity_tables.rs)).
+[`identity_tables.rs`](../../pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/compilation/identity_tables.rs)).
 Stage 06 checks each declaration once with the kernel and checks each law
-([`laws.rs`](../../pipeline/06_lowered-program-to-checked-program/src/proofs/laws/laws.rs)).
+([`laws.rs`](../../pipeline/03_check/06_lowered-program-to-checked-program/src/proofs/laws/laws.rs)).
 On acceptance, stage 06 writes each data declaration (including quotients) into
 the root module's Psi mathematical carrier table under stage 05's type identity
 text. Law proof evidence records are not published (owner decision, 2026-11-23): a Psi
@@ -154,7 +154,7 @@ A lane is one piece of work teaching the checker a construct family.
 descriptor using existing place interning and reaching-write walks. Replacing
 the descriptor or calling an overlapping mutable operation invalidates earlier
 contents; a previously read count stays an immutable scalar snapshot.
-[Byte views](../../../../../../../../../wiki/spec/terminal-psi/byte_views.md#values-and-observations)
+[Byte views](../../../../../../wiki/spec/terminal-psi/byte_views.md#values-and-observations)
 require observing that exact descriptor, and input requirements name its
 `ViewExtent`. An observed formal's extent uses `EntryContent` like a scalar
 field; a fresh read equals that entry snapshot only while the write history
@@ -192,7 +192,7 @@ Four refusal reasons judge the program; the rest describe the checker:
   nothing initialized it. Locals without initializers are zero-constructed
   (`local-without-initializer`), so for plain storage this flags zeroed storage
   of a gated type
-  ([dependent values](../../../../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
+  ([dependent values](../../../../../../wiki/spec/language/dependent_values.md#default-domains-and-zero-initialization):
   "Otherwise the type is gated: construction or checked qualification must
   establish the domain before observation."). This structural check reads the
   write log and CFG without creating a table row or proof evidence. Two sum checks
@@ -200,7 +200,7 @@ Four refusal reasons judge the program; the rest describe the checker:
   path (structural_access.md: "Each `Case` step requires source admission to
   establish the selected case for the same root and prefix at the read's
   observation epoch"), and a dispatch missing an edge for a declared case
-  ([patterns](../../../../../../../../../wiki/spec/language/patterns.md):
+  ([patterns](../../../../../../wiki/spec/language/patterns.md):
   "Missing runtime coverage is a compile error, not an implicit trap or
   fallthrough").
 - `Conflict`: two live loans collide (overlapping places with exclusive access,
@@ -242,7 +242,7 @@ lowered form instead.
   `terminal-psi-to-terminal-psi`, not as a conserved row here.
 - **What a call supplies for an erased formal.** `Actual` holds only values or
   places. An `[erased]` scalar formal takes an unevaluated term
-  ([proof contracts](../../../../../../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings):
+  ([proof contracts](../../../../../../wiki/spec/proofs/contracts.md#explicit-erased-bindings):
   "Construction supplies the erased term"), so `InvocationRow::actuals` holds
   only runtime actuals and the checker reads erased terms from
   `erased_arguments` aligned with `erased_scalar_formals`.
@@ -251,24 +251,24 @@ lowered form instead.
 
 | Kind | Family | Created by |
 | --- | --- | --- |
-| `Claim` | conserved | [ownership](../../../../../../../../../wiki/spec/terminal-psi/ownership.md): "Structural ownership is an exact live set of roots, projected claims, and remaining subtrees" |
-| `Loan` | conserved | [loans](../../../../../../../../../wiki/spec/terminal-psi/loans.md): "Loan resource \| Exact occurrence, owner lineage, captured place, access, parent lifetime, and restoration obligation." The lender is the owner, a parent loan of the machine, or the incoming loan at a borrowed formal (`Lender::Incoming`: "A direct reborrow names its immediate parent resource"). |
-| `RestorationWindow` | conserved | [language ownership](../../../../../../../../../wiki/spec/language/ownership.md#borrowed-storage-invariant-windows): "records a restoration obligation on the original place and loan" |
-| `DomainDebt` | conserved | [dependent values](../../../../../../../../../wiki/spec/language/dependent_values.md#invariant-windows): "The domain must be proved again at the next consumption point" |
-| `EstablishmentDebt` | conserved | [dependent values](../../../../../../../../../wiki/spec/language/dependent_values.md#invariant-windows): "may open initial target-establishment debt before a valid target value exists" |
-| `TheoremRequirement` | question | [logical hypotheses](../../../../../../../../../wiki/spec/proofs/mathematical_bindings.md#logical-hypotheses-and-machine-use): "application supplies their proof at the exact substitution." One per aliased premise on the application's edge, before its unique successor uses the conclusion. |
-| `CallRequirement` | question | [fact validity](../../../../../../../../../wiki/spec/terminal-psi/fact_validity.md): "one exact obligation for every callee `requires` clause" |
-| `IntegerWidthPositive` | question | [width-indexed integers](../../../../../../../../../wiki/spec/language/numeric_values.md#width-indexed-integers): "Generic formation proves positivity under the declaration's static requirements." One per static width input used by the machine's declared types at entry, including unread borrowed storage and zero-length array elements. |
-| `OperationSafety` | question | [control flow](../../../../../../../../../wiki/spec/terminal-psi/control_flow.md): "Each partial operation still proves its own safety" |
-| `AssemblyInstructionContract` | question | [privilege and trap-frame instructions](../../../../../../../../../wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions): architectural obligations for `mov cr3`, `iretq`, `sysret`/`sysretq`, and `fxsave64`/`fxrstor64` (page-aligned canonical CR3 root, canonical RIP/RSP, valid Ring-0/3 selectors, safe RFLAGS, valid STAR/LSTAR MSRs, 16-byte FXSAVE buffer alignment). |
-| `DataDomain` | question | [data and literals](../../../../../../../../../wiki/spec/language/data_and_literals.md): "Construction and every restoring write prove the owning default-domain clauses." One per (operation, data `requires` clause) at construction, zero-init, or field store into that type or a container; [structural access](../../../../../../../../../wiki/spec/terminal-psi/structural_access.md#complete-record-construction): "The obligation binds the initializer or replacement SSA value, never the old field contents." |
-| `RecordIndexCompatibility` | question | [exact matching and evidence transport](../../../../../../../../../wiki/spec/proofs/contracts.md#exact-matching-and-evidence-transport): "An explicitly supplied record value ... may satisfy a destination of the same originating declaration when their non-index type arguments agree, their representations and member contracts agree, and each differing const or value index is proved equal from the facts available at that point." One per differing const/value index on same-family record or requirement-bound selection transport, pointing into `MachineTables::record_index_equalities` and proved from dominating premises before specialization. |
+| `Claim` | conserved | [ownership](../../../../../../wiki/spec/terminal-psi/ownership.md): "Structural ownership is an exact live set of roots, projected claims, and remaining subtrees" |
+| `Loan` | conserved | [loans](../../../../../../wiki/spec/terminal-psi/loans.md): "Loan resource \| Exact occurrence, owner lineage, captured place, access, parent lifetime, and restoration obligation." The lender is the owner, a parent loan of the machine, or the incoming loan at a borrowed formal (`Lender::Incoming`: "A direct reborrow names its immediate parent resource"). |
+| `RestorationWindow` | conserved | [language ownership](../../../../../../wiki/spec/language/ownership.md#borrowed-storage-invariant-windows): "records a restoration obligation on the original place and loan" |
+| `DomainDebt` | conserved | [dependent values](../../../../../../wiki/spec/language/dependent_values.md#invariant-windows): "The domain must be proved again at the next consumption point" |
+| `EstablishmentDebt` | conserved | [dependent values](../../../../../../wiki/spec/language/dependent_values.md#invariant-windows): "may open initial target-establishment debt before a valid target value exists" |
+| `TheoremRequirement` | question | [logical hypotheses](../../../../../../wiki/spec/proofs/mathematical_bindings.md#logical-hypotheses-and-machine-use): "application supplies their proof at the exact substitution." One per aliased premise on the application's edge, before its unique successor uses the conclusion. |
+| `CallRequirement` | question | [fact validity](../../../../../../wiki/spec/terminal-psi/fact_validity.md): "one exact obligation for every callee `requires` clause" |
+| `IntegerWidthPositive` | question | [width-indexed integers](../../../../../../wiki/spec/language/numeric_values.md#width-indexed-integers): "Generic formation proves positivity under the declaration's static requirements." One per static width input used by the machine's declared types at entry, including unread borrowed storage and zero-length array elements. |
+| `OperationSafety` | question | [control flow](../../../../../../wiki/spec/terminal-psi/control_flow.md): "Each partial operation still proves its own safety" |
+| `AssemblyInstructionContract` | question | [privilege and trap-frame instructions](../../../../../../wiki/spec/language/assembly.md#privilege-and-trap-frame-instructions): architectural obligations for `mov cr3`, `iretq`, `sysret`/`sysretq`, and `fxsave64`/`fxrstor64` (page-aligned canonical CR3 root, canonical RIP/RSP, valid Ring-0/3 selectors, safe RFLAGS, valid STAR/LSTAR MSRs, 16-byte FXSAVE buffer alignment). |
+| `DataDomain` | question | [data and literals](../../../../../../wiki/spec/language/data_and_literals.md): "Construction and every restoring write prove the owning default-domain clauses." One per (operation, data `requires` clause) at construction, zero-init, or field store into that type or a container; [structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md#complete-record-construction): "The obligation binds the initializer or replacement SSA value, never the old field contents." |
+| `RecordIndexCompatibility` | question | [exact matching and evidence transport](../../../../../../wiki/spec/proofs/contracts.md#exact-matching-and-evidence-transport): "An explicitly supplied record value ... may satisfy a destination of the same originating declaration when their non-index type arguments agree, their representations and member contracts agree, and each differing const or value index is proved equal from the facts available at that point." One per differing const/value index on same-family record or requirement-bound selection transport, pointing into `MachineTables::record_index_equalities` and proved from dominating premises before specialization. |
 | `ExecutableMembership` | question | [Routed executable tests](../../../../../../wiki/spec/language/domains.md#refinement-and-tests) require a retained approved origin for the exact scalar value or captured storage place. |
 | `IrrefutableCase` | question | [Irrefutable data bindings](../../../../../../wiki/spec/language/patterns.md#irrefutable-data-bindings): live facts must prove a case-headed `let` pattern irrefutable without adding a runtime branch. |
 | `ArrivalInvariant` | question | control flow: "one obligation for every actual incoming edge" |
 | `NormalGuarantee` | question | control flow: "All normal returns ... must establish the published guarantees." One per (normal return edge, clause); names its `PublishedGuarantee`. |
 | `PublishedGuarantee` | question | the same sentence: per-clause ID in `ContractClause`, holding when every return edge's `NormalGuarantee` holds (vacuously if no return exists). |
-| `CrashCoverage` | question | [calls and outcomes](../../../../../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#crash): "proves every site guard ... and checks same-cause coverage". `CrashSite` is a block with a no-successor terminator ("closed causes on distinct no-successor terminators") or a call that may return and crash ("Surviving crash routes are derived from the pinned callee contract using exact actuals"). |
+| `CrashCoverage` | question | [calls and outcomes](../../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#crash): "proves every site guard ... and checks same-cause coverage". `CrashSite` is a block with a no-successor terminator ("closed causes on distinct no-successor terminators") or a call that may return and crash ("Surviving crash routes are derived from the pinned callee contract using exact actuals"). |
 | `WellFoundedness` | question | control flow: "a shared well-foundedness question" |
 | `RankComparison` | question | control flow: "comparison obligations for every internal edge" |
 

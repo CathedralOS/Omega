@@ -1,31 +1,31 @@
 // Tests for `backend_target_x86_64` core, ABI, and instruction/entry decoders.
 
-use {wire}/digest_encoder.omg as dde;
-use {compiler_foundation}/language-core/native_arch.omg as na;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
 use {backend_target}/target_profile.omg as tp;
-use {backend_target}/aarch64_features.omg as af;
+use {backend_target}/features/aarch64_features.omg as af;
 use {backend_register_model}/register_vocabulary.omg as rv;
 use {backend_register_model}/register_model.omg as rm;
 use {backend_register_model}/preservation_storage.omg as ps;
 use {backend_register_model}/constraint_catalog.omg as cc;
 use {backend_calling_conventions}/vocabulary.omg as voc;
 use {backend_calling_conventions}/plans.omg as pl;
-use hosted_kernel.omg as hk;
-use import_thunk.omg as it;
-use frame_protocol.omg as fp;
-use write_line.omg as wl;
-use callback_geometry.omg as cg;
-use model_specific_state.omg as msr;
-use float_sizes.omg as fs;
+use entry/hosted_kernel.omg as hk;
+use entry/import_thunk.omg as it;
+use model/frame_protocol.omg as fp;
+use entry/write_line.omg as wl;
+use entry/callback_geometry.omg as cg;
+use model/model_specific_state.omg as msr;
+use model/float_sizes.omg as fs;
 use instruction_bytes.omg as ib;
-use generated_entry.omg as ge;
+use entry/generated_entry.omg as ge;
 use inspection.omg as insp;
-use physical_model.omg as pm;
-use preservation_storage.omg as xps;
-use form_effects.omg as fe;
-use calling_and_keys.omg as ck;
-use catalog_and_effects.omg as ce;
+use model/physical_model.omg as pm;
+use model/preservation_storage.omg as xps;
+use model/form_effects.omg as fe;
+use entry/calling_and_keys.omg as ck;
+use model/catalog_and_effects.omg as ce;
 
 public data TargetX86Bufs {
     insts: [|pl|::GeneratedEntryInstruction; 16];

@@ -5,7 +5,7 @@
 
 use portable_paths.omg as pp;
 use staged_output_tree.omg as sot;
-use {wire}/digest_encoder.omg as digest;
+use {wire}/hashes/digest_encoder.omg as digest;
 
 // SourceSnapshotError codes.
 public const SNAP_OK: u8 = 0u8;

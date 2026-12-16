@@ -5,7 +5,7 @@ use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/context.omg;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 
 public data SubjectFrame [copy] {
     cursor: |input|::ParserCursor;

@@ -2,8 +2,8 @@
 // saved-publication verification, and replacement-envelope checks.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/behavior-exclusions/receipt.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
-use {compiler_foundation}/semantic-records/authority.omg as auth;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {compiler_foundation}/semantic-records/source/authority.omg as auth;
 use exclusions.omg as ex;
 
 public const BEHAVIOR_EXCLUSION_SCHEMA_V1: u32 = 1u32;

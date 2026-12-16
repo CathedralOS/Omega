@@ -1,0 +1,246 @@
+// definitions/declarations/calling_vocabulary.rs::standard_calling_vocabularies
+// and service_declarations/signatures.rs::prepared_policy_machine. The policy
+// argument belongs to the entry page, its const formal to the calling page.
+use source-syntax/source_syntax.omg as syntax;
+use driver/source_batch/entry/entry_calling.omg as calling;
+use driver/source_batch/entry/entry_projection.omg as entry;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
+use {compiler_driver_entry_targets_and_contracts}/source_targets.omg as targets;
+use {source_admission}/custody.omg;
+use {typed_trees_boundary_and_numeric_declarations}/boundary_and_numeric_declarations.omg as vocabulary;
+use {syntax_trees_text}/declarations.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {psi_tokens}/keywords.omg;
+
+// These coordinates refer to the two retained syntax pages, never to a
+// terminal ABI identity. Other imports remain in LocalSurface.imports.
+public data Binding [copy] {
+    case Refused;
+    case Bound(
+        source_id: u64,
+        generation: u32,
+        calling_index: u64,
+        policy_index: u64,
+        binder_index: u64,
+        plan_index: u64,
+        parent: |entry|::ImportedParent,
+        provider: |calling|::Policy
+    );
+}
+
+public machine clear(
+    surface: @mutable |entry|::LocalSurface,
+    page: @mutable |syntax|::ParsedText
+) {
+    |entry|::clear(surface);
+    |parser|::clear(@mutable page.roots);
+}
+
+// Only a selected file verified against the installed closure is supplied
+// here. It has its own source ID and its handles never index the entry page.
+public machine bind(
+    file: |targets|::EntryContractSourceFile,
+    input: @[u8],
+    generation: u32,
+    surface: @mutable |entry|::LocalSurface,
+    page: @mutable |syntax|::ParsedText
+) -> Binding
+    crashes? Trap
+{
+    let position: u64 = surface.import_count;
+    let policy: |calling|::Policy = surface.policy;
+    let start: u64 = file.source.offset;
+    let size: u64 = file.source.length;
+    transition {
+        !file.is_selected || file.origin_kind != |custody|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT || file.source_id > 4294967295 || generation == 0 || !|calling|::valid_for(policy, generation) ->
+            Binding::Refused,
+        position == 0 || position > surface.imports.length || start > input.length || size > input.length - start -> Binding::Refused,
+        _ -> {
+            let source: @[u8] = @input[start..start + size];
+            let parent: |entry|::ImportedParent = surface.imports[position - 1];
+            // The installed entry declares Calling last. Keep every earlier
+            // parent in authored order for separate resolution.
+            let selected: bool = match policy {
+                |calling|::Policy::Named { ordinal,.. } -> ordinal == parent.ordinal && parent.reference.generation == generation,
+                _ -> false
+            };
+            transition selected && |syntax|::parse_page(
+                    source,
+                    file.source_id as u32,
+                    generation,
+                    |custody|::source_origin_is_toolchain(file.origin_kind),
+                    page
+                ) in |syntax|::ParseResult::Complete {
+                false -> Binding::Refused,
+                true -> {
+                    let bound: Binding = pair(source, file.source_id, generation, @page.roots, parent, policy);
+                    match bound in Binding::Bound {
+                        true -> {
+                            surface.import_count = position - 1;
+                        },
+                        false -> {}
+                    };
+                    bound
+                }
+            }
+        }
+    }
+}
+
+machine unique(
+    source: @[u8],
+    roots: @|parser|::ParsedRootItems,
+    name: @[u8],
+    trait_name: bool,
+    index: u64,
+    found: u64
+) -> u64
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        index == roots.count -> found,
+        index >= roots.items.length -> roots.count,
+        _ -> {
+            let root: |parser|::Root = roots.items[index];
+            let matching: bool = match root {
+                |parser|::Root::Trait { declaration } -> trait_name && |keywords|::lexeme_equals(|calling|::text(source, declaration.name), name),
+                |parser|::Root::Data { item } ->
+                    match item {
+                        |records|::DataItem::Definition { definition } ->
+                            !trait_name && |keywords|::lexeme_equals(|calling|::text(source, definition.name), name),
+                        _ -> false
+                    },
+                _ -> false
+            };
+            transition {
+                !matching -> unique(source, roots, name, trait_name, index + 1, found),
+                found != roots.count -> roots.count,
+                _ -> unique(source, roots, name, trait_name, index + 1, index)
+            }
+        }
+    }
+}
+
+machine trait_at(
+    roots: @|parser|::ParsedRootItems,
+    index: u64
+) -> |machines|::TraitDefinition {
+    let missing: |machines|::TraitDefinition = |machines|::TraitDefinition { .. };
+    transition index < roots.count && index < roots.items.length {
+        false -> missing,
+        true ->
+            match roots.items[index] {
+                |parser|::Root::Trait { declaration } -> declaration,
+                _ -> missing
+            }
+    }
+}
+
+machine pair(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    roots: @|parser|::ParsedRootItems,
+    parent: |entry|::ImportedParent,
+    provider: |calling|::Policy
+) -> Binding {
+    let marker: u64 = unique(source, roots, "Calling", true, 0, roots.count);
+    let contract: u64 = unique(source, roots, "CallingPolicy", true, 0, roots.count);
+    let formal: |machines|::TraitDefinition = trait_at(roots, marker);
+    let policy: |machines|::TraitDefinition = trait_at(roots, contract);
+    let first: u64 = formal.generics.type_parameters.start.arena_index as u64;
+    let method: u64 = policy.machines.start.arena_index as u64;
+    transition first > 0 && method > 0 && formal.generics.type_parameters.start.generation == generation && policy.machines.start.generation == generation {
+        false -> Binding::Refused,
+        true ->
+            match check_interface(source, source_id, roots, formal, policy, first - 1, method - 1) {
+                false -> Binding::Refused,
+                true ->
+                    Binding::Bound {
+                        source_id: source_id,
+                        generation: generation,
+                        calling_index: marker,
+                        policy_index: contract,
+                        binder_index: first - 1,
+                        plan_index: method - 1,
+                        parent: parent,
+                        provider: provider
+                    }
+            }
+    }
+}
+
+machine check_interface(
+    source: @[u8],
+    source_id: u64,
+    roots: @|parser|::ParsedRootItems,
+    marker: |machines|::TraitDefinition,
+    policy: |machines|::TraitDefinition,
+    binder: u64,
+    method: u64
+) -> bool {
+    transition {
+        !marker.is_public || !policy.is_public || marker.generics.lifetime_parameters.count != 0 || policy.generics.lifetime_parameters.count != 0 -> false,
+        binder >= roots.tables.generics.type_count as u64 || binder >= roots.tables.generics.types.length -> false,
+        method >= roots.signatures.used as u64 || method >= roots.signatures.items.length -> false,
+        _ -> {
+            let parameter: |declarations|::TypeParameter = roots.tables.generics.types[binder];
+            let exact: bool = match parameter.kind {
+                |declarations|::TypeParameterKind::Const { type_reference } -> |calling|::qualified(source, roots, type_reference, "", "CallingPolicy"),
+                _ -> false
+            };
+            let plan: |machines|::Machine = roots.signatures.items[method];
+            // A trait requirement names the machine itself. Its single
+            // path component has no explicit entry-state suffix.
+            let member: u64 = plan.path.start.arena_index as u64;
+            let name: |ids|::Identifier = match member > 0 && member <= roots.used as u64 && member <= roots.members.length {
+                true -> roots.members[member - 1],
+                false -> |ids|::ident_missing()
+            };
+            let slot: u64 = plan.parameters.start.arena_index as u64;
+            transition plan.bodyless && plan.path.count == 1 && |keywords|::lexeme_equals(|calling|::text(source, name), "plan") && slot > 0 && slot <= roots.parameters.used as u64
+                    && slot <= roots.parameters.items.length {
+                false -> false,
+                true -> {
+                    let argument: |machines|::StateParameterNode = roots.parameters.items[slot - 1];
+                    |vocabulary|::is_valid_calling_vocabulary_pair(|vocabulary|::CallingVocabularyCandidate {
+                        same_source_file: marker.name.source_span.source_id == source_id && policy.name.source_span.source_id == source_id && name.source_span.source_id == source_id,
+                        calling_is_boundary: marker.is_boundary,
+                        calling_has_refines: marker.refines.arena_index != 0,
+                        policy_is_boundary: policy.is_boundary,
+                        policy_has_refines: policy.refines.arena_index != 0,
+                        calling_param_count: marker.generics.type_parameters.count,
+                        valid_policy_binder: exact,
+                        calling_sig_count: marker.machines.count,
+                        policy_type_param_count: policy.generics.type_parameters.count,
+                        policy_plan_sig_count: policy.machines.count,
+                        plan_param_count: plan.parameters.count,
+                        plan_type_param_count: plan.generics.type_parameters.count,
+                        plan_callback_param_count: plan.native_callback_parameters.count,
+                        plan_param_is_const: argument.is_const,
+                        plan_param_is_relevant: !argument.is_erased,
+                        plan_param_is_boundary_sig: |calling|::qualified(source, roots, argument.type_reference, "", "BoundarySignature") && unique(
+                            source,
+                            roots,
+                            "BoundarySignature",
+                            false,
+                            0,
+                            roots.count
+                        ) < roots.count,
+                        plan_return_is_boundary_plan_result: |calling|::qualified(source, roots, plan.return_type, "", "BoundaryPlanResult") && unique(
+                            source,
+                            roots,
+                            "BoundaryPlanResult",
+                            false,
+                            0,
+                            roots.count
+                        ) < roots.count
+                    })
+                }
+            }
+        }
+    }
+}

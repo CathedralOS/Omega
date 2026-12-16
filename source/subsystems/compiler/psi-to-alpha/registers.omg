@@ -1,8 +1,8 @@
 // R0 carries the result. R1 and R2 hold the spill pointer and stride.
 // R3..R15 are scratch. R16..R127 hold one machine's values. The upper
 // bank stages simultaneous block transfers and call arguments.
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
-use {psi_artifact_codec}/scalar_inspection.omg as inspect;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg as inspect;
 use tape.omg;
 
 public const FIRST: u8 = 16;

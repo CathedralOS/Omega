@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/build/inputs/source/anonymous_owner.rs` 1:1.
 
 use {build_input_trees}/staged_output_tree.omg as tree;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 // Use the same ordered path and payload spans as captured_source.
 

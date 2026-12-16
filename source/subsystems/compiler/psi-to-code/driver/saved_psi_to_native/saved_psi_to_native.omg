@@ -10,20 +10,20 @@
 // check and stages a closed _start module before writing to the caller.
 
 use {omega}/language/core/cryptography/sha256.omg;
-use {backend_wasm}/atomics_and_memory64.omg as wasm;
-use {backend_wasm}/module_codec.omg as codec;
-use {backend_wasm}/leb128.omg as leb;
+use {backend_wasm}/lowering/atomics_and_memory64.omg as wasm;
+use {backend_wasm}/binary/module_codec.omg as codec;
+use {backend_wasm}/binary/leb128.omg as leb;
 use saved_psi_wasm.omg as stack_lowering;
-use {psi_artifact_codec}/closed_module.omg;
-use {psi_artifact_codec}/scalar_inspection.omg;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
-use {psi_artifact_wire}/semantic_prefix.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {backend_calling_conventions}/process_entry.omg;
-use {backend_isa_x86_64}/scalar_and_float_forms.omg as x86_scalar;
+use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/selected_form_encoding.omg as x86_selected;
-use {backend_isa_aarch64}/immediate_offset.omg as arm64_offset;
-use {backend_isa_aarch64}/scalar_float_and_system_forms.omg as arm64_scalar;
+use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
+use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
 use {native_image_elf}/static_executable.omg as elf_static;
 use {image_pe}/emit_pe.omg as pe_emit;
 use {image_pe}/headers.omg as pe_headers;

@@ -3,9 +3,9 @@
 // foreign/system-call realizations.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/calling/boundary/{boundary.rs, execution.rs, realizations.rs}` 1:1.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use {backend_target}/target_profile.omg as tp;
-use {backend_target}/component_locator.omg as cl;
+use {backend_target}/image/component_locator.omg as cl;
 use {function_identity}/function_identity.omg as fi;
 use arithmetic.omg as arith;
 use operations.omg as ops;

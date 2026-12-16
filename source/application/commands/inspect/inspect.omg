@@ -1,0 +1,508 @@
+// Hosted console adapter for `omega psi inspect --artifact <file>`.
+// Mirrors `source-rust/application/src/commands/inspect/inspect.rs` (`InspectTerminalArguments::Artifact`):
+// reads a saved `.psi` file bounded by `--max-psi-input-bytes`, validates the closed
+// module and `PSIOEVD\0` proof seals, and prints the canonical summary + lowercase hex
+// `psi program_fingerprint=` footer to stdout.
+// All large buffers live in OS virtual memory (`VirtualMemoryHost`) so the command
+// runs cleanly under Linux's default 8 MiB stack limit (`ulimit -s 8192`).
+
+use saved_program/input.omg as saved;
+use {cli_inspection}/metrics.omg as report_metrics;
+use {cli_inspection}/diagnostics.omg as diag_policy;
+use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega}/language/core/memory/extent.omg;
+use {omega}/language/core/memory/run.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_observation_profile.omg as mobs;
+use {psi_artifact_codec}/inspection/module_psi_report.omg as mrep;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_publication_records}/published_entry.omg as publication;
+use {system}/arguments.omg as argv;
+use {system}/console.omg;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as fshost;
+use {system}/stderr.omg as err;
+use {system}/virtual_memory.omg as vmem;
+use commands/inspect/inspection_error.omg;
+
+public const MAX_ARTIFACT_INPUT_BYTES: u64 = 8388608u64;
+const REPORT_BUF_BYTES: u64 = 8388608u64;
+const OBS_BUF_BYTES: u64 = 524288u64;
+const WRITE_CHUNK_BYTES: u64 = 16384u64;
+
+public data ProfileRequest [copy] {
+    case None;
+    case Emit(arg_index: u64);
+    case Verify(arg_index: u64);
+}
+
+public domain InspectScratch::InspectMemory;
+
+public data InspectScratch {
+    artifact_bytes: [u8; 8388608];
+    identities: [|prefix|::IdentitySlot; 16384];
+    metadata: |publication|::PublishedEntryMetadata;
+    tables: |catalog|::ModuleCatalogTables;
+    obs_ws: |mobs|::ObservationProfileWorkspace;
+    obs_buf: [u8; 524288];
+    report_buf: [u8; 8388608];
+}
+
+data FileCreateOutcome [copy] {
+    case Ok;
+    case InvalidPath;
+    case AlreadyExists;
+    case OpenFailed;
+    case WriteFailed;
+    case CloseFailed;
+}
+
+machine chunk_len(
+    rem: u64,
+    cap: u64
+) -> u64
+    requires rem > 0u64, cap > 0u64
+    ensures result > 0u64, result <= rem, result <= cap
+{
+    transition rem > cap {
+        true -> cap,
+        false -> rem
+    }
+}
+
+machine write_file_chunks(
+    file: |fs|::File,
+    data: @[u8],
+    offset: u64
+) -> bool
+    reaches |fsauth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires offset <= data.length
+{
+    transition offset == data.length {
+        true -> true,
+        false -> {
+            let remaining: u64 = data.length - offset;
+            match blocks? |fs|::Filesystem::write(file, @data [offset..data.length]) {
+                |fs|::IoResult::Ok { count } -> {
+                    transition count > 0u64 && count <= remaining {
+                        true -> blocks? write_file_chunks(file, data, offset + count),
+                        false -> false
+                    }
+                },
+                |fs|::IoResult::Error { kind as _ } -> false
+            }
+        }
+    }
+}
+
+machine open_and_write_new_file(
+    path: @[u8],
+    data: @[u8]
+) -> FileCreateOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    match blocks? |fs|::Filesystem::create_new(path as + |fshost|::Path) {
+        |fs|::OpenResult::Error { kind } ->
+            match kind {
+                |fs|::ErrorKind::AlreadyExists -> FileCreateOutcome::AlreadyExists,
+                _ -> FileCreateOutcome::OpenFailed
+            },
+        |fs|::OpenResult::Ok { file } -> {
+            let wrote: bool = blocks? write_file_chunks(file, data, 0u64);
+            let closed_res: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+            transition wrote {
+                false -> FileCreateOutcome::WriteFailed,
+                true ->
+                    match closed_res {
+                        |fs|::UnitResult::Ok -> FileCreateOutcome::Ok,
+                        |fs|::UnitResult::Error { kind as _ } -> FileCreateOutcome::CloseFailed
+                    }
+            }
+        }
+    }
+}
+
+machine write_new_file(
+    path: @[u8],
+    data: @[u8]
+) -> FileCreateOutcome
+    reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition |bytes|::no_nul(path) {
+        false -> FileCreateOutcome::InvalidPath,
+        true -> blocks? open_and_write_new_file(path, data)
+    }
+}
+
+machine profile_status_message(
+    status: u8
+) -> @[u8] {
+    match status {
+        |mobs|::PROFILE_ERR_NON_PORTABLE -> "cannot inspect Psi observation profile: observation profile requires a portable Psi module",
+        |mobs|::PROFILE_ERR_ZERO_COMMITMENT -> "cannot inspect Psi observation profile: module commitment is zero",
+        |mobs|::PROFILE_ERR_MISSING_ENTRY -> "cannot inspect Psi observation profile: observation profile requires an executable machine entry",
+        |mobs|::PROFILE_ERR_GOVERNED_ACCESS -> "cannot inspect Psi observation profile: observation of governed access plans is unsupported",
+        |mobs|::PROFILE_ERR_UNSUPPORTED_OP -> "cannot inspect Psi observation profile: module contains an operation unsupported by TerminalTraceV1",
+        |mobs|::PROFILE_ERR_MALFORMED_MODULE -> "cannot inspect Psi observation profile: malformed module tables",
+        |mobs|::PROFILE_ERR_INVALID_SCHEMA -> "cannot inspect Psi observation profile: invalid observation schema",
+        |mobs|::PROFILE_ERR_CAPACITY -> "cannot inspect Psi observation profile: observation profile exceeds workspace buffer capacity",
+        |mobs|::PROFILE_ERR_HEADER -> "cannot inspect Psi observation profile: invalid observation profile header",
+        |mobs|::PROFILE_ERR_MISMATCH -> "cannot inspect Psi observation profile: observation profile does not match module",
+        _ -> "cannot inspect Psi observation profile: observation profile verification failed"
+    }
+}
+
+machine handle_profile_action(
+    sem_start: u64,
+    sem_len: u64,
+    summary: @|mi|::ModuleSummary,
+    has_max_bytes: bool,
+    max_bytes: u64,
+    profile: ProfileRequest,
+    scratch: @mutable InspectScratch
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+    requires sem_start <= MAX_ARTIFACT_INPUT_BYTES, sem_len <= MAX_ARTIFACT_INPUT_BYTES - sem_start
+{
+    match profile {
+        ProfileRequest::None -> true,
+        ProfileRequest::Emit { arg_index } -> {
+            mutable path_buf: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(arg_index, @mutable path_buf[..]) {
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition length <= path_buf.length {
+                        false -> {
+                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: observation profile path exceeds buffer");
+                            false
+                        },
+                        true -> {
+                            let res: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile(
+                                @scratch.artifact_bytes[sem_start..sem_start + sem_len],
+                                @scratch.identities[..],
+                                summary,
+                                @scratch.tables,
+                                false,
+                                @mutable scratch.obs_ws,
+                                @mutable scratch.obs_buf[..]
+                            );
+                            transition res.ok && res.written <= OBS_BUF_BYTES {
+                                false -> {
+                                    |inspection_error|::report_safe_message("", profile_status_message(res.status));
+                                    false
+                                },
+                                true -> {
+                                    match blocks? write_new_file(@path_buf[0u64..length], @scratch.obs_buf[0u64..res.written]) {
+                                        FileCreateOutcome::Ok -> true,
+                                        FileCreateOutcome::InvalidPath -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: output path contains a NUL byte");
+                                            false
+                                        },
+                                        FileCreateOutcome::AlreadyExists -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: output file already exists");
+                                            false
+                                        },
+                                        FileCreateOutcome::OpenFailed -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: could not create output file");
+                                            false
+                                        },
+                                        FileCreateOutcome::WriteFailed -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: failed to write output file");
+                                            false
+                                        },
+                                        FileCreateOutcome::CloseFailed -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: failed to close output file");
+                                            false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: could not read output path argument");
+                    false
+                }
+            }
+        },
+        ProfileRequest::Verify { arg_index } -> {
+            mutable path_buf: [u8; 4096];
+            match |argv|::ProcessArgumentReader::read_argument(arg_index, @mutable path_buf[..]) {
+                |argv|::ArgumentRead::Ok { length } -> {
+                    transition length <= path_buf.length {
+                        false -> {
+                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: observation profile path exceeds buffer");
+                            false
+                        },
+                        true -> {
+                            // Read the supplied profile into `report_buf` before report formatting reuses it.
+                            match blocks? |saved|::read_artifact(@path_buf[0u64..length], @mutable scratch.report_buf[..], has_max_bytes, max_bytes) {
+                                |saved|::Result::Failed { reason } -> {
+                                    |err|::ErrorConsole::write("cannot inspect Psi observation profile: cannot read ");
+                                    |err|::ErrorConsole::write(@path_buf[0u64..length]);
+                                    |err|::ErrorConsole::write(": ");
+                                    |saved|::report(reason);
+                                    false
+                                },
+                                |saved|::Result::Ok { length as prof_len } -> {
+                                    transition |report_metrics|::artifact_bytes_within_limit(prof_len, prof_len, true, REPORT_BUF_BYTES) && |report_metrics|::artifact_bytes_within_limit(
+                                            prof_len,
+                                            prof_len,
+                                            has_max_bytes,
+                                            max_bytes
+                                        ) && prof_len <= REPORT_BUF_BYTES {
+                                        false -> {
+                                            |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: profile file exceeds buffer capacity");
+                                            false
+                                        },
+                                        true -> {
+                                            let status: u8 = |mobs|::verify_module_observation_profile(
+                                                @scratch.artifact_bytes[sem_start..sem_start + sem_len],
+                                                @scratch.identities[..],
+                                                summary,
+                                                @scratch.tables,
+                                                false,
+                                                @scratch.report_buf[0u64..prof_len],
+                                                @mutable scratch.obs_ws,
+                                                @mutable scratch.obs_buf[..]
+                                            );
+                                            transition status == |mobs|::PROFILE_OK {
+                                                true -> true,
+                                                false -> {
+                                                    |inspection_error|::report_safe_message("", profile_status_message(status));
+                                                    false
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: could not read profile path argument");
+                    false
+                }
+            }
+        }
+    }
+}
+
+machine write_stdout_chunks(
+    text: @[u8],
+    offset: u64
+)
+    reaches |process|::StandardOutput
+    requires offset <= text.length
+    terminates by text.length - offset
+{
+    transition offset < text.length {
+        false -> {},
+        true -> {
+            let rem: u64 = text.length - offset;
+            let chunk: u64 = chunk_len(rem, WRITE_CHUNK_BYTES);
+            let next_offset: u64 = offset + chunk;
+            |console|::Console::write(@text[offset..next_offset]);
+            transition next_offset <= text.length && text.length - next_offset < text.length - offset {
+                true -> write_stdout_chunks(text, next_offset),
+                false -> {}
+            }
+        }
+    }
+}
+
+machine inspect_in_scratch(
+    path: @[u8],
+    has_max_bytes: bool,
+    max_bytes: u64,
+    profile: ProfileRequest,
+    scratch: @mutable InspectScratch
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    match blocks? |saved|::read_artifact(path, @mutable scratch.artifact_bytes[..], has_max_bytes, max_bytes) {
+        |saved|::Result::Failed { reason } -> {
+            |err|::ErrorConsole::write("cannot read Psi artifact: ");
+            |saved|::report(reason);
+            false
+        },
+        |saved|::Result::Ok { length } -> {
+            transition |report_metrics|::artifact_bytes_within_limit(length, length, has_max_bytes, max_bytes) && |report_metrics|::artifact_bytes_within_limit(
+                    length,
+                    length,
+                    true,
+                    MAX_ARTIFACT_INPUT_BYTES
+                ) && length <= MAX_ARTIFACT_INPUT_BYTES {
+                false -> {
+                    |err|::ErrorConsole::write_line("cannot read Psi artifact: input exceeds buffer capacity");
+                    false
+                },
+                true -> {
+                    let base_limits: |closed|::PsiLoadLimits = |closed|::default_load_limits();
+                    let limits: |closed|::PsiLoadLimits = match has_max_bytes {
+                        true -> |closed|::PsiLoadLimits {
+                                has_max_input_bytes: true,
+                                max_input_bytes: max_bytes,
+                                work_units: base_limits.work_units
+                            },
+                        false -> base_limits
+                    };
+                    // Declaration decoding finishes before profile verification or report formatting reuses `report_buf`.
+                    match |mi|::read(
+                            @scratch.artifact_bytes[0u64..length],
+                            limits,
+                            @mutable scratch.identities[..],
+                            @mutable scratch.report_buf[..],
+                            @mutable scratch.metadata,
+                            @mutable scratch.tables
+                        ) {
+                        |mi|::ModuleInspection::Module { summary } -> {
+                            let sem_start: u64 = summary.sections.semantic_start;
+                            let sem_len: u64 = summary.sections.semantic_len;
+                            transition |diag_policy|::validate_semantic_section_bounds(
+                                    summary.matched_seal_count,
+                                    summary.seal_count,
+                                    sem_start,
+                                    sem_len,
+                                    length,
+                                    MAX_ARTIFACT_INPUT_BYTES
+                                ) && sem_start <= MAX_ARTIFACT_INPUT_BYTES && sem_len <= MAX_ARTIFACT_INPUT_BYTES - sem_start {
+                                false -> {
+                                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: unmatched proof obligation seal or malformed semantic section");
+                                    false
+                                },
+                                true -> {
+                                    let profile_ok: bool = blocks? handle_profile_action(
+                                        sem_start,
+                                        sem_len,
+                                        @summary,
+                                        has_max_bytes,
+                                        max_bytes,
+                                        profile,
+                                        scratch
+                                    );
+                                    transition profile_ok {
+                                        false -> false,
+                                        true -> {
+                                            let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary_selected(
+                                                @scratch.artifact_bytes[sem_start..sem_start + sem_len],
+                                                @scratch.identities[..],
+                                                @summary,
+                                                @scratch.tables,
+                                                "artifact",
+                                                @mutable scratch.report_buf[..]
+                                            );
+                                            transition rep.ok && rep.written <= REPORT_BUF_BYTES {
+                                                false -> {
+                                                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: report formatting failed or exceeded buffer");
+                                                    false
+                                                },
+                                                true -> {
+                                                    write_stdout_chunks(@scratch.report_buf[0u64..rep.written], 0u64);
+                                                    true
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        refusal -> {
+                            |inspection_error|::report(refusal);
+                            false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine inspect_in_scratch_slots(
+    path: @[u8],
+    has_max_bytes: bool,
+    max_bytes: u64,
+    profile: ProfileRequest,
+    slots: @mutable [InspectScratch]
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition slots.length > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: inspection workspace initialization failed");
+            false
+        },
+        true -> blocks? inspect_in_scratch(path, has_max_bytes, max_bytes, profile, @mutable slots[0u64])
+    }
+}
+
+public machine run_artifact(
+    path: @[u8],
+    has_max_bytes: bool,
+    max_bytes: u64,
+    profile: ProfileRequest
+)
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let failure_exit: i32 = |inspection_error|::refusal_exit_status(
+        false,
+        |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Output))
+    );
+    let raw_size: u64 = size_of::<InspectScratch>();
+    let alloc_bytes: u64 = |vmem|::page_round_up_4k(raw_size);
+    transition alloc_bytes >= raw_size && alloc_bytes > 0u64 {
+        false -> {
+            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: failed to size inspection workspace");
+            |process_exit|::ProcessExit::exit_process(failure_exit);
+        },
+        true -> {
+            transition |vmem|::VirtualMemoryHost::try_allocate(alloc_bytes) {
+                |vmem|::VirtualMemoryResult::Ok { extent } -> {
+                    mutable storage: |run|::Run<InspectScratch in InspectScratch::InspectMemory, InspectScratch> in |run|::Run::Live<InspectScratch in InspectScratch::InspectMemory, InspectScratch> = |run|::Run::initialize_zeroed::<InspectScratch in InspectScratch::InspectMemory, InspectScratch>(move extent);
+                    let ok: bool = blocks? inspect_in_scratch_slots(
+                        path,
+                        has_max_bytes,
+                        max_bytes,
+                        profile,
+                        |run|::Run::as_mut_slice::<InspectScratch in InspectScratch::InspectMemory, InspectScratch>(@mutable storage)
+                    );
+                    let ext: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<InspectScratch in InspectScratch::InspectMemory, InspectScratch>(move storage);
+                    |vmem|::VirtualMemoryHost::deallocate(move ext);
+                    match ok {
+                        true -> {},
+                        false -> {
+                            |process_exit|::ProcessExit::exit_process(failure_exit);
+                        }
+                    };
+                },
+                |vmem|::VirtualMemoryResult::Failed { code as _ } -> {
+                    |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+                    |process_exit|::ProcessExit::exit_process(failure_exit);
+                }
+            }
+        }
+    }
+}

@@ -68,9 +68,9 @@ The other two checkouts were available locally and unchanged.
 | Game | `samples/programs/games/score_tracker` |
 | Compiler | `source/application` |
 | Interpreter | `source/subsystems/interpreter` |
-| Graph | `source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph-egraph` |
-| Membership | `source/subsystems/compiler/psi/semantics/membership-inputs` |
-| Dependency closure | `source/subsystems/package-manager/dependency-graph-closure` |
+| Graph | `source/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph` |
+| Membership | `source/subsystems/compiler/psi/semantics/proofs/membership_facts/inputs` |
+| Dependency closure | `source/subsystems/package-manager/dependencies/graph-closure` |
 | Allocation library | `source/library/allocation` |
 | Squalr CLI and scanning | Squalr-Omega `a69cc151fd49846c36214fc84d7d4254bfea5b46`, `squalr-cli` and `squalr-engine-scanning` |
 | Prism CLI and frame scaling | omega-prism `5351a9ec9ed99149f0cc87ff6fb4c31eb585ec60`, `cli` and `tests/frame/scale/bench` |
@@ -158,7 +158,7 @@ elements, one call and `formal_id` at index 31. Putting `formal_id` and
 `domain_id` first reduced the checked array size from 1,280 to 768 bytes
 and ELF writable bytes from 1,328 to 816. Both files were 4,296 bytes.
 
-See the [allocation experiment](allocation.md#native-claim-experiment) for
+See the [allocation experiment](allocation/allocation.md#native-claim-experiment) for
 a separate measurement of repeated activation requests versus shared storage.
 
 ## Threshold sweep

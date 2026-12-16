@@ -5,43 +5,52 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "selected_instructions_to_selected_instructions" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/address-cse" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/address-fold-and-state" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/address-mode-fold" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/aegraph-bridge" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/aegraph-dp-extract" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/aegraph-egraph" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/aegraph-rewrites" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/block-promotion" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/block-state" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/address-cse" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/address-fold-and-state" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/address-mode-fold" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/bridge" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/dp-extract" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/egraph" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/rewrites" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/block-promotion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/block-state" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/call-inlining" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/ccmp" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/cleanup" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/cleanup-passes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/control_flow/ccmp" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup/cleanup-passes" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/constant-condition-rewrites" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/copy-and-extension-rewrites" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/dead-compare-admission" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/encoded-scalar-specialization" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/external-coalescing" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/flag-ccmp-addr-cse" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/flag-reuse" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/if-convert" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/licm" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/licm-and-slot-analysis" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/analysis/dead-compare-admission" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/scalar/encoded-scalar-specialization" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup/external-coalescing" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/control_flow/flag-ccmp-addr-cse" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/control_flow/flag-reuse" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/control_flow/if-convert" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup/licm" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup/licm-and-slot-analysis" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/literal-fold-rewrites" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/load-forwarding-and-dead-compare" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/packed-inst-promotion" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/pair-memory" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/pair-memory-and-cleanup" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/analysis/load-forwarding-and-dead-compare" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/vectors/packed-inst-promotion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/pair-memory" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/addressing/pair-memory-and-cleanup" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pressure_order" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/scalar-float-promotion" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/scalar-immediates" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/slot-analysis" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/strength-reduce" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/strength-reduce-and-cleanup" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/scalar/scalar-float-promotion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/scalar/scalar-immediates" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/slot-analysis" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/scalar/strength-reduce" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/scalar/strength-reduce-and-cleanup" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/structural-and-progress" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vec256-promotion" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector-promotion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/vectors/vec256-promotion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/operation-evidence" }));
     _ = builder.tests.group::<|test|::SelectedRewritesTests::run>();
 }

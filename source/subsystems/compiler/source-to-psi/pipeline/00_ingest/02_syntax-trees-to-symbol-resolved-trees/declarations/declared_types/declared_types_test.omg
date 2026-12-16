@@ -3,7 +3,7 @@ use declared_types.omg;
 use static_operands_fast_paths.omg as static_operands;
 use {syntax_trees_text}/expressions/values.omg;
 use {syntax_trees_text}/statements/control_flow.omg;
-use {syntax_trees_text}/relocation.omg;
+use {syntax_trees_text}/storage/relocation.omg;
 
 public trait DeclaredTypesTests {
     machine run()

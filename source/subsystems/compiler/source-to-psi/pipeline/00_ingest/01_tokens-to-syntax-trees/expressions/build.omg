@@ -1,7 +1,7 @@
 use {omega}/build/dependency.omg;
 use context_test.omg as ctest;
 use parse_test.omg;
-use primary_test.omg;
+use primary/primary_test.omg;
 
 machine build(
     builder: @mutable BuildPlan

@@ -1,6 +1,7 @@
 //! Instantiate derived wait predicates on fresh, unescaped storage. Borrow
 //! arguments identify the same allocation across checked calls and jumps.
 
+#[path = "activation/activation.rs"]
 mod activation;
 mod aggregate;
 mod atomic_attempt;
@@ -16,7 +17,9 @@ mod operands;
 mod owned_steps;
 mod readiness;
 pub use readiness::{PausedCall, ProgressStart};
+#[path = "storage/storage.rs"]
 mod storage;
+#[path = "successor/successor.rs"]
 mod successor;
 mod wait;
 

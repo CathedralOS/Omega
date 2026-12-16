@@ -1,6 +1,6 @@
 // Query-stamped memo for term remapping. It depends only on generational
 // handles so the term operations can use it without importing the interner.
-use inferred_types.omg as it;
+use typing/inferred_types.omg as it;
 
 public const RM_OK: u8 = 0u8;
 public const RM_ERR_FULL: u8 = 1u8;

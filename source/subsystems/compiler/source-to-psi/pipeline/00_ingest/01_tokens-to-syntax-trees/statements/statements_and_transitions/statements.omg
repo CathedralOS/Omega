@@ -1,0 +1,171 @@
+// Stage 01 statement dispatch, compound assignment classification, and block-value statement admission.
+// Mirrors source-rust/.../01_tokens-to-syntax-trees/src/statements/{parse.rs,sequence.rs}.
+
+use {source_parser_expressions}/operators/operators.omg;
+use {syntax_trees_text}/expressions/values.omg;
+use {syntax_trees_text}/storage/relocation.omg;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/punctuation.omg;
+
+public const STATEMENT_WORD_EXPRESSION: u8 = 0u8;
+public const STATEMENT_WORD_TRANSITION: u8 = 1u8;
+public const STATEMENT_WORD_ASM: u8 = 2u8;
+public const STATEMENT_WORD_DISCARD_UNDERSCORE: u8 = 3u8;
+public const STATEMENT_WORD_CRASH: u8 = 4u8;
+public const STATEMENT_WORD_RETIRED_IF: u8 = 5u8;
+public const STATEMENT_WORD_RETIRED_RELAX: u8 = 6u8;
+public const STATEMENT_WORD_RETIRED_SPAWN: u8 = 7u8;
+public const STATEMENT_WORD_RETIRED_TRAP: u8 = 8u8;
+
+public data StatementTail [copy] {
+    case Semicolon;
+    case Assign;
+    case Compound(infix: |operators|::Infix);
+    case BareValue;
+}
+
+public const BLOCK_STATEMENT_ALLOWED: u32 = 0u32;
+public const BLOCK_STATEMENT_TAIL_VALUE: u32 = 1u32;
+public const BLOCK_STATEMENT_REFUSED: u32 = 2u32;
+
+public data BlockStatementKind [copy] {
+    case OtherTransition;
+    case Assignment;
+    case Call;
+    case Expression;
+    case LocalData;
+    case Dispatch;
+    case CrashTransition;
+    case BareValueTransition;
+    case Assembly;
+    case AuthoredAssembly;
+    case AssemblyFact;
+    case RootBinding;
+    case ProofOutputBindingStatement;
+}
+
+// The input cursor supplies the current word and the remaining compact kinds
+// within the statement range. Only two spellings need to look past trivia.
+public machine classify_statement_word(
+    word: @[u8],
+    following_kinds: @[u8]
+) -> u8 {
+    transition {
+        word.length == 1u64 && |keywords|::lexeme_equals(word, "_") && followed_by(following_kinds, |punctuation|::PUNCT_EQUAL) ->
+            STATEMENT_WORD_DISCARD_UNDERSCORE,
+        word.length == 2u64 && |keywords|::lexeme_equals(word, "if") -> STATEMENT_WORD_RETIRED_IF,
+        word.length == 3u64 && |keywords|::lexeme_equals(word, "asm") -> STATEMENT_WORD_ASM,
+        word.length == 4u64 && |keywords|::lexeme_equals(word, "trap") -> STATEMENT_WORD_RETIRED_TRAP,
+        word.length == 5u64 ->
+            match {
+                |keywords|::lexeme_equals(word, "crash") -> STATEMENT_WORD_CRASH,
+                |keywords|::lexeme_equals(word, "relax") -> STATEMENT_WORD_RETIRED_RELAX,
+                |keywords|::lexeme_equals(word, "spawn") && followed_by(following_kinds, |punctuation|::PUNCT_LEFT_BRACE) -> STATEMENT_WORD_RETIRED_SPAWN,
+                _ -> STATEMENT_WORD_EXPRESSION
+            },
+        word.length == 10u64 && |keywords|::lexeme_equals(word, "transition") -> STATEMENT_WORD_TRANSITION,
+        _ -> STATEMENT_WORD_EXPRESSION
+    }
+
+    machine followed_by(
+        kinds: @[u8],
+        punctuation_kind: u8
+    ) -> bool {
+        let next: u64 = |tokens|::next_semantic(kinds, 0u64);
+        next < kinds.length && kinds[next] == |tokens|::compact_encode_punctuation(punctuation_kind)
+    }
+}
+
+// Consume the same compact kind byte as the cursor, including non-punctuation.
+public machine classify_statement_tail(
+    following_kind: u8,
+    starts_nested_machine: bool
+) -> StatementTail {
+    let compound: |operators|::Infix = |operators|::compound_operator(following_kind);
+    transition {
+        following_kind == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_EQUAL -> StatementTail::Assign,
+        compound.precedence > 0 -> StatementTail::Compound { infix: compound },
+        following_kind == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_BRACE || starts_nested_machine -> StatementTail::BareValue,
+        _ -> StatementTail::Semicolon
+    }
+}
+
+// A bare value is a transition in a machine body but a tail in a block.
+public machine classify_block_value_statement(
+    statement_kind: BlockStatementKind,
+    followed_by_right_brace: bool
+) -> u32 {
+    match statement_kind {
+        BlockStatementKind::Assignment -> BLOCK_STATEMENT_ALLOWED,
+        BlockStatementKind::Call -> BLOCK_STATEMENT_ALLOWED,
+        BlockStatementKind::Expression -> BLOCK_STATEMENT_ALLOWED,
+        BlockStatementKind::LocalData -> BLOCK_STATEMENT_ALLOWED,
+        BlockStatementKind::Dispatch -> BLOCK_STATEMENT_ALLOWED,
+        BlockStatementKind::CrashTransition -> BLOCK_STATEMENT_ALLOWED,
+        BlockStatementKind::BareValueTransition -> {
+            match followed_by_right_brace {
+                true -> BLOCK_STATEMENT_TAIL_VALUE,
+                false -> BLOCK_STATEMENT_REFUSED
+            }
+        },
+        _ -> BLOCK_STATEMENT_REFUSED
+    }
+}
+
+public data BlockValueResult [copy] {
+    case Full;
+    case Ready(block: |values|::TableBlockExpression);
+}
+
+// The caller supplies only the suffix since the enclosing body's frontier.
+// A valid tail replaces the last transition and needs no statement slot.
+public machine finish_block_value(
+    pending: @[|relocation|::PageHandle],
+    tail: |relocation|::PageHandle,
+    page: @mutable [|relocation|::PageHandle],
+    used: u32,
+    generation: u32
+) -> BlockValueResult
+    requires tail.arena_index == 0u32 || pending.length > 0u64
+{
+    let count: u64 = match tail.arena_index != 0u32 {
+        true -> pending.length - 1u64,
+        false -> pending.length
+    };
+    let base: u64 = used as u64;
+    transition {
+        base > page.length -> BlockValueResult::Full,
+        count == 0u64 -> BlockValueResult::Ready { block: |values|::TableBlockExpression { tail: tail,.. } },
+        used == 4294967295u32 || count > page.length - base || count > 4294967295u64 - base -> BlockValueResult::Full,
+        _ -> {
+            append(@pending[..count], @mutable page[base..], 0u64);
+            BlockValueResult::Ready {
+                block: |values|::TableBlockExpression {
+                    statements: |relocation|::PageHandleSpan {
+                        start: |relocation|::PageHandle { arena_index: used + 1u32, generation: generation },
+                        count: count as u32
+                    },
+                    tail: tail
+                }
+            }
+        }
+    }
+
+    machine append(
+        source: @[|relocation|::PageHandle],
+        destination: @mutable [|relocation|::PageHandle],
+        index: u64
+    )
+        requires index <= source.length && source.length <= destination.length
+        terminates by source.length - index
+    {
+        transition index < source.length {
+            true -> {
+                destination[index] = source[index];
+                append(source, destination, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}

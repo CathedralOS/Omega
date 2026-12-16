@@ -9,7 +9,7 @@ final_image_exports_and_layout.omg:
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use imports_and_thunks.omg as it;
 use symbol_digest_and_builder.omg as sdb;
 

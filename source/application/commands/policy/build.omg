@@ -1,0 +1,8 @@
+use policy_test.omg as policy_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "cli_command_policies" };
+    _ = builder.tests.group::<|policy_tests|::CliCommandPoliciesTests::run>();
+}

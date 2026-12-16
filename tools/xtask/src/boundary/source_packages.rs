@@ -284,9 +284,9 @@ impl Packages<'_> {
             // Canonical Psi semantics verifiers compose leaf subpackages under compiler/psi/semantics
             // without pulling back the enclosing psi/semantics umbrella.
             Some(
-                "source/subsystems/compiler/psi/semantics/verifiers/callables-packages-and-content-verifier"
-                | "source/subsystems/compiler/psi/semantics/verifiers/dataflow-and-cells-verifier"
-                | "source/subsystems/compiler/psi/semantics/verifiers/ownership-and-sync-verifier",
+                "source/subsystems/compiler/psi/semantics/verifiers/callables_packages_and_content_verifier"
+                | "source/subsystems/compiler/psi/semantics/verifiers/dataflow_and_cells_verifier"
+                | "source/subsystems/compiler/psi/semantics/verifiers/ownership_and_sync_verifier",
             ) => {
                 dependency != "source/subsystems/compiler/psi/semantics"
                     && under(dependency, &["source/subsystems/compiler/psi/semantics"])
@@ -299,8 +299,8 @@ impl Packages<'_> {
                         "source/subsystems/compiler/psi/artifact/codec"
                             | "source/subsystems/compiler/psi/artifact/wire"
                             | "source/subsystems/compiler/psi/artifact/declaration-encoding"
-                            | "source/subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_field_wire"
-                            | "source/subsystems/compiler/psi/artifact/wire/codecs/structural_wire/structural_type_wire"
+                            | "source/subsystems/compiler/psi/artifact/wire/codecs/structural/field_wire"
+                            | "source/subsystems/compiler/psi/artifact/wire/codecs/structural/type_wire"
                     )
             }
             // The interpreter facade composes canonical interpreter subpackages without pulling

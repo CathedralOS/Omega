@@ -5,13 +5,19 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "rewrite_selected_pipeline" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/address-fold-and-state" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/address-mode-fold" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/ccmp" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/cleanup-passes" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/dead-compare-admission" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/scalar-immediates" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/strength-reduce-and-cleanup" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../selected_rewrites/vector_promotion/addressing/address-fold-and-state" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/vector_promotion/addressing/address-mode-fold" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/vector_promotion/control_flow/ccmp" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/vector_promotion/cleanup/cleanup-passes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/analysis/dead-compare-admission" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../selected_rewrites/vector_promotion/scalar/scalar-immediates" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../selected_rewrites/vector_promotion/scalar/strength-reduce-and-cleanup" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions/operations" }));
     _ = builder.tests.group::<|test|::RewritePipelineTests::run, |test|::with_rewrite_bufs>();

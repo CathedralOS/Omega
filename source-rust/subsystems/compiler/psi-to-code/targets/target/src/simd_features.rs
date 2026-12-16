@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn omega_packed_catalog_matches_each_rust_mnemonic_and_feature_mask() {
         let source = include_str!(
-            "../../../../../../../source/subsystems/compiler/psi-to-code/targets/target/simd_features.omg"
+            "../../../../../../../source/subsystems/compiler/psi-to-code/targets/target/features/simd_features.omg"
         );
         let count = format!(
             "public const PACKED_PRIMITIVE_COUNT: u64 = {}u64;",

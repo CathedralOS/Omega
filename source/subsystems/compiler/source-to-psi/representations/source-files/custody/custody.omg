@@ -2,7 +2,7 @@
 // and toolchain source identity commitments.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/source-files/{source_files.rs,custody/src/lib.rs}` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {omega_source_text}/source_text.omg as st;
 use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
 

@@ -13,6 +13,20 @@ use super::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+const TYPED_TREES: &str = "source/subsystems/compiler/source-to-psi/representations/typed-trees";
+
+// Keep the seven live side-table packages explicit even when a Rust-aligned
+// directory contains several of them. A new folder must not hide a cloned AST.
+const TYPED_TREE_PACKAGES: &[&str] = &[
+    "definitions/boundary_and_numeric_declarations",
+    "expressions/native_locators_and_expression_spans",
+    "expressions/operands/static_operand_binding",
+    "expressions/operators/primitive_operators_and_visibility",
+    "selection/selection_and_scoped_occurrences",
+    "storage/region_scopes_and_projection",
+    "type_records/type_system_indices",
+];
+
 const SOURCE_TO_PSI_ROOT: &str = "source/subsystems/compiler/source-to-psi";
 const PSI_TO_NATIVE_ROOT: &str = "source/subsystems/compiler/psi-to-code";
 
@@ -467,7 +481,7 @@ const ALIGNED_BUCKET_ALLOWLIST: &[(&str, &[&str])] = &[
         "source/application",
         &[
             "arguments",
-            "build",
+            "project_build",
             "commands",
             "execution",
             "inspection",
@@ -578,15 +592,16 @@ const ALIGNED_BUCKET_ALLOWLIST: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "source/subsystems/compiler/source-to-psi/representations/typed-trees",
+        TYPED_TREES,
         &[
-            "boundary_and_numeric_declarations",
-            "native_locators_and_expression_spans",
-            "primitive_operators_and_visibility",
-            "region_scopes_and_projection",
-            "selection_and_scoped_occurrences",
-            "static_operand_binding",
-            "type_system_indices",
+            "callables",
+            "definitions",
+            "expressions",
+            "proofs",
+            "selection",
+            "services",
+            "storage",
+            "type_records",
         ],
     ),
     (
@@ -801,10 +816,28 @@ fn check_aligned_bucket_layout(root: &Path, violations: &mut Vec<String>) {
 pub(super) fn check(root: &Path, modules: &[Module], violations: &mut Vec<String>) {
     check_retired_foundation_psi_files(root, violations);
     check_aligned_bucket_layout(root, violations);
+    for module in modules {
+        check_typed_tree_package(&module.file, violations);
+    }
     for spec in COMPILER_HALVES {
         check_half_layout(root, spec, violations);
     }
     check_edges(modules, violations);
+}
+
+fn check_typed_tree_package(file: &str, violations: &mut Vec<String>) {
+    let Some(package) = file
+        .strip_prefix(TYPED_TREES)
+        .and_then(|path| path.strip_prefix('/'))
+        .and_then(|path| path.strip_suffix("/build.omg"))
+    else {
+        return;
+    };
+    if !TYPED_TREE_PACKAGES.contains(&package) {
+        violations.push(format!(
+            "{file}: unexpected typed-tree package, extend the typed syntax side table instead"
+        ));
+    }
 }
 
 pub(super) fn check_edges(modules: &[Module], violations: &mut Vec<String>) {
@@ -1271,6 +1304,21 @@ mod tests {
             &format!("{PSI_TO_NATIVE_ROOT}/targets/target/build.omg"),
             &format!("{PSI_TO_NATIVE_ROOT}/targets/runtime-abi")
         ));
+    }
+
+    #[test]
+    fn typed_trees_reject_cloned_packages_inside_a_valid_bucket() {
+        let mut violations = Vec::new();
+        for path in [
+            "build.omg",
+            "type_records/type_system_indices/build.omg",
+            "expressions/operators/primitive_operators_and_visibility/build.omg",
+            "expressions/cloned_ast/build.omg",
+        ] {
+            check_typed_tree_package(&format!("{TYPED_TREES}/{path}"), &mut violations);
+        }
+        assert_eq!(violations.len(), 1);
+        assert!(violations[0].contains("expressions/cloned_ast"));
     }
 
     #[test]

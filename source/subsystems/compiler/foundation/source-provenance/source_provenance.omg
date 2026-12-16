@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/foundation/source-provenance/{source_provenance,entry_contract}.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 public const DEP_SCOPE_PRODUCT: u8 = 0u8;
 public const DEP_SCOPE_BUILD: u8 = 1u8;

@@ -1,0 +1,316 @@
+// Close the checked declarations, full module catalog, and proof-sealed
+// obligation sites of a published or unpublished PSIART v3/v4 artifact.
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/declaration_foundations.omg as declarations;
+use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_publication_records}/published_entry.omg as publication;
+use inspection/inspection_records.omg as records;
+use publication/closed_module.omg as closed;
+use envelope.omg;
+
+public data ModuleSummary [copy] {
+    identity: |loading|::TerminalPsiIdentity;
+    optimization_identity: [u8; 32];
+    sections: |envelope|::EnvelopeSlices;
+    entry: |prefix|::CallableEntry;
+    identity_count: u64;
+    identity_start: u64;
+    next_semantic_table: u64;
+    seal_count: u64;
+    matched_seal_count: u64;
+    counts: |catalog|::ModuleSectionCounts;
+    work: |loading|::LoadAccount;
+}
+
+public data ModuleInspection {
+    case Module(summary: ModuleSummary);
+    case RecordRefusal(reason: |records|::InspectionRecords);
+    case InvalidCatalog(status: u8, failed_section: u8, failed_offset: u64);
+    case UnsupportedDebugSection;
+}
+
+// Inspect a full Terminal Psi module artifact across all catalog sections
+// (including non-scalar types, services, schemas, declaration contracts, and
+// proof-sealed obligation sites). Fails closed on any envelope, optimization,
+// publication, evidence, catalog, entry, or resource refusal.
+public machine read(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables
+) -> ModuleInspection {
+    mutable goals: [|evidence|::GoalLink; 8192];
+    match |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, @mutable goals[..]) {
+        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+            let start: u64 = layout.sections.semantic_start;
+            let len: u64 = layout.sections.semantic_len;
+            let count: u64 = layout.identity_count;
+            let cap: u64 = identities.length;
+            transition {
+                start > bytes.length || len > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                len == 0u64 ->
+                    ModuleInspection::InvalidCatalog {
+                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                        failed_offset: 0u64
+                    },
+                count > cap -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                _ -> {
+                    let scratch_start: u64 = cap - count;
+                    transition {
+                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        _ -> {
+                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, len);
+                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            transition {
+                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > 8192u64 ->
+                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ ->
+                                    close_module(
+                                        bytes,
+                                        @bytes[start..start + len],
+                                        @mutable goals[..],
+                                        layout,
+                                        charged.account,
+                                        identities,
+                                        count,
+                                        size,
+                                        scratch_start,
+                                        metadata,
+                                        tables
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        reason -> ModuleInspection::RecordRefusal { reason: reason }
+    }
+}
+
+machine close_module(
+    artifact: @[u8],
+    semantic: @[u8],
+    goals: @mutable [|evidence|::GoalLink],
+    layout: |records|::RecordLayout,
+    work: |loading|::LoadAccount,
+    identities: @mutable [|prefix|::IdentitySlot],
+    count: u64,
+    size: u64,
+    scratch_start: u64,
+    metadata: @|publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables
+) -> ModuleInspection
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length
+{
+    let keys_end: u64 = count + size;
+    mutable sites: |evidence|::SiteMatches;
+    sites.work = work;
+    // Partition identities into three disjoint slices:
+    //   [0..count): live ordered prefix identity spans
+    //   [count..keys_end): indexed operation-evidence seal keys
+    //   [scratch_start..]: scratch slots for structural catalog decoding
+    let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog_with_sites(
+        semantic,
+        layout.next_semantic_table,
+        @mutable identities[scratch_start..],
+        tables,
+        @identities[count..keys_end],
+        @mutable sites,
+        goals
+    );
+    let live_identities: @[|prefix|::IdentitySlot] = @identities[..count];
+    transition {
+        module.status != |codec|::CODEC_OK ->
+            match |codec|::codec_error_is_resource_refusal(module.status) {
+                true -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                false -> ModuleInspection::InvalidCatalog {
+                        status: module.status,
+                        failed_section: module.failed_section,
+                        failed_offset: module.failed_offset
+                    }
+            },
+        sites.exhausted -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        !|records|::valid_goals(artifact, layout, @sites, goals, size) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+        !|catalog|::valid_portable_entry(layout.entry, @module.counts, tables) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
+        layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, tables) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+        !validate_declaration_references(semantic, live_identities, @module.counts, tables) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+        _ ->
+            ModuleInspection::Module {
+                summary: ModuleSummary {
+                    identity: layout.semantic_identity,
+                    optimization_identity: layout.optimization_identity,
+                    sections: layout.sections,
+                    entry: layout.entry,
+                    identity_count: layout.identity_count,
+                    identity_start: layout.identity_start,
+                    next_semantic_table: layout.next_semantic_table,
+                    seal_count: layout.seal_count,
+                    matched_seal_count: sites.matched,
+                    counts: module.counts,
+                    work: sites.work
+                }
+            }
+    }
+}
+
+// Validate root service parent-graph acyclicity, root reach references,
+// service schema identities, and program entry contract references.
+public machine validate_declaration_references(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables
+) -> bool {
+    mutable visits: [|foundation|::ServiceVisit; 128];
+    let services: u64 = counts.service_count;
+    let parents: u64 = counts.service_parent_count;
+    let roots: u64 = counts.concrete_reach_count;
+    let schemas: u64 = counts.service_schema_count;
+    let entries: u64 = counts.program_entry_contract_count;
+    let machines: u64 = counts.machine_count;
+    transition schemas <= tables.service_schemas.length && entries <= tables.program_entry_contracts.length && machines <= tables.machines.length
+            && services <= tables.services.length && parents <= tables.service_parents.length && roots <= tables.concrete_reach.length {
+        true ->
+            |declarations|::validate_root_services(
+                @tables.services[..services],
+                @tables.service_parents[..parents],
+                @mutable visits[..],
+                @tables.concrete_reach[..roots]
+            ) == |declarations|::OK && |contracts|::validate_references(
+                semantic,
+                identities,
+                @tables.service_schemas[..schemas],
+                @tables.program_entry_contracts[..entries],
+                @tables.machines[..machines]
+            ),
+        _ -> false
+    }
+}
+
+// Check published declaration owners against the complete catalog, even
+// when a restricted profile cannot yet report every operation in the module.
+public machine validate_attached_publication(
+    metadata: @|publication|::PublishedEntryMetadata,
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables
+) -> bool {
+    let entries: u64 = counts.program_entry_contract_count;
+    let requests: u64 = counts.calling_policy_request_count;
+    let machines: u64 = counts.machine_count;
+    transition entries <= tables.program_entry_contracts.length && requests <= tables.calling_policy_requests.length && machines <= tables.machines.length {
+        true -> {
+            mutable entry: [u32; 256];
+            mutable calling: [u32; 256];
+            mutable known: [u64; 512];
+            let ec: u64 = declarations(tables, true, @mutable entry, entries, 0u64, 0u64);
+            let cc: u64 = declarations(tables, false, @mutable calling, requests, 0u64, 0u64);
+            machine_ids(tables, @mutable known, machines);
+            |publication|::pub_validate_declarations(metadata, @entry[..ec], @calling[..cc], @known[..machines])
+        },
+        _ -> false
+    }
+
+    // The catalog decoder enforces strictly increasing machine IDs.
+    machine machine_ids(
+        tables: @|catalog|::ModuleCatalogTables,
+        known: @mutable [u64; 512],
+        remaining: u64
+    )
+        requires remaining <= 512u64
+        terminates by remaining
+    {
+        transition remaining == 0u64 {
+            true -> {},
+            _ -> {
+                let i: u64 = remaining - 1u64;
+                known[i] = tables.machines[i].body.machine_id;
+                machine_ids(tables, known, i)
+            }
+        }
+    }
+
+    // Several targets can share one schema. Only successfully resolved
+    // calling declarations have owners, independent of instance selection.
+    machine declarations(
+        tables: @|catalog|::ModuleCatalogTables,
+        entry: bool,
+        ids: @mutable [u32; 256],
+        count: u64,
+        i: u64,
+        used: u64
+    ) -> u64
+        requires used <= i, i <= count, count <= 256u64, !entry || count <= 64u64
+        ensures result <= count
+        terminates by count - i
+    {
+        transition {
+            i >= count || used >= 256u64 -> used,
+            !entry && !tables.calling_policy_requests[i].declaration_ok -> declarations(tables, entry, ids, count, i + 1u64, used),
+            _ -> {
+                let id: u32 = match entry {
+                    true -> tables.program_entry_contracts[i].schema_declaration,
+                    _ -> tables.calling_policy_requests[i].declaration_identity
+                };
+                let next: u64 = match insert(ids, used, id, 0u64) {
+                    true -> used + 1u64,
+                    _ -> used
+                };
+                declarations(tables, entry, ids, count, i + 1u64, next)
+            }
+        }
+    }
+
+    // The prefix is strictly increasing. Once a key displaces a larger
+    // one, the displaced key precedes every remaining key.
+    machine insert(
+        ids: @mutable [u32; 256],
+        used: u64,
+        id: u32,
+        at: u64
+    ) -> bool
+        requires at <= used, used < 256u64
+        terminates by used - at
+    {
+        transition {
+            at == used -> {
+                ids[at] = id;
+                true
+            },
+            ids[at] == id -> false,
+            ids[at] < id -> insert(ids, used, id, at + 1u64),
+            _ -> {
+                let displaced: u32 = ids[at];
+                ids[at] = id;
+                insert(ids, used, displaced, at + 1u64)
+            }
+        }
+    }
+}
+
+// Bounds-checked lookup into the live identity slot table populated by `read`.
+public machine identity_slot(
+    identities: @[|prefix|::IdentitySlot],
+    identity_count: u64,
+    index: u32
+) -> |prefix|::IdentitySlot {
+    let idx: u64 = index as u64;
+    transition {
+        idx < identity_count && idx < identities.length -> identities[idx],
+        _ -> |prefix|::IdentitySlot { start: 0u64, end: 0u64 }
+    }
+}

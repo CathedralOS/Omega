@@ -1,7 +1,7 @@
 // Full optimization selection set, phase projections, post-Terminal vocabulary, and identity.
 // Mirrors `source-rust/subsystems/compiler/foundation/optimization-selections/{optimization_selections,post_terminal}.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use optimization-selections/catalog.omg as cat;
 use optimization-selections/psi_selections.omg as psi;
 

@@ -2,7 +2,7 @@
 // An unclassified leaf cannot satisfy any physical authority exclusion.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/behavior-exclusions/physical.rs` 1:1.
 
-use {compiler_foundation}/semantic-records/authority.omg as auth;
+use {compiler_foundation}/semantic-records/source/authority.omg as auth;
 use exclusions.omg as ex;
 
 public const PHYS_OK: u8 = 0u8;

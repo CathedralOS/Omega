@@ -1,15 +1,15 @@
 use {backend_target}/target_profile.omg as tp;
-use x86_branch_relaxation.omg as br;
-use relative_branches.omg as rb;
-use jump_threading.omg as jt;
-use branch_patching.omg as bp;
-use ordinary_order.omg as oo;
-use text_placement.omg as tplace;
-use post_alloc_scheduler.omg as pas;
-use spill_reload.omg as sr;
-use aarch64_ldpstp.omg as ldp;
-use post_alloc_decode_and_liveness.omg as pdl;
-use publication_and_control_encoding.omg as pce;
+use branches/x86_branch_relaxation.omg as br;
+use branches/relative_branches.omg as rb;
+use branches/jump_threading.omg as jt;
+use branches/branch_patching.omg as bp;
+use layout/ordinary_order.omg as oo;
+use layout/text_placement.omg as tplace;
+use post_alloc_opt/post_alloc_scheduler.omg as pas;
+use post_alloc_opt/spill_reload.omg as sr;
+use post_alloc_opt/aarch64_ldpstp.omg as ldp;
+use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
+use encoding/publication_and_control_encoding.omg as pce;
 use resolve_layout.omg as rl;
 use {body_encoding}/body_encoding.omg as body_enc;
 use {encoding_and_layout_body_object_pools}/body_object_pools.omg as body_pools;
@@ -22,7 +22,7 @@ use {pgo_layout}/branch_flip.omg as pgo_flip;
 use {resolve_layout_and_views}/resolve_layout_and_views.omg as resolve_views;
 use {encoding_and_layout_text_section_and_imports}/text_section_and_imports.omg as text_sec;
 use {encoding_and_layout_x86_peephole}/x86_peephole.omg as xp;
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 
 public trait EncodingAndLayoutTests {
     machine run()

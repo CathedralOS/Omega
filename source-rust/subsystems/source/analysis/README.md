@@ -17,9 +17,9 @@ The default view prints up to three examples per rule. Use the same inputs and o
 
 | Rule and selection | Defaults | Order within the group |
 | --- | --- | --- |
-| [layout.padding](layout.md) with `--padding` | `--min-padding 16` bytes saved and `--min-padding-percent 20` | Largest attainable byte reduction first |
-| [access.sparse_fields](access.md) with `--sparse-access` | `--min-element-size 64` bytes and `--max-access-percent 25` | Largest difference between element and projected storage first |
-| [allocation.in_loop](allocation.md) with `--allocations` | `--min-allocation 0` includes unknown requests | Location, then semantic subject |
+| [layout.padding](layout/layout.md) with `--padding` | `--min-padding 16` bytes saved and `--min-padding-percent 20` | Largest attainable byte reduction first |
+| [access.sparse_fields](access/access.md) with `--sparse-access` | `--min-element-size 64` bytes and `--max-access-percent 25` | Largest difference between element and projected storage first |
+| [allocation.in_loop](allocation/allocation.md) with `--allocations` | `--min-allocation 0` includes unknown requests | Location, then semantic subject |
 
 Individual selections combine. Omit them or pass `--all` for all three. Thresholds alone do not change selection. Percentages are whole numbers from 0 through 100 and compared without rounding. These are screening thresholds, not performance guarantees. Project build files need no new settings. Keep project-specific flags in the command invoking the tool.
 
@@ -27,7 +27,7 @@ An established observation describes the checked representation. An opportunity 
 
 Source input follows [ordinary planning and publication](origins.md). A successful analysis does not establish native admissibility. For example, the target may reject a layout-dependent constant during native admission. A saved artifact uses its existing semantic identities, skips planning and has no source locations. `--max-psi-input-bytes` bounds the artifact read. Select the intended hosted layout with `--target` (default host). Changing this option for a saved module cannot select different source branches. Use source input to recheck target-dependent declarations.
 
-The [binary report](wire.md) is created at a new path. Narrowing the text view leaves the full selected result in that file. Findings alone never produce a failure status. A failed source check, invalid report selection or unsuccessful output write does. See [validation](validation.md) for measurements and gaps, including [stage costs](validation.md#where-the-time-goes).
+The [binary report](wire/wire.md) is created at a new path. Narrowing the text view leaves the full selected result in that file. Findings alone never produce a failure status. A failed source check, invalid report selection or unsuccessful output write does. See [validation](validation.md) for measurements and gaps, including [stage costs](validation.md#where-the-time-goes).
 
 ## Diagnosing a slow report
 

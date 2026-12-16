@@ -1,7 +1,7 @@
 // Post-allocation machine program identity computation and integrity/replay validation.
 // Mirrors `program.rs` and `program_validation.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {backend_target}/target_profile.omg as tp;
 use {backend_register_model}/register_vocabulary.omg as rv;
 use instructions.omg as inst;

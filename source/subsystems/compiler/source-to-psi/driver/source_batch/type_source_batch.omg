@@ -1,20 +1,20 @@
 // Shared Stage 03 declaration and body passes for one resolved module.
 // See lowerer/lowerer.rs in symbol-resolved-trees-to-typed-trees.
 use driver/source_batch/parse_source_batch.omg as batch;
-use driver/source_batch/foundation_import.omg as installed;
+use driver/source_batch/imports/foundation_import.omg as installed;
 use {syntax_trees_to_symbol_resolved_trees}/declaration_lookup.omg as declarations;
-use {syntax_trees_text}/relocation.omg as rel;
-use {syntax_trees_text}/types.omg as references;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {syntax_trees_text}/types/types.omg as references;
 use driver/source_batch/resolve_source_batch.omg as resolve_batch;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
-use {syntax_trees_text}/machine_declarations.omg as machine_decl;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
+use {syntax_trees_text}/names/machine_declarations.omg as machine_decl;
 use {syntax_trees_text}/expressions/values.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
-use {symbol_resolved_trees_to_typed_trees}/type_declarations.omg;
-use {symbol_resolved_trees_to_typed_trees}/policy_operators.omg;
-use {symbol_resolved_trees_to_typed_trees}/projection_embeddings.omg as projections;
+use {symbol_resolved_trees_to_typed_trees}/types/type_declarations.omg;
+use {symbol_resolved_trees_to_typed_trees}/declarations/policy_operators.omg;
+use {symbol_resolved_trees_to_typed_trees}/expressions/projection_embeddings.omg as projections;
 use {symbol_resolved_trees_to_typed_trees}/type_syntax.omg as stage03_type;
 
 public machine type_resolved_file(

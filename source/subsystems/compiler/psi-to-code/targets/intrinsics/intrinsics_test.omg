@@ -1,8 +1,8 @@
 // Unit tests for `source/subsystems/compiler/psi-to-code/targets/intrinsics/`.
 
-use {wire}/digest_encoder.omg as dde;
-use {compiler_foundation}/language-core/builtin_function.omg as bf;
-use {compiler_foundation}/language-core/register_operations.omg as ro;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {compiler_foundation}/language-core/intrinsics/builtin_function.omg as bf;
+use {compiler_foundation}/language-core/machine/register_operations.omg as ro;
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {compiler_foundation}/numerics/integer_carrier.omg as ic;
 use intrinsics.omg as ti;

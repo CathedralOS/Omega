@@ -1,5 +1,5 @@
-use pipeline/00_ingest/01_tokens-to-syntax-trees/build_operands.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/root_operands.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/build_operands.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/root_operands.omg;
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
 // Stage 01. Append roots in source order. Each path refers to the same
 // identifier page, and every import is also addressable in import order.
@@ -7,28 +7,28 @@ use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/keywords.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/machine_items.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/conformances.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/machine_items.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/conformances.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/owner.omg;
+use {syntax_trees_text}/storage/owner.omg;
 use {syntax_trees_text}/mathematics.omg as math;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/mathematical_bindings.omg as bindings;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/propositions.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/measures.omg;
-use {syntax_trees_text}/machine_declarations.omg;
-use {syntax_trees_text}/identifiers.omg as ids;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/mathematical_bindings.omg as bindings;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/propositions.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/measures.omg;
+use {syntax_trees_text}/names/machine_declarations.omg;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/declarations.omg;
 use {stage01_declarations}/item_dispatch.omg as items;
 use {stage01_data_and_domain_declarations}/imports.omg;
 use {stage01_domain_propositions_and_namespaces}/namespaces.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
 
-use pipeline/00_ingest/01_tokens-to-syntax-trees/data.omg as records;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/constants.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/domains.omg;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/traits_and_capabilities.omg as tc;
-use pipeline/00_ingest/01_tokens-to-syntax-trees/import_qualifiers.omg as qualifiers;
-use {syntax_trees_text}/relocation.omg as spans;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/data.omg as records;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/constants.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/domains.omg;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/contracts_and_types/traits_and_capabilities.omg as tc;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 
 public data Root [copy] {
     case Data(item: |records|::DataItem);

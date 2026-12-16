@@ -2,7 +2,7 @@
 // and target-validated foreign imports, syscalls, and function fields.
 // Mirrors `source-rust/subsystems/compiler/build/providers/plans/evaluated_bindings.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use acceptance.omg as acc;
 
 public const TARGET_LINUX_X64: u8 = 0u8;

@@ -1,17 +1,17 @@
 // Unit tests for review_evidence policy rows and TerminalPermissionAcceptance
 // mirroring Rust tests in `package-manager/review/evidence/src/permission_acceptance.rs`.
 
-use {compiler_foundation}/semantic-records/source_selections.omg as ssel;
+use {compiler_foundation}/semantic-records/source/source_selections.omg as ssel;
 use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
-use policy_rows.omg as pr;
-use permission_acceptance.omg as pa;
-use baseline_validation.omg as bv;
-use provider_and_boundary_validation.omg as pbv;
-use calling_and_representation.omg as cr;
-use public_and_callable_validation.omg as pcv;
-use framing_and_operator_policy.omg as fop;
-use text_encoder_and_membership.omg as tem;
-use recovery_reader_and_intrinsics.omg as rri;
+use encoding/policy_rows.omg as pr;
+use validation/permission_acceptance.omg as pa;
+use validation/baseline_validation.omg as bv;
+use validation/provider_and_boundary_validation.omg as pbv;
+use encoding/calling_and_representation.omg as cr;
+use validation/public_and_callable_validation.omg as pcv;
+use encoding/framing_and_operator_policy.omg as fop;
+use encoding/text_encoder_and_membership.omg as tem;
+use recovery/recovery_reader_and_intrinsics.omg as rri;
 
 public data ReviewEvidenceTestBufs {
     accepted: [|pa|::AcceptedPermissionRow; 8];

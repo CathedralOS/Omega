@@ -6,7 +6,7 @@ use installed_prelude.omg as installed;
 use installed_core.omg as core;
 use installed_library.omg as optional_files;
 use {build_inputs_import_resolution}/file_imports.omg as files;
-use {syntax_trees_text}/identifiers.omg as ids;
+use {syntax_trees_text}/names/identifiers.omg as ids;
 use {build_inputs}/package_construction.omg as bytes;
 
 public const PRELUDE_COUNT: u64 = |installed|::UNIT_COUNT + |core|::FILE_COUNT;

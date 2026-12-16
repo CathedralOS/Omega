@@ -1,4 +1,4 @@
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use file_read_drift.omg as fr;
 use source_frontier.omg as sf;
 

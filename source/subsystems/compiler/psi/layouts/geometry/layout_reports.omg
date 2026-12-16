@@ -4,7 +4,7 @@
 // and `materialization_records.rs::field_identities` 1:1.
 
 use {omega_source_text}/source_text.omg;
-use {wire}/fnv1a.omg as fnv;
+use {wire}/hashes/fnv1a.omg as fnv;
 use layouts/geometry/scalar_fragments.omg as sf;
 
 public const CONVENTIONAL_RECORD_PATH_DEPTH_LIMIT: u64 = 64u64;

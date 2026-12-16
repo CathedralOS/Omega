@@ -2,7 +2,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 public const PSI_OPT_COUNT: u64 = 9u64;
 public const PSI_OPT_NONE: u8 = 0u8;

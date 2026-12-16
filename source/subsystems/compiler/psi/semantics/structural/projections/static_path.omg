@@ -1,0 +1,652 @@
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/projections/static_path.rs`.
+
+use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
+use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg;
+
+public const SP_SEG_FIELD: u8 = 0u8;
+public const SP_SEG_CASE: u8 = 1u8;
+public const SP_SEG_FIXED_INDEX: u8 = 2u8;
+public const SP_SEG_RUNTIME_INDEX: u8 = 3u8;
+public const SP_SEG_ALL_ELEMENTS: u8 = 4u8;
+public const SP_SEG_FIXED_RANGE: u8 = 5u8;
+public const SP_SEG_REFERENT: u8 = 6u8;
+public const SP_SEG_REP_VIEW: u8 = 7u8;
+
+public const SP_SHAPE_RECORD: u8 = 0u8;
+public const SP_SHAPE_SUM: u8 = 1u8;
+public const SP_SHAPE_FIXED_ARRAY: u8 = 2u8;
+public const SP_SHAPE_ELEMENT_VIEW: u8 = 3u8;
+public const SP_SHAPE_REFERENCE: u8 = 4u8;
+public const SP_SHAPE_LEAF: u8 = 5u8;
+public const SP_SHAPE_MIXED: u8 = 6u8;
+public const SP_SHAPE_TARGET_SUM: u8 = 7u8;
+
+// These are the only proposition shapes for a literal extent. The
+// conjunction publishes 0 <= index before index < extent.
+public data RuntimeIndexBound [copy] {
+    case Invalid;
+    case Truth;
+    case Nonnegative(index: u64, integer: |integers|::IntegerType);
+    case LessThan(index: u64, integer: |integers|::IntegerType, extent: u64);
+    case Conjunction(index: u64, integer: |integers|::IntegerType, extent: u64);
+}
+
+public machine runtime_index_bound(
+    index: u64,
+    index_type: |integers|::OptIntegerType,
+    extent: u64
+) -> RuntimeIndexBound {
+    let integer: |integers|::IntegerType = index_type.value;
+    let signed: bool = integer.sign == |carrier|::SIGN_SIGNED;
+    transition {
+        index == 0u64 || !index_type.some || !|integers|::int_type_is_computational(integer) -> RuntimeIndexBound::Invalid,
+        !signed && integer.sign != |carrier|::SIGN_UNSIGNED -> RuntimeIndexBound::Invalid,
+        |integers|::int_type_is_unbounded(integer) -> upper_bound(index, integer, extent, signed),
+        // Rust cannot construct a typed zero or extent at a symbolic width.
+        integer.width.is_param && signed -> RuntimeIndexBound::Invalid,
+        integer.width.is_param -> RuntimeIndexBound::Truth,
+        integer.width.bits == 0u16 || integer.width.bits > |scalars|::MAX_CLOSED_FIXED_WIDTH -> RuntimeIndexBound::Invalid,
+        _ -> {
+            let fixed: |carrier|::FixedInteger = |carrier|::FixedInteger { sign: integer.sign, width: integer.width.bits as u64 };
+            transition {
+                |carrier|::fixed_int_admits_u64(fixed, extent) -> upper_bound(index, integer, extent, signed),
+                signed -> RuntimeIndexBound::Nonnegative { index: index, integer: integer },
+                _ -> RuntimeIndexBound::Truth
+            }
+        }
+    }
+
+    machine upper_bound(
+        index: u64,
+        integer: |integers|::IntegerType,
+        extent: u64,
+        signed: bool
+    ) -> RuntimeIndexBound {
+        match signed {
+            true -> RuntimeIndexBound::Conjunction { index: index, integer: integer, extent: extent },
+            false -> RuntimeIndexBound::LessThan { index: index, integer: integer, extent: extent }
+        }
+    }
+}
+
+// Signed and unsigned 128-bit constants fit u64 under the same condition.
+// Every negative two's-complement value has a nonzero high word.
+public data IntegerBits [copy] {
+    low: u64;
+    high: u64;
+}
+
+public data RuntimeIndex [copy] {
+    case Invalid;
+    case Selected(value: u64);
+}
+
+machine runtime_index_value(
+    value: IntegerBits
+) -> RuntimeIndex {
+    match value.high == 0u64 {
+        true -> RuntimeIndex::Selected { value: value.low },
+        false -> RuntimeIndex::Invalid
+    }
+}
+
+public machine runtime_index_selects(
+    value: IntegerBits,
+    extent: u64
+) -> RuntimeIndex {
+    match value.low < extent {
+        true -> runtime_index_value(value),
+        false -> RuntimeIndex::Invalid
+    }
+}
+
+// Retain other scalar producers so a duplicate result cannot appear unique.
+public data ScalarProducer [copy] {
+    case Other(result_id: u64);
+    case IntegerConstant(result_id: u64, value: IntegerBits);
+}
+
+public machine constant_runtime_index(
+    producers: @[ScalarProducer],
+    index: u64
+) -> RuntimeIndex {
+    let handle: u64 = unique_producer_handle(producers, index, 0u64, 0u64);
+    transition {
+        handle == 0u64 || handle > producers.length -> RuntimeIndex::Invalid,
+        _ -> {
+            let producer: ScalarProducer = producers[handle - 1u64];
+            match producer {
+                ScalarProducer::IntegerConstant { result_id as _id, value } -> runtime_index_value(value),
+                _ -> RuntimeIndex::Invalid
+            }
+        }
+    }
+
+    machine unique_producer_handle(
+        producers: @[ScalarProducer],
+        index: u64,
+        position: u64,
+        selected: u64
+    ) -> u64
+        requires position <= producers.length
+        terminates by producers.length - position
+    {
+        transition {
+            index == 0u64 || position == producers.length -> selected,
+            _ -> {
+                let producer: ScalarProducer = producers[position];
+                let result: u64 = match producer {
+                    ScalarProducer::Other { result_id } -> result_id,
+                    ScalarProducer::IntegerConstant { result_id, value as _value } -> result_id
+                };
+                transition {
+                    result != index -> unique_producer_handle(producers, index, position + 1u64, selected),
+                    selected != 0u64 -> 0u64,
+                    _ -> unique_producer_handle(producers, index, position + 1u64, position + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public data PathSegment [copy] {
+    kind: u8;
+    a: u64;
+    b: u64;
+}
+
+public data PathSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+// Canonical paths name 64-bit structural fields. Qualification paths name
+// the 32-bit terminal identity stored on that same field declaration.
+public data StructuralTypeRow [copy] {
+    type_id: u64;
+    child_type: u64;
+    literal_len: u64;
+    fields_start: u64;
+    fields_len: u64;
+    cases_start: u64;
+    cases_len: u64;
+    shape: u8;
+    has_literal_len: bool;
+}
+
+public data StructuralFieldRow [copy] {
+    field_id: u64;
+    child_type: u64;
+    identity: u32;
+    erased: bool;
+}
+
+public data StructuralCaseRow [copy] {
+    case_id: u64;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+machine same_location_seg(
+    left: PathSegment,
+    right: PathSegment
+) -> bool {
+    transition left.kind != right.kind {
+        true -> false,
+        false -> {
+            transition left.kind == SP_SEG_RUNTIME_INDEX {
+                // RuntimeIndex compares only index value `a`, ignoring obligation metadata `b`.
+                true -> {
+                    left.a == right.a
+                },
+                false -> {
+                    left.a == right.a && left.b == right.b
+                }
+            }
+        }
+    }
+}
+
+machine same_location_step(
+    segs: @[PathSegment],
+    l_start: u64,
+    r_start: u64,
+    offset: u64,
+    len: u64
+) -> bool
+    requires offset <= len
+    requires l_start <= segs.length
+    requires len <= segs.length - l_start
+    requires r_start <= segs.length
+    requires len <= segs.length - r_start
+    terminates by len - offset
+{
+    transition offset == len {
+        true -> true,
+        false -> {
+            transition same_location_seg(segs[l_start + offset], segs[r_start + offset]) {
+                false -> false,
+                true -> same_location_step(segs, l_start, r_start, offset + 1u64, len)
+            }
+        }
+    }
+}
+
+// Mirrors `structural_paths_select_same_location`.
+public machine structural_paths_select_same_location(
+    segs: @[PathSegment],
+    left: PathSpan,
+    right: PathSpan
+) -> bool {
+    transition left.len != right.len {
+        true -> false,
+        false -> {
+            transition left.start <= segs.length {
+                false -> false,
+                true -> {
+                    transition right.start <= segs.length {
+                        false -> false,
+                        true -> {
+                            transition left.len <= segs.length - left.start {
+                                false -> false,
+                                true -> {
+                                    transition right.len <= segs.length - right.start {
+                                        false -> false,
+                                        true -> same_location_step(segs, left.start, right.start, 0u64, left.len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_element_selector(
+    kind: u8
+) -> bool {
+    kind == SP_SEG_FIXED_INDEX || kind == SP_SEG_RUNTIME_INDEX || kind == SP_SEG_FIXED_RANGE
+}
+
+machine seg_pair_overlaps(
+    left: PathSegment,
+    right: PathSegment
+) -> bool {
+    transition left.kind == SP_SEG_REP_VIEW || right.kind == SP_SEG_REP_VIEW {
+        true -> true,
+        false -> {
+            transition left.kind == SP_SEG_CASE && right.kind == SP_SEG_CASE {
+                // Distinct cases share enum storage and conservatively overlap.
+                true -> true,
+                false -> {
+                    transition (left.kind == SP_SEG_ALL_ELEMENTS && is_element_selector(right.kind)) || (right.kind == SP_SEG_ALL_ELEMENTS && is_element_selector(left.kind)) {
+                        true -> true,
+                        false -> {
+                            transition left.kind == SP_SEG_FIXED_RANGE && right.kind == SP_SEG_FIXED_RANGE {
+                                true -> {
+                                    left.a >= left.b || right.a >= right.b || (left.a < right.b && right.a < left.b)
+                                },
+                                false -> {
+                                    transition left.kind == SP_SEG_FIXED_RANGE && right.kind == SP_SEG_FIXED_INDEX {
+                                        true -> {
+                                            left.a >= left.b || (left.a <= right.a && right.a < left.b)
+                                        },
+                                        false -> {
+                                            transition left.kind == SP_SEG_FIXED_INDEX && right.kind == SP_SEG_FIXED_RANGE {
+                                                true -> {
+                                                    right.a >= right.b || (right.a <= left.a && left.a < right.b)
+                                                },
+                                                false -> {
+                                                    transition left.kind == SP_SEG_RUNTIME_INDEX || right.kind == SP_SEG_RUNTIME_INDEX {
+                                                        true -> true,
+                                                        false -> {
+                                                            left.kind == right.kind && left.a == right.a && left.b == right.b
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only a matching prefix permits continuing into a projected suffix.
+const PREFIX_MATCHED: u8 = 0u8;
+const PATHS_DISJOINT: u8 = 1u8;
+const MAY_ALIAS: u8 = 2u8;
+
+machine compare_prefix_step(
+    segs: @[PathSegment],
+    left_start: u64,
+    right_start: u64,
+    offset: u64,
+    common: u64
+) -> u8
+    requires offset <= common
+    requires left_start <= segs.length && common <= segs.length - left_start
+    requires right_start <= segs.length && common <= segs.length - right_start
+    terminates by common - offset
+{
+    transition offset == common {
+        true -> PREFIX_MATCHED,
+        false -> {
+            let left: PathSegment = segs[left_start + offset];
+            let right: PathSegment = segs[right_start + offset];
+            transition left.kind == SP_SEG_REP_VIEW || right.kind == SP_SEG_REP_VIEW || (left.kind == SP_SEG_CASE && right.kind == SP_SEG_CASE
+                    && left.a != right.a) {
+                true -> MAY_ALIAS,
+                false -> {
+                    transition seg_pair_overlaps(left, right) {
+                        false -> PATHS_DISJOINT,
+                        true -> compare_prefix_step(segs, left_start, right_start, offset + 1u64, common)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine min_u64(
+    x: u64,
+    y: u64
+) -> u64 {
+    transition x < y {
+        true -> x,
+        false -> y
+    }
+}
+
+machine compare_path_prefix(
+    segs: @[PathSegment],
+    left: PathSpan,
+    right: PathSpan
+) -> u8 {
+    let common: u64 = min_u64(left.len, right.len);
+    transition left.start <= segs.length && right.start <= segs.length && common <= segs.length - left.start && common <= segs.length - right.start {
+        false -> MAY_ALIAS,
+        true -> compare_prefix_step(segs, left.start, right.start, 0u64, common)
+    }
+}
+
+public machine structural_paths_may_overlap(
+    segs: @[PathSegment],
+    left: PathSpan,
+    right: PathSpan
+) -> bool {
+    compare_path_prefix(segs, left, right) != PATHS_DISJOINT
+}
+
+public machine structural_path_may_overlap_projection(
+    segs: @[PathSegment],
+    left: PathSpan,
+    base: PathSpan,
+    suffix: PathSpan
+) -> bool {
+    let prefix: u8 = compare_path_prefix(segs, left, base);
+    transition prefix == PREFIX_MATCHED && base.len < left.len && suffix.len != 0u64 && left.start <= segs.length && base.len <= segs.length - left.start {
+        false -> prefix != PATHS_DISJOINT,
+        true -> {
+            let remaining: PathSpan = PathSpan { start: left.start + base.len, len: left.len - base.len };
+            structural_paths_may_overlap(segs, remaining, suffix)
+        }
+    }
+}
+
+machine all_projected_disjoint_step(
+    segs: @[PathSegment],
+    projected: @[PathSpan],
+    idx: u64,
+    proj_len: u64,
+    written: PathSpan
+) -> bool
+    requires idx <= proj_len
+    requires proj_len <= projected.length
+    terminates by proj_len - idx
+{
+    transition idx == proj_len {
+        true -> true,
+        false -> {
+            transition structural_paths_may_overlap(segs, projected[idx], written) {
+                true -> false,
+                false -> all_projected_disjoint_step(segs, projected, idx + 1u64, proj_len, written)
+            }
+        }
+    }
+}
+
+// Mirrors `structural_memberships_disjoint_from_write`.
+public machine structural_memberships_disjoint_from_write(
+    has_whole_memberships: bool,
+    segs: @[PathSegment],
+    projected: @[PathSpan],
+    proj_len: u64,
+    written: PathSpan
+) -> bool
+    requires proj_len <= projected.length
+{
+    transition has_whole_memberships {
+        true -> false,
+        false -> all_projected_disjoint_step(segs, projected, 0u64, proj_len, written)
+    }
+}
+
+// Handles are one-based. A missing or ambiguous declaration has handle zero.
+machine unique_type_handle(
+    types: @[StructuralTypeRow],
+    type_id: u64,
+    index: u64,
+    selected: u64
+) -> u64
+    requires index <= types.length
+    terminates by types.length - index
+{
+    transition {
+        type_id == 0u64 -> 0u64,
+        index == types.length -> selected,
+        types[index].type_id != type_id -> unique_type_handle(types, type_id, index + 1u64, selected),
+        selected != 0u64 -> 0u64,
+        _ -> unique_type_handle(types, type_id, index + 1u64, index + 1u64)
+    }
+}
+
+machine unique_field_handle(
+    fields: @[StructuralFieldRow],
+    selector: u64,
+    by_identity: bool,
+    index: u64,
+    selected: u64
+) -> u64
+    requires index <= fields.length
+    terminates by fields.length - index
+{
+    transition {
+        selector == 0u64 -> 0u64,
+        index == fields.length -> selected,
+        _ -> {
+            let field: StructuralFieldRow = fields[index];
+            let key: u64 = match by_identity {
+                true -> field.identity as u64,
+                false -> field.field_id
+            };
+            transition {
+                key != selector -> unique_field_handle(fields, selector, by_identity, index + 1u64, selected),
+                selected != 0u64 || field.erased -> 0u64,
+                _ -> unique_field_handle(fields, selector, by_identity, index + 1u64, index + 1u64)
+            }
+        }
+    }
+}
+
+machine field_child(
+    fields: @[StructuralFieldRow],
+    start: u64,
+    length: u64,
+    selector: u64,
+    qualification: bool
+) -> u64 {
+    transition {
+        start > fields.length -> 0u64,
+        length > fields.length - start -> 0u64,
+        _ -> {
+            let members: @[StructuralFieldRow] = @fields[start..start + length];
+            let handle: u64 = unique_field_handle(members, selector, qualification, 0u64, 0u64);
+            transition handle > 0u64 && handle <= members.length {
+                false -> 0u64,
+                true -> {
+                    let field: StructuralFieldRow = members[handle - 1u64];
+                    // Rust live_field also requires a unique structural ID.
+                    transition qualification && unique_field_handle(members, field.field_id, false, 0u64, 0u64) != handle {
+                        true -> 0u64,
+                        false -> field.child_type
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine unique_case_handle(
+    cases: @[StructuralCaseRow],
+    case_id: u64,
+    index: u64,
+    selected: u64
+) -> u64
+    requires index <= cases.length
+    terminates by cases.length - index
+{
+    transition {
+        index == cases.length -> selected,
+        cases[index].case_id != case_id -> unique_case_handle(cases, case_id, index + 1u64, selected),
+        selected != 0u64 -> 0u64,
+        _ -> unique_case_handle(cases, case_id, index + 1u64, index + 1u64)
+    }
+}
+
+// A case selector must be followed immediately by its payload field.
+machine projection_declaration(
+    types: @[StructuralTypeRow],
+    fields: @[StructuralFieldRow],
+    cases: @[StructuralCaseRow],
+    root: u64,
+    path: @[PathSegment],
+    index: u64,
+    qualification: bool
+) -> u64
+    requires index <= path.length
+    terminates by path.length - index
+{
+    let handle: u64 = unique_type_handle(types, root, 0u64, 0u64);
+    transition {
+        handle == 0u64 || handle > types.length -> 0u64,
+        index == path.length -> handle,
+        _ -> {
+            let owner: StructuralTypeRow = types[handle - 1u64];
+            let segment: PathSegment = path[index];
+            transition {
+                segment.kind != SP_SEG_CASE -> {
+                    let child: u64 = project_child(owner, segment, fields, qualification);
+                    projection_declaration(types, fields, cases, child, path, index + 1u64, qualification)
+                },
+                !has_cases(owner.shape) || index + 1u64 >= path.length -> 0u64,
+                path[index + 1u64].kind != SP_SEG_FIELD -> 0u64,
+                _ -> {
+                    let child: u64 = case_field_child(owner, segment.a, path[index + 1u64].a, cases, fields, qualification);
+                    projection_declaration(types, fields, cases, child, path, index + 2u64, qualification)
+                }
+            }
+        }
+    }
+}
+
+machine has_cases(
+    shape: u8
+) -> bool {
+    shape == SP_SHAPE_SUM || shape == SP_SHAPE_MIXED || shape == SP_SHAPE_TARGET_SUM
+}
+
+machine has_direct_fields(
+    shape: u8
+) -> bool {
+    shape == SP_SHAPE_RECORD || shape == SP_SHAPE_MIXED || shape == SP_SHAPE_TARGET_SUM
+}
+
+machine case_field_child(
+    owner: StructuralTypeRow,
+    case_id: u64,
+    selector: u64,
+    cases: @[StructuralCaseRow],
+    fields: @[StructuralFieldRow],
+    qualification: bool
+) -> u64 {
+    transition {
+        case_id == 0u64 || owner.cases_start > cases.length -> 0u64,
+        owner.cases_len > cases.length - owner.cases_start -> 0u64,
+        _ -> {
+            let variants: @[StructuralCaseRow] = @cases[owner.cases_start..owner.cases_start + owner.cases_len];
+            let selected: u64 = unique_case_handle(variants, case_id, 0u64, 0u64);
+            transition selected > 0u64 && selected <= variants.length {
+                true -> {
+                    let variant: StructuralCaseRow = variants[selected - 1u64];
+                    field_child(fields, variant.fields_start, variant.fields_len, selector, qualification)
+                },
+                _ -> 0u64
+            }
+        }
+    }
+}
+
+machine project_child(
+    owner: StructuralTypeRow,
+    segment: PathSegment,
+    fields: @[StructuralFieldRow],
+    qualification: bool
+) -> u64 {
+    let array: bool = owner.shape == SP_SHAPE_FIXED_ARRAY;
+    let view: bool = owner.shape == SP_SHAPE_ELEMENT_VIEW;
+    transition {
+        segment.kind == SP_SEG_FIELD && has_direct_fields(owner.shape) -> field_child(fields, owner.fields_start, owner.fields_len, segment.a, qualification),
+        segment.kind == SP_SEG_REFERENT && owner.shape == SP_SHAPE_REFERENCE -> owner.child_type,
+        segment.kind == SP_SEG_FIXED_INDEX && (view || (array && owner.has_literal_len && segment.a < owner.literal_len)) -> owner.child_type,
+        qualification && (array || view) && segment.kind == SP_SEG_ALL_ELEMENTS -> owner.child_type,
+        qualification && (array || view) && segment.kind == SP_SEG_RUNTIME_INDEX && segment.a != 0u64 && segment.b != 0u64 -> owner.child_type,
+        _ -> 0u64
+    }
+}
+
+// Like Rust's borrowed declaration, the one-based handle indexes types.
+// Zero means the root, a selector or the final declaration did not resolve.
+public machine canonical_structural_path_tip(
+    types: @[StructuralTypeRow],
+    fields: @[StructuralFieldRow],
+    cases: @[StructuralCaseRow],
+    root: u64,
+    path: @[PathSegment]
+) -> u64 {
+    projection_declaration(types, fields, cases, root, path, 0u64, false)
+}
+
+// Qualification paths use runtime field identities and can cross AllElements.
+// Return the carrier's structural ID, with zero reserved for failure.
+public machine qualification_path_carrier(
+    types: @[StructuralTypeRow],
+    fields: @[StructuralFieldRow],
+    cases: @[StructuralCaseRow],
+    root: u64,
+    path: @[PathSegment]
+) -> u64 {
+    let handle: u64 = projection_declaration(types, fields, cases, root, path, 0u64, true);
+    transition handle > 0u64 && handle <= types.length {
+        true -> types[handle - 1u64].type_id,
+        false -> 0u64
+    }
+}

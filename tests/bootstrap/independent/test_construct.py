@@ -171,7 +171,7 @@ class ConstructionInputTests(unittest.TestCase):
         self.check_hosted_path_edges(packet, manifest, buffer)
         self.assertNotIn('source/application/product.omg', members)
         # A nested build.omg would hide the command handlers from the CLI package.
-        self.assertIn('source/application/commands/build_command.omg', members)
+        self.assertIn('source/application/project_build/project_build.omg', members)
         self.assertIn('source/application/commands/source.omg', members)
         self.assertIn((0, 'product.omg'), {
             (row['supplier'], row['path']) for row in manifest['build_units']

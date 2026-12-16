@@ -6,7 +6,7 @@
 // Mirrors:
 //   - `source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/foundation_validation.rs`
 
-use service_reach_catalog.omg as svc;
+use codecs/sections/contracts/service_reach_catalog.omg as svc;
 
 public const ERR_OK: u32 = 0u32;
 public const ERR_IDENTITY_ABSENT: u32 = 1u32;

@@ -5,11 +5,11 @@ use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {interpreter_host_numerics}/c_integer_word.omg as c_int;
 use {interpreter_host_numerics}/integer_division.omg as c_div;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
-use {psi_artifact_codec}/module_inspection.omg as mi;
-use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
-use {psi_artifact_wire}/module_catalog.omg as catalog;
-use {psi_artifact_wire}/provider_and_schema_catalog.omg as provider_schema;
-use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as provider_schema;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/wire.omg;
 

@@ -1,34 +1,34 @@
-use mathematical_predicates.omg as predicates;
+use declarations/mathematical_predicates.omg as predicates;
 // Stage 03 body pass. Check expressions, predicates and statements against
 // the signatures in the module's shared typed side table.
 
-use type_declarations.omg;
-use policy_casts.omg;
-use record_casts.omg;
-use builtin_operators.omg as ops;
-use policy_operators.omg;
-use projection_embeddings.omg as projections;
+use types/type_declarations.omg;
+use declarations/policy_casts.omg;
+use declarations/record_casts.omg;
+use expressions/builtin_operators.omg as ops;
+use declarations/policy_operators.omg;
+use expressions/projection_embeddings.omg as projections;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {typed_trees_type_system_indices}/substitution.omg;
-use inferred_call_types.omg;
-use inferred_constructor_arguments.omg as constructors;
+use expressions/inferred_call_types.omg;
+use expressions/inferred_constructor_arguments.omg as constructors;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
-use saved_subjects.omg;
+use declarations/saved_subjects.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
-use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
+use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/float_spelling.omg as floats;
-use {syntax_trees_text}/identifiers.omg as ids;
-use {syntax_trees_text}/machine_declarations.omg as machines;
-use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/types/float_spelling.omg as floats;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
-use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/types/types.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;
 use {source_declarations}/declaration_selection.omg as selection;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as tside;
@@ -43,9 +43,9 @@ use {stage03_selections}/operator_calls.omg as sel_op;
 use {stage03_selections}/call_results_and_build_selections.omg as selections;
 use {stage03_typing_queries}/call_and_field_queries.omg as call_queries;
 use {stage03_typing_queries}/result_types.omg as tq_res;
-use type_calls_and_items.omg as call_item;
-use type_domains_and_patterns.omg as dom_pat;
-use type_packages_and_borrows.omg as pkg_bor;
+use types/type_calls_and_items.omg as call_item;
+use types/type_domains_and_patterns.omg as dom_pat;
+use types/type_packages_and_borrows.omg as pkg_bor;
 
 // A node can be expanded and finished. Statement checks share the
 // expression worklist with the expressions they schedule.

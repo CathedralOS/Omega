@@ -4,8 +4,8 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/register-model/src/preservation_storage.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
-use {backend_target}/aarch64_features.omg as af;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {backend_target}/features/aarch64_features.omg as af;
 use register_vocabulary.omg as rv;
 use register_model.omg as rm;
 use identities.omg as id;

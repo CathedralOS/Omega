@@ -3,7 +3,7 @@
 // immutable artifact. The caller supplies scratch space, never a live frame
 // or an independently prepared catalog.
 
-use {compiler_foundation}/language-core/cpu_features.omg as cpu;
+use {compiler_foundation}/language-core/machine/cpu_features.omg as cpu;
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
 use {interpreter_atomics_and_call_args}/atomic_operations.omg as atomics;
 use {interpreter_byte_sequences}/field_store.omg as bs_fstore;
@@ -14,32 +14,32 @@ use {interpreter_host_numerics}/c_integer_word.omg as c_int;
 use {interpreter_host_numerics}/integer_division.omg as c_div;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {interpreter_scalar_array_init_loans}/ieee_binary16.omg as f16;
-use {psi_artifact_codec}/closed_module.omg as closed;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/envelope.omg as env;
-use {psi_artifact_codec}/module_inspection.omg as mi;
-use {psi_artifact_codec}/module_psi_report.omg as report;
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_publication_records}/published_entry.omg as publication;
-use {wire}/digest_encoder.omg as digest;
-use {psi_artifact_wire}/access_and_calling_catalog.omg as access_calling;
-use {psi_artifact_wire}/callable_and_contract_catalog.omg as callable;
-use {psi_artifact_wire}/machine_body_catalog.omg as machine_body;
-use {psi_artifact_wire}/foundation_validation/declarations/declaration_foundations/entry_contracts.omg as contracts;
-use {psi_artifact_wire}/module_catalog.omg as catalog;
-use {psi_artifact_wire}/semantic_prefix.omg as prefix;
-use {psi_artifact_wire}/structural_catalog.omg as structural;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable;
+use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as machine_body;
+use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
+use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_declaration_encoding}/error.omg as codec;
-use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {terminal_work}/meter.omg;
 use {terminal_work}/schedule.omg;
 use boundaries.omg as bounds;
-use storage.omg as st;
-use initial_contents.omg as contents;
+use memory/storage.omg as st;
+use memory/initial_contents.omg as contents;
 use {wire}/record_views.omg as views;
-use values.omg as vals;
+use instructions/values.omg as vals;
 
 public const INIT_OK: u8 = 0u8;
 public const INIT_ERR_NO_ENTRY: u8 = 1u8;

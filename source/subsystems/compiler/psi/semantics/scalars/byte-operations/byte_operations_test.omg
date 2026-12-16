@@ -1,6 +1,6 @@
 // Tests for `byte_carriers.omg`, `fixed_arrays.omg`, and `operation_bounds.omg`.
 
-use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 use byte_carriers.omg as bc;
 use fixed_arrays.omg as fa;
 use operation_bounds.omg as ob;

@@ -1,7 +1,7 @@
 // Private callback slot identity validation and boundary callback capacity constants.
 // Mirrors `source-rust/subsystems/compiler/psi/identities/applications/src/callback_declarations.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use conformance_identity.omg as ci;
 
 public const BOUNDARY_NATIVE_PARAMETER_CAPACITY: u64 = 32u64;

@@ -2,10 +2,10 @@
 // after source admission establishes toolchain ownership.
 // Mirrors `source-rust/subsystems/compiler/source-to-psi/representations/source-files/bundled-declarations/src/{lib,core_vocabulary,sealed_intrinsics}.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {compiler_foundation}/language-core/bundled_files.omg as bf;
 use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
-use {compiler_foundation}/language-core/sealed_intrinsics.omg as si;
+use {compiler_foundation}/language-core/intrinsics/sealed_intrinsics.omg as si;
 use {compiler_foundation}/source-provenance/source_provenance.omg as sp;
 
 machine bytes_eq(

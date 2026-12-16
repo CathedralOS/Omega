@@ -1,9 +1,9 @@
-use stored_views.omg as views;
-use constructors.omg;
+use production/stored_views.omg as views;
+use production/constructors.omg;
 use cleanup.omg;
-use boundary_calls.omg;
-use call_arguments.omg;
-use machine_results.omg;
+use production/boundary_calls.omg;
+use production/call_arguments.omg;
+use production/machine_results.omg;
 // Stage 07 canonical `PSIART` v4 (`PSITERM\0`) publisher.
 //
 // Translates an admitted Stage 05/06 `LoweredProgram` + `CheckedProgramVerdict`
@@ -12,21 +12,21 @@ use machine_results.omg;
 // `publish_canonical_psiart_v4` to emit sealed canonical `PSIART` v4 bytes,
 // and verifies closed-module custody and scalar inspection round-trips.
 
-use {psi_artifact_codec}/canonical_publish.omg;
-use storage_types.omg as storage;
+use {psi_artifact_codec}/publication/canonical_publish.omg;
+use production/storage_types.omg as storage;
 use {psi_wire_storage_operations}/storage_operations.omg as stores;
-use field_projection.omg as projection;
-use division.omg;
-use build_entry.omg;
+use production/field_projection.omg as projection;
+use production/division.omg;
+use build/build_entry.omg;
 use {psi_declaration_encoding}/tags.omg as declaration;
-use {psi_artifact_codec}/closed_module.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/envelope.omg as artifact_envelope;
-use {psi_artifact_codec}/module_psi_report.omg as report;
-use {psi_artifact_codec}/scalar_inspection.omg;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
-use {psi_artifact_wire}/structural_operation_encode.omg as structural;
+use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_wire_block_wire}/block_wire.omg;
-use {psi_artifact_wire}/semantic_prefix.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;

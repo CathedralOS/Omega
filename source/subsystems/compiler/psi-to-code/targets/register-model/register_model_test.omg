@@ -2,9 +2,9 @@
 // Mirrors Rust tests from `tests.rs`, `preservation_storage.rs`, `constraint_catalog.rs`,
 // `reservation_profiles.rs`, and `register_model.rs`.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use {backend_target}/target_profile.omg as tp;
-use {backend_target}/aarch64_features.omg as af;
+use {backend_target}/features/aarch64_features.omg as af;
 use identities.omg as rmi;
 use register_vocabulary.omg as rv;
 use register_model.omg as rm;

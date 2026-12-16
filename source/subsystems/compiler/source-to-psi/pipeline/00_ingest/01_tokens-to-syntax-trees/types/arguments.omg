@@ -1,12 +1,12 @@
 // types/references.rs::GenericArg and DomainArg. A nested application
 // completes before its parent. Keep unfinished lists on a stack so each
 // completed range is contiguous in the syntax tables.
-use {syntax_trees_text}/relocation.omg as spans;
-use {syntax_trees_text}/types.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/types/types.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {source_parser_token_input}/token_input.omg as input;
 use casts.omg;
-use {source_parser_expressions}/membership.omg;
+use {source_parser_expressions}/operators/membership.omg;
 
 // types/references.rs::NamedPostCheck. Keep the cursor and append
 // positions in the pending application so nested generics still use

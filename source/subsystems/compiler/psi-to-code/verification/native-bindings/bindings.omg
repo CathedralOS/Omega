@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/verification/native-bindings/bindings.rs`
 // and `result_erasure.rs` 1:1.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 
 public const SUPPLIER_PHYSICAL_ENTRY: u8 = 1;
 public const SUPPLIER_FOREIGN_EXPORT: u8 = 2;

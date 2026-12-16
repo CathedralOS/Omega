@@ -1,7 +1,7 @@
 // Requirement-based tests for `source/subsystems/compiler/psi/semantics/`.
 // Mirrors Rust tests in `default-integer-layouts/default_integer_layouts.rs`.
 
-use default_integer_layouts.omg as dil;
+use scalars/default_integer_layouts.omg as dil;
 
 public trait PsiSemanticsTests {
     machine run()

@@ -1,6 +1,6 @@
 use {omega}/language/core/cryptography/blake3.omg;
-use {wire}/digest_encoder.omg as dde;
-use {compiler_foundation}/semantic-records/authority.omg as auth;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {compiler_foundation}/semantic-records/source/authority.omg as auth;
 
 use exclusions.omg as ex;
 use physical.omg as phys;

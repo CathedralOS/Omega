@@ -11,7 +11,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/call_marshaling_and_dispatch" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/control_flow_and_terminators" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/transport/shifted_alu_fusion" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-lowering/control_flow_and_calls" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-lowering/calls/control_flow_and_calls" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../slp_vectorize" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../representations/selected-instructions" }));

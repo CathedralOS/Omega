@@ -2,7 +2,7 @@
 
 [inspection.rs](inspection.rs) owns the reusable inspection operation;
 [summary.rs](summary.rs) formats the Terminal module summary;
-[commands/inspect.rs](../commands/inspect.rs) runs the CLI command and writes
+[commands/inspect.rs](../commands/inspect/inspect.rs) runs the CLI command and writes
 its output; and [arguments/inspect.rs](../arguments/inspect.rs) parses the
 request. Inspection grants no execution or native authority.
 
@@ -16,7 +16,7 @@ unsigned-countdown carrier and its separate verification entry point are
 retired, and a failed verification never retries with a different profile.
 Natural-cycle rows name the verified components. Termination alone gives no
 work ceiling; the
-[logical-work contract](../../../../../wiki/spec/resources/logical_work.md)
+[logical-work contract](../../../../wiki/spec/resources/logical_work.md)
 owns quantitative analysis.
 
 CLI regressions live in

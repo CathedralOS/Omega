@@ -4,10 +4,10 @@ use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {source_parser_token_input}/token_input.omg as input;
-use {syntax_trees_text}/identifiers.omg as ids;
-use {syntax_trees_text}/relocation.omg as page;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as page;
 
-use {compiler_foundation}/language-core/inline_assembly.omg;
+use {compiler_foundation}/language-core/machine/inline_assembly.omg;
 
 const PATH_SEPARATOR: u8 = 47u8;
 

@@ -7,7 +7,7 @@ use {omega}/language/core/cryptography/blake3.omg;
 use {wire}/codec_bytes.omg as cb;
 use {wire}/cursor.omg as cur;
 use {compiler_foundation}/numerics/integer_carrier.omg as ic;
-use {compiler_foundation}/semantic-records/scalars.omg as sc;
+use {compiler_foundation}/semantic-records/scalars/scalars.omg as sc;
 use scalar_reference.omg as sr;
 
 const U64_MAX: u64 = 18446744073709551615u64;

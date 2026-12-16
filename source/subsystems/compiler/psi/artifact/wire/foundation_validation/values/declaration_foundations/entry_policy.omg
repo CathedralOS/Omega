@@ -1,0 +1,145 @@
+// program_entry/calling_plans.rs::entry_calling_policy. Inspect every
+// instance of requests for this declaration. Only one may bind the selected
+// application. Refusals for other declarations cannot select a policy.
+use codecs/sections/structure/module_catalog.omg as catalog;
+use codecs/sections/contracts/prelude_and_proof_scope_catalog.omg as scope;
+use codecs/sections/calling/access_and_calling_catalog.omg as calls;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+
+public machine admitted(
+    semantic: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    declaration: u32,
+    application: u32
+) -> bool {
+    let requests: u64 = counts.calling_policy_request_count;
+    let signatures: u64 = counts.calling_abi_signature_count;
+    let machines: u64 = counts.machine_count;
+    mutable selected: |calls|::PolicyInstance = |calls|::PolicyInstance { .. };
+    transition {
+        declaration == 0 || application == 0 || requests > tables.calling_policy_requests.length -> false,
+        signatures > tables.calling_abi_signatures.length || machines > tables.machines.length -> false,
+        !select(semantic, @tables.calling_policy_requests[..requests], declaration, application, @mutable selected, 0) -> false,
+        selected.declaration == 0 || selected.callable_kind != |calls|::CALLABLE_TARGET_MACHINE || selected.callable == 0 -> false,
+        selected.declaration as u64 > counts.proof_declaration_count || !|scope|::owns_callable(semantic, tables.proof_callable_associations, counts.proof_callable_association_count, selected.declaration, selected.callable_kind, selected.callable) ->
+            false,
+        selected.signature_count == 0 || selected.signature_count > signatures -> false,
+        _ -> {
+            let machine_slot: u64 = |catalog|::retained_machine_index(@tables.machines[..machines], selected.callable);
+            mutable ids: |wire|::WireReader = |wire|::WireReader { offset: selected.signatures_start };
+            mutable seen: [bool; 512];
+            machine_slot < machines && machine_slot < tables.machines.length && tables.machines[machine_slot].contract.has_declaration && signatures_present(
+                semantic,
+                @mutable ids,
+                @tables.calling_abi_signatures[..signatures],
+                @mutable seen[..],
+                selected.signature_count
+            )
+        }
+    }
+}
+
+machine select(
+    semantic: @[u8],
+    requests: @[|calls|::CallingPolicyRequestRow],
+    declaration: u32,
+    application: u32,
+    selected: @mutable |calls|::PolicyInstance,
+    i: u64
+) -> bool
+    requires i <= requests.length
+    terminates by requests.length - i
+{
+    transition i == requests.length {
+        true -> selected.application == application,
+        false -> {
+            let row: |calls|::CallingPolicyRequestRow = requests[i];
+            transition {
+                !row.declaration_ok || row.declaration_identity != declaration -> select(semantic, requests, declaration, application, selected, i + 1),
+                !row.instances_ok || row.instances_start > row.end || row.end > semantic.length -> false,
+                _ -> {
+                    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.instances_start };
+                    transition instances(@semantic[..row.end], @mutable reader, application, selected, row.instance_or_refusal_count) {
+                        false -> false,
+                        true -> select(semantic, requests, declaration, application, selected, i + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine instances(
+    bytes: @[u8],
+    reader: @mutable |wire|::WireReader,
+    application: u32,
+    selected: @mutable |calls|::PolicyInstance,
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> reader.offset == bytes.length,
+        false -> {
+            mutable row: |calls|::PolicyInstance;
+            transition {
+                |calls|::read_policy_instance(reader, bytes, @mutable row) != |codec|::CODEC_OK -> false,
+                row.application != application -> instances(bytes, reader, application, selected, remaining - 1),
+                selected.application != 0 -> false,
+                _ -> {
+                    selected.application = row.application;
+                    selected.declaration = row.declaration;
+                    selected.callable_kind = row.callable_kind;
+                    selected.callable = row.callable;
+                    selected.signatures_start = row.signatures_start;
+                    selected.signature_count = row.signature_count;
+                    instances(bytes, reader, application, selected, remaining - 1)
+                }
+            }
+        }
+    }
+}
+
+// A signature may be declared on an inherited application. Resolve
+// membership by the IDs retained by the selected instance.
+machine signatures_present(
+    semantic: @[u8],
+    ids: @mutable |wire|::WireReader,
+    signatures: @[|calls|::CallingAbiSignatureRow],
+    seen: @mutable [bool],
+    remaining: u64
+) -> bool
+    terminates by remaining
+{
+    transition remaining == 0 {
+        true -> true,
+        false -> {
+            let id: |wire|::ReadU64Result = |wire|::read_id(ids, semantic);
+            let slot: u64 = signature_index(signatures, id.value, 0);
+            transition {
+                id.status != |codec|::CODEC_OK || slot >= signatures.length || slot >= seen.length || seen[slot] -> false,
+                signatures[slot].declaring_application == 0 || signatures[slot].requirement_identity == 0 -> false,
+                _ -> {
+                    seen[slot] = true;
+                    signatures_present(semantic, ids, signatures, seen, remaining - 1)
+                }
+            }
+        }
+    }
+
+    machine signature_index(
+        rows: @[|calls|::CallingAbiSignatureRow],
+        id: u64,
+        i: u64
+    ) -> u64
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition {
+            i == rows.length || rows[i].signature_id == id -> i,
+            _ -> signature_index(rows, id, i + 1)
+        }
+    }
+}

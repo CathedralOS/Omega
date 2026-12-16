@@ -1,0 +1,213 @@
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+use {psi_tokens}/keywords.omg;
+use source-syntax/source_syntax.omg as syntax;
+use {syntax_trees_text}/expressions/values.omg;
+use {compiler_foundation}/numerics/arithmetic.omg as domain;
+use {syntax_trees_text}/types/types.omg;
+
+public trait OperatorTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    match ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_arithmetic_chain_handles_and_source_spans()
+    satisfies OperatorTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "machine f() { 1 + 2 *% 3 - 4 }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 7);
+    match file.roots.tables.expressions.nodes[3] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::Multiply);
+            check(expression.policy == |domain|::ARITH_WRAPPING && !expression.negation);
+            check(expression.left.arena_index == 2 && expression.right.arena_index == 3);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.spans[3].span.start == 20 && file.roots.tables.expressions.spans[3].span.end == 22);
+    match file.roots.tables.expressions.nodes[4] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::Add);
+            check(expression.left.arena_index == 1 && expression.right.arena_index == 4);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[6] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::Subtract);
+            check(expression.left.arena_index == 5 && expression.right.arena_index == 6);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_logical_chains_groups_and_array_expressions()
+    satisfies OperatorTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { (a < b) == c || d && e }", @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.tables.expressions.nodes[8] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::Or);
+            check(expression.left.arena_index == 5 && expression.right.arena_index == 8);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() { a < b + c == d }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.count == 0 && file.roots.tables.statements.count == 0);
+    check(|syntax|::parse_text("machine f() { (1 + 2 }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("machine f() { x * }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("data A = [u8; (N + 1) * 2];", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 5 && file.roots.tables.type_references.count == 3);
+    match file.roots.tables.type_references.nodes[1] {
+        |types|::TypeReferenceNode::ConstExpression { expression } -> {
+            check(expression.arena_index == 5);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_right_shift_and_constant_policy()
+    satisfies OperatorTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { a >>! 2 + 1 }", @mutable file) in |syntax|::ParseResult::Complete);
+    match file.roots.tables.expressions.nodes[4] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::ShiftRight);
+            check(expression.policy == |domain|::ARITH_TRAPPING && expression.right.arena_index == 4);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(file.roots.tables.expressions.spans[4].span.start == 16 && file.roots.tables.expressions.spans[4].span.end == 18);
+    match |syntax|::parse_text("data A = [u8; 2 >>! 1];", @mutable file) {
+        |syntax|::ParseResult::Parse { error } -> {
+            check(error.start == 16 && error.end == 18);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("data A = [u8; (1 +% 2)];", @mutable file) in |syntax|::ParseResult::Parse);
+}
+
+public machine test_member_binding_across_group_and_assignment()
+    satisfies OperatorTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { x.y = (a + b).c * d.e; }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 9 && file.roots.tables.statements.count == 1);
+    match file.roots.tables.expressions.nodes[5] {
+        |values|::ExpressionNode::Member { value } -> {
+            check(value.receiver.arena_index == 5);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[8] {
+        |values|::ExpressionNode::Binary { expression } -> {
+            check(expression.operator in |values|::BinaryOperator::Multiply);
+            check(expression.left.arena_index == 6 && expression.right.arena_index == 8);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() { a.b + c. }", @mutable file) in |syntax|::ParseResult::Parse);
+    check(file.roots.tables.expressions.count == 0);
+}
+
+public machine test_operand_start_is_not_a_path_separator()
+    satisfies OperatorTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("use lib.omg; machine f() { flags | |lib|::MASK }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 1);
+    check_error(@mutable file, "use lib.omg; machine f() { flags||lib|::MASK }", 38, 40);
+    check(|syntax|::parse_text("use lib.omg; machine f() { x + |lib|::BASE }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.qualifiers.used == 1);
+    check_error(@mutable file, "use lib.omg; machine f() { x +|lib|::BASE }", 35, 37);
+    check_error(@mutable file, "data Row = [u8; ::N];", 16, 18);
+    check_error(@mutable file, "machine f() { a + /*x*/ ::B }", 24, 26);
+
+    machine check_error(
+        file: @mutable |syntax|::ParsedText,
+        source: @[u8],
+        start: u64,
+        end: u64
+    )
+        crashes? Trap
+    {
+        match |syntax|::parse_text(source, file) {
+            |syntax|::ParseResult::Parse { error } -> {
+                check(error.start == start && error.end == end);
+                mutable bytes: [u8; 128];
+                let count: u64 = |expected|::error_message(source, error, @mutable bytes[..]);
+                check(count <= bytes.length && |keywords|::lexeme_equals(@bytes[0..count], "expected expression"));
+            },
+            _ -> {
+                crash Trap;
+            }
+        };
+        check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.path_count == 0 && file.roots.qualifiers.used == 0);
+    }
+}
+
+public machine test_bare_constructors_do_not_consume_path_members()
+    satisfies OperatorTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    check(|syntax|::parse_text("machine f() { T { x: U { y: n }, z: Q /*c*/ :: value } }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.path_count == 3 && file.roots.tables.expressions.field_count == 3);
+    match file.roots.tables.expressions.nodes[0] {
+        |values|::ExpressionNode::Name { members,.. } -> {
+            check(members.start.arena_index == 1 && members.count == 1);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match file.roots.tables.expressions.nodes[2] {
+        |values|::ExpressionNode::Name { members,.. } -> {
+            check(members.start.arena_index == 2 && members.count == 2);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() { a + data::field }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.path_count == 3);
+}

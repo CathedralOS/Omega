@@ -5,87 +5,96 @@ Start at [main.omg](main.omg). The bound program entry calls
 dispatches it. The corresponding Rust entry is
 [main.rs](../../source-rust/application/src/main.rs).
 
-[arguments/arguments.omg](arguments/arguments.omg) reads complete process
-arguments, skips global `--verbose` flags and keeps values literal after
-`--`. It calls [cli_subcommand_arguments](cli_subcommand_arguments) for
-source command selection. [arguments/usage.omg](arguments/usage.omg)
-carries the Rust command synopses.
+[build.omg](build.omg) loads [product.omg](product.omg). The product binds
+`entry_start` and selects the host target. Follow the imports in the command
+handler to see what runs. [application_envelope.omg](application_envelope.omg)
+checks package connections separately.
 
-The hosted entry currently handles top-level help, `--version` / `-V`, source help, source
-command errors, `source parse`, live
-`source format [--check] [--] <path>...` (for files and recursive directories),
-live `source analyze --artifact <file> [--target <name>] [--padding | --sparse-access | --allocations | --all] [--summary | --details | --finding <number>] [--wire <new-file>] [--max-psi-input-bytes <bytes>]`
-saved-Psi layout, cycle, and binary wire analysis,
-live `psi inspect --artifact <file> [--max-psi-input-bytes <bytes>] [--emit-observation-profile <file> | --verify-observation-profile <file>]`
-artifact validation, observation profile derivation/verification, and reporting,
-live `run [--target <name>] [--psi-work-budget <positive-u64>] <source.omg>` for a single-file application,
-and live `run [--max-psi-input-bytes <bytes>] [--psi-work-budget <positive-u64>] [--trusted-artifact <manifest-id>] <program.psi>`
-saved-Psi execution via `omega_interpreter`. Each argument has 4096 bytes of storage.
+## Follow a command
 
-For a standalone source file, `build [--target <name>]... [--build-dir <dir>] <source.omg>`
-parses and checks the file once. Each target gets its own entry slot and
-Psi publication. The [application dispatcher](source_to_native/application_image.omg)
-sends those bytes to the selected backend. The CLI checks entry and program
-identity before installing a native executable or an [Alpha tape](../subsystems/compiler/psi-to-alpha/README.md).
-An unsupported target or body fails that target. Explicit Build
-execution and registered test builds remain unavailable in the hosted CLI.
+[arguments/arguments.omg](arguments/arguments.omg) picks a parser. Each
+parser advances the same [cursor](arguments/cursor.omg) and returns an
+[Invocation](arguments/invocation.omg). The caller owns the argument and
+build-input buffers. [application.omg](application.omg) matches the result
+and selects a handler or prints [usage](arguments/usage.omg).
 
-Source `run` and `build` share manifest extraction and target planning for
-the named file. Neighboring manifests have no effect. A free `build` takes
-precedence over `main`. Both commands report malformed bindings during
-planning and refuse explicit Build execution after a successful plan.
-With [core's default Build](../../wiki/spec/build/command_line.md#build-first-entry-selection),
-`run` checks the already parsed source and uses the planner's entry slot.
-A free `main` must take no parameters and return unit. The hosted frontend checks the program and publishes Psi in memory. The
-interpreter checks the publication fingerprint and selected entry before
-running it. This path supports straight-line machines with simple scalar
-values and calls. Packages, host services and other Build logic are outside
-this profile.
+| Command | Read the request | Handle it | Next decision |
+| --- | --- | --- | --- |
+| `build` and bare inputs | [compile](arguments/compile.omg) | [run_build](commands/compile/compile.omg) | [Prepare the project](project_build/project_build.omg) or [load saved Psi](commands/compile/saved_psi.omg) |
+| `run` | [run](arguments/run.omg) | [Source or artifact](commands/run/run.omg) | [Execution limits](execution/policy.omg) and the [interpreter](../subsystems/interpreter/engine.omg) |
+| `psi inspect` | [inspect](arguments/inspect.omg) | [run_artifact](commands/inspect/inspect.omg) | [Read the artifact](saved_program/input.omg) and [report errors](commands/inspect/inspection_error.omg) |
+| `source` | [source](arguments/source.omg) | [parse](commands/source.omg) or [format](commands/format.omg) | [Read source bytes](read_file.omg) |
+| `source analyze` | [analyze](arguments/analyze.omg) | [analyze](commands/analyze/analyze.omg) | [Render findings](commands/analyze/render.omg) |
+| `source complexity` | [complexity](arguments/complexity.omg) | [run_complexity](commands/source.omg) | [Check analysis limits](../subsystems/source/source.omg) |
+| `source rewrite` | [rewrite](arguments/rewrite.omg) | [run_rewrite](commands/source.omg) | [Select rules](../subsystems/source/rewrite/rules.omg) and [plan edits](../subsystems/source/rewrite/plan.omg) |
+| `packages` | [packages](arguments/packages.omg) | [packages](commands/packages/packages.omg) | [Package manager](../subsystems/package-manager/README.md) |
 
-Saved execution currently supports the synchronization-free profile. The
-engine decodes the immutable input, checks the whole synchronization
-projection (including dormant machines) and indexes only supported
-instructions before entering the first frame. A nonzero obligation, such
-as a boundary call, an atomic access, or suspension metadata, refuses
-execution. The optional trusted manifest also has to match and cannot
-override these checks. Inspection remains available for rejected images.
-[commands/source.omg](commands/source.omg) reads through EOF and validates
-UTF-8. The [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg)
-then lexes the input into the compact stream and passes it to Stage 01.
-Encoding and lexical errors report the byte range, line and byte column.
-[commands/format.omg](commands/format.omg),
-[commands/analyze.omg](commands/analyze.omg),
-[commands/inspect.omg](commands/inspect.omg), and
-[commands/run.omg](commands/run.omg) allocate their working tables in
-OS virtual memory so all four commands run cleanly under Linux's default 8 MiB
-stack limit.
+The [Rust application](../../source-rust/application/README.md) follows the
+same division of work. Shared token rules, validation and compile options
+have [one test plan](arguments/options/build.omg). Exit policy belongs to
+[commands](commands/policy/policy.omg). [Inspection](inspection/build.omg)
+and [execution](execution/build.omg) each test their policies separately.
 
-Only a complete parse succeeds. Stage 01 currently accepts package declarations,
-file imports and trivia. It checks imports across the whole file after parsing.
-Unsupported declarations and exhausted token
-storage return 1. Help describes the target CLI.
+## Where the hosted commands stop
+
+The dispatcher can recognize a request before the hosted compiler can
+execute it. To follow a refusal, start at the last decision below.
+
+| Request | Hosted behavior | Rust counterpart |
+| --- | --- | --- |
+| `psi inspect` and `source analyze` | [Inspect](arguments/inspect.omg) and [analyze](arguments/analyze.omg) accept saved artifacts. A source request can return `Invocation::Unavailable` before the handler runs. | [Inspect](../../source-rust/application/src/commands/inspect/inspect.rs) and [analyze](../../source-rust/application/src/commands/analyze/analyze.rs) |
+| `source complexity` | [run_complexity](commands/source.omg) validates the target, limits and input files. It stops before lowering. | [Complexity](../../source-rust/application/src/commands/inspect/inspect.rs) |
+| `source rewrite` | [run_rewrite_on_bytes](commands/source.omg) can finish a check with no candidates. Semantic analysis of candidate clauses is still pending. | [Rewrite](../../source-rust/application/src/commands/rewrite.rs) |
+| `packages install` and `packages update` | [The package handler](commands/packages/packages.omg) checks project state. Transaction execution is still pending. | [Package commands](../../source-rust/application/src/commands/packages/packages.rs) |
+
+## Source and saved inputs
+
+For a standalone file, [project preparation](project_build/project_build.omg)
+parses the file once and plans a separate entry for each target. A free
+`build` takes precedence over `main`. With [core's default Build](../../wiki/spec/build/command_line.md#build-first-entry-selection),
+a free `main` takes no parameters and returns unit.
+[Source publication](project_build/source_to_native/application_image.omg)
+checks the selected slot. Follow `emit_default_application` to see where
+portable verification and native emission diverge. The same checked Psi can
+supply the [Alpha tape backend](../subsystems/compiler/psi-to-alpha/README.md)
+for supported scalar programs.
+
+[Source parsing](commands/source.omg) reads through EOF, validates UTF-8
+and calls the [single-file parser](../subsystems/compiler/source-to-psi/source-syntax/source_syntax.omg).
+For malformed input, follow [source diagnostics](project_build/source_diagnostics.omg)
+for project builds or the command's own error handling for a single parse.
+
+Saved input goes through [read_artifact](saved_program/input.omg). Inspection
+can report on programs the interpreter cannot run. Execution requires the
+manifest identity from a trusted producer. That identity check leaves the
+interpreter's checks on synchronization, host calls and supported operations
+in force. See [the run adapter](commands/run/run.omg) for the exact refusals.
 
 ## Linux x86-64 smoke checks
 
 Run these from the repository root with the Rust compiler on PATH.
+The artifact commands assume an existing file and its producer-supplied manifest ID.
 
 ```sh
-omega build --target linux_x86_64 --build-dir /tmp/omega-app source/application/build.omg
+omega build --no-opt --target linux_x86_64 --build-dir /tmp/omega-app source/application/build.omg
 /tmp/omega-app/omega-program --version
-/tmp/omega-app/omega-program source parse --help
+/tmp/omega-app/omega-program source parse samples/programs/basics/standalone/main.omg
 /tmp/omega-app/omega-program source format --check source/application/main.omg
 /tmp/omega-app/omega-program source analyze --help
-/tmp/omega-app/omega-program source analyze --artifact <saved.psi>
+/tmp/omega-app/omega-program source analyze --artifact "$artifact"
 /tmp/omega-app/omega-program psi inspect --help
-/tmp/omega-app/omega-program psi inspect --artifact <saved.psi>
-/tmp/omega-app/omega-program psi inspect --artifact <saved.psi> --emit-observation-profile /tmp/out.obs
-/tmp/omega-app/omega-program psi inspect --artifact <saved.psi> --verify-observation-profile /tmp/out.obs
+/tmp/omega-app/omega-program psi inspect --artifact "$artifact"
+/tmp/omega-app/omega-program psi inspect --artifact "$artifact" --emit-observation-profile /tmp/out.obs
+/tmp/omega-app/omega-program psi inspect --artifact "$artifact" --verify-observation-profile /tmp/out.obs
 /tmp/omega-app/omega-program run --help
 /tmp/omega-app/omega-program run samples/programs/basics/standalone/main.omg
 /tmp/omega-app/omega-program build --build-dir /tmp/omega-standalone samples/programs/basics/standalone/main.omg
 /tmp/omega-standalone/omega-program
-/tmp/omega-app/omega-program run <saved.psi>
-omega build --compare-tests --target linux_x86_64 source/application/arguments/cli_subcommand_arguments/build.omg
+/tmp/omega-app/omega-program run --trusted-artifact "$manifest" "$artifact"
+for package in arguments/options commands/policy inspection execution project_build/entry project_build/source_to_native
+do
+    omega build --compare-tests --target linux_x86_64 "source/application/$package/build.omg"
+done
 ```
 
 The [bootstrap compiler](../../bootstrap/omega/README.md) must build this

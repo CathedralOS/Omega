@@ -7,8 +7,8 @@ use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {psi_tokens}/delimiters.omg;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/identifiers.omg as ids;
-use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 use fields.omg;
 
 public const KW_IF: u8 = |cm|::KEYWORD_BASE + |keywords|::KW_IF;

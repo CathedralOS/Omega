@@ -1,7 +1,7 @@
 // Unit tests for `source/subsystems/compiler/foundation/numerics/`.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use numerics/arithmetic.omg as arith;
 use numerics/integer_carrier.omg as ic;
 use numerics/integer_policy.omg as ip;

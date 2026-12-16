@@ -1,6 +1,6 @@
 // Unit tests for `source/subsystems/compiler/psi/identities/applications/`.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use encoding.omg;
 use opaque_representations.omg as orep;
 use conformance_identity.omg as ci;

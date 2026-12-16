@@ -1,8 +1,8 @@
 # Lexical scanning
 
 Start at [src/lexer.rs](src/lexer.rs). It turns admitted UTF-8 source into ordered
-5-byte/token SoA [`tokens::TokenStream`](../../representations/tokens/token_stream.rs)
-values. Both the [streaming parser](../../driver/parse_source_batch/parse_source_batch.rs)
+5-byte/token SoA [`tokens::TokenStream`](../../../representations/tokens/token_stream.rs)
+values. Both the [streaming parser](../../../driver/parse_source_batch/parse_source_batch.rs)
 and source-editing callers call `lex_unit_reusing` and recycle `tokens::TokenScratch`
 buffers between files.
 
@@ -16,7 +16,7 @@ Follow the two substantial spelling domains under `literals/`:
 - [numbers.rs](src/literals/numbers.rs) recognizes radix, fractional, exponent and suffix boundaries.
 - [quoted_bytes.rs](src/literals/quoted_bytes.rs) validates quoting and escapes, then decodes bytes.
 
-[Token vocabulary](../../representations/tokens/lexemes/kinds.rs)
+[Token vocabulary](../../../representations/tokens/lexemes/kinds.rs)
 owns the shared keyword and punctuation definitions. Ordinary tokens borrow the
 source; quoted literals use the token stream's byte buffer. Whitespace and
 comments retain exact spans, including LF after a line comment.
@@ -24,7 +24,7 @@ comments retain exact spans, including LF after a line comment.
 Behavior tests live under `tests/`. They check exact source coverage, token
 boundaries, accepted and refused spellings, decoded bytes, and batch order.
 The source-loading test lives with the source-compilation coordinator. The
-[shared lexer fixture](../../../../../../tests/support/lexing.rs)
+[shared lexer fixture](../../../../../../../tests/support/lexing.rs)
 calls the ordinary batch lexer on retained text.
 
 ## Benchmark scanning through its consumer
@@ -49,6 +49,6 @@ fingerprint and consumed token/root counts.
 
 For paired comparisons, build without running with
 `mbx bench -p source-compiler --features test-support --bench lexing_lexer_timing --no-run`. Retain the
-executable at the printed path and compare it with [tools/bench](../../../../../../tools/bench/README.md)
+executable at the printed path and compare it with [tools/bench](../../../../../../../tools/bench/README.md)
 (`runtime/v1`).
-Published per-host benchmark baselines live in [wiki/benchmarks](../../../../../../wiki/benchmarks/README.md).
+Published per-host benchmark baselines live in [wiki/benchmarks](../../../../../../../wiki/benchmarks/README.md).

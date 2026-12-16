@@ -3,7 +3,7 @@
 // descriptions.
 // Mirrors `source-rust/subsystems/compiler/build/inputs/package/input_identity.rs` 1:1.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use dependency_graph.omg as dg;
 
 // Metadata row kind tags (matching `hash_metadata_index` in `input_identity.rs`).

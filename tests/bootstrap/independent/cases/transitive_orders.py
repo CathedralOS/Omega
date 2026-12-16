@@ -9194,7 +9194,7 @@ public machine main() -> u8 terminates? {
 
 
 def nested_transitions_linear_ranking_and_nonzero_entry_cases():
-    bp_src = (ROOT / "source/subsystems/compiler/foundation/language-core/byte_predicates.omg").read_bytes()
+    bp_src = (ROOT / "source/subsystems/compiler/foundation/language-core/intrinsics/byte_predicates.omg").read_bytes()
     bp_driver = b"""
 use byte_predicates.omg as bp;
 

@@ -5,7 +5,7 @@
 use {backend_register_model}/register_vocabulary.omg as rv;
 use {backend_target}/target_profile.omg as tp;
 use {optimization_core}/budget.omg as bud;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 public const AVAILABILITY_POLICY_ALL_ENV_V1: u8 = 0u8;
 public const AVAILABILITY_POLICY_EXPLICIT_ALLOWLIST_V1: u8 = 1u8;

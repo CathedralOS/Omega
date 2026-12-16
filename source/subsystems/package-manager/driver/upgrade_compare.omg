@@ -15,7 +15,7 @@ use {package_manager_review_compare}/merge.omg as compare_merge;
 use {package_manager_review_compare}/replacements.omg as compare_replacements;
 use {package_manager_review_inspect}/package_change.omg as package_change_gate;
 use {pm_source_patch_audit}/source_patch_audit.omg as patch_audit;
-use {wire}/digest_encoder.omg;
+use {wire}/hashes/digest_encoder.omg;
 
 public const COMPARISON_STATUS_OK: u8 = 0u8;
 public const COMPARISON_STATUS_BASELINE_INVALID: u8 = 1u8;

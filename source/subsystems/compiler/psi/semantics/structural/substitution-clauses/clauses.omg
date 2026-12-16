@@ -1,4 +1,4 @@
-// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/substitution/clauses/clauses.rs`.
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/declarations/substitution/clauses/clauses.rs`.
 
 public const CASE_HOLDS_FALSE: u8 = 0u8;
 public const CASE_HOLDS_TRUE: u8 = 1u8;

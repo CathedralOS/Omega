@@ -1,7 +1,7 @@
 // Unit & parity tests for `knowledge.omg` and `bindings.omg`.
 
-use bindings.omg as bnd;
-use knowledge.omg as kn;
+use values/bindings.omg as bnd;
+use proofs/knowledge.omg as kn;
 
 public data TablesTestBufs {
     mk: |kn|::MachineKnowledge;

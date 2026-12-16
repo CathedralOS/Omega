@@ -24,7 +24,7 @@ let arch: DependencyDescription = |dependency|::from_source(Source::Bundled { na
 
 ## CPU-feature contracts
 
-Every optional extension wrapper declares its exact `requires |x86_64|::cpu_supports(|x86_64|::Feature::<Extension>)` precondition per [CPU-feature obligations](../../../wiki/spec/language/assembly.md#cpu-feature-obligations). Callers discharge that obligation via:
+Every optional extension wrapper declares its exact `requires |x86_64|::cpu_supports(|x86_64|::Feature::<Extension>)` precondition per [CPU-feature obligations](../../../../wiki/spec/language/assembly.md#cpu-feature-obligations). Callers discharge that obligation via:
 
 - A runtime `transition |x86_64|::cpu_supports(|x86_64|::Feature::<Extension>)` branch,
 - Forwarding `requires |x86_64|::cpu_supports(...)` in the caller's own contract, or

@@ -23,14 +23,14 @@
 
 use ranking_arithmetic.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {compiler_foundation}/semantic-records/declaration_contracts.omg as catalog;
+use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use {compiler_foundation}/declaration-identity/builtin.omg;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {syntax_trees_text}/declarations.omg as decl;
 use {syntax_trees_text}/expressions/values.omg as exprs;
-use {syntax_trees_text}/machine_declarations.omg as machines;
-use {syntax_trees_text}/relocation.omg as rel;
+use {syntax_trees_text}/names/machine_declarations.omg as machines;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/statements/control_flow.omg as flow;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {symbol_table}/resolved_syntax_side_table.omg as rside;

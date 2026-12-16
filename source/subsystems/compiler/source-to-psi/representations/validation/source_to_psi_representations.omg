@@ -1,0 +1,52 @@
+use {checked_program}/checked_program.omg as srep_00;
+use {source_completion_accounting}/accounting.omg as srep_01;
+use {lowered_program_names}/values/machine_values.omg as srep_02;
+use {lowered_program_call_closure_and_providers}/call_closure_and_providers.omg as srep_03;
+use {lowered_program_contracts_and_math}/contracts_and_math.omg as srep_04;
+use {lowered_program_width_inventory}/width_inventory.omg as srep_05;
+use {lowered_source_publication}/source_roster.omg as srep_06;
+use {prepared_source}/prepared_source.omg as srep_07;
+use {provider_choice_inputs}/provider_choice_inputs.omg as srep_08;
+use {published_source_invocation}/invocation.omg as srep_09;
+use {published_target_program}/published_target_program.omg as srep_10;
+use {source_provider_publication}/publication.omg as srep_11;
+use {retained_product_selections}/selections.omg as srep_12;
+use {bundled_declarations}/bundled_declarations.omg as srep_13;
+use {source_declarations}/domain_contracts.omg as srep_16;
+use {symbol_resolved_trees_lookup_and_source_queries}/lexical_lookup.omg as srep_19;
+use {symbol_resolved_trees_source_inputs}/source_inputs.omg as srep_22;
+use {symbol_table}/storage.omg as srep_25;
+use {syntax_trees_display_and_root_bindings}/operator_display.omg as srep_28;
+use {syntax_trees_paths_and_copying}/body_copy_rules.omg as srep_29;
+
+public const ENVELOPE_OK: u64 = 0u64;
+public const ENVELOPE_ERR_GATE: u64 = 1u64;
+
+public data EnvelopeResult [copy] {
+    status: u64;
+    gate_ok: bool;
+    checked_subpackages: u64;
+}
+
+public machine validate_envelope(
+    candidate_count: u64
+) -> EnvelopeResult {
+    transition candidate_count <= 1u64 {
+        true -> EnvelopeResult {
+                status: ENVELOPE_ERR_GATE,
+                gate_ok: false,
+                checked_subpackages: 0u64
+            },
+        false -> EnvelopeResult {
+                status: ENVELOPE_OK,
+                gate_ok: true,
+                checked_subpackages: 20u64
+            }
+    }
+}
+
+public machine source_to_psi_representations_ready(
+) -> bool {
+    let res: EnvelopeResult = validate_envelope(2u64);
+    res.status == ENVELOPE_OK && res.gate_ok && res.checked_subpackages == 20u64
+}

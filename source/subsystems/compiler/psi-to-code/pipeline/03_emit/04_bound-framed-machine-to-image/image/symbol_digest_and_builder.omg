@@ -1,7 +1,7 @@
 // Strong BLAKE3 symbol-table digest and dense FinalImage builder passes.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/src/{final_image/symbols.rs,builder/{builder.rs,copies.rs,sections.rs}}` 1:1.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use imports_and_thunks.omg as it;
 
 public const BUILD_SEC_NONE: u8 = 0u8;

@@ -1,7 +1,7 @@
 // Named and positional patterns share the same field rows.
 use {psi_tokens}/compact.omg as tokens;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 
 public machine location(
     source_id: u32,

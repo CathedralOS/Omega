@@ -1,6 +1,6 @@
 # Calling conventions
 
-The [public calling-plan contract](../../../../../wiki/spec/build/calling_plans.md) defines source semantics. This crate defines normalized `CallPlan`, `StatePlan`, `BoundaryEntryPlan`, physical shape and placement types, built-in evaluators, and validators. See [plans.rs](src/plans/plans.rs) and the public types in [lib.rs](src/lib.rs). Callback parameter and destination identities live in [callback_materializations.rs](src/callback_materializations.rs).
+The [public calling-plan contract](../../../../../../wiki/spec/build/calling_plans.md) defines source semantics. This crate defines normalized `CallPlan`, `StatePlan`, `BoundaryEntryPlan`, physical shape and placement types, built-in evaluators, and validators. See [plans.rs](src/plans/plans.rs) and the public types in [lib.rs](src/lib.rs). Callback parameter and destination identities live in [callback_materializations.rs](src/callback_materializations.rs).
 
 ## Source-policy boundary
 
@@ -8,9 +8,9 @@ The [public calling-plan contract](../../../../../wiki/spec/build/calling_plans.
 
 [Boundary values](src/boundary_values.rs) defines those shapes. Today the backend classifies aggregates from their ABI tag (including SysV eightbyte and AAPCS64 homogeneous-float rules) and repeats that classification when checking what a source policy returns.
 
-The source definitions live in [system/calling.omg](../../../../../source/library/system/calling.omg). `Calling<Policy>` selects the named implementation argument declared `Policy satisfies CallingPolicy`. Psi checks the implementation slot in order; the compiler closes its application and picks the exact `CallingPolicy::plan` row, calling that row's machine by symbol rather than through an attached `Data::plan` name.
+The source definitions live in [system/calling.omg](../../../../../../source/library/system/calling.omg). `Calling<Policy>` selects the named implementation argument declared `Policy satisfies CallingPolicy`. Psi checks the implementation slot in order; the compiler closes its application and picks the exact `CallingPolicy::plan` row, calling that row's machine by symbol rather than through an attached `Data::plan` name.
 
-The [plan decoder](../../pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/calling_policy_plans/build_time_decoding.rs) still requires one of six foreign ABI tags, and the [Rust planners](src/plans/call_plan_evaluation.rs) duplicate placement rules such as the 32 bytes of shadow space already declared in the [Windows x64 policy](../../../../../source/library/system/targets/windows_x86_64/calling.omg). Under the [authorship contract](../../../../../wiki/spec/build/calling_plans.md#authorship-and-evaluation), each foreign policy must own these choices. Remove the tag and the Rust classification and placement rules as source policies cover those signatures. The compiler still checks each value against its public shape, validates target registers, stack ranges, and entry control, and emits the plan.
+The [plan decoder](../../pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/src/calling_policy_plans/build_time_decoding.rs) still requires one of six foreign ABI tags, and the [Rust planners](src/plans/call_plan_evaluation.rs) duplicate placement rules such as the 32 bytes of shadow space already declared in the [Windows x64 policy](../../../../../../source/library/system/targets/windows_x86_64/calling.omg). Under the [authorship contract](../../../../../../wiki/spec/build/calling_plans.md#authorship-and-evaluation), each foreign policy must own these choices. Remove the tag and the Rust classification and placement rules as source policies cover those signatures. The compiler still checks each value against its public shape, validates target registers, stack ranges, and entry control, and emits the plan.
 
 Source quantities use `u64`. Decoder capacities and narrower normalized fields are internal limits checked before conversion; the graph builder defines the current capacities and nothing should duplicate them.
 
@@ -22,9 +22,9 @@ Source quantities use `u64`. Decoder capacities and narrower normalized fields a
 
 Outbound imports, syscalls, vtables, service tables, and callbacks keep their exact plans instead of re-deriving target defaults. Composite adapters keep each native subcall plan. Discarded native status or count results still participate in ABI validation and footprint accounting, with no semantic storage.
 
-Structural parameter construction and caller setup follow [structural access](../../../../../wiki/spec/terminal-psi/structural_access.md). Having a tagged reference shape does not mean every structural producer uses it; current native limits live in the [lowerer](../../pipeline/04_abstract-operations-to-target-operations/README.md).
+Structural parameter construction and caller setup follow [structural access](../../../../../../wiki/spec/terminal-psi/structural_access.md). Having a tagged reference shape does not mean every structural producer uses it; current native limits live in the [lowerer](../../pipeline/01_select/01_abstract-operations-to-selected-instructions/target-lowering/src/target_lowering/README.md).
 
-Plan evaluation sets the allowed machine-state footprint, which the backend must respect during instruction selection and emission, including generated entry and exit code. See [machine-state realization](../../../../../wiki/spec/build/machine_state_evidence.md).
+Plan evaluation sets the allowed machine-state footprint, which the backend must respect during instruction selection and emission, including generated entry and exit code. See [machine-state realization](../../../../../../wiki/spec/build/machine_state_evidence.md).
 
 ## Cross-check against clang
 

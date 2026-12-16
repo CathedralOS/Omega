@@ -1,24 +1,24 @@
 // Tests for `backend_calling_conventions` core modules (`vocabulary`, `plan_identity`,
 // `frame_unwind`, `aggregate_layout`, `host_operations`, `process_entry`).
 
-use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {compiler_psi}/layouts/geometry/geometry.omg as geom;
 use {backend_target}/target_profile.omg as tp;
-use {backend_target}/entry_contract.omg as ec;
+use {backend_target}/image/entry_contract.omg as ec;
 use vocabulary.omg as voc;
-use plan_identity.omg as pi;
-use frame_unwind.omg as fu;
-use aggregate_layout.omg as agg;
+use plans/plan_identity.omg as pi;
+use layout/frame_unwind.omg as fu;
+use layout/aggregate_layout.omg as agg;
 use host_operations.omg as ho;
 use process_entry.omg as pe;
-use callback_materializations.omg as cm;
-use call_plan_evaluation.omg as cpe;
+use plans/callback_materializations.omg as cm;
+use plans/call_plan_evaluation.omg as cpe;
 use plans.omg as pl;
-use boundary_values.omg as bv;
-use terminal_layout.omg as tl;
-use borrowed_storage.omg as bs;
-use boundary_application.omg as ba;
-use structural_shapes.omg as ss;
+use plans/boundary_values.omg as bv;
+use layout/terminal_layout.omg as tl;
+use layout/borrowed_storage.omg as bs;
+use plans/boundary_application.omg as ba;
+use layout/structural_shapes.omg as ss;
 
 public data CallingConvBufs {
     hasher: |pi|::PlanHasher;

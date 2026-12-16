@@ -3,13 +3,13 @@
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
-use host_target.omg as hosted;
+use project_build/host_target.omg as hosted;
 use {backend_target}/target_profile.omg as targets;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as paths;
 use {system}/stderr.omg as err;
 use {omega_source}/source.omg as src;
-use {run_and_saved_program}/run_and_saved_program.omg as policy;
+use {cli_execution}/run.omg as policy;
 
 public data ReadError [copy] {
     case InvalidPath;

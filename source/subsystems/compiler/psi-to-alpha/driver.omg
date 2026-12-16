@@ -1,7 +1,7 @@
-use {psi_artifact_codec}/closed_module.omg as closed;
-use {psi_artifact_codec}/scalar_inspection.omg as inspect;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
-use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg as inspect;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {backend_target}/target_profile.omg as targets;
 use tape.omg;
 use registers.omg as regs;

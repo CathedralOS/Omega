@@ -5,20 +5,30 @@
 //! The operation catalog is in `operations.rs`. Descriptor result and lifetime
 //! queries share the dataflow engine under `descriptors/dataflow/`.
 
+#[path = "access/access.rs"]
 pub(crate) mod access;
+#[path = "descriptors/descriptors.rs"]
 pub(crate) mod descriptors;
+#[path = "execution/execution.rs"]
 mod execution;
+#[path = "invocations/invocations.rs"]
 mod invocations;
+#[path = "proofs/proofs.rs"]
 mod proofs;
 #[cfg(feature = "publication-profile")]
 pub mod publication_profile;
+#[path = "references/references.rs"]
 pub mod references;
 #[path = "../storage-bounds/src/lib.rs"]
 pub mod resource_bounds;
+#[path = "scalars/scalars.rs"]
 pub(crate) mod scalars;
 mod slot_worklist;
+#[path = "storage/storage.rs"]
 pub mod storage;
+#[path = "structural/structural.rs"]
 pub mod structural;
+#[path = "supply/supply.rs"]
 mod supply;
 
 pub use content_transformations::{domain_preservation, quotients};

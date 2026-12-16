@@ -1,0 +1,215 @@
+// The parser returns one command or usage error. The application dispatches this value.
+use arguments/build_inputs.omg as capture;
+use {cli_options}/compile.omg;
+
+public data InspectUsageReason [copy] {
+    case DuplicateArtifact;
+    case DuplicateMaxBytes;
+    case DuplicateHelp;
+    case DuplicateOutput;
+    case DuplicateMachine;
+    case DuplicateTarget;
+    case MultipleProfiles;
+    case MissingValue;
+    case InvalidMaxBytes;
+    case UnknownFlag;
+    case UnexpectedPositional;
+    case ArtifactMixedWithSource;
+    case ProfileRequiresArtifact;
+    case MaxBytesRequiresArtifact;
+    case MissingRootPath;
+    case SourceModeGivenPsiFile;
+    case MissingMachine;
+}
+
+public data ProfileActionKind [copy] {
+    case None;
+    case Emit;
+    case Verify;
+}
+
+public data RunUsageReason [copy] {
+    case DuplicateHelp;
+    case DuplicateMaxBytes;
+    case DuplicateWorkBudget;
+    case DuplicateTrustedArtifact;
+    case DuplicateTarget;
+    case MissingValue;
+    case InvalidMaxBytes;
+    case InvalidWorkBudget;
+    case InvalidTrustedArtifact;
+    case OfflineUnsupported;
+    case UnknownFlag;
+    case UnexpectedPositional;
+    case MissingRootPath;
+    case MaxBytesRequiresPsi;
+    case TrustedArtifactRequiresPsi;
+}
+
+public const ANALYZE_VIEW_BRIEF: u8 = 0u8;
+public const ANALYZE_VIEW_SUMMARY: u8 = 1u8;
+public const ANALYZE_VIEW_DETAILS: u8 = 2u8;
+public const ANALYZE_VIEW_FINDING: u8 = 3u8;
+
+public data AnalyzeUsageReason [copy] {
+    case DuplicateFlag;
+    case MissingValue;
+    case InvalidNumber;
+    case InvalidMaxBytes;
+    case DuplicateView;
+    case FindingStartsAtOne;
+    case AllWithIndividualRules;
+    case PercentageOutOfRange;
+    case MaxBytesRequiresArtifact;
+    case NeedSingleInput;
+    case UnknownFlag;
+    case UnexpectedPositional;
+}
+
+public data AnalyzeRequest [copy] {
+    artifact_arg_index: u64;
+    has_max_bytes: bool;
+    max_bytes: u64;
+    has_wire: bool;
+    wire_arg_index: u64;
+    has_target: bool;
+    target_arg_index: u64;
+    timings: bool;
+    padding: bool;
+    sparse: bool;
+    allocations: bool;
+    min_padding: u32;
+    min_padding_percent: u8;
+    min_element_size: u32;
+    max_access_percent: u8;
+    min_allocation: u64;
+    view_kind: u8;
+    finding_number: u64;
+}
+
+public data ComplexityUsageReason [copy] {
+    case DuplicateFlag;
+    case MissingValue;
+    case InvalidNumber;
+    case UnknownFlag;
+    case UnexpectedPositional;
+    case BinariesMustPair;
+    case BinariesRequireMeasurements;
+    case MeasurementsRequireCompare;
+    case MissingRoot;
+}
+
+public data ComplexityRequest [copy] {
+    root_arg_index: u64;
+    has_compare: bool;
+    compare_arg_index: u64;
+    has_target: bool;
+    target_arg_index: u64;
+    has_budget: bool;
+    budget: u64;
+    has_analysis_limit: bool;
+    analysis_limit: u64;
+    has_machine: bool;
+    has_helper: bool;
+    has_measurements: bool;
+}
+
+public data RewriteRequest [copy] {
+    rule_mask: u8;
+    check: bool;
+    root_arg_index: u64;
+    has_target: bool;
+    target_arg_index: u64;
+}
+
+public data PackagesUsageReason [copy] {
+    case DuplicateFlag;
+    case MissingValue;
+    case UnknownFlag;
+    case UnexpectedPositional;
+    case InvalidSourceKind;
+    case MixedLocatorAndProject;
+    case MissingSourceKind;
+    case RevDisallowedForLocal;
+    case MissingLocator;
+    case EmptyLocator;
+    case OptionNotValidForKind;
+    case PackageOnlyInstall;
+    case AsOnlyInstall;
+    case EmptyPositional;
+    case InstallMultipleSources;
+    case DuplicatePositional;
+    case DiscardReviewWithGrants;
+    case ResumeAndDiscardReview;
+    case DiscardReviewAndAcceptAll;
+    case ResumeOrDiscardWithSelection;
+    case InstallMissingSource;
+    case InvalidGrantService;
+    case InvalidGrantCombination;
+}
+
+public data Invocation [copy] {
+    case Help;
+    case Version;
+    case VersionUsage;
+    case Build(request: |compile|::ProjectBuildRequest);
+    case InputUsage(issue: |capture|::Issue);
+    case DiscoveryFailed;
+    case BuildUsage(reason: |compile|::BuildRefusal);
+    case SourceHelp;
+    case ParseHelp;
+    case ParseSource(length: u64);
+    case ParseUsage;
+    case FormatHelp;
+    case FormatUsage;
+    case FormatSource(check: bool, start_index: u64);
+    case AnalyzeHelp;
+    case AnalyzeUsage(reason: AnalyzeUsageReason);
+    case AnalyzeArtifact(request: AnalyzeRequest);
+    case ComplexityHelp;
+    case ComplexityUsage(reason: ComplexityUsageReason);
+    case ComplexitySource(request: ComplexityRequest);
+    case RewriteHelp;
+    case RewriteUsage;
+    case RewriteUnknownRule(length: u64);
+    case RewriteDuplicateRule(length: u64);
+    case RewriteSource(request: RewriteRequest);
+    case MissingSource;
+    case UnknownSource(length: u64);
+    case PsiHelp;
+    case MissingPsi;
+    case UnknownPsi(length: u64);
+    case InspectHelp;
+    case InspectUsage(reason: InspectUsageReason);
+    case InspectArtifact(length: u64, has_max_bytes: bool, max_bytes: u64, profile_kind: ProfileActionKind, profile_arg_index: u64);
+    case RunHelp;
+    case RunUsage(reason: RunUsageReason);
+    case RunSource(length: u64, has_work_budget: bool, work_budget: u64, target_arg_index: u64);
+    case RunArtifact(
+        length: u64,
+        has_max_bytes: bool,
+        max_bytes: u64,
+        has_work_budget: bool,
+        work_budget: u64,
+        has_trusted_artifact: bool,
+        trusted_arg_index: u64,
+        target_arg_index: u64
+    );
+    case PackagesGuide;
+    case PackagesHelp;
+    case PackagesHelpAdd;
+    case PackagesHelpUpdate;
+    case PackagesHelpUsage;
+    case UnknownPackages(length: u64);
+    case PackagesInstallHelp;
+    case PackagesUpdateHelp;
+    case PackagesAuditHelp;
+    case PackagesInstallUsage(reason: PackagesUsageReason);
+    case PackagesUpdateUsage(reason: PackagesUsageReason);
+    case PackagesAuditUsage(reason: PackagesUsageReason);
+    case PackagesAuditProject(has_project: bool, project_length: u64, details: bool, offline: bool);
+    case PackagesAuditSource(is_git: bool, locator_length: u64, has_rev: bool);
+    case PackagesCommandRun(discard_review: bool, has_project: bool, project_length: u64);
+    case ReadError;
+    case Unavailable;
+}

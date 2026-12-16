@@ -1,4 +1,4 @@
-// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/shared_mutation.rs`.
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/structural/ownership/shared_mutation.rs`.
 
 public const MUT_NONE: u8 = 0u8;
 public const MUT_INLINE: u8 = 1u8;

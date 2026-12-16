@@ -1,16 +1,16 @@
 use {omega}/build/dependency.omg;
-use names_test.omg as ntest;
-use machine_values_test.omg as mvtest;
+use values/names_test.omg as ntest;
+use values/machine_values_test.omg as mvtest;
 use tables_test.omg as ttest;
-use propositions_edges_test.omg as petest;
-use obligations_values_test.omg as ovtest;
-use propositions_arena_test.omg as patest;
+use proofs/propositions_edges_test.omg as petest;
+use proofs/obligations_values_test.omg as ovtest;
+use proofs/propositions_arena_test.omg as patest;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "lowered_program_names" };
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "contracts_and_math" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "proofs/contracts_and_math" }));
     _ = builder.tests.group::<|ntest|::NamesTests::run, |ntest|::with_names_bufs>();
     _ = builder.tests.group::<|mvtest|::MachineValuesTests::run, |mvtest|::with_machine_values_bufs>();
     _ = builder.tests.group::<|ttest|::TablesTests::run, |ttest|::with_tables_bufs>();

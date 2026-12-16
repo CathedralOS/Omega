@@ -12,7 +12,7 @@ use {compiler_build_settings}/normalized_settings.omg as settings_norm;
 use {compiler_build_settings}/optimization_requests.omg as settings_opt;
 use {compiler_foundation}/optimization-selections/catalog.omg as opt_catalog;
 use {compiler_foundation}/optimization-selections/selections.omg as opt_sel;
-use {wire}/digest_encoder.omg as digest_enc;
+use {wire}/hashes/digest_encoder.omg as digest_enc;
 
 public trait ManifestPlannerTests {
     machine run()

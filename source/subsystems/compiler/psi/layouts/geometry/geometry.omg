@@ -2,7 +2,7 @@
 // reading and writing.
 // Mirrors `source-rust/subsystems/compiler/psi/layouts/geometry/geometry.rs` 1:1.
 
-use {compiler_foundation}/semantic-records/bit_ranges.omg;
+use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 public const SUM_DISC_TAGGED: u8 = 0u8;

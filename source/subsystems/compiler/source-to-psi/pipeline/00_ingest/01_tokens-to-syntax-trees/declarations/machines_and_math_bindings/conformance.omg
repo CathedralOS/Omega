@@ -4,8 +4,8 @@ use {source_parser_token_input}/token_input.omg as input;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/token_stream.omg as text;
-use {syntax_trees_text}/machine_declarations.omg as syntax;
-use {syntax_trees_text}/identifiers.omg;
+use {syntax_trees_text}/names/machine_declarations.omg as syntax;
+use {syntax_trees_text}/names/identifiers.omg;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {stage01_types_and_cast_entries}/references.omg;
 

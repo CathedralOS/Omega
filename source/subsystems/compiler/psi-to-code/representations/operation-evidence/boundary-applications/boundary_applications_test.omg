@@ -2,7 +2,7 @@
 // Mirrors all 5 Rust tests in `opaque_applications.rs`, `realization.rs`, and `coverage.rs`,
 // plus negative replay-tampering and Exact application / NativeBinding coverage checks.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use coverage.omg as cov;
 use opaque_applications.omg as oa;
 use realization.omg as real;

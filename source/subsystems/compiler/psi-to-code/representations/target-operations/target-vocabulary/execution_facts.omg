@@ -1,7 +1,7 @@
 // Callable reach and preparation roots used after the working program is gone.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/facts/execution_facts.rs` 1:1.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use {function_identity}/function_identity.omg as fi;
 
 // Domain tag: "omega.native-execution-facts.v2\0" (32 bytes including trailing NUL).

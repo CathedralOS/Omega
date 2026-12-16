@@ -1,12 +1,12 @@
-use canonical_publish.omg as publish;
+use publication/canonical_publish.omg as publish;
 use codec_test.omg as fixtures;
 use integer_evidence.omg as integer;
 use measured_index_evidence.omg as measured;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
-use {compiler_foundation}/semantic-records/integer_types.omg as integers;
-use {psi_artifact_wire}/callable_and_contract_catalog.omg as contracts;
+use {compiler_foundation}/semantic-records/scalars/integer_types.omg as integers;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_declaration_encoding}/error.omg as codec;
-use {psi_declaration_encoding}/places.omg;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_semantics_structural_projections}/primitive_place.omg as place;
 use {psi_semantics_structural_projections}/static_path.omg as path;

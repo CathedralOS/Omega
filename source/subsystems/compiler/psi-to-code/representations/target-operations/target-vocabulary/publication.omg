@@ -2,7 +2,7 @@
 // and v3 BLAKE3 publication sealing.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/src/publication/` 1:1.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use {backend_target}/target_profile.omg as tp;
 use {function_identity}/function_identity.omg as fi;
 

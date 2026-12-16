@@ -3,18 +3,18 @@
 // `callable_contract.rs`, `call_acknowledgement_tests.rs`, and `place_root/tests.rs`,
 // plus exhaustive catalog roundtrips for all 104 float operations and 126 builtin functions.
 
-use language-core/atomic.omg as at;
-use language-core/byte_predicates.omg as bp;
-use language-core/float_operations.omg as fo;
-use language-core/builtin_function.omg as bf;
+use language-core/intrinsics/atomic.omg as at;
+use language-core/intrinsics/byte_predicates.omg as bp;
+use language-core/intrinsics/float_operations.omg as fo;
+use language-core/intrinsics/builtin_function.omg as bf;
 use language-core/source_semantics.omg as ss;
 use language-core/build_ops.omg as bo;
 use language-core/bundled_files.omg as bfiles;
-use language-core/cpu_features.omg as cf;
-use language-core/native_arch.omg as na;
-use language-core/scratch_registers.omg as sr;
-use language-core/register_operations.omg as ro;
-use language-core/sealed_intrinsics.omg as si;
+use language-core/machine/cpu_features.omg as cf;
+use language-core/machine/native_arch.omg as na;
+use language-core/machine/scratch_registers.omg as sr;
+use language-core/machine/register_operations.omg as ro;
+use language-core/intrinsics/sealed_intrinsics.omg as si;
 use language-core/core_vocabulary.omg as cv;
 
 public trait LanguageCoreTests {

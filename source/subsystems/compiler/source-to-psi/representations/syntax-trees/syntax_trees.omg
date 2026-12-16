@@ -1,13 +1,13 @@
 // syntax_trees.rs::SyntaxTreeTables. Declarations and their nested types
 // and expressions refer to the same file's pages by one-based handles.
-use owner.omg;
-use relocation.omg as rel;
-use identifiers.omg as ids;
+use storage/owner.omg;
+use storage/relocation.omg as rel;
+use names/identifiers.omg as ids;
 use declarations.omg;
 use mathematics.omg as math;
-use machine_declarations.omg as machines;
+use names/machine_declarations.omg as machines;
 use expressions/values.omg;
-use types.omg;
+use types/types.omg;
 use statements/control_flow.omg as flow;
 use statements/assembly.omg;
 

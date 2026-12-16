@@ -5,8 +5,8 @@
 // `source-rust/subsystems/compiler/build/providers/plans/digest_encoder.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as dde;
-use {wire}/fnv1a.omg as fnv;
+use {wire}/hashes/digest_encoder.omg as dde;
+use {wire}/hashes/fnv1a.omg as fnv;
 use service_schemas.omg as ss;
 
 // Ordering comparison results (mirrors `std::cmp::Ordering`).

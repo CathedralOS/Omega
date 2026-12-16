@@ -20,21 +20,21 @@
 //
 // Zero heap allocations, zero `crashes?`, zero `terminates?`, fail closed.
 
-use {psi_artifact_codec}/closed_module.omg;
-use {psi_artifact_codec}/scalar_inspection.omg;
-use {psi_artifact_wire}/scalar_machine_body.omg as scalar_body;
-use {psi_artifact_wire}/semantic_prefix.omg;
-use atomics_and_memory64.omg as atomics;
-use cfg_stackifier.omg as stackifier;
-use component_model.omg as comp_model;
-use component_validator.omg as comp_val;
-use leb128.omg as leb;
-use lower_storage_and_scalar.omg as lower_scalar;
-use memory_layout.omg;
-use module_codec.omg;
-use validator_binary.omg as validator;
-use wit_and_wasi_p2.omg as wit_p2;
-use wit_kebab_and_render.omg as wit_render;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+use lowering/atomics_and_memory64.omg as atomics;
+use lowering/cfg_stackifier.omg as stackifier;
+use components/component_model.omg as comp_model;
+use components/component_validator.omg as comp_val;
+use binary/leb128.omg as leb;
+use lowering/lower_storage_and_scalar.omg as lower_scalar;
+use lowering/memory_layout.omg;
+use binary/module_codec.omg;
+use binary/validator_binary.omg as validator;
+use components/wit_and_wasi_p2.omg as wit_p2;
+use components/wit_kebab_and_render.omg as wit_render;
 use {backend_wasm_emit_and_component_wrap}/emit_and_component_wrap.omg as emit_wrap;
 use {backend_wasm_id_table_and_imports_exports}/id_table_and_imports_exports.omg as wasm_ids;
 use {backend_wasm_lower_function_and_coroutine}/lower_function_and_coroutine.omg as lower_func;

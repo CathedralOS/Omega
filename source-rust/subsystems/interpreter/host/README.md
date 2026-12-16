@@ -85,7 +85,7 @@ against the target and canonical Psi manifest before reading root machine
 descriptors. Build's test runner uses this entry for comparisons and reports
 inspection failures as execution errors.
 
-[Clock bindings](clock/bindings.rs) and [filesystem bindings](filesystem/bindings.rs)
+[Clock bindings](src/execution/host_imports/clock/clock.rs) and [filesystem bindings](src/execution/host_imports/filesystem/filesystem.rs)
 validate the calls this host can serve. The [native worker](native-worker/native_worker.rs)
 owns the OS clock calls and filesystem handles behind those bindings.
 

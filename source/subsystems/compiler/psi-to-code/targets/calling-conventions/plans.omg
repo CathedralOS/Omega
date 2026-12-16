@@ -2,11 +2,11 @@
 // validation, canonical fragment/callback ordering, and contract identities.
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/calling-conventions/src/plans/plans.rs` 1:1.
 
-use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use vocabulary.omg as voc;
-use plan_identity.omg as pi;
-use callback_materializations.omg as cm;
-use call_plan_evaluation.omg as cpe;
+use plans/plan_identity.omg as pi;
+use plans/callback_materializations.omg as cm;
+use plans/call_plan_evaluation.omg as cpe;
 
 // StateEffectsEvidence validation results.
 public const EFFECTS_OK: u8 = 0u8;

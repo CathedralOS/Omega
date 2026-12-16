@@ -1,7 +1,7 @@
 // Scalar representation view classification, compatibility, byte widths, and bit-level conversion.
 // 1:1 port of source-rust/subsystems/compiler/psi/types/representation_views/scalars.rs.
 
-use {compiler_foundation}/semantic-records/bit_ranges.omg;
+use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg;
 
 public const SCALAR_BOOLEAN: u8 = 0u8;
 public const SCALAR_INTEGER: u8 = 1u8;

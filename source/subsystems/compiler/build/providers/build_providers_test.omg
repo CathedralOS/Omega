@@ -3,7 +3,7 @@
 // `acceptance/service_roles.rs`, `acceptance.rs`, `plans/evaluated_bindings.rs`,
 // and `plans/service_schemas.rs`.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use acceptance.omg as acc;
 use evaluated_bindings.omg as eb;
 use plans.omg as pl;

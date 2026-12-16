@@ -4,8 +4,8 @@
 // receipts and lowering hash identical bytes (including numeric formats and
 // scalar accessor placements).
 
-use {wire}/blake3.omg;
-use {compiler_foundation}/language-core/builtin_function.omg as bf;
+use {wire}/hashes/blake3.omg;
+use {compiler_foundation}/language-core/intrinsics/builtin_function.omg as bf;
 use {compiler_foundation}/numerics/intrinsics.omg as ni;
 
 // Published stable first-byte discriminants (note: tags 6 and 16 are retired).

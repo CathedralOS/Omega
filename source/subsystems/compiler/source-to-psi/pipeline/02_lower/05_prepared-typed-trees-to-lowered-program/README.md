@@ -1,8 +1,15 @@
 # Lowering prepared typed trees
 
+[Start at lower_syntax.omg](lower/lower_syntax.omg) to follow the hosted
+[batch caller](../../../driver/source_batch/lower_source_batch.omg).
+The [array storage reader](read/storage/array_storage/argument_types.omg)
+checks forwarded extents. [Calls and places](lower/calls_and_places)
+handles arguments and reads. Links marked Mark 3 document the original
+algorithm for comparison.
+
 ## Recursive calls
 
-[Ranking inputs](ranking_inputs.omg) retain the termination opt-out and the
+[Ranking inputs](read/proofs/ranking_inputs.omg) retain the termination opt-out and the
 parameter local selected by a direct natural or slice length ranking for
 each specialization. A built-in `length` read retains its receiver's identity.
 The [lowered checker](../../03_check/06_lowered-program-to-checked-program/call_progress.omg)
@@ -11,19 +18,19 @@ Computed rankings and custom views do not supply a direct parameter identity.
 
 ## Terminal guards
 
-[Match rows](match_rows.omg) keep each written guard for execution. For a subjectless transition, [coverage subjects](coverage_subjects.omg) identifies Boolean tests and complementary comparisons by their operands. The [finite matrix](finite_coverage.omg) can then cover both outcomes of the same read. A field uses its selected declaration and receiver. An indexed read also needs the same index. An opaque guard can change storage, so later reads use fresh axes.
+[Match rows](read/coverage/match_rows.omg) keep each written guard for execution. For a subjectless transition, [coverage subjects](read/coverage/coverage_subjects.omg) identifies Boolean tests and complementary comparisons by their operands. The [finite matrix](read/coverage/finite_coverage.omg) can then cover both outcomes of the same read. A field uses its selected declaration and receiver. An indexed read also needs the same index. An opaque guard can change storage, so later reads use fresh axes.
 
 ## Fixed array values
 
-The [signature reader](../../00_ingest/01_tokens-to-syntax-trees/index.omg) records a concrete array's element type and count. Streamed signatures keep builtin element IDs directly. Record elements use a name in the declaring package and file. The loader resolves that name in the receiving arena for both parameters and results.
+The [signature reader (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/00_ingest/01_tokens-to-syntax-trees/index.omg) records a concrete array's element type and count. Streamed signatures keep builtin element IDs directly. Record elements use a name in the declaring package and file. The loader resolves that name in the receiving arena for both parameters and results.
 
-[Array bindings](block_bindings.omg) and [call arguments](lower_leaf_path.omg) use [the value's producer](../../../../psi/psi.omg) to recover that shape. A read or move takes its shape from the source place. A call takes it from the callee's result. Domain changes preserve the underlying shape. A generic binding can need substitution before its result type is known.
+[Array bindings (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/block_bindings.omg) and [call arguments (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_leaf_path.omg) use [the value's producer (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/psi/psi.omg) to recover that shape. A read or move takes its shape from the source place. A call takes it from the callee's result. Domain changes preserve the underlying shape. A generic binding can need substitution before its result type is known.
 
-[Machine bodies](lower_stmts.omg) and [match arms](lower_match_block.omg) evaluate initializers with their own expression cursors. Both pass the result to the same binding code before publishing the name. For a literal, the binding code checks each element and its delimiter and writes the element at the destination stride.
+[Machine bodies (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_stmts.omg) and [match arms (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower_match_block.omg) evaluate initializers with their own expression cursors. Both pass the result to the same binding code before publishing the name. For a literal, the binding code checks each element and its delimiter and writes the element at the destination stride.
 
 ## Projected writes
 
-The source driver prepares a write footprint when a call forwards one whole mutable record parameter. [Projected writes](projected_writes.omg) classifies lowered operations. A direct scalar store covers its carrier bytes. An indexed store covers all possible elements in the lowered projection.
+The source driver prepares a write footprint when a call forwards one whole mutable record parameter. [Projected writes (Mark 3)](../../../../../../../__recycling/mark3/source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/projected_writes.omg) classifies lowered operations. A direct scalar store covers its carrier bytes. An indexed store covers all possible elements in the lowered projection.
 
 Forwarding preserves byte offsets. The union of writes in every reachable body is the root's write footprint even when calls form cycles. Publish only after covering the entire reachable graph. An unsupported write, an unclassified argument or an exhausted worklist leaves the projection opaque.
 
@@ -33,4 +40,4 @@ The [checker](../../03_check/06_lowered-program-to-checked-program/README.md) st
 
 ## Unsigned result promises
 
-[Contract lowering](parameter_bounds.omg) intersects comparisons against prepared unsigned constants. A parameter's entry interval comes from `requires`. An `ensures` clause instead constrains the machine's result on normal exits. Only the resolved return subject can narrow this interval. A parameter named `result` keeps its own identity. Unsupported or contradictory guarantees leave an outstanding obligation for [return checking](../../03_check/06_lowered-program-to-checked-program/README.md#unsigned-result-promises).
+[Contract lowering](read/proofs/parameter_bounds.omg) intersects comparisons against prepared unsigned constants. A parameter's entry interval comes from `requires`. An `ensures` clause instead constrains the machine's result on normal exits. Only the resolved return subject can narrow this interval. A parameter named `result` keeps its own identity. Unsupported or contradictory guarantees leave an outstanding obligation for [return checking](../../03_check/06_lowered-program-to-checked-program/README.md#unsigned-result-promises).

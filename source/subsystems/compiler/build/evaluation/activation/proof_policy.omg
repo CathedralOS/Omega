@@ -2,9 +2,9 @@
 // The caller lends argument zero. Its path names a field by identity, while
 // the leaf uses the field ID declared by that specific policy record.
 use {compiler_build_settings}/normalized_settings.omg as settings;
-use {psi_artifact_wire}/semantic_prefix.omg as prefix;
-use {psi_artifact_wire}/structural_catalog.omg as catalog;
-use {psi_declaration_encoding}/places.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
 
 public data ProofPolicyOverride [copy] {

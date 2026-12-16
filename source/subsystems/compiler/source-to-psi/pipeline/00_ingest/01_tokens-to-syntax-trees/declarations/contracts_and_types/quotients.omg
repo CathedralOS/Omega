@@ -1,0 +1,145 @@
+// declarations/data/data.rs. The carrier was parsed before the percent
+// sign. A relation may stand alone or select one named equivalence map.
+// Each application reuses the ordinary static argument and type pages.
+use {source_parser_token_input}/token_input.omg as input;
+use {psi_tokens}/compact.omg as tokens;
+use {psi_tokens}/keywords.omg;
+use {psi_tokens}/token_stream.omg as text;
+use {stage01_types_and_cast_entries}/references.omg as refs;
+use {stage01_machines_and_math_bindings}/facts.omg;
+use {syntax_trees_text}/storage/relocation.omg as spans;
+use {syntax_trees_text}/types/types.omg;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/declarations.omg as decl;
+use pipeline/00_ingest/01_tokens-to-syntax-trees/errors/expected.omg;
+
+public data Result [copy] {
+    case Parsed(quotient: |decl|::QuotientDefinition, rest: |input|::ParserCursor);
+    case Refused(error: |expected|::ParseError);
+    case Incomplete;
+}
+
+data Part [copy] {
+    case Relation;
+    case SelectedRelation;
+    case Trait;
+    case Conformance;
+}
+
+public machine parse(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    carrier: |spans|::PageHandle,
+    tables: @mutable |trees|::SyntaxTreeTables
+) -> Result {
+    let initial: |decl|::QuotientDefinition = |decl|::QuotientDefinition { carrier: carrier, .. };
+    application(source, stream, cursor, tables, initial, Part::Relation, 4)
+}
+
+machine application(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    quotient: |decl|::QuotientDefinition,
+    part: Part,
+    remaining: u64
+) -> Result
+    terminates by remaining
+{
+    let position: |refs|::TypePosition = match part {
+        Part::Trait -> |refs|::TypePosition::TraitApplication,
+        Part::Conformance -> |refs|::TypePosition::StaticApplication { allow_members: false },
+        _ -> |refs|::TypePosition::StaticApplication { allow_members: true }
+    };
+    transition {
+        remaining == 0 -> Result::Incomplete,
+        part in Part::Conformance && !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) ->
+            Result::Refused {
+                error: |expected|::token(stream, cursor, |tokens|::KIND_IDENTIFIER)
+            },
+        _ -> {
+            transition |refs|::parse_type_reference_handle(source, stream, cursor, quotient.carrier.generation, position, tables) {
+                |refs|::TypeResult::Incomplete -> Result::Incomplete,
+                |refs|::TypeResult::Refused { error, site } -> Result::Refused { error: |expected|::type_error(stream, site, error) },
+                |refs|::TypeResult::Parsed { handle, rest } -> {
+                    mutable next: |decl|::QuotientDefinition = quotient;
+                    let code: u8 = |input|::cursor_code(stream, rest);
+                    let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
+                    transition part {
+                        Part::Relation -> {
+                            next.relation = handle;
+                            transition |facts|::starts_requirement(source, stream, rest) {
+                                true -> application(source, stream, after, tables, next, Part::SelectedRelation, remaining - 1),
+                                false -> finish(stream, rest, next)
+                            }
+                        },
+                        Part::SelectedRelation -> {
+                            next.equivalence.relation = handle;
+                            transition code == |tokens|::KIND_IDENTIFIER && |keywords|::lexeme_equals(
+                                    |text|::spelling(source, |tokens|::stream_span(stream, rest.pos)),
+                                    "satisfies"
+                                ) {
+                                true -> application(source, stream, after, tables, next, Part::Trait, remaining - 1),
+                                false -> Result::Refused {
+                                        error: |expected|::conformance_error(stream, rest, |expected|::ConformanceError::ExpectedSatisfies)
+                                    }
+                            }
+                        },
+                        Part::Trait -> {
+                            next.equivalence.trait_reference = handle;
+                            transition {
+                                has_lifetimes(@tables.type_references, handle) ->
+                                    Result::Refused {
+                                        error: |expected|::data_error(stream, rest, |expected|::DataError::QuotientLifetimes)
+                                    },
+                                code != |tokens|::KEYWORD_BASE + |keywords|::KW_AS ->
+                                    Result::Refused {
+                                        error: |expected|::token(stream, rest, |tokens|::KEYWORD_BASE + |keywords|::KW_AS)
+                                    },
+                                _ -> application(source, stream, after, tables, next, Part::Conformance, remaining - 1)
+                            }
+                        },
+                        Part::Conformance -> {
+                            next.equivalence.conformance = handle;
+                            finish(stream, rest, next)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_lifetimes(
+    table: @|types|::TypeReferenceTable,
+    handle: |spans|::PageHandle
+) -> bool {
+    let slot: u64 = handle.arena_index as u64;
+    transition slot > 0 && slot <= table.nodes.length {
+        false -> false,
+        true -> {
+            transition table.nodes[slot - 1] {
+                |types|::TypeReferenceNode::Generic { lifetime_arguments,.. } -> lifetime_arguments.count > 0,
+                _ -> false
+            }
+        }
+    }
+}
+
+machine finish(
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    quotient: |decl|::QuotientDefinition
+) -> Result {
+    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_SEMICOLON {
+        true -> Result::Parsed {
+                quotient: quotient,
+                rest: |input|::cursor_advance(stream, cursor)
+            },
+        false -> Result::Refused {
+                error: |expected|::token(stream, cursor, |input|::PUNCT_SEMICOLON)
+            }
+    }
+}

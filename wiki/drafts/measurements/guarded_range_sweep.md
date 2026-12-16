@@ -144,10 +144,10 @@ the emitted calls for each image. Do not assume offsets are stable.
 <summary>Experimental compiler patch for the measurement revision</summary>
 
 ```diff
-diff --git a/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs b/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs
+diff --git a/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/control_flow/if_convert.rs b/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/control_flow/if_convert.rs
 index e6d4d0ac9d5..9c5ece16ce5 100644
---- a/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs
-+++ b/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/if_convert.rs
+--- a/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/control_flow/if_convert.rs
++++ b/source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/src/selected_rewrites/vector_promotion/control_flow/if_convert.rs
 @@ -1433,27 +1433,34 @@ fn return_source_on_path(
          })
      };

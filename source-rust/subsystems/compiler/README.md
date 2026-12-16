@@ -19,7 +19,7 @@ For a Product, planning turns the returned declaration and package graph into a 
 
 Source preparation occasionally needs a constant value or a compile-time call result. The source driver checks that smaller invocation, runs it in the Build interpreter and returns the value and evaluation record to the requesting stage. [Compile-time source work](source-to-psi/compile_time_invocations/)
 
-Native image production compiles the entry body and any selected private or component bodies through one body driver. When the caller requests a validator, the driver keeps the originals needed to check the emitted objects. [Native body stages](psi-to-code/driver/compile_body.rs) · [Stage validators](psi-to-code/verification/stage_validators.rs)
+Native image production compiles the entry body and any selected private or component bodies through one body driver. When the caller requests a validator, the driver keeps the originals needed to check the emitted objects. [Native body stages](psi-to-code/driver/register/compile_body.rs) · [Stage validators](psi-to-code/verification/stage_validators.rs)
 
 ## Verification placement
 

@@ -1,4 +1,4 @@
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use limits.omg as lim;
 use merge.omg as mrg;
 use fingerprints.omg as fp;

@@ -10,12 +10,12 @@ use {native_selected_instructions}/selected_instruction_program.omg as selected_
 use {selected_instruction_operations}/aarch64_logical_immediate.omg as a64_imm;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
-use {backend_target_x86_64}/form_effects.omg as x86_effects;
+use {backend_target_x86_64}/model/form_effects.omg as x86_effects;
 use {encoding_and_layout_x86_peephole}/x86_peephole.omg as flags;
-use {backend_isa_x86_64}/scalar_and_float_forms.omg as x86_scalar;
+use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
 use {backend_isa_x86_64}/selected_form_encoding.omg as x86_selected;
-use {backend_isa_aarch64}/immediate_offset.omg as arm64_offset;
-use {backend_isa_aarch64}/scalar_float_and_system_forms.omg as arm64_scalar;
+use {backend_isa_aarch64}/encoding/immediate_offset.omg as arm64_offset;
+use {backend_isa_aarch64}/encoding/scalar_float_and_system_forms.omg as arm64_scalar;
 use {native_image_elf}/static_executable.omg as elf_static;
 use {image_pe}/emit_pe.omg as pe_emit;
 use {image_pe}/headers.omg as pe_headers;

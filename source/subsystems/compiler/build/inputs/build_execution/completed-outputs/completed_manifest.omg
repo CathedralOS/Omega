@@ -3,7 +3,7 @@
 //
 // Mirrors `source-rust/subsystems/compiler/build/inputs/build_execution/completed_outputs/completed_outputs.rs`.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 public const ENTRY_DIR: u8 = 0u8;
 public const ENTRY_FILE: u8 = 1u8;

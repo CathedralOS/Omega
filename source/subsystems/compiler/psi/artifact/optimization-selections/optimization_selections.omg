@@ -3,7 +3,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi/artifact/optimization-selections/src/lib.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 
 public const PSI_OPT_COUNT: u64 = 9u64;
 public const PSI_OPT_ENCODING_VERSION: u32 = 1u32;
@@ -133,8 +133,7 @@ machine psi_opt_sel_from_mask(
                     },
                     _ -> fill(sel, mask, tag + 1u8, output_index)
                 },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -290,8 +289,7 @@ public machine psi_opt_sel_encode(
                 out.bytes[PSI_OPT_HEADER_LEN + tag_index] = sel.selected[tag_index];
                 copy_tags(out, sel, tag_index + 1u64, tag_count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

@@ -1,11 +1,15 @@
 //! Advisory, opt-in queries over a checked Psi module. All scratch is per invocation.
 #![forbid(unsafe_code)]
+#[path = "access/access.rs"]
 mod access;
+#[path = "allocation/allocation.rs"]
 mod allocation;
+#[path = "layout/layout.rs"]
 mod layout;
 mod model;
 mod timings;
 pub use timings::{Stage, Timings};
+#[path = "wire/wire.rs"]
 pub mod wire;
 pub use model::*;
 use semantic_vocabulary::{BlockId, MachineId, OperationId, StructuralTypeId};

@@ -2,19 +2,19 @@
 // Ports core tests from `handles.rs`, `handle_set.rs`, `arena.rs`, `hierarchy.rs`,
 // `id_table.rs`, and `index_map.rs`.
 
-use handles.omg as h;
-use handle_set.omg as hs;
-use slot_arena.omg as sa;
-use id_table.omg as idt;
-use index_hasher.omg as ih;
-use normalized_set.omg as ns;
-use hierarchy.omg as hi;
-use ordered_roots.omg as ord;
-use retained.omg as ret;
-use retained_rows.omg as rrows;
-use paged.omg as pg;
-use interners.omg as itxt;
-use rooted.omg as rt;
+use handles/handles.omg as h;
+use handles/handle_set.omg as hs;
+use storage/slot_arena.omg as sa;
+use handles/id_table.omg as idt;
+use tables/index_hasher.omg as ih;
+use tables/normalized_set.omg as ns;
+use handles/hierarchy.omg as hi;
+use tables/ordered_roots.omg as ord;
+use storage/retained.omg as ret;
+use storage/retained_rows.omg as rrows;
+use storage/paged.omg as pg;
+use tables/interners.omg as itxt;
+use storage/rooted.omg as rt;
 
 public data ArenaTestBufs {
     hset_a: |hs|::HandleSet;

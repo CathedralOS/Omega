@@ -1,4 +1,4 @@
-// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/storage_dependencies.rs`.
+// Port of `source-rust/subsystems/compiler/psi/semantics/src/storage/regions/storage_dependencies.rs`.
 
 public const SHAPE_OTHER: u8 = 0u8;
 public const SHAPE_RECORD: u8 = 1u8;

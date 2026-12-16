@@ -1,7 +1,7 @@
 // Canonical identity byte encoders and code-catalog metadata for target-vocabulary.
 // Mirrors `identity/identity.rs`, `identity/calling.rs` primitives, and `facts/code_catalogs.rs` 1:1.
 
-use {wire}/digest_encoder.omg as de;
+use {wire}/hashes/digest_encoder.omg as de;
 use arithmetic.omg as arith;
 
 // MachineRegister wire tags (matching `identity::encode_register` 1:1).
@@ -123,8 +123,7 @@ public machine encode_ids(
                 |de|::dde_u64(enc, values[i]);
                 write_each(enc, values, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -185,8 +184,7 @@ public machine encode_scalar_type(
                 _ -> {
                     transition tag == WIRE_SCALAR_CALLABLE {
                         true -> |de|::dde_u64(enc, callable_contract),
-                        _ -> {
-                        }
+                        _ -> {}
                     }
                 }
             }
@@ -218,8 +216,7 @@ public machine encode_work(
                 |de|::dde_u64(enc, row.units);
                 write_each(enc, work, i + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -246,8 +243,7 @@ public machine encode_shape(
                         |de|::dde_byte(enc, shape.class_arg0);
                         |de|::dde_byte(enc, shape.class_arg1);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 }
             }
         }

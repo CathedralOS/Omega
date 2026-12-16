@@ -1,10 +1,10 @@
-use boundaries_and_callbacks.omg as bc;
-use descriptor_coverage.omg as dc;
-use dominance_and_transfers.omg as dt;
-use reference_storage_table.omg as rst;
-use coordination_and_signatures.omg as cs;
-use scalar_operations.omg as so;
-use atomic_access.omg as aa;
+use calls/boundaries_and_callbacks.omg as bc;
+use storage/descriptor_coverage.omg as dc;
+use selection/dominance_and_transfers.omg as dt;
+use storage/reference_storage_table.omg as rst;
+use calls/coordination_and_signatures.omg as cs;
+use selection/scalar_operations.omg as so;
+use storage/atomic_access.omg as aa;
 use target_lowering.omg as tl;
 
 public data TlTestBufs {
@@ -1144,8 +1144,7 @@ public machine test_atomic_access_lowering_and_validation(
     mutable store_bad_access: |aa|::AtomicEventSpec = store_wo;
     store_bad_access.root_access = 99u8;
     require_ok(|aa|::lower_atomic_event(load_rel).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW && |aa|::lower_atomic_event(load_wo).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW
-        && |aa|::lower_atomic_event(load_bad_access).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW
-        && |aa|::lower_atomic_event(store_bad_access).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW
+        && |aa|::lower_atomic_event(load_bad_access).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW && |aa|::lower_atomic_event(store_bad_access).error_code == |aa|::ERR_UNSUPPORTED_CONTROL_FLOW
         && rs.error_code == |aa|::ERR_OK && rs.operand_count == 1u8 && !rs.has_result_home);
 
     // 3. Misaligned offset and operand/result scalar mismatches are rejected.

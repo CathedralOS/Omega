@@ -1,7 +1,7 @@
 // FNV-1a v2 revision hashing for semantic schema graphs.
 // Mirrors `source-rust/subsystems/compiler/psi/types/reflection/revision.rs` 1:1.
 
-use {wire}/fnv1a.omg as f;
+use {wire}/hashes/fnv1a.omg as f;
 use nodes.omg as n;
 
 machine hash_span_framed(
@@ -25,8 +25,7 @@ machine hash_opt_text(
     |f|::fnv1a_flag(h, sp.some);
     match sp.some {
         true -> hash_span_framed(h, g, sp),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -38,8 +37,7 @@ machine hash_opt_u64(
     |f|::fnv1a_flag(h, present);
     match present {
         true -> |f|::fnv1a_u64(h, value),
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -53,8 +51,7 @@ machine hash_handles(
     |f|::fnv1a_u64(h, length);
     match start <= |n|::SCHEMA_MAX_HANDLES && length <= |n|::SCHEMA_MAX_HANDLES - start {
         true -> walk(h, g, start, length, 0u64),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine walk(
@@ -72,8 +69,7 @@ machine hash_handles(
                 |f|::fnv1a_u64(h, g.handles[start + handle_index] as u64);
                 walk(h, g, start, length, handle_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -88,8 +84,7 @@ machine hash_u64s(
     |f|::fnv1a_u64(h, length);
     match start <= |n|::SCHEMA_MAX_U64S && length <= |n|::SCHEMA_MAX_U64S - start {
         true -> walk(h, g, start, length, 0u64),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine walk(
@@ -107,8 +102,7 @@ machine hash_u64s(
                 |f|::fnv1a_u64(h, g.u64s[start + value_index]);
                 walk(h, g, start, length, value_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -123,8 +117,7 @@ machine hash_tparams(
     |f|::fnv1a_u64(h, length);
     match start <= |n|::SCHEMA_MAX_TPARAMS && length <= |n|::SCHEMA_MAX_TPARAMS - start {
         true -> walk(h, g, start, length, 0u64),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine walk(
@@ -146,8 +139,7 @@ machine hash_tparams(
                 hash_span_framed(h, g, param.bounds);
                 walk(h, g, start, length, parameter_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -162,8 +154,7 @@ machine hash_lifetimes(
     |f|::fnv1a_u64(h, length);
     match start <= |n|::SCHEMA_MAX_LIFETIMES && length <= |n|::SCHEMA_MAX_LIFETIMES - start {
         true -> walk(h, g, start, length, 0u64),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine walk(
@@ -181,8 +172,7 @@ machine hash_lifetimes(
                 hash_span_framed(h, g, g.lifetimes[start + lifetime_index]);
                 walk(h, g, start, length, lifetime_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -203,8 +193,7 @@ public machine schema_graph_revision(
     walk_nodes(@mutable h, g, 0u64, node_count);
     match g.source_revision.len > 0u32 {
         true -> hash_span_framed(@mutable h, g, g.source_revision),
-        _ -> {
-        }
+        _ -> {}
     };
     |f|::fnv1a_finish_or(h, 1u64)
 
@@ -222,8 +211,7 @@ public machine schema_graph_revision(
                 hash_node(h, g, g.nodes[node_index]);
                 walk_nodes(h, g, node_index + 1u64, node_count)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -242,8 +230,7 @@ public machine schema_graph_revision(
                 |f|::fnv1a_byte(h, nd.shape);
                 match nd.shape == |n|::SHAPE_PRIMITIVE {
                     true -> hash_span_framed(h, g, nd.prim_atom_identity),
-                    _ -> {
-                    }
+                    _ -> {}
                 };
                 hash_span_framed(h, g, nd.text_d);
                 hash_span_framed(h, g, nd.text_e);
@@ -259,8 +246,7 @@ public machine schema_graph_revision(
                         |f|::fnv1a_string_framed(h, @tag[..]);
                         hash_handles(h, g, nd.handles_b);
                     },
-                    _ -> {
-                    }
+                    _ -> {}
                 };
             },
             2u8 -> {

@@ -2,9 +2,9 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/inspection.rs` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
-use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {backend_target}/target_profile.omg as tp;
-use hosted_kernel.omg as hk;
+use entry/hosted_kernel.omg as hk;
 
 public const IMMEDIATE_PORT_READ_U8_WIDTH: u64 = 16u64;
 

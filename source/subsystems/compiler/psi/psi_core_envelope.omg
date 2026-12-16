@@ -1,4 +1,4 @@
-use {psi_semantics}/default_integer_layouts.omg as pc_90;
+use {psi_semantics}/scalars/default_integer_layouts.omg as pc_90;
 use {psi_access_capabilities}/capabilities.omg as pc_00;
 use {psi_access_extents}/extents.omg as pc_01;
 use {psi_access_policies}/fields.omg as pc_02;

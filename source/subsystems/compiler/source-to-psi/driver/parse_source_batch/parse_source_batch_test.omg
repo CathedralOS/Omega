@@ -1,5 +1,5 @@
 use {source_files}/source_files.omg as files;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use source_bytes.omg;
 use {omega_diagnostics}/diagnostic.omg;
 use batch_paging.omg as paging_mod;

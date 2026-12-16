@@ -2,7 +2,7 @@
 // coordinate comparison, generated-source join validation, and sorted source-ID lookup.
 // Mirrors `source-rust/subsystems/compiler/build/inputs/source/source_consumption/source_consumption.rs` 1:1.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use source_provenance.omg as sp;
 
 // `canonical_root_role` (`source_consumption.rs:115`).

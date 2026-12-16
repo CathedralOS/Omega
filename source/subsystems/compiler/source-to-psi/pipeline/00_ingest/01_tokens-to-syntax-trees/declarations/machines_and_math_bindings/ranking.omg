@@ -5,15 +5,15 @@ use {source_parser_token_input}/token_input.omg as input;
 use {source_parser_expressions}/parse.omg as expressions;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use {stage01_types_and_cast_entries}/expression_lists.omg as lists;
-use {source_parser_expressions}/paths.omg;
+use {source_parser_expressions}/primary/paths.omg;
 use {psi_tokens}/compact.omg as tokens;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/token_stream.omg as text;
 use {psi_tokens}/punctuation.omg as punct;
-use {syntax_trees_text}/machine_declarations.omg as syntax;
+use {syntax_trees_text}/names/machine_declarations.omg as syntax;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/expressions/values.omg;
-use {syntax_trees_text}/relocation.omg as spans;
+use {syntax_trees_text}/storage/relocation.omg as spans;
 
 public data Result [copy] {
     case Parsed(rest: |input|::ParserCursor);

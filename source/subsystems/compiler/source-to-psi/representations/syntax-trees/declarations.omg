@@ -1,8 +1,8 @@
 // declarations/mod.rs. The path indexes contiguous source-backed members
 // in the syntax tree's identifier path storage.
-use identifiers.omg as ids;
+use names/identifiers.omg as ids;
 use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
-use relocation.omg as spans;
+use storage/relocation.omg as spans;
 
 public data PackageDeclaration [copy] {
     path: |spans|::PageHandleSpan;

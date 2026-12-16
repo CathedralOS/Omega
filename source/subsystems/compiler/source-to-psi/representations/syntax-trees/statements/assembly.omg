@@ -1,7 +1,7 @@
 // Written assembly keeps source identifiers and shared expression handles.
 // Register interpretation and target instruction checks belong downstream.
-use identifiers.omg as ids;
-use relocation.omg as rel;
+use names/identifiers.omg as ids;
+use storage/relocation.omg as rel;
 
 public data AuthoredAssembly [copy] {
     is_machine_body: bool;

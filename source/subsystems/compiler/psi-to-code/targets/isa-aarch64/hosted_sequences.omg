@@ -2,7 +2,7 @@
 // Darwin (`svc #0x80`, x16, carry-flag error reporting).
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-aarch64/src/hosted_sequences.rs` 1:1.
 
-use immediate_offset.omg as io;
+use encoding/immediate_offset.omg as io;
 
 public data WriteLineEncoded [copy] {
     ok: bool;

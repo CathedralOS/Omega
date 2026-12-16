@@ -10,9 +10,9 @@
 //   3. Stage validators, numeric intrinsics, component descriptions & behavior exclusions
 //      (`stage-validators`, `numeric-intrinsics`, `component-description`, `behavior-exclusions`)
 
-use published_object_and_isa_verifier.omg as published_verifier;
-use provider_and_installation_verifier.omg as admission_verifier;
-use stage_and_policy_verifier.omg as policy_verifier;
+use checks/published_object_and_isa_verifier.omg as published_verifier;
+use checks/provider_and_installation_verifier.omg as admission_verifier;
+use checks/stage_and_policy_verifier.omg as policy_verifier;
 use {published_object_verification}/verify_published_objects.omg as published_objects;
 use {published_object_verification}/backing_geometry.omg;
 use {published_object_verification}/fact_transport.omg;

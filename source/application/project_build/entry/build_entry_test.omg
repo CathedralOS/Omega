@@ -1,0 +1,124 @@
+use build_entry.omg as entry;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/names/machine_declarations.omg as machine_decls;
+use {syntax_trees_text}/storage/relocation.omg as reloc;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+
+public trait BuildEntryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_source_ident(
+    start_pos: u64,
+    end_pos: u64
+) -> |ids|::Identifier {
+    |ids|::Identifier {
+        kind: |ids|::IDENT_KIND_SOURCE_BACKED,
+        source_span: |reloc|::SyntaxSourceSpan {
+            source_id: 4294967301u64,
+            span: |reloc|::SyntaxSpan { start: start_pos, end: end_pos },
+            ..
+        },
+        ..
+    }
+}
+
+machine make_handle(
+    slot: u32
+) -> |reloc|::PageHandle {
+    |reloc|::PageHandle { arena_index: slot, generation: 1u32 }
+}
+
+machine make_handle_span(
+    start_slot: u32,
+    count: u32
+) -> |reloc|::PageHandleSpan {
+    |reloc|::PageHandleSpan { start: make_handle(start_slot), count: count }
+}
+
+public machine test_build_source_is_selected_before_product_configuration()
+    satisfies BuildEntryTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine build() {} data BuildPlan {}";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let members: [|ids|::Identifier; 1] = [make_source_ident(8, 13)];
+    let declaration: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1u32, 1u32), .. };
+    mutable roots: |planner|::EntryDeclarations = |planner|::EntryDeclarations { .. };
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    |entry|::record_machine(source, @tables, @members[..], declaration, @mutable roots);
+    let stage: |planner|::SelectedStage = |planner|::select_stage(roots, "build.omg", "linux_x86_64", request);
+    require_true(stage.status == |planner|::PLAN_OK && stage.stage_selection.has_build_root && !stage.default_main_slot.exists);
+    require_true(stage.authored_entry.source_id == 4294967301u64 && stage.authored_entry.span_start == 8 && stage.authored_entry.span_end == 13);
+    require_true(stage.build_prelude.inject && !stage.build_prelude.has_alias_for);
+    |entry|::record_data(source, @tables, make_source_ident(24, 33), @mutable roots);
+    let shadowed: |planner|::SelectedStage = |planner|::select_stage(roots, "build.omg", "linux_x86_64", request);
+    require_true(shadowed.status == |planner|::PLAN_OK && !shadowed.build_prelude.inject);
+    let invalid: |planner|::SelectedStage = |planner|::select_stage(roots, "build.omg", "unknown_arch", request);
+    require_true(invalid.status == |planner|::PLAN_ERR_INVALID_TARGET && invalid.authored_entry.span_end == 0);
+    |entry|::record_machine(source, @tables, @members[..], declaration, @mutable roots);
+    let duplicate: |planner|::SelectedStage = |planner|::select_stage(roots, "build.omg", "linux_x86_64", request);
+    require_true(duplicate.status == |planner|::PLAN_ERR_MULTIPLE_BUILD_MACHINES && !duplicate.build_prelude.inject);
+}
+
+public machine test_default_entry_requires_one_free_main()
+    satisfies BuildEntryTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine main() {}";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let members: [|ids|::Identifier; 1] = [make_source_ident(8, 12)];
+    let declaration: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1u32, 1u32), .. };
+    mutable roots: |planner|::EntryDeclarations = |planner|::EntryDeclarations { .. };
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    |entry|::record_machine(source, @tables, @members[..], declaration, @mutable roots);
+    let stage: |planner|::SelectedStage = |planner|::select_stage(roots, "main.omg", "linux_x86_64", request);
+    require_true(stage.status == |planner|::PLAN_OK && stage.default_main_slot.exists);
+    require_true(!stage.stage_selection.has_build_root && !stage.build_prelude.inject);
+    |entry|::record_machine(source, @tables, @members[..], declaration, @mutable roots);
+    let duplicate: |planner|::SelectedStage = |planner|::select_stage(roots, "main.omg", "linux_x86_64", request);
+    require_true(duplicate.status == |planner|::PLAN_ERR_MULTIPLE_MAIN && !duplicate.default_main_slot.exists);
+}
+
+public machine test_only_a_free_build_overrides_main()
+    satisfies BuildEntryTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "main build";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    let members: [|ids|::Identifier; 2] = [make_source_ident(0, 4), make_source_ident(5, 10)];
+    let main_decl: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1u32, 1u32), .. };
+    let qualified: |machine_decls|::Machine = |machine_decls|::Machine {
+        path: make_handle_span(2u32, 1u32),
+        file_qualifier: members[0],
+        ..
+    };
+    let free: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(2u32, 1u32), .. };
+    mutable roots: |planner|::EntryDeclarations = |planner|::EntryDeclarations { .. };
+    let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+    |entry|::record_machine(source, @tables, @members[..], main_decl, @mutable roots);
+    |entry|::record_machine(source, @tables, @members[..], qualified, @mutable roots);
+    let first: |planner|::SelectedStage = |planner|::select_stage(roots, "main.omg", "linux_x86_64", request);
+    require_true(first.status == |planner|::PLAN_OK && first.default_main_slot.exists);
+    |entry|::record_machine(source, @tables, @members[..], free, @mutable roots);
+    let second: |planner|::SelectedStage = |planner|::select_stage(roots, "main.omg", "linux_x86_64", request);
+    require_true(second.status == |planner|::PLAN_OK && !second.default_main_slot.exists && second.authored_entry.span_start == 5);
+}

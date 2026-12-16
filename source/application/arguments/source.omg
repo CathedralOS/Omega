@@ -1,0 +1,155 @@
+use arguments/analyze.omg;
+use arguments/complexity.omg;
+use arguments/cursor.omg;
+use arguments/invocation.omg as request;
+use arguments/rewrite.omg;
+use {system}/arguments.omg as argv;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {cli_options}/subcommands.omg as tokens;
+
+// Keep the path in the caller's buffer while checking for trailing arguments.
+machine finish_parse(
+    args: @mutable |cursor|::Arguments,
+    literal: bool,
+    request: |request|::Invocation
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    mutable extra: [u8; 9];
+    let next: |argv|::ArgumentRead = |cursor|::next_argument(args, @mutable extra[..], literal);
+    match next {
+        |argv|::ArgumentRead::End -> request,
+        _ -> |request|::Invocation::ParseUsage
+    }
+}
+
+machine parse_file(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    literal: bool
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let first: |argv|::ArgumentRead = |cursor|::next_argument(args, output, literal);
+    transition first {
+        |argv|::ArgumentRead::End -> |request|::Invocation::ParseUsage,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    let token: @[u8] = @output[0..length];
+                    transition {
+                        literal -> finish_parse(args, true, |request|::Invocation::ParseSource { length: length }),
+                        |tokens|::bytes_equal(token, "--") -> parse_file(args, output, true),
+                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") ->
+                            finish_parse(args, false, |request|::Invocation::ParseHelp),
+                        length > 0 && token[0] == 45 -> |request|::Invocation::ParseUsage,
+                        _ -> finish_parse(args, false, |request|::Invocation::ParseSource { length: length })
+                    }
+                }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    }
+}
+
+machine finish_format_help(
+    args: @mutable |cursor|::Arguments
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    mutable extra: [u8; 9];
+    match |cursor|::next_argument(args, @mutable extra[..], false) {
+        |argv|::ArgumentRead::End -> |request|::Invocation::FormatHelp,
+        _ -> |request|::Invocation::FormatUsage
+    }
+}
+
+machine parse_format_files(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8],
+    start_index: u64,
+    literal: bool,
+    check: bool,
+    has_path: bool
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let next: |argv|::ArgumentRead = match literal {
+        true -> |cursor|::next_value(args, output),
+        false -> |cursor|::next_argument(args, output, false)
+    };
+    transition next {
+        |argv|::ArgumentRead::End ->
+            match has_path {
+                true -> |request|::Invocation::FormatSource { check: check, start_index: start_index },
+                false -> |request|::Invocation::FormatUsage
+            },
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    let token: @[u8] = @output[0u64..length];
+                    transition {
+                        literal -> parse_format_files(args, output, start_index, true, check, true),
+                        |tokens|::bytes_equal(token, "--") -> parse_format_files(args, output, start_index, true, check, has_path),
+                        |tokens|::bytes_equal(token, "-h") || |tokens|::bytes_equal(token, "--help") -> {
+                            transition check || has_path {
+                                true -> |request|::Invocation::FormatUsage,
+                                false -> finish_format_help(args)
+                            }
+                        },
+                        |tokens|::bytes_equal(token, "--check") -> {
+                            transition check {
+                                true -> |request|::Invocation::FormatUsage,
+                                false -> parse_format_files(args, output, start_index, false, true, has_path)
+                            }
+                        },
+                        length > 0u64 && token[0u64] == 45u8 -> |request|::Invocation::FormatUsage,
+                        _ -> parse_format_files(args, output, start_index, false, check, true)
+                    }
+                }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    }
+}
+
+public machine source_command(
+    args: @mutable |cursor|::Arguments,
+    output: @mutable [u8]
+) -> |request|::Invocation
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    let action: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
+    transition action {
+        |argv|::ArgumentRead::End -> |request|::Invocation::MissingSource,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= output.length {
+                false -> |request|::Invocation::ReadError,
+                true -> {
+                    let command: |tokens|::SourceSubcommand = |tokens|::classify_source_subcommand(true, @output[0..length]);
+                    transition command {
+                        |tokens|::SourceSubcommand::Parse -> parse_file(args, output, false),
+                        |tokens|::SourceSubcommand::Format -> {
+                            let start_index: u64 = args.index;
+                            parse_format_files(args, output, start_index, false, false, false)
+                        },
+                        |tokens|::SourceSubcommand::Analyze -> |analyze|::parse_analyze(args, output),
+                        |tokens|::SourceSubcommand::Complexity -> |complexity|::parse_complexity(args, output),
+                        |tokens|::SourceSubcommand::Rewrite -> |rewrite|::parse_rewrite(args, output),
+                        |tokens|::SourceSubcommand::Help -> |request|::Invocation::SourceHelp,
+                        |tokens|::SourceSubcommand::Unknown -> |request|::Invocation::UnknownSource { length: length },
+                        _ -> |request|::Invocation::Unavailable
+                    }
+                }
+            }
+        },
+        _ -> |request|::Invocation::ReadError
+    }
+}

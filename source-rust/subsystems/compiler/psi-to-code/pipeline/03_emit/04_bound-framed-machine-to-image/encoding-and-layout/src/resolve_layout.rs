@@ -74,38 +74,54 @@ use std::sync::Arc;
 #[path = "encoding/encode.rs"]
 pub mod encoding;
 
-#[path = "body_object/body_object.rs"]
+#[path = "objects/body_object/body_object.rs"]
 mod body_object;
+#[path = "objects/bridge_object.rs"]
 mod bridge_object;
+#[path = "layout/code_layout/code_layout.rs"]
 mod code_layout;
+#[path = "layout/entry_layout.rs"]
 mod entry_layout;
-#[path = "exit_contract/exit_contract.rs"]
+#[path = "functions/exit_contract/exit_contract.rs"]
 mod exit_contract;
+#[path = "objects/fragment_container.rs"]
 mod fragment_container;
-#[path = "fragment_emission/fragment_emission.rs"]
+#[path = "objects/fragment_emission/fragment_emission.rs"]
 mod fragment_emission;
-#[path = "frame_application/frame_application.rs"]
+#[path = "functions/frame_application/frame_application.rs"]
 mod frame_application;
+#[path = "functions/function_realization.rs"]
 mod function_realization;
+#[path = "branches/jump_threading.rs"]
 mod jump_threading;
 #[cfg(test)]
+#[path = "tests/order_suite.rs"]
 mod order_suite;
+#[path = "functions/ordinary.rs"]
 mod ordinary;
-#[path = "pgo_layout/pgo_layout.rs"]
+#[path = "layout/pgo_layout/pgo_layout.rs"]
 mod pgo_layout;
 #[path = "post_alloc_opt/post_alloc_opt.rs"]
 mod post_alloc_opt;
+#[path = "layout/program_entry_layout.rs"]
 mod program_entry_layout;
+#[path = "branches/relative_branches.rs"]
 mod relative_branches;
+#[path = "functions/settled.rs"]
 mod settled;
 #[cfg(test)]
+#[path = "tests/test_plans.rs"]
 mod test_plans;
-#[path = "text_placement/text_placement.rs"]
+#[path = "layout/text_placement/text_placement.rs"]
 mod text_placement;
+#[path = "layout/text_section.rs"]
 mod text_section;
 #[cfg(test)]
+#[path = "tests/validation_tests.rs"]
 mod validation_tests;
+#[path = "branches/x86_branch_relaxation/x86_branch_relaxation.rs"]
 mod x86_branch_relaxation;
+#[path = "branches/x86_fallthrough.rs"]
 mod x86_fallthrough;
 
 #[cfg(feature = "test-support")]

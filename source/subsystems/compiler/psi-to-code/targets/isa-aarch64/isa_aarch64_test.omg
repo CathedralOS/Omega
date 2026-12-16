@@ -2,30 +2,30 @@
 // emitted AArch64 instruction streams against `backend_target_aarch64` decoders.
 
 use {wire}/codec_bytes.omg as cb;
-use {compiler_foundation}/language-core/native_arch.omg as na;
+use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {compiler_psi}/layouts/geometry/scalar_fragments.omg as sf;
 use {backend_target}/target_profile.omg as tp;
-use {backend_target}/aarch64_features.omg as af;
-use {backend_calling_conventions}/frame_unwind.omg as fu;
-use {backend_target_aarch64}/frame_protocol.omg as tfp;
-use {backend_target_aarch64}/physical_model.omg as pm;
+use {backend_target}/features/aarch64_features.omg as af;
+use {backend_calling_conventions}/layout/frame_unwind.omg as fu;
+use {backend_target_aarch64}/model/frame_protocol.omg as tfp;
+use {backend_target_aarch64}/model/physical_model.omg as pm;
 use {backend_target_aarch64}/inspection.omg as insp;
-use {backend_target_aarch64}/write_line.omg as wl;
-use immediate_offset.omg as io;
+use {backend_target_aarch64}/entry/write_line.omg as wl;
+use encoding/immediate_offset.omg as io;
 use floating_control.omg as fc;
 use hosted_sequences.omg as hs;
-use frame_protocol.omg as fp;
+use memory/frame_protocol.omg as fp;
 use selected_form_encoding.omg as sfe;
-use scalar_float_and_system_forms.omg as sfs;
-use byte_loops_and_ieee_float.omg as blf;
-use calls_jumps_and_memory_forms.omg as cjm;
-use packed_neon.omg as pn;
-use packed_neon_register_ops.omg as pnro;
-use packed_neon_memory_ops.omg as pnmo;
-use operations_memory.omg as opm;
+use encoding/scalar_float_and_system_forms.omg as sfs;
+use memory/byte_loops_and_ieee_float.omg as blf;
+use encoding/calls_jumps_and_memory_forms.omg as cjm;
+use packed/packed_neon.omg as pn;
+use packed/packed_neon_register_ops.omg as pnro;
+use packed/packed_neon_memory_ops.omg as pnmo;
+use memory/operations_memory.omg as opm;
 use el1_cpu_features.omg as el1_cpu;
-use cpu_features_encoding.omg as cpu_probe;
-use callback_field_encoding.omg as cb_field;
+use encoding/cpu_features_encoding.omg as cpu_probe;
+use encoding/callback_field_encoding.omg as cb_field;
 
 public data IsaAarch64Bufs {
     buf_a: [u8; 1088];

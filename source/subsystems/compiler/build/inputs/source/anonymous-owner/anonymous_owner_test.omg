@@ -1,5 +1,5 @@
 use {build_input_trees}/staged_output_tree.omg as tree;
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 use anonymous_owner.omg as ao;
 use canonical_fs.omg as cfs;
 

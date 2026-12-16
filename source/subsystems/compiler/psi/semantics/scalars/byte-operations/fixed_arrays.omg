@@ -1,5 +1,5 @@
 // Port of source-rust/subsystems/compiler/psi/semantics/src/scalars/bytes/fixed_arrays.rs.
-use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 
 public data CellBoundRow [copy] {
     index: u64;

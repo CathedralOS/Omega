@@ -1,4 +1,4 @@
-// 1:1 Omega port of `source-rust/subsystems/source/analysis/wire.rs`:
+// 1:1 Omega port of `source-rust/subsystems/source/analysis/wire/wire.rs`:
 // version 1 (`OMANALY\0`) wire constants, error codes, enum tag codecs,
 // self-contained little-endian byte helpers, UTF-8 validator, and finding
 // structural validation. Zero external crate dependencies.

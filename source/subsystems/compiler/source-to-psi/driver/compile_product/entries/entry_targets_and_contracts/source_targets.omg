@@ -9,8 +9,8 @@ Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
-use {wire}/digest_encoder.omg as digest;
-use {wire}/blake3.omg;
+use {wire}/hashes/digest_encoder.omg as digest;
+use {wire}/hashes/blake3.omg;
 use {wire}/record_views.omg as views;
 
 public const ENTRY_SCHEMA_HOSTED: u8 = 0u8;

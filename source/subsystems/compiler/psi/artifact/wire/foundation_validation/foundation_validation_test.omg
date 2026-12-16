@@ -1,4 +1,4 @@
-use service_reach_catalog.omg as svc;
+use codecs/sections/contracts/service_reach_catalog.omg as svc;
 use foundation_validation/foundation_validation.omg as fv;
 
 public trait FoundationValidationTests {

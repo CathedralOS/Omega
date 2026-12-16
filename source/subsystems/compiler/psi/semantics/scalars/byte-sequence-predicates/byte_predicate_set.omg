@@ -1,5 +1,5 @@
 // Byte sequence predicates use the same representation as semantic-records.
-use {compiler_foundation}/semantic-records/byte_predicates.omg as predicates;
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
 
 public machine predicate_closure(
     mask: u8

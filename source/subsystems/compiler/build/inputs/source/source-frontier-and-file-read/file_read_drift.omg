@@ -7,7 +7,7 @@
 // time, and Unix `(dev, ino, ctime, ctime_nsec)` / Windows `(creation_time,
 // file_attributes)` fields while streaming 64 KiB chunks.
 
-use {wire}/digest_encoder.omg as dde;
+use {wire}/hashes/digest_encoder.omg as dde;
 
 public const CANONICAL_READ_CHUNK_BYTES: u64 = 65536u64;
 

@@ -13,7 +13,7 @@ use {interpreter_execution_capabilities}/execution_capabilities.omg as interp_su
 use {interpreter_facade}/components.omg as interp_sub_12;
 use {interpreter_frame_and_cleanup}/cleanup_delta.omg as interp_sub_13;
 use {interpreter_host_filesystem}/darwin_mapped.omg as interp_sub_14;
-use {interpreter_host_imports}/clock_and_wasm_host.omg as interp_sub_15;
+use {interpreter_host_imports}/wasm/clock_and_wasm_host.omg as interp_sub_15;
 use {interpreter_host_imports_core}/descriptor_mode_and_grants.omg as interp_sub_16;
 use {interpreter_host_numerics}/affine_transform.omg as interp_sub_17;
 use {interpreter_memory_custody}/affine_frontier.omg as interp_sub_18;

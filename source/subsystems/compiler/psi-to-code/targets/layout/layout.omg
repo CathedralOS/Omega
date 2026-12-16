@@ -4,7 +4,7 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/layout/src/lib.rs` 1:1.
 
 use {backend_target}/target_profile.omg as tp;
-use {backend_calling_conventions}/callback_materializations.omg as cm;
+use {backend_calling_conventions}/plans/callback_materializations.omg as cm;
 
 public const LAYOUT_OK: u8 = 0u8;
 public const LAYOUT_ERR_NO_LAYOUT_FACTS: u8 = 1u8;
