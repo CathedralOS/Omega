@@ -2,6 +2,8 @@
 // A service description shares the activation's tickets with every other
 // selection. Pair by source occurrence in the emitted machine, even when
 // other requests intervene or the same service is described twice.
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use host/dependency_requests.omg as dependencies;
 use host/binding_arguments.omg as binding;
 use {build_host_requests}/dependency_options.omg as options;
@@ -17,22 +19,26 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 
 public machine install(
     host: @mutable |tickets|::Activation,
-    calls: @[|source|::Call],
+    publication: @|source|::Companions,
     summary: @|inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables
 ) -> bool {
     let services: u64 = summary.counts.service_count;
     let parents: u64 = summary.counts.service_parent_count;
     let first: u64 = host.count;
+    let prior_bytes: u64 = host.service_bytes;
     transition {
         !host.active || host.issued != 0 || host.catalog.count != 0 -> false,
+        publication.refused || publication.count > publication.calls.length || !|closed|::digest32_eq(@publication.fingerprint, @host.owner.fingerprint) ->
+            false,
         !|closed|::digest32_eq(@host.owner.fingerprint, @summary.identity.program_fingerprint) -> false,
         services > tables.services.length || parents > tables.service_parents.length -> false,
         !|reflection|::load(@mutable host.catalog, @tables.services[..services], @tables.service_parents[..parents], summary.identity_count) -> false,
-        pair(host, calls, 0, 0, 0) -> true,
+        pair(host, @publication.calls[..publication.count], @publication.service_names, 0, 0, 0) -> true,
         _ -> {
             // Installation only appends pairs. Keep earlier bindings intact.
             host.count = first;
+            host.service_bytes = prior_bytes;
             host.catalog.count = 0;
             host.catalog.parent_count = 0;
             false
@@ -53,6 +59,7 @@ machine site(
 machine pair(
     host: @mutable |tickets|::Activation,
     calls: @[|source|::Call],
+    names: @|symbols|::NamePool,
     index: u64,
     prepared: u64,
     described: u64
@@ -64,31 +71,67 @@ machine pair(
         true -> prepared == described,
         false -> {
             let row: |source|::Call = calls[index];
-            transition row.request {
-                |source|::Request::PrepareService { .. } -> {
-                    transition prepared < host.pairs.length {
-                        false -> false,
-                        true -> pair(host, calls, index + 1, prepared + 1, described)
-                    }
-                },
-                |source|::Request::DescribeService { occurrence, service } -> {
-                    let prepare: |tickets|::Site = preparation(calls, row.machine_id, occurrence, service, 0, |tickets|::Site { .. });
-                    transition described < host.pairs.length && |tickets|::install_service(host, prepare, site(row), occurrence, service) {
-                        false -> false,
-                        true -> pair(host, calls, index + 1, prepared, described + 1)
-                    }
-                },
-                _ -> pair(host, calls, index + 1, prepared, described)
+            let prepare: bool = (row.request in |source|::Request::PrepareService) || (row.request in |source|::Request::PrepareProductService);
+            let describe: bool = (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService);
+            transition {
+                prepare && prepared >= host.pairs.length -> false,
+                prepare -> pair(host, calls, names, index + 1, prepared + 1, described),
+                !describe -> pair(host, calls, names, index + 1, prepared, described),
+                described >= host.pairs.length || !install_pair(host, calls, names, row) -> false,
+                _ -> pair(host, calls, names, index + 1, prepared, described + 1)
             }
         }
     }
 }
 
+machine install_pair(
+    host: @mutable |tickets|::Activation,
+    calls: @[|source|::Call],
+    names: @|symbols|::NamePool,
+    row: |source|::Call
+) -> bool {
+    let prepare: |tickets|::Site = preparation(calls, row, 0, |tickets|::Site { .. });
+    transition row.request {
+        |source|::Request::DescribeService { occurrence, service } -> |tickets|::install_service(host, prepare, site(row), occurrence, service),
+        |source|::Request::DescribeProductService { occurrence, operand } -> {
+            let name: u64 = operand.subject.name as u64;
+            transition {
+                name == 0 || name >(names.count as u64) || name > names.starts.length || name > names.lengths.length -> false,
+                operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
+                operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 -> false,
+                // The pool contains the base path. Applied arguments require
+                // their written spelling before they can identify a marker.
+                operand.subject.applied -> false,
+                _ -> {
+                    let offset: u64 = names.starts[name - 1] as u64;
+                    let size: u64 = names.lengths[name - 1] as u64;
+                    let end: u64 = offset + size;
+                    size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_product_service(
+                        host,
+                        prepare,
+                        site(row),
+                        occurrence,
+                        @names.bytes[offset..end]
+                    )
+                }
+            }
+        },
+        _ -> false
+    }
+}
+
+machine same_subject(
+    first: |types|::ProductOperands,
+    second: |types|::ProductOperands
+) -> bool {
+    first.source_span.source_id == second.source_span.source_id && first.source_span.span.start == second.source_span.span.start && first.source_span.span.end == second.source_span.span.end
+        && first.subject.name == second.subject.name && first.subject.written.start == second.subject.written.start && first.subject.written.end == second.subject.written.end
+        && first.subject.applied == second.subject.applied && first.provider.name == 0 && second.provider.name == 0
+}
+
 machine preparation(
     calls: @[|source|::Call],
-    machine_id: u64,
-    occurrence: u32,
-    service: u64,
+    commit: |source|::Call,
     index: u64,
     found: |tickets|::Site
 ) -> |tickets|::Site
@@ -99,17 +142,41 @@ machine preparation(
         true -> found,
         false -> {
             let row: |source|::Call = calls[index];
-            transition row.request {
-                |source|::Request::PrepareService { occurrence as origin, service as id } -> {
-                    transition {
-                        row.machine_id != machine_id || occurrence != origin -> preparation(calls, machine_id, occurrence, service, index + 1, found),
-                        id != service || found.machine_id != 0 -> |tickets|::Site { .. },
-                        _ -> preparation(calls, machine_id, occurrence, service, index + 1, site(row))
-                    }
-                },
-                _ -> preparation(calls, machine_id, occurrence, service, index + 1, found)
+            let id: u32 = match row.request {
+                |source|::Request::PrepareService { occurrence,.. } -> occurrence,
+                |source|::Request::PrepareProductService { occurrence,.. } -> occurrence,
+                _ -> 0
+            };
+            let selected: u32 = match commit.request {
+                |source|::Request::DescribeService { occurrence,.. } -> occurrence,
+                |source|::Request::DescribeProductService { occurrence,.. } -> occurrence,
+                _ -> 0
+            };
+            transition {
+                row.machine_id != commit.machine_id || id == 0 || id != selected -> preparation(calls, commit, index + 1, found),
+                found.machine_id != 0 || !same_selection(row.request, commit.request) -> |tickets|::Site { .. },
+                _ -> preparation(calls, commit, index + 1, site(row))
             }
         }
+    }
+}
+
+machine same_selection(
+    first: |source|::Request,
+    last: |source|::Request
+) -> bool {
+    transition first {
+        |source|::Request::PrepareService { service,.. } ->
+            match last {
+                |source|::Request::DescribeService { service as id,.. } -> service == id,
+                _ -> false
+            },
+        |source|::Request::PrepareProductService { operand,.. } ->
+            match last {
+                |source|::Request::DescribeProductService { operand as selected,.. } -> same_subject(operand, selected),
+                _ -> false
+            },
+        _ -> false
     }
 }
 
@@ -188,14 +255,13 @@ public machine extend(
                 prior.access != |tags|::ACCESS_OWNED || prior.type_id != call.result_type -> denied,
                 previous == 0 && !|dependencies|::empty_record(vm, prior, |tags|::ACCESS_OWNED) -> denied,
                 _ -> {
-                    let deferred: [|options|::DeferredServiceRow; 0] = [];
                     let issued: |options|::OptionIssueResult = |options|::extend_service_option(
                         @host.catalog.services[..],
                         host.catalog.count,
                         @host.services[..],
                         host.service_count,
-                        @deferred[..],
-                        0,
+                        @host.deferred[..],
+                        host.deferred_count,
                         @mutable host.options[..],
                         @mutable host.option_count,
                         previous,
