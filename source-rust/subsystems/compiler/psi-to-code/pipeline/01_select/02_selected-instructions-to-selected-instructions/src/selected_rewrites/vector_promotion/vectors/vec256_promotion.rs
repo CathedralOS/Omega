@@ -1106,6 +1106,9 @@ pub(super) fn promote_wide_vectors<const WORDS: usize>(
     } else {
         SelectedInstructionKind::PackedCopy256Reg
     };
+    if !function.boundary_settlements.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
     let Some(vector_keys) = WideVectorKeys::resolve(environment, keys, use_zmm) else {
         return Ok((Vec::new(), Vec::new()));
     };

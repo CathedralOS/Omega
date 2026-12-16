@@ -3672,6 +3672,13 @@ fn fuse_movemask_bitwise_ops(
         .max()
         .map_or(0, |m| m + 1);
 
+    let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
+    let flag_units = environment
+        .constraint(environment.selected_keys().compare_i64_immediate)
+        .map(|row| row.implicit_defs.as_slice())
+        .filter(|units| !units.is_empty());
+    let flags_live_on_entry = flag_units
+        .map(|units| strength_reduce::compute_flags_live_on_entry(&function.blocks, units));
     let mut any_changed = false;
     let mut use_counts = selected_instructions::scratch::StampMap::new();
     let mut mm_defs: selected_instructions::scratch::StampMap<(VirtualRegisterId, Vec<usize>)> =
@@ -3679,9 +3686,14 @@ fn fuse_movemask_bitwise_ops(
     let mut deleted = selected_instructions::scratch::StampSet::new();
     loop {
         cleanup::collect_vreg_use_counts_into(function, &mut use_counts);
+        let origin_index =
+            selected_instructions::compaction::OriginInstructionIndex::from_function(function);
         let mut iter_changed = false;
         let mut added_vregs: Vec<VirtualRegister> = Vec::new();
         for block in &mut function.blocks {
+            if has_settlements && settled_blocks.contains(block.id.0) {
+                continue;
+            }
             // Maps a single-use GPR holding a movemask value to
             // `(source_vec, indices_to_delete_if_fused)`.
             mm_defs.clear();
@@ -3717,6 +3729,7 @@ fn fuse_movemask_bitwise_ops(
                         if !multi_def_vregs.contains(&src)
                             && !multi_def_vregs.contains(&dst)
                             && use_counts.get(dst.0).copied() == Some(1)
+                            && !origin_index.has_other(inst.id, dst)
                         {
                             mm_defs.insert(dst.0, (src, vec![i_idx]));
                         }
@@ -3729,6 +3742,7 @@ fn fuse_movemask_bitwise_ops(
                         let dst = inst.operands[1].virtual_register;
                         if !multi_def_vregs.contains(&dst)
                             && use_counts.get(dst.0).copied() == Some(1)
+                            && !origin_index.has_other(inst.id, dst)
                             && let Some((vec_src, chain)) = mm_defs.get(src.0)
                         {
                             let vec_src = *vec_src;
@@ -3751,6 +3765,50 @@ fn fuse_movemask_bitwise_ops(
                         let Some((vec_kind, vec_key, vec_row)) = vec_op else {
                             continue;
                         };
+                        if !inst.implicit_defs.is_empty() {
+                            let Some(units) = flag_units else {
+                                continue;
+                            };
+                            let Some(live_on_entry) = flags_live_on_entry.as_deref() else {
+                                continue;
+                            };
+                            if inst.implicit_defs.iter().any(|u| !units.contains(u)) {
+                                continue;
+                            }
+                            let touches_flags = |list: &[register_model::RegisterUnitId]| {
+                                list.iter().any(|u| units.contains(u))
+                            };
+                            let mut flags_dead = false;
+                            let mut flags_read = false;
+                            for after in &block.instructions[i_idx + 1..] {
+                                if touches_flags(&after.implicit_uses) {
+                                    flags_read = true;
+                                    break;
+                                }
+                                if touches_flags(&after.implicit_defs)
+                                    || touches_flags(&after.clobbers)
+                                {
+                                    flags_dead = true;
+                                    break;
+                                }
+                            }
+                            if flags_read {
+                                continue;
+                            }
+                            if !flags_dead {
+                                let term = terminator_instruction(&block.terminator);
+                                if touches_flags(&term.implicit_uses)
+                                    || (!touches_flags(&term.implicit_defs)
+                                        && !touches_flags(&term.clobbers)
+                                        && !strength_reduce::flags_dead_into_successors(
+                                            &block.terminator,
+                                            live_on_entry,
+                                        ))
+                                {
+                                    continue;
+                                }
+                            }
+                        }
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
@@ -4235,5 +4293,296 @@ mod cfg_analysis_tests {
         assert_eq!(func.boundary_settlements[1].instruction_index, 4);
         assert_eq!(func.blocks[1].instructions.len(), 1);
         assert_eq!(func.boundary_settlements[2].instruction_index, 1);
+    }
+
+    #[test]
+    fn fuse_movemask_bitwise_ops_guards_settlements_flags_and_origins() {
+        use super::*;
+        let env = register_environment::baseline_target_register_environment(
+            target::NativeTarget::linux_x64(),
+        )
+        .unwrap();
+        let keys = env.selected_keys();
+        let packed_keys = PackedRegKeys::from_keys(&keys, &env).unwrap();
+        let mm_key = packed_keys.movemask_u8x16_reg.expect("movemask_u8x16_reg");
+        let mm_row = env.constraint(mm_key).unwrap();
+        let or_key = keys.add_i64;
+        let or_row = env.constraint(or_key).unwrap();
+        let vec128_class = mm_row.operands[0].class;
+        let gpr_class = mm_row.operands[1].class;
+        let flag_units = env
+            .physical()
+            .model()
+            .view_named("condition_flags")
+            .unwrap()
+            .units
+            .clone();
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let vec_ty = packed_vector_scalar_type();
+
+        let make_func = |with_settlement: bool, flag_reader: bool, observe_mm0: bool| {
+            let mut vregs = vec![
+                VirtualRegister {
+                    id: VirtualRegisterId(0),
+                    class: vec128_class,
+                    scalar_type: vec_ty,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: semantic_vocabulary::ValueId::new(1).unwrap(),
+                        parameter_index: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(1),
+                    class: vec128_class,
+                    scalar_type: vec_ty,
+                    origin: VirtualRegisterOrigin::EntryParameter {
+                        source_value: semantic_vocabulary::ValueId::new(2).unwrap(),
+                        parameter_index: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(2),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(1),
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(3),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(2),
+                        operand: 1,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+                VirtualRegister {
+                    id: VirtualRegisterId(4),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(3),
+                        operand: 2,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                },
+            ];
+            let mut insts = vec![
+                SelectedInstruction {
+                    id: SelectedInstructionId(1),
+                    kind: SelectedInstructionKind::PackedMovemaskU8x16Reg,
+                    constraint: mm_key,
+                    operands: make_operands(mm_row, &[VirtualRegisterId(0), VirtualRegisterId(2)]),
+                    implicit_uses: mm_row.implicit_uses.clone(),
+                    implicit_defs: mm_row.implicit_defs.clone(),
+                    clobbers: mm_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(2),
+                    kind: SelectedInstructionKind::PackedMovemaskU8x16Reg,
+                    constraint: mm_key,
+                    operands: make_operands(mm_row, &[VirtualRegisterId(1), VirtualRegisterId(3)]),
+                    implicit_uses: mm_row.implicit_uses.clone(),
+                    implicit_defs: mm_row.implicit_defs.clone(),
+                    clobbers: mm_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                SelectedInstruction {
+                    id: SelectedInstructionId(3),
+                    kind: SelectedInstructionKind::BitwiseOrI64,
+                    constraint: or_key,
+                    operands: make_operands(
+                        or_row,
+                        &[
+                            VirtualRegisterId(2),
+                            VirtualRegisterId(3),
+                            VirtualRegisterId(4),
+                        ],
+                    ),
+                    implicit_uses: vec![],
+                    implicit_defs: if flag_reader {
+                        flag_units.clone()
+                    } else {
+                        or_row.implicit_defs.clone()
+                    },
+                    clobbers: or_row.clobbers.clone(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+            ];
+            if flag_reader {
+                vregs.push(VirtualRegister {
+                    id: VirtualRegisterId(5),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::InstructionScratch {
+                        instruction: SelectedInstructionId(4),
+                        operand: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+                insts.push(SelectedInstruction {
+                    id: SelectedInstructionId(4),
+                    kind: SelectedInstructionKind::MaterializeBooleanEqual,
+                    constraint: keys.materialize_boolean,
+                    operands: vec![SelectedOperand {
+                        operand: 0,
+                        virtual_register: VirtualRegisterId(5),
+                        access: RegisterOperandAccess::Def,
+                        class: gpr_class,
+                        fixed_view: None,
+                        tied_to: None,
+                        early_clobber: false,
+                    }],
+                    implicit_uses: flag_units.clone(),
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+            }
+            if observe_mm0 {
+                vregs.push(VirtualRegister {
+                    id: VirtualRegisterId(6),
+                    class: gpr_class,
+                    scalar_type: u64_ty,
+                    origin: VirtualRegisterOrigin::StructuralObservation {
+                        instruction: SelectedInstructionId(1),
+                        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+                        byte_offset: 0,
+                    },
+                    definition_site: None,
+                    entry_fixed_view: None,
+                });
+                insts.push(SelectedInstruction {
+                    id: SelectedInstructionId(5),
+                    kind: SelectedInstructionKind::CopyI64,
+                    constraint: keys.copy_i64,
+                    operands: vec![
+                        SelectedOperand {
+                            operand: 0,
+                            virtual_register: VirtualRegisterId(6),
+                            access: RegisterOperandAccess::Use,
+                            class: gpr_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                        SelectedOperand {
+                            operand: 1,
+                            virtual_register: VirtualRegisterId(6),
+                            access: RegisterOperandAccess::Def,
+                            class: gpr_class,
+                            fixed_view: None,
+                            tied_to: None,
+                            early_clobber: false,
+                        },
+                    ],
+                    implicit_uses: vec![],
+                    implicit_defs: vec![],
+                    clobbers: vec![],
+                    provenance: SelectedInstructionProvenance::default(),
+                });
+            }
+            SelectedFunction {
+                contracts: std::sync::Arc::new(selected_instructions::SelectedFunctionContracts {
+                    machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+                    attachment: None,
+                    provenance: target_vocabulary::TerminalPsiProvenance::default(),
+                    structural: None,
+                    local_storage_slots: vec![],
+                    outgoing_arguments: vec![],
+                    calls: vec![],
+                    normalized_foreign_calls: vec![],
+                    memory_accesses: vec![],
+                    boundary_settlements: if with_settlement {
+                        vec![selected_instructions::SelectedBoundarySettlement {
+                            block: SelectedBlockId(0),
+                            instruction_index: 3,
+                            settlement:
+                                selected_instructions::SelectedBoundarySettlementPayload::HostedExitProcessI32 {
+                                    edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                                    execution:
+                                        target_vocabulary::BoundaryExecutionBinding::CompilerBuiltin(
+                                            target_vocabulary::CompilerBuiltinExecution::ZeroedRun,
+                                        ),
+                                    boundary: semantic_vocabulary::BoundaryMachineId::new(1)
+                                        .unwrap(),
+                                    source: semantic_vocabulary::ValueId::new(1).unwrap(),
+                                },
+                        }]
+                    } else {
+                        vec![]
+                    },
+                    structural_block_parameters: vec![],
+                    virtual_registers: vregs,
+                }),
+                entry_block: SelectedBlockId(0),
+                blocks: vec![SelectedBlock {
+                    id: SelectedBlockId(0),
+                    origin: selected_instructions::SelectedBlockOrigin::Source(
+                        semantic_vocabulary::BlockId::new(1).unwrap(),
+                    ),
+                    instructions: insts,
+                    terminator: SelectedTerminator::Return {
+                        instruction: SelectedInstruction {
+                            id: SelectedInstructionId(9),
+                            kind: SelectedInstructionKind::ReturnUnit,
+                            constraint: keys.return_unit,
+                            operands: vec![],
+                            implicit_uses: vec![],
+                            implicit_defs: vec![],
+                            clobbers: vec![],
+                            provenance: SelectedInstructionProvenance::default(),
+                        },
+                        psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                    },
+                }]
+                .into(),
+            }
+        };
+
+        let multi_def = VregSet::new();
+        let mut plain = make_func(false, false, false);
+        assert!(fuse_movemask_bitwise_ops(
+            &mut plain,
+            &env,
+            &packed_keys,
+            vec128_class,
+            &multi_def,
+        ));
+        assert_eq!(plain.blocks[0].instructions.len(), 2);
+        assert_eq!(
+            plain.blocks[0].instructions[0].kind,
+            SelectedInstructionKind::PackedBitOrU8x16Reg
+        );
+
+        for (label, settled, flags, observed) in [
+            ("block has boundary settlements", true, false, false),
+            ("bitwise op flags are read downstream", false, true, false),
+            (
+                "movemask has StructuralObservation dependent",
+                false,
+                false,
+                true,
+            ),
+        ] {
+            let mut func = make_func(settled, flags, observed);
+            assert!(
+                !fuse_movemask_bitwise_ops(&mut func, &env, &packed_keys, vec128_class, &multi_def,),
+                "must not fuse movemask bitwise ops when {label}"
+            );
+        }
     }
 }

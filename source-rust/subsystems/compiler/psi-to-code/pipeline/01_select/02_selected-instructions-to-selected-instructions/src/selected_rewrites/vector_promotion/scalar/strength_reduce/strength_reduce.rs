@@ -1845,14 +1845,10 @@ fn fold_branch_range_checks(
         return false;
     }
 
-    let Some(flag_units) = environment
-        .physical()
-        .model()
-        .view_named("condition_flags")
-        .map(|view| view.units.as_slice())
-    else {
+    let flag_units = cmp_row.implicit_defs.as_slice();
+    if flag_units.is_empty() {
         return false;
-    };
+    }
 
     use selected_instructions::scratch::StampSet;
 

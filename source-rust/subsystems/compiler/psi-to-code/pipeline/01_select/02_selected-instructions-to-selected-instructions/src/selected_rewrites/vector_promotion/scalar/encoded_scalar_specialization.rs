@@ -1449,9 +1449,13 @@ pub(super) fn specialize_encoded_scalar_codecs(
             .map(|r| r.id.0)
             .max()
             .map_or(0, |m| m.saturating_add(1));
+        let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(&functions[f_idx]);
         let mut added_vregs: Vec<VirtualRegister> = Vec::new();
 
         for block in &mut functions[f_idx].blocks {
+            if has_settlements && settled_blocks.contains(block.id.0) {
+                continue;
+            }
             let needs_rewrite = block.instructions.iter().any(|inst| {
                 matches!(
                     inst.kind,

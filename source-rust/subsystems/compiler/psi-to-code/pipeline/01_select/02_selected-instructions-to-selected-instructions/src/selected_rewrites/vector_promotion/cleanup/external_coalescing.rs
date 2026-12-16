@@ -1358,38 +1358,9 @@ pub(super) fn coalesce_16byte_vector_copies(
         return Ok(false);
     }
 
-    // 3. Count uses of every vreg across the entire function.
-    let mut vreg_use_count: StampMap<usize> = StampMap::new();
-    for block in &function.blocks {
-        for inst in &block.instructions {
-            for op in &inst.operands {
-                if matches!(
-                    op.access,
-                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                ) {
-                    *vreg_use_count.get_or_insert_with(op.virtual_register.0, || 0) += 1;
-                }
-            }
-        }
-        for op in &terminator_instruction(&block.terminator).operands {
-            if matches!(
-                op.access,
-                RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-            ) {
-                *vreg_use_count.get_or_insert_with(op.virtual_register.0, || 0) += 1;
-            }
-        }
-        for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, reg| {
-                if matches!(
-                    role,
-                    EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case
-                ) {
-                    *vreg_use_count.get_or_insert_with(reg.0, || 0) += 1;
-                }
-            });
-        }
-    }
+    // 3. Count uses of every vreg across the entire function (including spill references).
+    let vreg_use_count = cleanup::collect_vreg_use_counts(function);
+    let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
 
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum CopyAddr {
@@ -1460,6 +1431,9 @@ pub(super) fn coalesce_16byte_vector_copies(
     let mut all_quads: Vec<CopyQuad> = Vec::new();
     let mut half_inst_ids = StampSet::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
+        if has_settlements && settled_blocks.contains(block.id.0) {
+            continue;
+        }
         let insts = &block.instructions;
         let mut halves: Vec<CopyHalf> = Vec::new();
         half_inst_ids.clear();

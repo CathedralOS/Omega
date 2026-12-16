@@ -741,6 +741,9 @@ pub(super) fn promote_scalar_floats(
     parameter_budget: &mut VectorParameterBudget,
     folded_ext_load_groups: &mut Vec<FoldedExtLoadGroup>,
 ) {
+    if !function.boundary_settlements.is_empty() {
+        return;
+    }
     let Some(sf) = ScalarFloatKeys::resolve(environment, keys, packed_keys, vec128_class) else {
         return;
     };
