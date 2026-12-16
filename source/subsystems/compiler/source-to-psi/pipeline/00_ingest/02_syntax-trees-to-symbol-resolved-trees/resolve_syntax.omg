@@ -2739,12 +2739,12 @@ machine enqueue_application(
             false -> {},
             true -> {
                 let offset: u32 = remaining - 1;
-                let index: u64 = (arguments.start.arena_index as u64) + (offset as u64);
+                let slot: u64 = ((arguments.start.arena_index as u64) -| 1) + (offset as u64);
                 transition {
-                    arguments.start.generation != tables.text.sources[0].generation || arguments.start.arena_index == 0 || index == 0 || index > tables.type_references.argument_count || index > tables.type_references.arguments.length ->
+                    arguments.start.generation != tables.text.sources[0].generation || arguments.start.arena_index == 0 || slot >= tables.type_references.argument_count || slot >= tables.type_references.arguments.length ->
                         record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, 0),
                     _ -> {
-                        let handle: |rel|::PageHandle = tables.type_references.arguments[index - 1];
+                        let handle: |rel|::PageHandle = tables.type_references.arguments[slot];
                         match |implementations|::argument(source, tables, target, offset, handle, scope, resolved) {
                             false -> push_work(stack, WORK_TYPE, handle, scope, resolved),
                             true -> {}
