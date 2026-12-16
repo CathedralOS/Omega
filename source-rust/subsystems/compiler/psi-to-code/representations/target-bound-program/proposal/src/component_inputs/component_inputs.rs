@@ -138,11 +138,13 @@ pub(super) fn local_adapters(
             required.push(plan.identity_digest());
         }
     }
-    if required.len() != imports.len()
-        || imports
+    if !roster_matches_receiver(
+        artifact.identity(),
+        &required,
+        imports
             .iter()
-            .any(|import| !required.contains(&import.plan()))
-    {
+            .map(|import| (import.receiver, import.plan())),
+    ) {
         return Err(
             "native component import roster differs from the selected Independent occurrences"
                 .into(),
@@ -152,6 +154,21 @@ pub(super) fn local_adapters(
         target_bound_program::SelectedProviderAdapters::from_selected_plans(selected)?
             .without_imports(&required),
     )
+}
+
+fn roster_matches_receiver(
+    receiver: terminal_psi::TerminalPsiIdentity,
+    required: &[build_providers::plans::ProviderPlanDigest],
+    mut imports: impl ExactSizeIterator<
+        Item = (
+            terminal_psi::TerminalPsiIdentity,
+            build_providers::plans::ProviderPlanDigest,
+        ),
+    >,
+) -> bool {
+    required.len() == imports.len()
+        && imports
+            .all(|(import_receiver, plan)| import_receiver == receiver && required.contains(&plan))
 }
 
 fn admit_export(
@@ -304,4 +321,34 @@ fn one_application<'input>(
         ));
     }
     Ok(application)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::roster_matches_receiver;
+
+    fn receiver_id(tag: u8) -> terminal_psi::TerminalPsiIdentity {
+        terminal_psi::TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([tag; 32]),
+        }
+    }
+
+    #[test]
+    fn roster_rejects_foreign_receiver_import_even_when_plan_digest_is_duplicated() {
+        let local = receiver_id(1);
+        let foreign = receiver_id(2);
+        let plan = build_providers::plans::ProviderPlanDigest::from_digest([0xAB; 32]);
+
+        assert!(roster_matches_receiver(
+            local,
+            &[plan],
+            [(local, plan)].into_iter(),
+        ));
+        assert!(!roster_matches_receiver(
+            local,
+            &[plan, plan],
+            [(local, plan), (foreign, plan)].into_iter(),
+        ));
+    }
 }

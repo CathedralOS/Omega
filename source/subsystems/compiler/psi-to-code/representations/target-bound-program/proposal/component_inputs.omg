@@ -265,6 +265,7 @@ machine contains_digest_loop(
 }
 
 machine check_all_imports_required_loop(
+    receiver_psi: u64,
     imports: @[ComponentImportHeader],
     import_count: u64,
     required: @[u64],
@@ -277,9 +278,9 @@ machine check_all_imports_required_loop(
     transition (idx >= import_count) {
         true -> true,
         false -> {
-            transition (!contains_digest_loop(required, req_len, imports[idx].plan_digest, 0u64)) {
+            transition (imports[idx].receiver_psi != receiver_psi || !contains_digest_loop(required, req_len, imports[idx].plan_digest, 0u64)) {
                 true -> false,
-                false -> check_all_imports_required_loop(imports, import_count, required, req_len, idx + 1u64)
+                false -> check_all_imports_required_loop(receiver_psi, imports, import_count, required, req_len, idx + 1u64)
             }
         }
     }
@@ -362,7 +363,7 @@ machine collect_independent_imports_loop(
 {
     transition (choice_idx >= choice_count) {
         true -> {
-            transition (req_len != import_count || !check_all_imports_required_loop(imports, import_count, required, req_len, 0u64)) {
+            transition (req_len != import_count || !check_all_imports_required_loop(receiver_psi, imports, import_count, required, req_len, 0u64)) {
                 true -> LocalAdaptersCheckOutcome { status: COMP_ERR_IMPORT_ROSTER_DRIFT, imported_len: req_len },
                 false -> LocalAdaptersCheckOutcome { status: COMP_OK, imported_len: req_len }
             }
@@ -621,8 +622,9 @@ public machine admit_native_component_call(
                                 false -> {
                                     let p: ComponentCallingApp = producer_apps[prod_res.application_index];
                                     let r: ComponentCallingApp = receiver_apps[recv_res.application_index];
-                                    transition (p.abi_hash != r.abi_hash || p.target_id != r.target_id || p.commitment != r.commitment || p.report_fingerprint != r.report_fingerprint
-                                            || p.dispatch_only_formal || p.recomputed_commitment != p.commitment) {
+                                    transition (p.abi_hash != r.abi_hash || p.target_id != r.target_id || p.is_native_policy != r.is_native_policy
+                                            || p.commitment != r.commitment || p.report_fingerprint != r.report_fingerprint || p.dispatch_only_formal
+                                            || r.dispatch_only_formal || p.recomputed_commitment != p.commitment || r.recomputed_commitment != r.commitment) {
                                         true ->
                                             ComponentCallAdmissionResult {
                                                 status: COMP_ERR_CALLING_APPS_DIFFER,
