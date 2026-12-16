@@ -1,0 +1,94 @@
+// bindings.rs::ExecutedProductSelection. One published call can execute
+// repeatedly with different options. Keep its two paths with each result
+// while the publication still owns the names. Product resolves them later.
+use {checked_program_to_psi}/production/build_requests.omg as source;
+use {checked_program_to_psi}/production/provider_bindings.omg as providers;
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public data Selection [copy] {
+    request: |types|::ProductOperands;
+    target: u8;
+    mode: u8;
+}
+
+public data Executed {
+    owner: |tickets|::Owner;
+    names: |symbols|::NamePool;
+    rows: [Selection; 512];
+    count: u64;
+}
+
+public machine clear(
+    output: @mutable Executed
+) {
+    output.owner = |tickets|::Owner { .. };
+    output.count = 0;
+    output.names.count = 0;
+    output.names.byte_len = 0;
+}
+
+public machine retain(
+    companion: @|source|::Companions,
+    host: @|tickets|::Activation,
+    invocation: u64,
+    root: u64,
+    receiver: u64,
+    output: @mutable Executed
+) -> bool {
+    clear(output);
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
+    let count: u64 = host.provider_count;
+    transition {
+        count == 0 -> true,
+        companion.refused || !|tickets|::returned_to(host, owner) -> false,
+        host.original.root != root || host.original.record_type != receiver -> false,
+        host.provider_sites != companion.providers.count || host.provider_sites > companion.providers.rows.length -> false,
+        count > host.providers.length || count > output.rows.length -> false,
+        !collect(@companion.providers, @host.providers[..count], output, 0) -> {
+            clear(output);
+            false
+        },
+        _ -> {
+            output.owner = owner;
+            output.count = count;
+            true
+        }
+    }
+}
+
+machine collect(
+    publication: @|providers|::Bindings,
+    executed: @[|tickets|::Provider],
+    output: @mutable Executed,
+    cursor: u64
+) -> bool
+    requires cursor <= executed.length
+    terminates by executed.length - cursor
+{
+    transition {
+        cursor == executed.length -> true,
+        cursor >= output.rows.length -> false,
+        _ -> {
+            let row: |tickets|::Provider = executed[cursor];
+            let index: u64 = row.index;
+            transition {
+                index >= publication.count || index >= publication.rows.length -> false,
+                _ -> {
+                    mutable saved: |types|::ProductOperands = publication.rows[index].request;
+                    saved.subject.name = |roots|::keep(@publication.names, saved.subject.name, @mutable output.names);
+                    saved.provider.name = |roots|::keep(@publication.names, saved.provider.name, @mutable output.names);
+                    transition {
+                        saved.subject.name == 0 || saved.provider.name == 0 -> false,
+                        _ -> {
+                            output.rows[cursor] = Selection { request: saved, target: row.target, mode: row.mode };
+                            collect(publication, executed, output, cursor + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
