@@ -121,7 +121,7 @@ machine transfer_reach(
                 @host.deferred[row.deferred_start..row.deferred_start + row.deferred_count],
                 dependency,
                 manifest,
-                row.service_count + row.deferred_count,
+                row.service_count +| row.deferred_count,
                 0
             )
     }
