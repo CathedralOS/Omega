@@ -2298,6 +2298,10 @@ public const EXACT_DEF_ERR_AMBIGUOUS: u8 = 2u8;
 public const EXACT_DEF_ERR_NON_INTEGER: u8 = 3u8;
 public const EXACT_DEF_ERR_SIGNEDNESS_CHANGED: u8 = 4u8;
 public const EXACT_DEF_ERR_INVALID_KIND: u8 = 5u8;
+public const EXACT_DEF_ERR_NOT_FIXED_WORD: u8 = 6u8;
+
+public const EXACT_CARRIER_FIXED: u8 = 0u8;
+public const EXACT_CARRIER_ADDRESS: u8 = 1u8;
 
 public data ExactDefinitionRecord [copy] {
     machine_id: u64;
@@ -2307,6 +2311,7 @@ public data ExactDefinitionRecord [copy] {
     value_id: u64;
     scalar_type_id: u32;
     is_integer: bool;
+    carrier: u8;
     is_signed: bool;
     bit_width: u16;
 }
@@ -2368,10 +2373,11 @@ machine exact_def_lower_bound(
     }
 }
 
-// Mirrors `fact_transport.rs::checked_exact_definition` over `definitions[0..count]`
-// sorted by `(machine_id, obligation_id, accepted_fact)`.
-// Narrow unsigned operands (`bit_width != 64`) may use signed word operations after
-// zero extension; full 64-bit words must match the typed exact definition's signedness.
+// Mirrors `fact_transport.rs::checked_exact_definition` (`#18828`, `#18835`) over
+// `definitions[0..count]` sorted by `(machine_id, obligation_id, accepted_fact)`.
+// Only fixed integers with `1 <= bit_width <= 64` are valid word evidence. Zero
+// extension keeps every narrow unsigned value (`bit_width < 64`) nonnegative in a
+// signed word; sign extension does not provide the converse guarantee.
 public machine checked_exact_definition(
     definitions: @[ExactDefinitionRecord],
     count: u64,
@@ -2405,17 +2411,23 @@ public machine checked_exact_definition(
                                     let def_row: ExactDefinitionRecord = definitions[start];
                                     match !def_row.is_integer {
                                         true -> CheckedExactDefinitionResult { status: EXACT_DEF_ERR_NON_INTEGER, definition_index: 0u64 },
-                                        false -> {
-                                            let selected_signed: bool = selected_kind == SELECTED_EXACT_DIVIDE_I64 || selected_kind == SELECTED_EXACT_REMAINDER_I64
-                                                || selected_kind == SELECTED_EXACT_SHIFT_RIGHT_I64;
-                                            match def_row.bit_width == 64u16 && def_row.is_signed != selected_signed {
-                                                true -> CheckedExactDefinitionResult {
-                                                        status: EXACT_DEF_ERR_SIGNEDNESS_CHANGED,
-                                                        definition_index: 0u64
-                                                    },
-                                                false -> CheckedExactDefinitionResult { status: EXACT_DEF_MATCH, definition_index: start }
+                                        false ->
+                                            match def_row.carrier != EXACT_CARRIER_FIXED || def_row.bit_width == 0u16 || def_row.bit_width > 64u16 {
+                                                true -> CheckedExactDefinitionResult { status: EXACT_DEF_ERR_NOT_FIXED_WORD, definition_index: 0u64 },
+                                                false -> {
+                                                    let selected_signed: bool = selected_kind == SELECTED_EXACT_DIVIDE_I64 || selected_kind == SELECTED_EXACT_REMAINDER_I64
+                                                        || selected_kind == SELECTED_EXACT_SHIFT_RIGHT_I64;
+                                                    let fits_both: bool = !def_row.is_signed && def_row.bit_width < 64u16;
+                                                    match !fits_both && def_row.is_signed != selected_signed {
+                                                        true ->
+                                                            CheckedExactDefinitionResult {
+                                                                status: EXACT_DEF_ERR_SIGNEDNESS_CHANGED,
+                                                                definition_index: 0u64
+                                                            },
+                                                        false -> CheckedExactDefinitionResult { status: EXACT_DEF_MATCH, definition_index: start }
+                                                    }
+                                                }
                                             }
-                                        }
                                     }
                                 }
                             }

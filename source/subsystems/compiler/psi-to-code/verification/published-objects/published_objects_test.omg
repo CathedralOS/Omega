@@ -1310,7 +1310,7 @@ public machine test_exact_word_operations_preserve_signedness()
     check_pair(|ft|::EXACT_SHIFT_RIGHT, |ft|::SELECTED_EXACT_SHIFT_RIGHT_I64, |ft|::SELECTED_EXACT_SHIFT_RIGHT_U64, @fact, zero_viol);
 
     // Narrow unsigned operand (u32) zero-extended into signed 64-bit division is allowed.
-    let narrow_defs: [|ft|::ExactDefinitionRecord; 1] = [|ft|::ExactDefinitionRecord { machine_id: 1u64, obligation_id: 2u64, accepted_fact: fact, operator_kind: |ft|::EXACT_DIVIDE, value_id: 3u64, scalar_type_id: 32u32, is_integer: true, is_signed: false, bit_width: 32u16 }];
+    let narrow_defs: [|ft|::ExactDefinitionRecord; 1] = [|ft|::ExactDefinitionRecord { machine_id: 1u64, obligation_id: 2u64, accepted_fact: fact, operator_kind: |ft|::EXACT_DIVIDE, value_id: 3u64, scalar_type_id: 32u32, is_integer: true, carrier: |ft|::EXACT_CARRIER_FIXED, is_signed: false, bit_width: 32u16 }];
     let narrow_res: |ft|::TemporaryExactResult = |ft|::temporary_exact_result(
         @narrow_defs[..],
         1u64,
@@ -1391,62 +1391,102 @@ public machine test_exact_word_operations_preserve_signedness()
     )
         crashes? Trap
     {
-        check_direction(operator_kind, false, unsigned_kind, signed_kind, fact, zero_viol);
-        check_direction(operator_kind, true, signed_kind, unsigned_kind, fact, zero_viol);
+        // Sweep widths 1..=64 for signed and unsigned fixed integers, plus invalid
+        // address/zero-width/multiword carriers (matching Rust #18835).
+        check_widths(operator_kind, signed_kind, unsigned_kind, fact, zero_viol, 1u16);
+        check_case(operator_kind, |ft|::EXACT_CARRIER_ADDRESS, false, 64u16, signed_kind, false, |ft|::EXACT_DEF_ERR_NOT_FIXED_WORD, fact, zero_viol);
+        check_case(operator_kind, |ft|::EXACT_CARRIER_ADDRESS, false, 64u16, unsigned_kind, false, |ft|::EXACT_DEF_ERR_NOT_FIXED_WORD, fact, zero_viol);
+        check_case(operator_kind, |ft|::EXACT_CARRIER_FIXED, true, 0u16, signed_kind, false, |ft|::EXACT_DEF_ERR_NOT_FIXED_WORD, fact, zero_viol);
+        check_case(operator_kind, |ft|::EXACT_CARRIER_FIXED, false, 0u16, unsigned_kind, false, |ft|::EXACT_DEF_ERR_NOT_FIXED_WORD, fact, zero_viol);
+        check_case(operator_kind, |ft|::EXACT_CARRIER_FIXED, true, 65u16, signed_kind, false, |ft|::EXACT_DEF_ERR_NOT_FIXED_WORD, fact, zero_viol);
+        check_case(operator_kind, |ft|::EXACT_CARRIER_FIXED, true, 65u16, unsigned_kind, false, |ft|::EXACT_DEF_ERR_NOT_FIXED_WORD, fact, zero_viol);
+        check_case(operator_kind, |ft|::EXACT_CARRIER_FIXED, false, 128u16, signed_kind, false, |ft|::EXACT_DEF_ERR_NOT_FIXED_WORD, fact, zero_viol);
+        check_case(operator_kind, |ft|::EXACT_CARRIER_FIXED, false, 128u16, unsigned_kind, false, |ft|::EXACT_DEF_ERR_NOT_FIXED_WORD, fact, zero_viol);
     }
 
-    machine check_direction(
+    machine check_widths(
         operator_kind: u8,
+        signed_kind: u8,
+        unsigned_kind: u8,
+        fact: @[u8; 32],
+        zero_viol: |ft|::FactTransportViolationRecord,
+        width: u16
+    )
+        requires width >= 1u16 && width <= 65u16
+        crashes? Trap
+        terminates by 65u16 - width
+    {
+        transition width <= 64u16 {
+            true -> {
+                // Signed fixed integer: signed word allowed, unsigned word rejected for every width 1..=64.
+                check_case(operator_kind, |ft|::EXACT_CARRIER_FIXED, true, width, signed_kind, true, |ft|::EXACT_DEF_MATCH, fact, zero_viol);
+                check_case(operator_kind, |ft|::EXACT_CARRIER_FIXED, true, width, unsigned_kind, false, |ft|::EXACT_DEF_ERR_SIGNEDNESS_CHANGED, fact, zero_viol);
+                // Unsigned fixed integer: unsigned word always allowed; signed word allowed only for width < 64.
+                check_case(operator_kind, |ft|::EXACT_CARRIER_FIXED, false, width, unsigned_kind, true, |ft|::EXACT_DEF_MATCH, fact, zero_viol);
+                let unsigned_fits_signed: bool = width < 64u16;
+                let expected_status: u8 = match unsigned_fits_signed {
+                    true -> |ft|::EXACT_DEF_MATCH,
+                    false -> |ft|::EXACT_DEF_ERR_SIGNEDNESS_CHANGED
+                };
+                check_case(operator_kind, |ft|::EXACT_CARRIER_FIXED, false, width, signed_kind, unsigned_fits_signed, expected_status, fact, zero_viol);
+                check_widths(operator_kind, signed_kind, unsigned_kind, fact, zero_viol, width + 1u16)
+            },
+            false -> {}
+        }
+    }
+
+    machine check_case(
+        operator_kind: u8,
+        carrier: u8,
         is_signed: bool,
-        correct_kind: u8,
-        swapped_kind: u8,
+        bit_width: u16,
+        selected_kind: u8,
+        expected: bool,
+        expected_status: u8,
         fact: @[u8; 32],
         zero_viol: |ft|::FactTransportViolationRecord
     )
         crashes? Trap
     {
         let scalar_id: u32 = match is_signed {
-            true -> 641u32,
-            false -> 640u32
+            true -> (bit_width as u32) * 2u32 + 1u32,
+            false -> (bit_width as u32) * 2u32
         };
-        let defs: [|ft|::ExactDefinitionRecord; 1] = [|ft|::ExactDefinitionRecord { machine_id: 1u64, obligation_id: 2u64, accepted_fact: $fact, operator_kind: operator_kind, value_id: 3u64, scalar_type_id: scalar_id, is_integer: true, is_signed: is_signed, bit_width: 64u16 }];
-        let recovered: |ft|::TemporaryExactResult = |ft|::temporary_exact_result(@defs[..], 1u64, 1u64, 2u64, fact, operator_kind, correct_kind, scalar_id);
-        require_true(recovered.found && recovered.value_id == 3u64);
-        let swapped: |ft|::TemporaryExactResult = |ft|::temporary_exact_result(@defs[..], 1u64, 1u64, 2u64, fact, operator_kind, swapped_kind, scalar_id);
-        require_true(!swapped.found);
+        let defs: [|ft|::ExactDefinitionRecord; 1] = [|ft|::ExactDefinitionRecord { machine_id: 1u64, obligation_id: 2u64, accepted_fact: $fact, operator_kind: operator_kind, value_id: 3u64, scalar_type_id: scalar_id, is_integer: true, carrier: carrier, is_signed: is_signed, bit_width: bit_width }];
+        let checked: |ft|::CheckedExactDefinitionResult = |ft|::checked_exact_definition(@defs[..], 1u64, 1u64, 2u64, fact, selected_kind);
+        require_true(checked.status == expected_status);
+        let recovered: |ft|::TemporaryExactResult = |ft|::temporary_exact_result(@defs[..], 1u64, 1u64, 2u64, fact, operator_kind, selected_kind, scalar_id);
+        require_true(recovered.found == expected);
+        match expected {
+            true -> require_true(recovered.value_id == 3u64),
+            false -> {}
+        };
 
         mutable report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
         mutable viols: [|ft|::FactTransportViolationRecord; 2] = [zero_viol, zero_viol];
         mutable viol_n: u64 = 0u64;
-        require_true(|ft|::audit_selected_word(
+        let verdict: bool = |ft|::audit_selected_word(
             @defs[..],
             1u64,
             1u64,
             2u64,
             fact,
             operator_kind,
-            correct_kind,
+            selected_kind,
             @mutable report,
             @mutable viols[..],
             @mutable viol_n
-        ));
-        require_true(|ft|::report_is_clean(@report, true) && viol_n == 0u64);
-
-        require_true(!|ft|::audit_selected_word(
-            @defs[..],
-            1u64,
-            1u64,
-            2u64,
-            fact,
-            operator_kind,
-            swapped_kind,
-            @mutable report,
-            @mutable viols[..],
-            @mutable viol_n
-        ));
-        require_true(report.exact_tokens_in == 1u64 && report.exact_tokens_substituted == 1u64 && report.silent_substitution_violations == 1u64);
-        require_true(!|ft|::report_is_clean(@report, false) && |ft|::report_denominators_conserved(@report));
-        require_true(viol_n == 1u64 && viols[0u64].violation_kind == |ft|::VIOLATION_SILENT_SUBSTITUTION && viols[0u64].stage_boundary == |ft|::BOUNDARY_STAGE04_TO_STAGE06
-            && viols[0u64].machine_id == 1u64 && viols[0u64].subject_id == 2u64);
+        );
+        require_true(verdict == expected);
+        require_true(|ft|::report_is_clean(@report, false) == expected);
+        require_true(|ft|::report_is_clean(@report, true) == expected);
+        require_true(|ft|::report_denominators_conserved(@report));
+        match expected {
+            true -> require_true(report.exact_tokens_substituted == 0u64 && viol_n == 0u64),
+            false ->
+                require_true(report.exact_tokens_in == 1u64 && report.exact_tokens_substituted == 1u64 && report.silent_substitution_violations == 1u64
+                    && viol_n == 1u64 && viols[0u64].violation_kind == |ft|::VIOLATION_SILENT_SUBSTITUTION && viols[0u64].stage_boundary == |ft|::BOUNDARY_STAGE04_TO_STAGE06
+                    && viols[0u64].machine_id == 1u64 && viols[0u64].subject_id == 2u64)
+        };
     }
 }
