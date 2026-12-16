@@ -80,13 +80,13 @@ public machine test_untyped_array_index_and_formation_retention()
         child1: 0u64
     };
 
-    let f_scalar: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes, 4u64, 0u64);
+    let f_scalar: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes[..], 4u64, 0u64);
     assert_true(f_scalar.status == |hlp|::hlp_ok() && f_scalar.retained_scalars == 1u64 && f_scalar.skipped_stack_alloc);
 
-    let f_ctor: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes, 4u64, 2u64);
+    let f_ctor: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes[..], 4u64, 2u64);
     assert_true(f_ctor.status == |hlp|::hlp_ok() && f_ctor.retained_scalars == 1u64 && !f_ctor.skipped_stack_alloc);
 
-    let f_bad: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes, 4u64, 3u64);
+    let f_bad: |hlp|::FormationResult = |hlp|::retain_formation_terms(@nodes[..], 4u64, 3u64);
     assert_true(f_bad.status == |hlp|::hlp_err_unformed_element());
 }
 

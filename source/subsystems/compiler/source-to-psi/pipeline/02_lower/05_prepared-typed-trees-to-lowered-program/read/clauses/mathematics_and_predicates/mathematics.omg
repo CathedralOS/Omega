@@ -88,13 +88,14 @@ machine eval_level_stack(
     work_phase: @mutable [u64],
     sp: u64,
     vals: @mutable [LevelValue],
-    state: @mutable [u64; 128],
+    state: @mutable [u64],
     rem_unvisited: u64
 ) -> bool
     requires work_idx.length <= 64u64
     requires work_idx.length == work_phase.length
     requires sp <= work_idx.length
     requires vals.length == exprs.length
+    requires state.length >= 128u64
     requires rem_unvisited <= 128u64
     terminates by 65u64 * rem_unvisited + sp
 {
@@ -254,7 +255,7 @@ public machine sort_level(
                     };
                     work_idx[0u64] = arg_symbol_or_expr;
                     work_phase[0u64] = 0u64;
-                    let ok: bool = eval_level_stack(exprs, binders, work_idx, work_phase, 1u64, vals, @mutable state, init_rem);
+                    let ok: bool = eval_level_stack(exprs, binders, work_idx, work_phase, 1u64, vals, @mutable state [..], init_rem);
                     match ok {
                         true -> vals[arg_symbol_or_expr],
                         false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
@@ -306,11 +307,12 @@ machine is_math_term_loop(
     nodes: @[MathTermNode],
     stack: @mutable [u64],
     sp: u64,
-    visited: @mutable [bool; 128],
+    visited: @mutable [bool],
     rem_unvisited: u64
 ) -> bool
     requires stack.length <= 64u64
     requires sp <= stack.length
+    requires visited.length >= 128u64
     requires rem_unvisited <= 128u64
     terminates by 65u64 * rem_unvisited + sp
 {
@@ -396,7 +398,7 @@ public machine is_mathematical_term(
                 false -> 128u64
             };
             stack[0u64] = root;
-            is_math_term_loop(nodes, stack, 1u64, @mutable visited, init_rem)
+            is_math_term_loop(nodes, stack, 1u64, @mutable visited[..], init_rem)
         }
     }
 }

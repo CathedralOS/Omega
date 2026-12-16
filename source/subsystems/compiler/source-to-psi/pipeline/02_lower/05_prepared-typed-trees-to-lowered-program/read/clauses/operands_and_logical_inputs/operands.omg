@@ -183,17 +183,17 @@ public data EnvelopeCheckInput [copy] {
 }
 
 public machine find_slot_by_symbol_loop(
-    slots: @[FormalSlot; 8],
+    slots: @[FormalSlot],
     slot_count: u64,
     index: u64,
     symbol: u64
 ) -> u64
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= slots.length
+    terminates by slots.length - index
 {
-    // Returns slot index, or 8 if not found.
-    match index >= slot_count || index >= 8u64 {
-        true -> 8u64,
+    // Returns slot index, or slots.length if not found.
+    match index >= slot_count || index >= slots.length {
+        true -> slots.length,
         false ->
             match slots[index].symbol == symbol {
                 true -> index,
@@ -203,7 +203,7 @@ public machine find_slot_by_symbol_loop(
 }
 
 public machine resolve_formal_operand(
-    slots: @[FormalSlot; 8],
+    slots: @[FormalSlot],
     slot_count: u64,
     symbol: u64,
     expected_type: u64,
@@ -212,7 +212,7 @@ public machine resolve_formal_operand(
     require_borrowed: bool
 ) -> FormalResolveResult {
     let pos: u64 = find_slot_by_symbol_loop(slots, slot_count, 0u64, symbol);
-    match pos >= 8u64 {
+    match pos >= slots.length {
         true -> FormalResolveResult {
                 status: op_unserved(),
                 error_code: 1u64,
@@ -288,22 +288,22 @@ public machine check_clause_operation_envelope(
 }
 
 public machine fill_struct_fields_loop(
-    authored: @[AuthoredField; 8],
+    authored: @[AuthoredField],
     authored_count: u64,
     declared_count: u64,
     index: u64,
-    filled: @mutable [bool; 8],
-    out_terms: @mutable [u64; 8]
+    filled: @mutable [bool],
+    out_terms: @mutable [u64]
 ) -> u64
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= authored.length
+    terminates by authored.length - index
 {
     // Returns 0 = ok, 10 = wrong case/out-of-range, 11 = duplicate field.
-    match index >= authored_count || index >= 8u64 {
+    match index >= authored_count || index >= authored.length {
         true -> 0u64,
         false -> {
             let f: AuthoredField = authored[index];
-            match !f.belongs_to_case || (f.field_pos >= declared_count) || (f.field_pos >= 8u64) {
+            match !f.belongs_to_case || (f.field_pos >= declared_count) || (f.field_pos >= filled.length) || (f.field_pos >= out_terms.length) {
                 true -> 10u64,
                 false ->
                     match filled[f.field_pos] {
@@ -320,18 +320,18 @@ public machine fill_struct_fields_loop(
 }
 
 public machine count_filled_fields_loop(
-    filled: @[bool; 8],
+    filled: @[bool],
     declared_count: u64,
     index: u64,
     acc: u64
 ) -> u64
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= filled.length
+    terminates by filled.length - index
 {
-    match index >= declared_count || index >= 8u64 {
+    match index >= declared_count || index >= filled.length {
         true -> acc,
         false -> {
-            let next: u64 = match filled[index] && (acc < 8u64) {
+            let next: u64 = match filled[index] && (acc < filled.length) {
                 true -> acc + 1u64,
                 false -> acc
             };
@@ -344,19 +344,19 @@ public machine lower_clause_struct_literal(
     has_omitted_or_hidden: bool,
     has_erased_fields: bool,
     declared_count: u64,
-    authored: @[AuthoredField; 8],
+    authored: @[AuthoredField],
     authored_count: u64,
-    out_terms: @mutable [u64; 8]
+    out_terms: @mutable [u64]
 ) -> StructLiteralResult {
     match has_omitted_or_hidden || has_erased_fields {
         true -> StructLiteralResult { status: op_unserved(), error_code: 20u64, filled_count: 0u64 },
         false -> {
             mutable filled: [bool; 8];
-            let rc: u64 = fill_struct_fields_loop(authored, authored_count, declared_count, 0u64, @mutable filled, out_terms);
+            let rc: u64 = fill_struct_fields_loop(authored, authored_count, declared_count, 0u64, @mutable filled[..], out_terms);
             match rc != 0u64 {
                 true -> StructLiteralResult { status: op_reject(), error_code: rc, filled_count: 0u64 },
                 false -> {
-                    let count: u64 = count_filled_fields_loop(@filled, declared_count, 0u64, 0u64);
+                    let count: u64 = count_filled_fields_loop(@filled[..], declared_count, 0u64, 0u64);
                     match count < declared_count {
                         true -> StructLiteralResult { status: op_reject(), error_code: 12u64, filled_count: count },
                         false -> StructLiteralResult { status: op_ok(), error_code: 0u64, filled_count: count }
@@ -376,15 +376,15 @@ public machine applied_op_eq(
 }
 
 public machine applied_table_contains_loop(
-    table: @[AppliedOpRecord; 8],
+    table: @[AppliedOpRecord],
     count: u64,
     index: u64,
     candidate: AppliedOpRecord
 ) -> bool
-    requires index <= 8u64
-    terminates by 8u64 - index
+    requires index <= table.length
+    terminates by table.length - index
 {
-    match index >= count || index >= 8u64 {
+    match index >= count || index >= table.length {
         true -> false,
         false ->
             match applied_op_eq(table[index], candidate) {
@@ -395,16 +395,16 @@ public machine applied_table_contains_loop(
 }
 
 public machine record_applied_identity_op(
-    table: @mutable [AppliedOpRecord; 8],
+    table: @mutable [AppliedOpRecord],
     count: @mutable u64,
     candidate: AppliedOpRecord
 ) -> DedupResult {
     let cur: u64 = $count;
     // Check existence before committing/allocating a new domain list.
-    match applied_table_contains_loop(@$table, cur, 0u64, candidate) {
+    match applied_table_contains_loop(@table[..], cur, 0u64, candidate) {
         true -> DedupResult { inserted: false, total_count: cur },
         false ->
-            match cur < 8u64 {
+            match cur < table.length {
                 true -> {
                     table[cur] = candidate;
                     $count = cur + 1u64;
@@ -480,21 +480,21 @@ machine math_prefix_err(
 // `required_params[req_idx..]` elementwise.
 // Returns 0 = ok, 35 = dependent formal (unserved), 37 = signature mismatch (reject).
 machine check_remaining_domains_loop(
-    formals: @[MathFormalParam; 8],
+    formals: @[MathFormalParam],
     formal_count: u64,
     formal_idx: u64,
-    required_params: @[u64; 8],
+    required_params: @[u64],
     req_idx: u64
 ) -> u64
-    requires formal_count <= 8u64
+    requires formal_count <= formals.length
     requires formal_idx <= formal_count
-    requires req_idx <= 8u64
+    requires req_idx <= required_params.length
     terminates by formal_count - formal_idx
 {
     match formal_idx >= formal_count {
         true -> 0u64,
         false ->
-            match req_idx >= 8u64 {
+            match req_idx >= required_params.length {
                 true -> 37u64,
                 false -> {
                     let formal: MathFormalParam = formals[formal_idx];
@@ -515,12 +515,13 @@ machine check_remaining_domains_loop(
 // value types into `out_supplied_domains[0..actual_count]`.
 // Returns 0 = ok, 35 = dependent formal (unserved).
 machine collect_supplied_domains_loop(
-    formals: @[MathFormalParam; 8],
+    formals: @[MathFormalParam],
     actual_count: u64,
     index: u64,
-    out_supplied_domains: @mutable [u64; 8]
+    out_supplied_domains: @mutable [u64]
 ) -> u64
-    requires actual_count <= 8u64
+    requires actual_count <= formals.length
+    requires actual_count <= out_supplied_domains.length
     requires index <= actual_count
     terminates by actual_count - index
 {
@@ -544,9 +545,9 @@ machine collect_supplied_domains_loop(
 // when used in a mathematical context expecting a callable value.
 public machine validate_mathematical_prefix(
     input: MathPrefixInput,
-    formals: @[MathFormalParam; 8],
-    required_params: @[u64; 8],
-    out_supplied_domains: @mutable [u64; 8]
+    formals: @[MathFormalParam],
+    required_params: @[u64],
+    out_supplied_domains: @mutable [u64]
 ) -> MathPrefixResult {
     let eligible: bool = input.expected_is_callable && input.in_mathematical_context && input.has_definition && input.has_definition_body && input.binders_empty
         && !input.has_application;
@@ -567,7 +568,7 @@ public machine validate_mathematical_prefix(
                                     match non_direct {
                                         true -> math_prefix_err(op_reject(), 33u64),
                                         false ->
-                                            match input.formal_count > 8u64 || input.actual_count > input.formal_count {
+                                            match input.formal_count > formals.length || input.actual_count > input.formal_count || input.actual_count > out_supplied_domains.length {
                                                 true -> math_prefix_err(op_reject(), 34u64),
                                                 false ->
                                                     match !input.result_is_ordinary {
@@ -627,13 +628,15 @@ public machine validate_mathematical_prefix(
 }
 
 machine check_prefix_body_args_loop(
-    supplied_domains: @[u64; 8],
-    arg_has_result: @[bool; 8],
-    arg_result_types: @[u64; 8],
+    supplied_domains: @[u64],
+    arg_has_result: @[bool],
+    arg_result_types: @[u64],
     count: u64,
     index: u64
 ) -> u64
-    requires count <= 8u64
+    requires count <= supplied_domains.length
+    requires count <= arg_has_result.length
+    requires count <= arg_result_types.length
     requires index <= count
     terminates by count - index
 {
@@ -650,12 +653,12 @@ machine check_prefix_body_args_loop(
 // Mirrors proof-body argument type verification in `read/bodies/expressions/read.rs`:
 // each lowered prefix argument must have `argument.result == Some(domain)`.
 public machine validate_mathematical_prefix_body_args(
-    supplied_domains: @[u64; 8],
-    arg_has_result: @[bool; 8],
-    arg_result_types: @[u64; 8],
+    supplied_domains: @[u64],
+    arg_has_result: @[bool],
+    arg_result_types: @[u64],
     count: u64
 ) -> u64 {
-    match count > 8u64 {
+    match count > supplied_domains.length || count > arg_has_result.length || count > arg_result_types.length {
         true -> op_reject(),
         false -> check_prefix_body_args_loop(supplied_domains, arg_has_result, arg_result_types, count, 0u64)
     }
