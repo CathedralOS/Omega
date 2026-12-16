@@ -5,6 +5,7 @@ use {build_entry}/host/dependency_requests.omg as requests;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {build_entry}/host/staged_children.omg as children;
 use {build_entry}/host/successor_plan.omg as joined;
+use {build_entry}/host/successor_return.omg as predecessor;
 use commands/packages/toolchain.omg;
 use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
@@ -509,6 +510,7 @@ machine failure(
 
 public data BuildInputResult [copy] {
     case InvalidSelection;
+    case UnsupportedSuccessor;
     case Capacity;
     case ParseFailed(source_id: u64, error: |syntax|::ParseResult);
     case Resolution(result: |resolver|::ModuleResult);
@@ -565,12 +567,16 @@ machine follow(
     terminates?
     crashes? Trap
 {
+    mutable unsupported: bool = false;
     let length: u64 = match outcome {
         BuildInputResult::Activation { result } ->
             match result {
-                |initial|::Invocation::Completed { destination,.. } ->
+                |initial|::Invocation::Completed { destination, proof, tests_disabled,.. } ->
                     match destination {
-                        |returned|::Destination::Successor { length as size } -> size,
+                        |returned|::Destination::Successor { length as size } -> {
+                            unsupported = !|predecessor|::supports(@runtime.dependencies.host, proof, tests_disabled);
+                            size
+                        },
                         _ -> 0
                     },
                 _ -> 0
@@ -581,6 +587,7 @@ machine follow(
     // successor cannot execute until its incoming libraries have joined.
     let pending: u64 = |installed|::pending(@runtime.dependencies);
     transition {
+        unsupported -> BuildInputResult::UnsupportedSuccessor,
         length == 0 || pending != 0 -> outcome,
         length > runtime.product_text.length -> BuildInputResult::Capacity,
         _ -> {
@@ -971,6 +978,7 @@ public machine report_build_input_error(
         BuildLocation::Unknown ->
             match outcome {
                 BuildInputResult::ReceiverRefused { .. } -> source_error(command, "", "", "", "", reason),
+                BuildInputResult::UnsupportedSuccessor -> source_error(command, "Terminal Build `build` failed: ", "", "", "", reason),
                 BuildInputResult::Activation { result } -> report_activation(command, path, result, product_text, reason),
                 _ -> source_error(command, "", path, "", ": ", reason)
             },
@@ -1048,6 +1056,7 @@ machine build_input_error(
 ) -> @[u8] {
     transition outcome {
         BuildInputResult::InvalidSelection -> "invalid Build source selection",
+        BuildInputResult::UnsupportedSuccessor -> "this interpreted successor has an unsupported executable selection or setting",
         BuildInputResult::Capacity -> "Build sources exceed hosted storage",
         BuildInputResult::ParseFailed { error,.. } ->
             match error {

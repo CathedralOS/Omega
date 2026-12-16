@@ -1,3 +1,4 @@
+use host/successor_return.omg as predecessor;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as scope;
@@ -232,6 +233,35 @@ public machine test_bundled_name_prefix_mismatch_retires_the_previous_successor_
     };
     check(plan.status != |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_NONE && plan.dependency_count == 0);
     check(buffers.work.pending == 0 && buffers.work.used == 0 && !buffers.host.issued[0].prepared);
+}
+
+public machine test_successor_checks_executed_selections_and_returned_settings(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap
+{
+    let absent: |receiver|::ProofLimit = |receiver|::ProofLimit::Absent;
+    |tickets|::begin(@mutable buffers.host.roots, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
+    // The static companion may include sites that never ran.
+    buffers.host.roots.root_count = 1;
+    buffers.host.roots.group_sites = 1;
+    buffers.host.roots.native_sites = 1;
+    buffers.host.roots.provider_count = 1;
+    check(|predecessor|::supports(@buffers.host, absent, false));
+    check(|predecessor|::supports(@buffers.host, |receiver|::ProofLimit::Terms { value: 64 }, false));
+    check(!|predecessor|::supports(@buffers.host, |receiver|::ProofLimit::Terms { value: 63 }, false));
+    check(!|predecessor|::supports(@buffers.host, absent, true));
+    buffers.host.roots.committed = 1;
+    check(!|predecessor|::supports(@buffers.host, absent, false));
+    buffers.host.roots.committed = 0;
+    buffers.host.roots.native_count = 1;
+    check(!|predecessor|::supports(@buffers.host, absent, false));
+    buffers.host.roots.native_count = 0;
+    buffers.host.roots.group_count = 1;
+    check(!|predecessor|::supports(@buffers.host, absent, false));
+    |tickets|::begin(@mutable buffers.host.roots, |tickets|::Owner { .. }, |tickets|::Receiver { .. });
+    check(|predecessor|::supports(@buffers.host, absent, false));
 }
 
 public machine test_plain_registration_still_requires_valid_target_and_issued_child(
