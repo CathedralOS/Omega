@@ -5251,12 +5251,15 @@ public machine test_constructor_reserves_the_last_place_result_and_field_togethe
     let fields: u64 = |canon|::CANONICAL_MAX_RECORD_FIELD_INITS;
     // Each of 626 imports needs an inner and outer constructor, and
     // the 1,276 fixed arrays also produce results. Include 142 syscalls.
-    require_ok(results >= 2670 && places >= 2670 && fields >= 2044);
+    // Their views and field copies also produce structural results.
+    // The system Build exhausts 4096 slots during publication.
+    require_ok(results > 4096 && places == results && fields >= 2044);
     bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
         id: 1,
         shape_tag: |stype|::TAG_RECORD_PACKED,
         multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
         field_count: 1,
+        descriptor_cleanup: true,
         ..
     };
     bufs.input.structural_types[1] = |canon|::make_primitive_scalar_type_spec(
@@ -5294,6 +5297,15 @@ public machine test_constructor_reserves_the_last_place_result_and_field_togethe
     bufs.input.struct_op_result_count = results;
     require_ok(|canon|::push_constructor(@mutable bufs.input, 1, 1, 0, fields - 1, 1) == 0);
     require_ok(bufs.input.op_count == 0 && bufs.input.struct_op_count == 0 && bufs.input.structural_place_count == places - 1);
+    // A whole copy must reserve its own last place and result just
+    // like the array and wrapper below.
+    bufs.input.struct_op_result_count = results - 1;
+    require_ok(|canon|::push_field_copy(@mutable bufs.input, 1, 1, 1, 0, 0, |decl_tags|::ACCESS_OWNED) == places);
+    require_ok(bufs.input.struct_op_results[results - 1].place_id == places && bufs.input.struct_ops[0].result_idx as u64 == results - 1);
+    require_ok(|canon|::push_field_copy(@mutable bufs.input, 2, 1, 1, 0, 0, |decl_tags|::ACCESS_OWNED) == 0);
+    require_ok(bufs.input.op_count == 1 && bufs.input.struct_op_count == 1);
+    bufs.input.op_count = 0;
+    bufs.input.struct_op_count = 0;
     bufs.input.structural_place_count = places - 2;
     bufs.input.struct_op_result_count = results - 2;
     let array: u64 = |canon|::push_fixed_array(@mutable bufs.input, 1, 3, 0, 1);

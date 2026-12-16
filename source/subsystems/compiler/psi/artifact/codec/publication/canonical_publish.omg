@@ -110,7 +110,9 @@ public const CANONICAL_MAX_EXTERNAL_EXITS: u64 = 32u64;
 public const CANONICAL_MAX_MACHINE_PARAM_ORDER: u64 = 512u64;
 // These tables span the module. A native import constructs both the
 // locator and its wrapper. The string literals also occupy places.
-public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 4096u64;
+// A borrowed field copy needs a place and result too. It can
+// coexist with the literal, locator and import being constructed.
+public const CANONICAL_MAX_STRUCTURAL_PLACES: u64 = 8192u64;
 public const CANONICAL_MAX_STRUCTURAL_PARAMS: u64 = 512u64;
 // The system Build alone supplies over 20,000 locator bytes. Every
 // occurrence needs an operand, including repeated references to one value.
