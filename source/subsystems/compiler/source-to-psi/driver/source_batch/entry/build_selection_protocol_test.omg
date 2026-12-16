@@ -130,6 +130,7 @@ public machine test_product_calls_commit_by_ordinary_arity()
     product("machine f(b: @mutable Plan, t: Target) { Build::select_provider::<|app|::Contract, |app|::Provider>(b, t); }", "select_provider_option", 0);
     product("machine f(b: @mutable Plan, t: Target) { Build::select_provider::<|app|::Contract, |app|::Provider>(b, t, 9u64); }", "select_provider", 0);
     product("machine f(b: @mutable Plan) -> Service { Build::service::<|app|::Channel>(b) }", "describe_service", 0);
+    product("machine f(b: @mutable Plan) -> Service { Build::service::<|app|::Channel<u64>>(b) }", "describe_service", 0);
 }
 
 public machine test_service_requires_a_boundary_when_supplied_by_build()
@@ -432,9 +433,9 @@ machine verify_pages(
                             };
                             match row.route.kind == |side|::CALL_PRODUCT && row.route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION {
                                 true -> {
-                                    let subject: |types|::ProviderOperand = row.provider.subject;
-                                    let supplied: |types|::ProviderOperand = row.provider.provider;
-                                    check(row.provider.source_span.source_id == 0 && row.provider.source_span.span.end < subject.written.start);
+                                    let subject: |types|::ProductOperand = row.operands.subject;
+                                    let supplied: |types|::ProductOperand = row.operands.provider;
+                                    check(row.operands.source_span.source_id == 0 && row.operands.source_span.span.end < subject.written.start);
                                     check(subject.written.start < subject.written.end && subject.written.end < supplied.written.start);
                                     check(supplied.written.start < supplied.written.end && supplied.written.end <= entry.length);
                                     check(!subject.applied && |side|::name_equals(@typed.selection_names, subject.name, "|app|::Contract"));
@@ -458,7 +459,29 @@ machine verify_pages(
                                         }
                                     };
                                 },
-                                false -> check(row.provider.subject.name == 0 && row.provider.provider.name == 0)
+                                false ->
+                                    match row.route.kind == |side|::CALL_PRODUCT && row.route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION {
+                                        true -> {
+                                            let service: |types|::ProductOperand = row.operands.subject;
+                                            check(row.operands.provider.name == 0 && row.operands.source_span.source_id == 0);
+                                            check(row.operands.source_span.span.end < service.written.start && service.written.start < service.written.end
+                                                && service.written.end <= entry.length);
+                                            match local == 0 {
+                                                true -> check(|side|::name_equals(@typed.selection_names, service.name, "|app|::Channel")),
+                                                false -> check(|side|::name_equals(@typed.selection_names, service.name, "LocalService"))
+                                            };
+                                            match service.applied {
+                                                true -> check(service.written.end - service.written.start == "|app|::Channel<u64>".length),
+                                                false ->
+                                                    check(|side|::name_equals(
+                                                        @typed.selection_names,
+                                                        service.name,
+                                                        @entry[service.written.start..service.written.end]
+                                                    ))
+                                            }
+                                        },
+                                        false -> check(row.operands.subject.name == 0 && row.operands.provider.name == 0)
+                                    }
                             };
                             match row.route.kind {
                                 |side|::CALL_ROOT_PATH -> check(row.names.count == 2 && row.values.count == 0),

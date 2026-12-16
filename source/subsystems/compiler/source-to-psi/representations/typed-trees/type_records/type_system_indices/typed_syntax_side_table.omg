@@ -239,23 +239,25 @@ public data RootBindingRequest [copy] {
 
 // The name indexes selection_names. The source range ends at the argument
 // delimiter, preserving applied arguments that the path alone cannot name.
-public data ProviderOperand [copy] {
+public data ProductOperand [copy] {
     name: u32;
     written: |rel|::SyntaxSpan;
     applied: bool;
 }
 
-public data ProviderRequest [copy] {
+// Service descriptions retain one subject. Provider selections also
+// designate an implementation. Both are resolved in Product scope.
+public data ProductOperands [copy] {
     source_span: |rel|::SyntaxSourceSpan;
-    subject: ProviderOperand;
-    provider: ProviderOperand;
+    subject: ProductOperand;
+    provider: ProductOperand;
 }
 
 // Keep page handles for preparation and durable Product operands.
 // Only the builder and runtime values are evaluated.
 public data BuildSelection [copy] {
     root: RootBindingRequest;
-    provider: ProviderRequest;
+    operands: ProductOperands;
     route: |symbols|::CallRoute;
     protocol: u8;
     // The supplied boundary declaration. Zero leaves a service name
