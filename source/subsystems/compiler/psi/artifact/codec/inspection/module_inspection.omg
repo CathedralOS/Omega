@@ -28,6 +28,8 @@ public data ModuleSummary [copy] {
     identity_count: u64;
     identity_start: u64;
     next_semantic_table: u64;
+    // Immediately after the live identities. Includes empty hash slots.
+    evidence_index_size: u64;
     seal_count: u64;
     matched_seal_count: u64;
     counts: |catalog|::ModuleSectionCounts;
@@ -100,7 +102,22 @@ public machine read(
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ModuleInspection {
     mutable goals: [|evidence|::GoalLink; 8192];
-    match |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, @mutable goals[..]) {
+    read_indexed(bytes, limits, identities, declaration_scratch, metadata, tables, @mutable goals[..])
+}
+
+// Body readers retain the matched goal links alongside the catalog.
+// The identity prefix and the parallel key and goal spans belong to
+// one ModuleSummary and remain live until the next read.
+public machine read_indexed(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    goals: @mutable [|evidence|::GoalLink]
+) -> ModuleInspection {
+    match |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, goals) {
         |records|::InspectionRecords::PendingModuleValidation { layout } -> {
             let start: u64 = layout.sections.semantic_start;
             let len: u64 = layout.sections.semantic_len;
@@ -125,13 +142,13 @@ public machine read(
                             let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
                             transition {
                                 charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
-                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > 8192u64 ->
+                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > goals.length ->
                                     ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
                                 _ ->
                                     close_module(
                                         bytes,
                                         @bytes[start..start + len],
-                                        @mutable goals[..],
+                                        goals,
                                         layout,
                                         charged.account,
                                         identities,
@@ -212,6 +229,7 @@ machine close_module(
                     identity_count: layout.identity_count,
                     identity_start: layout.identity_start,
                     next_semantic_table: layout.next_semantic_table,
+                    evidence_index_size: size,
                     seal_count: layout.seal_count,
                     matched_seal_count: sites.matched,
                     counts: module.counts,

@@ -24,6 +24,7 @@ use {omega_record_storage}/writer.omg as rw;
 use {omega_source_text}/source_text.omg as st;
 use publication/closed_module.omg as cm;
 use integer_evidence.omg as integer;
+use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as op;
 use envelope.omg as env;
 use inspection/inspection_records.omg as records;
@@ -1175,6 +1176,37 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
     require_ok(
         match |si|::read(@bufs.artifact[0u64..art_len], |cm|::default_load_limits(), @mutable bufs.scalar_params[..], @mutable bufs.scalar_ops[..]) {
             |si|::Inspection::UnsupportedShape -> true,
+            _ -> false
+        }
+    );
+
+    // The body stage needs both slots of the matched evidence index.
+    // A one-slot table cannot preserve this catalog's second hash slot.
+    mutable goals: [|evidence|::GoalLink; 2];
+    require_ok(is_record_refusal(
+        |mi|::read_indexed(
+            @bufs.artifact[..art_len],
+            |cm|::default_load_limits(),
+            @mutable bufs.identities[..],
+            @mutable bufs.declaration_scratch[..],
+            @mutable bufs.metadata,
+            @mutable bufs.tables,
+            @mutable goals[..1]
+        ),
+        REFUSAL_RESOURCE_LIMIT
+    ));
+    require_ok(
+        match |mi|::read_indexed(
+                @bufs.artifact[..art_len],
+                |cm|::default_load_limits(),
+                @mutable bufs.identities[..],
+                @mutable bufs.declaration_scratch[..],
+                @mutable bufs.metadata,
+                @mutable bufs.tables,
+                @mutable goals[..]
+            ) {
+            |mi|::ModuleInspection::Module { summary } ->
+                summary.evidence_index_size == 2 && summary.matched_seal_count == 1 && summary.work.used == exact_work_used,
             _ -> false
         }
     );
