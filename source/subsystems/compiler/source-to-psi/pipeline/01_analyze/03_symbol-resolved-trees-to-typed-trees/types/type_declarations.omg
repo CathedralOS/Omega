@@ -21,6 +21,7 @@ use {stage03_constructor_applications}/call_selection.omg as call_select;
 use {stage03_items_and_atomics}/items.omg as item_rules;
 use {stage03_type_reference_lowering}/arithmetic_and_constraint_subjects.omg as ref_arith;
 use {stage03_undeclared_type_names}/undeclared_type_names.omg as undecl;
+use types/build_prelude_types.omg as build_prelude;
 use types/type_packages_and_borrows.omg as pkg_bor;
 use types/implementation_values.omg;
 
@@ -183,7 +184,11 @@ public machine init_typed_side_table(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     |tside|::init_typed_side_table(typed);
-    extend_typed_side_table(resolved, typed, 0)
+    extend_typed_side_table(resolved, typed, 0);
+    match resolved.module_in_build_scope[0] && resolved.build_plan != |rside|::SYMBOL_NONE {
+        true -> |build_prelude|::seed_build_prelude_types(resolved, typed),
+        false -> {}
+    };
 }
 
 // A newly selected dependency may append declarations to a live module.
@@ -308,17 +313,18 @@ public machine policy_integer_parameter(
     ty: u32
 ) -> bool {
     transition {
-        |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_GENERIC_PARAM ||
-        !installed_numeric_policy(typed, resolved.active_module) -> false,
+        |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_GENERIC_PARAM || !installed_numeric_policy(typed, resolved.active_module) -> false,
         _ -> {
             let binder: u32 = |tside|::type_data_a(@typed.pool, ty);
             let owner: u32 = parent(resolved, binder);
-            lookup_symbol_kind(resolved, owner) == |rside|::KIND_MACHINE &&
-                parent(resolved, owner) == resolved.active_module
+            lookup_symbol_kind(resolved, owner) == |rside|::KIND_MACHINE && parent(resolved, owner) == resolved.active_module
         }
     }
 
-    machine parent(symbols: @|rside|::ResolvedSyntaxSideTable, symbol: u32) -> u32 {
+    machine parent(
+        symbols: @|rside|::ResolvedSyntaxSideTable,
+        symbol: u32
+    ) -> u32 {
         let id: u64 = symbol as u64;
         transition {
             id == 0 || id > symbols.symbol_parent.length -> |rside|::SYMBOL_NONE,
@@ -348,7 +354,8 @@ machine constrained_type(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     transition {
-        slot >= resolved.type_syms.length || |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_b(@typed.pool, carrier) == 0 -> carrier,
+        slot >= resolved.type_syms.length || |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_b(@typed.pool, carrier) == 0 ->
+            carrier,
         _ -> {
             let domain: u32 = resolved.type_syms[slot];
             transition {
