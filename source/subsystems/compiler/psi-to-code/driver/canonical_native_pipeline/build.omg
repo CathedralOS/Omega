@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use canonical_native_pipeline_test.omg as test;
+use saved_psi_pipeline_test.omg as saved_test;
 use zeroed_record_fields_test.omg as record_test;
 use trapping_integer_test.omg as integer_test;
 use psiart_multifunc_bridge_test.omg as multifunc_test;
@@ -46,5 +47,6 @@ machine build(
     _ = builder.tests.group::<|record_test|::RecordFieldTests::run, |record_test|::with_record_field_bufs>();
     _ = builder.tests.group::<|integer_test|::TrappingIntegerTests::run, |integer_test|::with_integer_bufs>();
     _ = builder.tests.group::<|test|::CanonicalNativePipelineTests::run, |test|::with_canonical_native_bufs>();
+    _ = builder.tests.group::<|saved_test|::SavedPsiPipelineTests::run, |test|::with_canonical_native_bufs>();
     _ = builder.tests.group::<|multifunc_test|::PsiartMultifuncBridgeTests::run, |multifunc_test|::with_psiart_multifunc_bufs>();
 }
