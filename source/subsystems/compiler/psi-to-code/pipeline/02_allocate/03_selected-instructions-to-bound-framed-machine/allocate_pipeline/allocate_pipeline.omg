@@ -1363,7 +1363,7 @@ machine publish_parameter_moves(
     index: u64,
     mask: u8
 ) -> u8
-    requires function_index < 8u64 && index <= 8u64
+    requires function_index < |bound_ir|::MAX_BOUND_FUNCTIONS && index <= 8u64
     terminates by 8u64 - index
 {
     transition index < 8u64 && (state.graph.parameters[0] & (1u64 << index)) != 0u64 {
