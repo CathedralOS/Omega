@@ -1,4 +1,5 @@
 use build_imports.omg as authored;
+use local_sources.omg;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use prelude_sources.omg as prelude;
 use {source_admission}/custody.omg;
@@ -845,4 +846,127 @@ public machine test_reserve_successor_paths_without_activating_imports()
     require_true(|authored|::local_slot(@future, "product.omg") == 0);
     require_true(|authored|::local_slot(@future, "lib/shared.omg") == 1);
     require_true(|authored|::local_slot(@future, "shared.omg") == future.local_count);
+}
+
+// Fill the 12 KiB pool through ordinary reservations without exhausting
+// the 128 local slots. Each path has a different prefix. The first path
+// is shortened to leave exactly enough space for the final product.omg.
+machine fill_path_pool(
+    imports: @mutable |authored|::EntryImports
+)
+    crashes? Trap
+{
+    mutable stem: [u8; 124];
+    initialize(@mutable stem[..], 0);
+    fill(imports, @mutable stem, 0);
+    require_true(imports.used +| 11 == imports.paths.length);
+    require_true(|authored|::enqueue_local("product", imports) == 96);
+    require_true(imports.used == imports.paths.length && imports.local_count == 97);
+
+    machine initialize(
+        text: @mutable [u8],
+        i: u64
+    )
+        requires i <= text.length
+        terminates by text.length - i
+    {
+        transition i < text.length {
+            false -> {},
+            true -> {
+                text[i] = 97;
+                initialize(text, i + 1)
+            }
+        }
+    }
+
+    machine fill(
+        input: @mutable |authored|::EntryImports,
+        path: @mutable [u8; 124],
+        i: u64
+    )
+        requires i <= 96
+        terminates by 96 - i
+        crashes? Trap
+    {
+        transition i < 96 {
+            false -> {},
+            true -> {
+                path[i] = 98;
+                let length: u64 = match i == 0 {
+                    true -> 113 -| input.used,
+                    false -> 124
+                };
+                transition length > 0 && length <= path.length {
+                    false -> {
+                        crash Trap;
+                    },
+                    true -> {
+                        require_true(|authored|::enqueue_local(@path[..length], input) == i);
+                        fill(input, path, i + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine test_repeated_successor_does_not_need_another_copy_of_its_path()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    mutable future: |authored|::EntryImports = |authored|::EntryImports { capture_only: true, .. };
+    fill_path_pool(@mutable future);
+    require_true(|authored|::enqueue_local("product", @mutable future) == 96);
+    let local: [|ids|::Identifier; 1] = [name(4, 11)];
+    require_true(|authored|::request("use product.omg as other;", 0, 1, |ids|::Identifier { .. }, @local[..], 0, @mutable future));
+    require_true(|authored|::enqueue_local("produce", @mutable future) == |authored|::IMPORT_CAPACITY);
+    require_true(|authored|::enqueue_local("product.omg", @mutable future) == |authored|::IMPORT_CAPACITY);
+    require_true(|authored|::local_slot(@future, "product.omg") == 96);
+    require_true(|authored|::local_slot(@future, "product") == 97);
+    require_true(future.count == 0 && future.local_count == 97 && future.used == future.paths.length);
+    require_true(!|local_sources|::request("use product.omg;", 0, 1, |ids|::Identifier { .. }, @local[..], 0, @mutable future));
+
+    // A retained spelling must still pass the same checks as a new path.
+    future.paths[12287] = 120;
+    require_true(|authored|::enqueue_local("product", @mutable future) == |authored|::IMPORT_CAPACITY);
+    future.paths[12287] = 103;
+    future.paths[12277] = 47;
+    require_true(|authored|::enqueue_local("/roduct", @mutable future) == |authored|::IMPORT_CAPACITY);
+    require_true(future.count == 0 && future.local_count == 97 && future.used == future.paths.length);
+}
+
+public machine test_full_path_pool_keeps_root_and_alias_occurrences_distinct()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    mutable input: |authored|::EntryImports;
+    require_true(|local_sources|::begin("main.omg", @mutable input));
+    fill_path_pool(@mutable input);
+    let member: [|ids|::Identifier; 1] = [name(4, 11)];
+    let root: [|ids|::Identifier; 1] = [name(4, 8)];
+    require_true(|local_sources|::request("use product.omg as a;", 0, 1, |ids|::Identifier { .. }, @member[..], 0, @mutable input));
+    require_true(|local_sources|::request("use product.omg as b;", 0, 1, |ids|::Identifier { .. }, @member[..], 1, @mutable input));
+    require_true(|local_sources|::request("use main.omg;", 0, 1, |ids|::Identifier { .. }, @root[..], 2, @mutable input));
+    require_true(!|local_sources|::request("use another.omg;", 0, 1, |ids|::Identifier { .. }, @member[..], 3, @mutable input));
+    require_true(|authored|::enqueue_local("main", @mutable input) == |authored|::IMPORT_CAPACITY);
+    require_true(input.count == 3 && input.local_count == 97 && input.used == input.paths.length);
+    require_true(input.edges[0].ordinal == 0 && input.edges[1].ordinal == 1 && input.edges[2].ordinal == 2);
+    require_true(input.edges[2].target in |authored|::Target::Entry);
+    require_true(
+        match input.edges[0].target {
+            |authored|::Target::Local { slot } -> slot == 96,
+            _ -> false
+        }
+    );
+    require_true(
+        match input.edges[1].target {
+            |authored|::Target::Local { slot } -> slot == 96,
+            _ -> false
+        }
+    );
+
+    // An existing path still needs a free edge for each new occurrence.
+    input.count = input.edges.length;
+    require_true(!|local_sources|::request("use product.omg;", 0, 1, |ids|::Identifier { .. }, @member[..], 3, @mutable input));
+    require_true(input.count == input.edges.length && input.local_count == 97 && input.used == input.paths.length);
 }
