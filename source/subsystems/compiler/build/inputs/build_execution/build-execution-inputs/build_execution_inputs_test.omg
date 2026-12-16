@@ -828,3 +828,21 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
         }
     }
 }
+
+public machine test_reserve_successor_paths_without_activating_imports()
+    satisfies BuildExecutionInputsTests::run
+    crashes? Trap
+{
+    mutable future: |authored|::EntryImports = |authored|::EntryImports { capture_only: true, .. };
+    require_true(|authored|::enqueue_local("product", @mutable future) == 0);
+    require_true(|authored|::enqueue_local("../escape", @mutable future) == |authored|::IMPORT_CAPACITY);
+    require_true(|authored|::enqueue_local("lib/shared", @mutable future) == 1);
+    let local: [|ids|::Identifier; 2] = [name(4, 7), name(8, 14)];
+    require_true(|authored|::request("use lib/shared.omg as other;", 0, 1, |ids|::Identifier { .. }, @local[..], 0, @mutable future));
+    let rooted: [|ids|::Identifier; 1] = [name(12, 19)];
+    require_true(|authored|::request("use {omega}/product.omg;", 0, 1, name(5, 10), @rooted[..], 1, @mutable future));
+    require_true(future.count == 0 && future.local_count == 2);
+    require_true(|authored|::local_slot(@future, "product.omg") == 0);
+    require_true(|authored|::local_slot(@future, "lib/shared.omg") == 1);
+    require_true(|authored|::local_slot(@future, "shared.omg") == future.local_count);
+}

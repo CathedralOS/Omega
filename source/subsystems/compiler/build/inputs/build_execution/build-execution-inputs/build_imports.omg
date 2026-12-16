@@ -33,6 +33,7 @@ public data Occurrence [copy] {
 // Imports keep their original use ordinals. Repeated local paths select
 // one captured file regardless of the number of aliases.
 public data EntryImports [copy] {
+    capture_only: bool;
     edges: [Occurrence; IMPORT_CAPACITY];
     count: u64;
     paths: [u8; 12288];
@@ -69,7 +70,8 @@ machine request_in_scope(
     let end: u64 = root.source_span.span.end;
     transition {
         root.kind != |ids|::IDENT_KIND_MISSING && (!valid(source.length, source_id, generation, root) || start >= end || end > source.length) -> false,
-        root.kind != |ids|::IDENT_KIND_MISSING && start < end && end <= source.length && !|bytes|::bytes_equal(@source[start..end], "omega") ->
+        imports.capture_only && scope != |files|::SCOPE_BUILD -> false,
+        root.kind != |ids|::IDENT_KIND_MISSING && start < end && end <= source.length && (imports.capture_only || !|bytes|::bytes_equal(@source[start..end], "omega")) ->
             scope == |files|::SCOPE_BUILD,
         members.length == 0 || !valid_members(source.length, source_id, generation, members, 0) -> false,
         at >= imports.edges.length -> false,
@@ -172,6 +174,12 @@ machine copy_path(
     }
 }
 
+data Reservation [copy] {
+    case Invalid;
+    case Entry;
+    case Local(slot: u64);
+}
+
 machine local_path(
     name: @[u8],
     source_id: u64,
@@ -179,50 +187,87 @@ machine local_path(
     imports: @mutable EntryImports
 ) -> bool {
     let at: u64 = imports.count;
-    let used: u64 = imports.used;
-    let end: u64 = used +| name.length;
-    let limit: u64 = end +| 4;
-    let count: u64 = imports.local_count;
-    transition {
-        at >= imports.edges.length || count >= imports.local_paths.length -> false,
-        used >= end || end > imports.paths.length || end >= limit || used >= limit || used > imports.paths.length || limit > imports.paths.length || end - used != name.length || limit - end != 4 ->
-            false,
-        _ -> {
-            copy_path(@mutable imports.paths[used..end], name, 0);
-            copy_path(@mutable imports.paths[end..limit], ".omg", 0);
-            let relative: @[u8] = @imports.paths[used..limit];
-            let slot: u64 = find(@imports.paths[..used], @imports.local_paths[..count], relative, 0);
-            let entry: u64 = imports.entry_length;
+    transition at < imports.edges.length {
+        false -> false,
+        true -> {
+            let reserved: Reservation = reserve(name, imports);
             transition {
-                !|files|::is_normal_relative_omg(relative) || slot > count || entry > used -> false,
-                entry > 0 && entry <= imports.paths.length && |bytes|::bytes_equal(@imports.paths[..entry], relative) -> {
-                    imports.edges[at] = Occurrence {
-                        importer: Importer::Authored { source_id: source_id },
-                        ordinal: ordinal,
-                        target: Target::Entry
-                    };
-                    imports.count = at + 1;
-                    true
-                },
+                reserved in Reservation::Invalid -> false,
+                imports.capture_only -> true,
                 _ -> {
-                    match slot == count {
-                        true -> {
-                            imports.local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
-                            imports.used = limit;
-                            imports.local_count = count + 1;
-                        },
-                        false -> {}
+                    let target: Target = match reserved {
+                        Reservation::Local { slot } -> Target::Local { slot: slot },
+                        _ -> Target::Entry
                     };
                     imports.edges[at] = Occurrence {
                         importer: Importer::Authored { source_id: source_id },
                         ordinal: ordinal,
-                        target: Target::Local { slot: slot }
+                        target: target
                     };
                     imports.count = at + 1;
                     true
                 }
             }
         }
+    }
+}
+
+// Both import components and decoded successor paths use the same exact
+// relative spelling. A path reservation alone creates no import occurrence.
+public machine enqueue_local(
+    name: @[u8],
+    imports: @mutable EntryImports
+) -> u64 {
+    match reserve(name, imports) {
+        Reservation::Local { slot } -> slot,
+        _ -> IMPORT_CAPACITY
+    }
+}
+
+machine reserve(
+    name: @[u8],
+    imports: @mutable EntryImports
+) -> Reservation {
+    let used: u64 = imports.used;
+    let end: u64 = used +| name.length;
+    let limit: u64 = end +| 4;
+    let count: u64 = imports.local_count;
+    transition {
+        count > imports.local_paths.length -> Reservation::Invalid,
+        used >= end || end > imports.paths.length || end >= limit || used >= limit || used > imports.paths.length || limit > imports.paths.length || end - used != name.length || limit - end != 4 ->
+            Reservation::Invalid,
+        _ -> {
+            copy_path(@mutable imports.paths[used..end], name, 0);
+            copy_path(@mutable imports.paths[end..limit], ".omg", 0);
+            let relative: @[u8] = @imports.paths[used..limit];
+            let slot: u64 = local_slot(imports, relative);
+            let entry: u64 = imports.entry_length;
+            transition {
+                !|files|::is_normal_relative_omg(relative) || slot > count || entry > used -> Reservation::Invalid,
+                entry > 0 && entry <= imports.paths.length && |bytes|::bytes_equal(@imports.paths[..entry], relative) -> Reservation::Entry,
+                slot < count -> Reservation::Local { slot: slot },
+                count >= imports.local_paths.length -> Reservation::Invalid,
+                _ -> {
+                    imports.local_paths[count] = |custody|::TextSpan { start: used, len: limit - used };
+                    imports.used = limit;
+                    imports.local_count = count + 1;
+                    Reservation::Local { slot: count }
+                }
+            }
+        }
+    }
+}
+
+// A miss returns local_count. Malformed storage returns IMPORT_CAPACITY.
+public machine local_slot(
+    imports: @EntryImports,
+    relative: @[u8]
+) -> u64 {
+    let count: u64 = imports.local_count;
+    let used: u64 = imports.used;
+    transition count <= imports.local_paths.length && used <= imports.paths.length {
+        true -> find(@imports.paths[..used], @imports.local_paths[..count], relative, 0),
+        false -> IMPORT_CAPACITY
     }
 
     machine find(

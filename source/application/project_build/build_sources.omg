@@ -1,3 +1,7 @@
+use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
+use {build_entry}/build_entry.omg as entry;
+use {syntax_trees_text}/expressions/values.omg;
+use {cli_options}/subcommands.omg as tokens;
 use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/import_qualifiers.omg as qualifiers;
 use arguments/build_inputs.omg as capture;
 use project_build/local_build_imports.omg as local;
@@ -24,7 +28,20 @@ use {symbol_table}/source_selection.omg as sources;
 
 const FILE_CAPACITY: u64 = 1 + |prelude|::FILE_CAPACITY;
 
+public data Reservations {
+    requests: |authored|::EntryImports;
+    entries: [bool; |authored|::IMPORT_CAPACITY];
+}
+
+public data Successors {
+    reservations: Reservations;
+    pool: [u8; 2097152];
+    captured: |local|::Captured;
+}
+
 public data Workspace {
+    successors: Successors;
+    successor_page: |syntax|::ParsedText;
     pool: [u8; 1048576];
     requests: |authored|::EntryImports;
     captured: |local|::Captured;
@@ -60,7 +77,8 @@ machine copy_into(
 
 public machine retain(
     source: @[u8],
-    roots: @|parser|::ParsedRootItems,
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     workspace: @mutable Workspace
@@ -71,6 +89,11 @@ public machine retain(
     crashes? Trap
     crashes? Abort
 {
+    workspace.successors.reservations = Reservations {
+        requests: |authored|::EntryImports { capture_only: true, .. },
+        ..
+    };
+    workspace.successors.captured.used = 0;
     workspace.source_length = 0;
     workspace.retained = 0;
     workspace.requests = |authored|::EntryImports { .. };
@@ -78,7 +101,8 @@ public machine retain(
     workspace.files[0] = |custody|::SourceFile { .. };
     transition {
         source.length == 0 || source.length > workspace.pool.length -> |batch|::BatchResult::InvalidSource,
-        !page_imports(source, roots, 0, 1, @mutable workspace.requests, 0) -> |batch|::BatchResult::InvalidSource,
+        !scan_literals(source, parsed, 1, @mutable workspace.successors.reservations, 0) -> |batch|::BatchResult::PageCapacity,
+        !page_imports(source, @parsed.roots, 0, 1, @mutable workspace.requests, 0) -> |batch|::BatchResult::InvalidSource,
         _ -> {
             copy_into(@mutable workspace.pool[..], source, 0);
             workspace.source_length = source.length;
@@ -87,13 +111,18 @@ public machine retain(
                 false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable workspace.pool[..], source.length)
             };
             let result: |batch|::BatchResult = blocks? discover(prefix, inventory, workspace, 0);
-            match result {
+            transition result {
                 |batch|::BatchResult::Complete { count } -> {
-                    workspace.retained = count;
+                    transition blocks? capture_successors(logical_path, prefix, inventory, workspace, 0) {
+                        false -> |batch|::BatchResult::PageCapacity,
+                        true -> {
+                            workspace.retained = count;
+                            result
+                        }
+                    }
                 },
-                _ -> {}
-            };
-            result
+                _ -> result
+            }
         }
     }
 }
@@ -160,6 +189,8 @@ machine scan_pages(
                 start > workspace.pool.length || body.len > workspace.pool.length - start -> false,
                 !page_imports(@workspace.pool[start..start + body.len], @workspace.additional[index - 1].parsed.roots, index, (index + 1) as u32, @mutable workspace.requests, 0) ->
                     false,
+                !scan_literals(@workspace.pool[start..start + body.len], @workspace.additional[index - 1].parsed, (index + 1) as u32, @mutable workspace.successors.reservations, 0) ->
+                    false,
                 _ -> scan_pages(workspace, index + 1, end)
             }
         }
@@ -191,9 +222,182 @@ machine page_imports(
                     let end: u64 = begin +| count;
                     transition {
                         begin >= end || end > roots.members.length || end >(roots.used as u64) || end - begin != count -> false,
-                        !|qualifiers|::product_only(@roots.qualifiers, roots.imports[i], generation) && !|authored|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports) ->
+                        (imports.capture_only || !|qualifiers|::product_only(@roots.qualifiers, roots.imports[i], generation)) && !|authored|::request(source, source_id, generation, roots.imports[i].root, @roots.members[begin..end], i, imports) ->
                             false,
                         _ -> page_imports(source, roots, source_id, generation, imports, i + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Only parsed constructor fields may reserve successor entries. An unavailable
+// optional file remains absent. Neither a reservation nor its local imports
+// participate in the current Build's bindings.
+machine scan_literals(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    generation: u32,
+    future: @mutable Reservations,
+    index: u64
+) -> bool
+    requires index <= |values|::EXPRESSION_CAPACITY
+    terminates by |values|::EXPRESSION_CAPACITY - index
+{
+    let used: u64 = parsed.tokens.decoded_byte_len;
+    transition {
+        index == parsed.roots.tables.expressions.count -> true,
+        index >= |values|::EXPRESSION_CAPACITY || index >= parsed.roots.tables.expressions.nodes.length || used > parsed.tokens.decoded_bytes.length -> false,
+        _ -> {
+            let decoded: @[u8] = @parsed.tokens.decoded_bytes[..used];
+            let literal: |entry|::SuccessorLiteral = |entry|::successor_literal(source, decoded, @parsed.roots.tables.expressions, generation, index);
+            let ok: bool = match literal {
+                |entry|::SuccessorLiteral::Absent -> true,
+                |entry|::SuccessorLiteral::Present { start, end } -> {
+                    transition end >= 4 && start < end - 4 && end <= decoded.length {
+                        false -> false,
+                        true -> {
+                            let slot: u64 = |authored|::enqueue_local(@decoded[start..end - 4], @mutable future.requests);
+                            transition slot < future.entries.length {
+                                false -> false,
+                                true -> {
+                                    future.entries[slot] = true;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            transition ok {
+                false -> false,
+                true -> scan_literals(source, parsed, generation, future, index + 1)
+            }
+        }
+    }
+}
+
+machine capture_successors(
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable Workspace,
+    slot: u64
+) -> bool
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    transition {
+        slot == workspace.successors.reservations.requests.local_count -> true,
+        slot >= workspace.successors.reservations.requests.local_paths.length || slot >= workspace.successors.captured.files.length -> false,
+        _ -> {
+            let path: |custody|::TextSpan = workspace.successors.reservations.requests.local_paths[slot];
+            let first: u64 = path.start;
+            let end: u64 = first +| path.len;
+            transition {
+                first >= end || end > workspace.successors.reservations.requests.used || end > workspace.successors.reservations.requests.paths.length || end - first != path.len ->
+                    false,
+                _ -> {
+                    let result: |local|::Stored = blocks? capture_file(
+                        @workspace.successors.reservations.requests.paths[first..end],
+                        logical_path,
+                        prefix,
+                        inventory,
+                        @workspace.requests,
+                        @workspace.captured,
+                        @workspace.pool[..],
+                        workspace.source_length,
+                        @mutable workspace.successors.pool[..],
+                        @mutable workspace.successors.captured,
+                        slot
+                    );
+                    let ok: bool = match result {
+                        |local|::Stored::Capacity -> false,
+                        |local|::Stored::Unavailable -> {
+                            workspace.successors.captured.files[slot] = |custody|::SourceFile { .. };
+                            true
+                        },
+                        |local|::Stored::Present -> scan_successor(@mutable workspace.successors, @mutable workspace.successor_page, slot)
+                    };
+                    transition ok {
+                        false -> false,
+                        true -> blocks? capture_successors(logical_path, prefix, inventory, workspace, slot + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine capture_file(
+    name: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    active: @|authored|::EntryImports,
+    captured: @|local|::Captured,
+    bytes: @[u8],
+    length: u64,
+    pool: @mutable [u8],
+    future: @mutable |local|::Captured,
+    slot: u64
+) -> |local|::Stored
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let prior: u64 = |authored|::local_slot(active, name);
+    transition {
+        slot >= future.files.length || future.used > pool.length || length > bytes.length -> |local|::Stored::Capacity,
+        |tokens|::bytes_equal(name, logical_path) -> |local|::store(name, @bytes[..length], pool, future, slot),
+        prior == active.local_count -> blocks? |local|::read_file(inventory, prefix, name, pool, future, slot),
+        prior >= captured.files.length -> |local|::Stored::Capacity,
+        _ -> {
+            let span: |custody|::TextSpan = captured.files[prior].source;
+            let first: u64 = span.start;
+            let end: u64 = first +| span.len;
+            transition first <= end && end <= captured.used && end <= bytes.length && end - first == span.len {
+                false -> |local|::Stored::Capacity,
+                true -> |local|::store(name, @bytes[first..end], pool, future, slot)
+            }
+        }
+    }
+}
+
+machine scan_successor(
+    future: @mutable Successors,
+    page: @mutable |syntax|::ParsedText,
+    slot: u64
+) -> bool
+    crashes? Trap
+{
+    transition slot < future.captured.files.length {
+        false -> false,
+        true -> {
+            let span: |custody|::TextSpan = future.captured.files[slot].source;
+            let start: u64 = span.start;
+            let end: u64 = start +| span.len;
+            transition {
+                start > end || end > future.captured.used || end > future.pool.length || end - start != span.len -> false,
+                _ -> {
+                    let source: @[u8] = @future.pool[start..end];
+                    let generation: u32 = (slot + 1) as u32;
+                    transition |syntax|::parse_page(source, slot as u32, generation, true, page) {
+                        |syntax|::ParseResult::Complete ->
+                            page_imports(source, @page.roots, slot, generation, @mutable future.reservations.requests, 0) && scan_literals(
+                                source,
+                                page,
+                                generation,
+                                @mutable future.reservations,
+                                0
+                            ),
+                        _ -> true
                     }
                 }
             }

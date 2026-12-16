@@ -279,11 +279,12 @@ public machine load(
                     };
                     match parsed && project.roots.free_build_machine_count > 0 {
                         true ->
-                            blocks? retain_build(
+                            prefix.length < manifest_path.length && blocks? retain_build(
                                 SourceCommand::Build { verbose: verbose },
                                 display_path,
                                 source,
-                                @project.workspace.parsed.roots,
+                                @project.workspace.parsed,
+                                @manifest_path[prefix.length..],
                                 prefix,
                                 inventory,
                                 @mutable project.build_inputs
@@ -306,7 +307,8 @@ public machine retain_build(
     command: SourceCommand,
     display_path: @[u8],
     source: @[u8],
-    roots: @|parser|::ParsedRootItems,
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
     inputs: @mutable |build_sources|::Workspace
@@ -317,7 +319,7 @@ public machine retain_build(
     crashes? Trap
     crashes? Abort
 {
-    transition blocks? |build_sources|::retain(source, roots, prefix, inventory, inputs) {
+    transition blocks? |build_sources|::retain(source, parsed, logical_path, prefix, inventory, inputs) {
         |batch|::BatchResult::Complete { .. } -> true,
         |batch|::BatchResult::Refused { source_id, error } -> {
             report_build_input_error(command, display_path, BuildInputResult::ParseFailed { source_id: source_id, error: error }, inputs);
