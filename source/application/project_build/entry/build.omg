@@ -13,6 +13,7 @@ use host/provider_requests_test.omg as providers;
 use host/service_requests_test.omg as services;
 use host/query_results_test.omg as queries;
 use host/dependency_requests_test.omg as requests;
+use host/binding_requests_test.omg as bindings;
 
 machine build(
     builder: @mutable BuildPlan
@@ -112,4 +113,5 @@ machine build(
     _ = builder.tests.group::<|staged|::StagedChildrenTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|successors|::SuccessorPlanTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|requests|::DependencyRequestTests::run, |receiver|::with_buffers>();
+    _ = builder.tests.group::<|bindings|::BindingRequestTests::run, |receiver|::with_buffers>();
 }

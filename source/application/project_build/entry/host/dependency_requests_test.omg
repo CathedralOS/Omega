@@ -80,6 +80,7 @@ machine stage(
         scalar_count: 1,
         structural_count: 5,
         result_tag: |tags|::CALL_RESULT_STRUCTURAL,
+        aggregate: false,
         result_scalar: 0,
         result_place: 3,
         result_type: 16
@@ -277,6 +278,18 @@ public machine test_reject_substituted_receiver_or_request(
 {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
+    // A field destination cannot accept an opaque dependency marker.
+    // It still consumes this single-use serial, without issuing a marker.
+    buffers.vm.waiting.call.aggregate = true;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    buffers.vm.waiting.call.aggregate = false;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    check(host.registrations.count == 0 && host.used == 0);
+    next_request(@mutable buffers.vm);
+    buffers.vm.waiting.call.result_tag = |tags|::CALL_RESULT_UNIT;
+    check(|adapter|::answer(@mutable host, "#system", @buffers.vm).identity == 0);
+    buffers.vm.waiting.call.result_tag = |tags|::CALL_RESULT_STRUCTURAL;
+    next_request(@mutable buffers.vm);
     buffers.vm.tmp_places[0].root_id = 6;
     let wrong_root: |requests|::Reply = |adapter|::answer(@mutable host, "#system", @buffers.vm);
     check(wrong_root.identity == 0);

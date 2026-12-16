@@ -1,0 +1,136 @@
+// Stage 07 emits machines and operations in increasing order. Root pairs
+// are grouped by selection, while dependency rows follow the emission
+// order. Rebuild the exact order required by the interpreter, including
+// the calls in paths that this activation will never take.
+use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {omega_interpreter}/record_requests.omg as requests;
+use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
+use {omega_interpreter}/engine.omg;
+use {build_evaluation_result}/executed_bindings.omg as executed;
+
+machine insert(
+    calls: @mutable [|requests|::Site],
+    site: |roots|::Site,
+    index: u64
+) -> bool
+    terminates by index
+{
+    transition {
+        index >= calls.length || site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
+        index != 0 && calls[index - 1].machine_id == site.machine_id && calls[index - 1].operation_id == site.operation_id -> false,
+        index != 0 && (calls[index - 1].machine_id > site.machine_id || (calls[index - 1].machine_id == site.machine_id && calls[index - 1].operation_id > site.operation_id)) -> {
+            calls[index] = calls[index - 1];
+            insert(calls, site, index - 1)
+        },
+        _ -> {
+            calls[index] = |requests|::Site {
+                machine_id: site.machine_id,
+                operation_id: site.operation_id,
+                boundary_id: site.boundary_id
+            };
+            true
+        }
+    }
+}
+
+public machine collect(
+    roots: @|roots|::Bindings,
+    calls: @mutable [|requests|::Site],
+    count: u64,
+    index: u64
+) -> bool
+    requires index <= roots.count
+    terminates by roots.count - index
+{
+    transition {
+        count > calls.length || roots.count > roots.rows.length -> false,
+        index == roots.count -> true,
+        // Both operations must fit the interpreter site table and the
+        // particular slice offered by the caller before either is inserted.
+        count > |publish|::CANONICAL_MAX_STRUCT_OPS - 2 || count >= calls.length || count + 1 >= calls.length -> false,
+        _ -> {
+            let row: |roots|::Binding = roots.rows[index];
+            transition {
+                row.request.source_span.span.start >= row.request.source_span.span.end || |executed|::path(@roots.names, row.request.slot).length == 0 || |executed|::path(@roots.names, row.request.implementation).length == 0 ->
+                    false,
+                row.prepare.machine_id != row.bind.machine_id || row.prepare.operation_id >= row.bind.operation_id || row.prepare.boundary_id == row.bind.boundary_id ->
+                    false,
+                !insert(calls, row.prepare, count) || !insert(calls, row.bind, count + 1) -> false,
+                _ -> collect(roots, calls, count + 2, index + 1)
+            }
+        }
+    }
+}
+
+machine site(
+    row: |roots|::Site
+) -> |tickets|::Site {
+    |tickets|::Site {
+        machine_id: row.machine_id,
+        operation_id: row.operation_id,
+        boundary_id: row.boundary_id
+    }
+}
+
+machine install(
+    rows: @[|roots|::Binding],
+    host: @mutable |tickets|::Activation,
+    index: u64
+) -> bool
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    transition index == rows.length {
+        true -> true,
+        false -> {
+            let row: |roots|::Binding = rows[index];
+            let request: |tickets|::Request = |tickets|::Request {
+                source_id: row.request.source_span.source_id,
+                start: row.request.source_span.span.start,
+                end: row.request.source_span.span.end,
+                slot: row.request.slot,
+                implementation: row.request.implementation
+            };
+            let binding: |tickets|::Binding = |tickets|::Binding {
+                request: request,
+                root_index: index,
+                prepare: site(row.prepare),
+                bind: site(row.bind)
+            };
+            transition |tickets|::install(host, binding) {
+                false -> false,
+                true -> install(rows, host, index + 1)
+            }
+        }
+    }
+}
+
+// The interpreter supplies the root of the original entry, even if the
+// first pause is in a callee or is for an unrelated dependency. A Build
+// that never pauses cannot have executed a binding.
+public machine start(
+    roots: @|roots|::Bindings,
+    host: @mutable |tickets|::Activation,
+    invocation: u64,
+    fingerprint: [u8; 32],
+    receiver: u64,
+    step: |engine|::RecordStart
+) -> bool {
+    let count: u64 = roots.count;
+    transition {
+        count > roots.rows.length || count > host.pairs.length || count > host.roots.length -> false,
+        count == 0 -> true,
+        _ -> {
+            transition step {
+                |engine|::RecordStart::Finished { .. } -> true,
+                |engine|::RecordStart::Requested { call } -> {
+                    let original: |tickets|::Receiver = |tickets|::Receiver { root: call.receiver_root, record_type: receiver };
+                    let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: fingerprint };
+                    |tickets|::begin(host, owner, original);
+                    install(@roots.rows[..count], host, 0)
+                }
+            }
+        }
+    }
+}
