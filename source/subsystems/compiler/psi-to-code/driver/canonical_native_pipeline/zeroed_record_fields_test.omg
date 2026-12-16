@@ -515,6 +515,42 @@ public machine test_zeroed_array_projection_uses_literal_extent(
     require_ok(admit(bufs));
 }
 
+public machine test_empty_array_has_no_readable_index(
+    bufs: @mutable RecordFieldTestBufs
+)
+    satisfies RecordFieldTests::run
+    crashes? Trap
+{
+    prepare_array_storage(bufs, |scalar_body|::unsigned_type(64), true);
+    bufs.publish_input.structural_types[1].array_length = 0;
+    bufs.publish_input.struct_ops[0].count_a = 0;
+    bufs.publish_input.path_segs[0].u64_a = 0;
+    require_ok(!admit_published(bufs, true));
+
+    // Return the first constant instead of projecting element zero.
+    bufs.publish_input.blocks.rows[0].op_count = 3;
+    bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 1 };
+    bufs.publish_input.machines[0].result = bufs.publish_input.ops[0].result;
+    bufs.publish_input.op_count = 3;
+    bufs.publish_input.struct_op_count = 1;
+    require_ok(admit_published(bufs, true));
+    bufs.publish_input.struct_ops[0].count_a = 1;
+    require_ok(!admit(bufs));
+    bufs.publish_input.struct_ops[0].count_a = 0;
+
+    // A default-initialized empty array has the same shape but no
+    // initializer list. It must still name a preceding scalar type.
+    bufs.publish_input.structural_types[1].target_type = 2;
+    require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 4, 2) == 0);
+    bufs.publish_input.structural_types[1].target_type = 1;
+    require_ok(|canonical_publish|::push_zeroed_storage(@mutable bufs.publish_input, 4, 2) == 2);
+    bufs.publish_input.blocks.rows[0].op_count = 4;
+    bufs.publish_input.machines[0].structural_place_count = 2;
+    require_ok(admit_published(bufs, true));
+    bufs.publish_input.structural_types[1].descriptor_cleanup = false;
+    require_ok(!admit(bufs));
+}
+
 public machine test_explicit_array_projects_the_ordered_scalar_values(
     bufs: @mutable RecordFieldTestBufs
 )

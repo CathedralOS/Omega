@@ -3583,7 +3583,8 @@ public machine push_zeroed_storage(
                 },
                 |stype|::TAG_FIXED_ARRAY -> {
                     let target: u64 = row.target_type;
-                    match row.array_length > 0 && target > 0 && target < storage && target <= input.structural_types.length {
+                    // Even an empty array needs its exact scalar element declaration.
+                    match target > 0 && target < storage && target <= input.structural_types.length {
                         false -> false,
                         true -> {
                             let element: PublishedStructuralTypeSpec = input.structural_types[target -| 1];
