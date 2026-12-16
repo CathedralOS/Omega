@@ -25,6 +25,7 @@ public data Selector [copy] {
     case Compare(subject: |rel|::PageHandle, expected: |rel|::PageHandle);
     case Boolean(subject: |rel|::PageHandle, tag: u8, axis: u32);
     case Variant(subject: |rel|::PageHandle, head: |rel|::PageHandle, symbol: u32, axis: u32);
+    case Domain(subject: |rel|::PageHandle, head: |rel|::PageHandle, symbol: u32);
 }
 
 public data Row {
@@ -171,6 +172,9 @@ machine append(
                 Selector::Compare { .. } -> {
                     row.finite = false;
                 },
+                Selector::Domain { .. } -> {
+                    row.finite = false;
+                },
                 _ -> {}
             };
         }
@@ -212,6 +216,8 @@ machine select_head(
             };
         },
         tag != 0 -> append(row, Selector::Boolean { subject: subject, tag: tag, axis: axis }),
+        symbol > 0 && (symbol as u64) <= resolved.symbol_kind.length && resolved.symbol_kind[(symbol - 1) as u64] == |symbols|::KIND_DOMAIN ->
+            append(row, Selector::Domain { subject: subject, head: head, symbol: symbol }),
         _ -> append(row, Selector::Compare { subject: subject, expected: head })
     };
 }

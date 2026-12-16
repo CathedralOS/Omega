@@ -1675,7 +1675,7 @@ machine extract_call_static_type_args(
                             false -> |rside|::SYMBOL_NONE
                         },
                     |exprs|::StaticMachineArgument::Name { path, application } ->
-                        match path.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 && base_slot + offset < resolved.static_syms.length {
+                        match path.count >= 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 && base_slot + offset < resolved.static_syms.length {
                             true -> concrete_type_symbol(resolved, resolved.static_syms[base_slot + offset]),
                             false -> |rside|::SYMBOL_NONE
                         },
@@ -4067,7 +4067,22 @@ machine close_machine(
 {
     let target: u64 = symbol as u64;
     transition {
-        count == 0 || count > MAX_SPEC_TYPE_ARGS || target == 0 || target > |rside|::MAX_SYMBOLS || target >(resolved.symbol_count as u64) -> {
+        target == 0 || target > |rside|::MAX_SYMBOLS || target >(resolved.symbol_count as u64) -> {
+            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
+            |pside|::CallTarget::Missing
+        },
+        count == 0 && resolved.symbol_kind[target -1] == |rside|::KIND_GENERIC_PARAM -> {
+            let actual: ClosedArgument = close_type(resolved, @prepared.specs, cursor, caller, symbol);
+            let spec: u32 = match actual.symbol != |rside|::SYMBOL_NONE && actual.structure == |tside|::TYPE_NONE {
+                true -> |pside|::find_monomorphic_spec(@prepared.specs, actual.symbol),
+                false -> |pside|::SPEC_NONE
+            };
+            transition spec != |pside|::SPEC_NONE {
+                true -> |pside|::CallTarget::Machine { spec: spec },
+                false -> |pside|::CallTarget::Missing
+            }
+        },
+        count == 0 || count > MAX_SPEC_TYPE_ARGS -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
             |pside|::CallTarget::Missing
         },

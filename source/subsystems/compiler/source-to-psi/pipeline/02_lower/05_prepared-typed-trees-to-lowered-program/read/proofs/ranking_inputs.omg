@@ -76,6 +76,8 @@ public machine refusal(
             let written: bool = declaration.ranking_view.count != 0;
             let view: u32 = match rank.view {
                 |rside|::RankingViewSelection::Declaration { symbol } -> catalog_view(resolved, typed, prepared, resolved.ranking_views[owner - 1], symbol),
+                |rside|::RankingViewSelection::Builtin { view_id } -> view_id,
+                |rside|::RankingViewSelection::CanonicalDefault { view_id } -> view_id,
                 _ -> |catalog|::RANKING_VIEW_NULL
             };
             let first: u64 = rank.subjects.start.arena_index as u64;
@@ -495,7 +497,9 @@ machine admits(
     ));
     match view {
         |rside|::RankingViewSelection::Unresolved -> !written && bounded && integer,
-        |rside|::RankingViewSelection::Builtin { view_id } -> written && view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH && collection,
+        |rside|::RankingViewSelection::Builtin { view_id } ->
+            written && ((view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH && collection) || (view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING
+                && catalog_natural(pool, ty))),
         |rside|::RankingViewSelection::CanonicalDefault { view_id } ->
             !written && ((view_id == |catalog|::RANKING_VIEW_NAT_DESCENDING && integer && |tside|::type_data_a(pool, ty) == 0) || (view_id == |catalog|::RANKING_VIEW_SLICE_LENGTH
                 && collection)),
