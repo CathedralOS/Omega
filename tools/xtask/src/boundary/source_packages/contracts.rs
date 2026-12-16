@@ -133,6 +133,11 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
 
         // The wire reader identifies scalar operations by their portable tags.
         // Only the enclosing codec interprets the evidence for a goal.
+        (WIRE, "psi/semantics/proofs/bounded") => {
+            imported.is_none()
+                || (file.strip_prefix(owner) == Some("/verification/proofs/equality_and_order.omg")
+                    && imported == Some("kernel/equality_and_order_rules.omg"))
+        }
         (WIRE, SCALARS) => reads(&["proof_bearing_scalar.omg"]),
         (CODEC, SCALARS) => reads(&["canonical_goal.omg"]),
         (CODEC, "psi/semantics/structural/projections") => {
@@ -267,6 +272,18 @@ mod tests {
                 Some("demands.omg")
             ));
         }
+    }
+
+    #[test]
+    fn only_the_relation_checker_reads_the_bounded_order_rules() {
+        let owner = format!("{COMPILER}{WIRE}");
+        let provider = format!("{COMPILER}psi/semantics/proofs/bounded");
+        let file = format!("{owner}/verification/proofs/equality_and_order.omg");
+        let rules = Some("kernel/equality_and_order_rules.omg");
+        assert!(permits(&owner, &provider, "build.omg", None));
+        assert!(permits(&owner, &provider, &file, rules));
+        assert!(!permits(&owner, &provider, "other.omg", rules));
+        assert!(!permits(&owner, &provider, &file, Some("bounded_test.omg")));
     }
 
     #[test]
