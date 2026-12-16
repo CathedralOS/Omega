@@ -20467,6 +20467,251 @@ machine bad() -> u8 {
     )
 
 
+def slice_len_div_and_wide_const_signed_cases():
+    from compiler_cases import application_packet
+
+    def neg_case(name, src_bytes, expected_status, needle):
+        pkt = application_packet(src_bytes.decode())
+        return (name, pkt, (expected_status, 7 + src_bytes.index(needle)))
+
+    pos_src = b"""const SAFE_I64_LIMIT: i64 = 4611686018427387903i64;
+const SMALL_I64: i64 = 42i64;
+
+machine need_64(x: u64) -> u64
+    requires x <= 64u64
+{
+    x
+}
+
+machine touch_buf(buf: @mutable [u64]) -> u64 {
+    match buf.length > 0u64 {
+        true -> {
+            buf[0u64] = 9u64;
+            buf[0u64]
+        },
+        false -> 0u64
+    }
+}
+
+machine guarded_slice_len_div(
+    literals: @[u64],
+    words: u64,
+    buf: @mutable [u64]
+) -> u64 {
+    match words == 0u64 || literals.length / words > 64u64 {
+        true -> 0u64,
+        false -> {
+            let count: u64 = literals.length / words;
+            let touched: u64 = touch_buf(buf);
+            let checked: u64 = need_64(count);
+            match checked <= 64u64 && touched <= 64u64 {
+                true -> checked + touched,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine guarded_mut_slice_len_div(
+    buf: @mutable [u64],
+    words: u64
+) -> u64 {
+    match words == 0u64 || buf.length / words > 64u64 {
+        true -> 0u64,
+        false -> {
+            let count: u64 = buf.length / words;
+            _ = touch_buf(buf);
+            need_64(count)
+        }
+    }
+}
+
+machine guarded_sub_index(
+    a: @[u64],
+    b: @[u64],
+    flags: @mutable [bool],
+    flen: u64,
+    x: u64
+) -> u64 {
+    match x >= a.length || x >= b.length || flen == 0u64 || flen > flags.length {
+        true -> 0u64,
+        false ->
+            match flen <= 1u64 {
+                true -> 0u64,
+                false -> {
+                    let top: bool = flags[flen - 1u64];
+                    flags[flen - 2u64] = top;
+                    match flags[flen - 2u64] {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+                }
+            }
+    }
+}
+
+machine wide_pos_to_i64(mag: u64) -> i64 {
+    match mag == 0u64 || mag > (SAFE_I64_LIMIT as u64) {
+        true -> 0i64,
+        false -> mag as i64
+    }
+}
+
+machine wide_neg_and_add(a: i64, b: i64) -> i64 {
+    match a < -SAFE_I64_LIMIT || a > SAFE_I64_LIMIT || b < -SAFE_I64_LIMIT || b > SAFE_I64_LIMIT {
+        true -> 0i64,
+        false -> {
+            let na: i64 = -a;
+            match na >= -SAFE_I64_LIMIT && na <= SAFE_I64_LIMIT {
+                true -> na + b,
+                false -> 0i64
+            }
+        }
+    }
+}
+
+machine main() -> u8 {
+    let lits: [u64; 6] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64];
+    mutable buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let r1: u64 = guarded_slice_len_div(@lits[..], 2u64, @mutable buf[..]);
+    let r2: u64 = guarded_mut_slice_len_div(@mutable buf[..], 2u64);
+    mutable flags: [bool; 3] = [false, false, true];
+    let r3: u64 = guarded_sub_index(@lits[..], @lits[..], @mutable flags[..], 3u64, 0u64);
+    let r4: i64 = wide_pos_to_i64(1000000000000u64);
+    let r5: i64 = wide_neg_and_add(-1000000000000i64, 500000000000i64);
+    let r6: u8 = SMALL_I64 as u8;
+    match r1 == 12u64 && r2 == 2u64 && r3 == 1u64 && r4 == 1000000000000i64 && r5 == 1500000000000i64 && r6 == 42u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    neg_cases = [
+        neg_case(
+            "slice-len-div-guard-wrong-slice-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(a: @[u64], b: @[u64], words: u64) -> u64 {
+    match words == 0u64 || a.length / words > 64u64 {
+        true -> 0u64,
+        false -> {
+            let count: u64 = b.length / words;
+            need_64(count)
+        }
+    }
+}
+""",
+            2,
+            b"need_64(count)",
+        ),
+        neg_case(
+            "slice-len-div-guard-mutable-divisor-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(a: @[u64], init: u64) -> u64 {
+    mutable words: u64 = init;
+    match words == 0u64 || a.length / words > 64u64 {
+        true -> 0u64,
+        false -> {
+            words = 1u64;
+            let count: u64 = a.length / words;
+            need_64(count)
+        }
+    }
+}
+""",
+            2,
+            b"need_64(count)",
+        ),
+        neg_case(
+            "slice-len-div-guard-off-by-one-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_64(x: u64) -> u64 requires x <= 64u64 { x }
+machine bad(a: @[u64], words: u64) -> u64 {
+    match words == 0u64 || a.length / words > 65u64 {
+        true -> 0u64,
+        false -> {
+            let count: u64 = a.length / words;
+            need_64(count)
+        }
+    }
+}
+""",
+            2,
+            b"need_64(count)",
+        ),
+        neg_case(
+            "wide-i64-const-neg-cast-to-u64-refused",
+            b"""const NEG_WIDE: i64 = -4611686018427387903i64;
+machine main() -> u8 { 42u8 }
+machine bad() -> u64 {
+    NEG_WIDE as u64
+}
+""",
+            2,
+            b"NEG_WIDE as u64",
+        ),
+        neg_case(
+            "wide-i64-const-overflow-u32-cast-refused",
+            b"""const BIG_WIDE: i64 = 4611686018427387903i64;
+machine main() -> u8 { 42u8 }
+machine bad() -> u32 {
+    BIG_WIDE as u32
+}
+""",
+            2,
+            b"BIG_WIDE as u32",
+        ),
+        neg_case(
+            "wide-i64-const-negate-i64-min-refused",
+            b"""const MIN64: i64 = -9223372036854775808i64;
+machine main() -> u8 { 42u8 }
+machine bad() -> i64 {
+    -MIN64
+}
+""",
+            2,
+            b"-MIN64",
+        ),
+        neg_case(
+            "wide-u64-guard-exceeds-i64-max-cast-refused",
+            b"""const TOO_BIG: u64 = 10000000000000000000u64;
+machine main() -> u8 { 42u8 }
+machine bad(mag: u64) -> i64 {
+    match mag > TOO_BIG {
+        true -> 0i64,
+        false -> mag as i64
+    }
+}
+""",
+            2,
+            b"mag as i64",
+        ),
+        neg_case(
+            "slice-sub-index-zero-underflow-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(flags: @[bool], flen: u64) -> bool {
+    match flen > flags.length {
+        true -> false,
+        false -> flags[flen - 1u64]
+    }
+}
+""",
+            2,
+            b"- 1u64",
+        ),
+    ]
+
+    return (
+        [
+            ("slice-len-div-and-wide-const-signed",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -20803,6 +21048,9 @@ if __name__ == "__main__":
     ar_pr111_pos, ar_pr111_neg = alias_rank_guarded_div_mod_and_affine_discard_cases()
     programs.extend(ar_pr111_pos)
     refusals.extend(ar_pr111_neg)
+    sl_pr112_pos, sl_pr112_neg = slice_len_div_and_wide_const_signed_cases()
+    programs.extend(sl_pr112_pos)
+    refusals.extend(sl_pr112_neg)
     run_cases(__doc__, programs, refusals)
 
 

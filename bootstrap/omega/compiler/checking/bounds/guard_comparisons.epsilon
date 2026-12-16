@@ -858,6 +858,12 @@ machine OmegaScalarCompiler::transitive_guard_ordered_depth(
     machine query(u: i32, next_strength: i32) {
         let sub: OmegaGuardGoal = OmegaGuardGoal::OrderedCells(
             self.place_roots[u], self.place_offsets[u], right, right_offset, next_strength);
+        transition (next_strength == 1) && (self.place_roots[u] == right) && (self.place_offsets[u] == right_offset) {
+            true -> return 0
+            _ -> query_dispatch(u, sub, next_strength)
+        }
+    }
+    machine query_dispatch(u: i32, sub: OmegaGuardGoal, next_strength: i32) {
         transition rem_depth > 0 {
             true -> query_deep(u, sub, next_strength)
             _ -> query_shallow(u, sub, next_strength)
@@ -881,6 +887,7 @@ machine OmegaScalarCompiler::transitive_guard_ordered_depth(
                 (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
              (self.statement_arm_direct_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1) ||
              ((self.arm_query_state == self.value_states[u]) && (self.arm_query_before >= 0) &&
+              (self.arm_query_before != self.value_befores[u]) &&
               (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, sub) == 1))) {
             true -> return 1
             _ -> entry_chain(u, self.value_states[u], next_strength)
@@ -1025,6 +1032,13 @@ machine OmegaScalarCompiler::transitive_guard_lower_ordered(
     machine query(u: i32, m: i32, next_strength: i32) {
         let sub: OmegaGuardGoal = OmegaGuardGoal::OrderedCells(
             self.place_roots[u], self.place_offsets[u], self.place_roots[m], self.place_offsets[m], next_strength);
+        transition (next_strength == 1) && (self.place_roots[u] == self.place_roots[m]) &&
+            (self.place_offsets[u] == self.place_offsets[m]) {
+            true -> return 0
+            _ -> query_scope(u, m, sub, next_strength)
+        }
+    }
+    machine query_scope(u: i32, m: i32, sub: OmegaGuardGoal, next_strength: i32) {
         transition self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0, stable_only) {
             1 -> return 1
             _ -> active(u, m, sub, next_strength)
@@ -1042,6 +1056,7 @@ machine OmegaScalarCompiler::transitive_guard_lower_ordered(
                 (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
             (self.statement_arm_direct_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1) ||
             ((self.arm_query_state == self.value_states[u]) && (self.arm_query_before >= 0) &&
+             (self.arm_query_before != self.value_befores[u]) &&
              (self.statement_arm_direct_stable_goal(self.arm_query_state, self.arm_query_before, sub) == 1)) {
             true -> return 1
             _ -> entry_chain(u, m, self.value_states[u], next_strength)
@@ -1598,6 +1613,18 @@ machine OmegaScalarCompiler::same_unsigned_atom(@mutable self, left: i32, right:
             (omega_unsigned_width(self.place_types[a]) > 0) &&
             (self.immutable_integer_place(self.value_states[a], a) == 1) {
             true -> match_field(a, b)
+            _ -> slice_length_place(a, b)
+        }
+    }
+    machine slice_length_place(a: i32, b: i32) {
+        let root: i32 = self.place_roots[a];
+        transition (self.place_fields[a] < 0) && (self.place_offsets[a] == 8) &&
+            (self.place_indirect[a] == 0) &&
+            (self.slice_length_operand(a, root) == 1) &&
+            ((self.immutable_slice_length_cell(self.value_states[a], root, 8, -1) == 1) ||
+             ((root >= 65536) && (root < 81920) &&
+              (self.parser.local_data_statements[root - 65536].is_mutable == 0))) {
+            true -> return self.slice_length_operand(b, root)
             _ -> return 0
         }
     }

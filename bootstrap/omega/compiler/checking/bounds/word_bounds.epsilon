@@ -23,6 +23,18 @@ machine omega_i64_at_most(low: i32, high: i32, cap_low: i32, cap_high: i32) -> i
     }
 }
 
+machine omega_i32_sign_high(value: i32) -> i32 {
+    transition value < 0 { true -> return -1 _ -> return 0 }
+}
+
+machine omega_negate_limb(word: i32) -> i32 {
+    transition word == -2147483648 { true -> return -2147483648 _ -> return 0 - word }
+}
+
+machine omega_negate_high(low: i32, high: i32) -> i32 {
+    transition low == 0 { true -> return 0 - high _ -> return -1 - high }
+}
+
 machine omega_previous_limb(word: i32) -> i32 {
     transition word == -2147483648 { true -> return 2147483647 _ -> return word - 1 }
 }
@@ -577,8 +589,20 @@ machine OmegaScalarCompiler::prove_signed_range(
     machine lit() {
         transition self.signed_i32_literal_ok(expression) {
             1 -> lit_check(self.signed_i32_literal_value(expression))
+            _ -> wide_lit()
+        }
+    }
+    machine wide_lit() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::WideLiteral -> wide_lit_check(
+                self.value_payloads[expression], self.wide_literal_highs[expression])
             _ -> return 0
         }
+    }
+    machine wide_lit_check(low: i32, high: i32) {
+        return (self.cell_types[98304 + expression] == 65) &&
+            ((has_min == 0) || (omega_i64_at_most(minimum, omega_i32_sign_high(minimum), low, high) == 1)) &&
+            ((has_max == 0) || (omega_i64_at_most(low, high, maximum, omega_i32_sign_high(maximum)) == 1));
     }
     machine lit_check(value: i32) {
         return ((has_min == 0) || (value >= minimum)) && ((has_max == 0) || (value <= maximum));
