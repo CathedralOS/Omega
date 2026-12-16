@@ -290,12 +290,127 @@ impl ReturnedBuild {
     }
 }
 
+#[derive(Clone)]
+pub(crate) enum AcceptedBuildOwner {
+    Legacy(Arc<source_compiler::publication::AcceptedTerminalSource>),
+    Summary(Arc<source_compiler::publication::AcceptedTerminalSummary>),
+}
+
+impl AcceptedBuildOwner {
+    pub(crate) fn source_map(
+        &self,
+    ) -> Option<Arc<source_compiler::representations::source_inputs::SourceMap>> {
+        match self {
+            Self::Legacy(accepted) => accepted.source().symbols.source_map(),
+            Self::Summary(summary) => summary.source_map().cloned(),
+        }
+    }
+
+    fn call_site_span(
+        &self,
+        machine: semantic_vocabulary::MachineId,
+        site: terminal_psi::CallSite,
+    ) -> Option<source_text::SourceSpan> {
+        let sources = match self {
+            Self::Legacy(accepted) => accepted.closure().elaboration().sources.get(machine)?,
+            Self::Summary(summary) => summary.closure().elaboration().sources.get(machine)?,
+        };
+        match site {
+            terminal_psi::CallSite::Operation(id) => sources.operations.get(id),
+            terminal_psi::CallSite::Edge(id) => sources.edges.get(id),
+        }?
+        .span()
+    }
+}
+
+#[derive(Clone)]
+pub(crate) enum HostBuildMachine {
+    Legacy(Arc<package_compilation::build_execution::SelectedBuildMachine>),
+    Summary {
+        name: String,
+        entry_span: Option<source_text::SourceSpan>,
+        filesystem_reachable: bool,
+    },
+}
+
+impl HostBuildMachine {
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Legacy(selected) => &selected.name,
+            Self::Summary { name, .. } => name,
+        }
+    }
+
+    pub(crate) fn filesystem_reachable(&self) -> bool {
+        match self {
+            Self::Legacy(selected) => selected.filesystem_reachable,
+            Self::Summary {
+                filesystem_reachable,
+                ..
+            } => *filesystem_reachable,
+        }
+    }
+
+    pub(crate) fn receiver_for<'module>(
+        &self,
+        module: &'module terminal_psi::TerminalModule,
+    ) -> Result<&'module terminal_psi::StructuralParameterDeclaration, String> {
+        match self {
+            Self::Legacy(selected) => selected.receiver_for(module),
+            Self::Summary { .. } => summary_receiver_for(module),
+        }
+    }
+
+    fn extract_settings(
+        &self,
+        instance: &TerminalInstance<'_, '_>,
+    ) -> Result<
+        (
+            package_compilation::normalized_build_settings::EvaluatedBuildSettings,
+            package_compilation::optimization_requests::OptimizationReportRequest,
+        ),
+        String,
+    > {
+        match self {
+            Self::Legacy(selected) => crate::build_settings::extract(instance, selected),
+            Self::Summary { .. } => Ok((Default::default(), Default::default())),
+        }
+    }
+}
+
+fn summary_receiver_for(
+    module: &terminal_psi::TerminalModule,
+) -> Result<&terminal_psi::StructuralParameterDeclaration, String> {
+    if module.identities.invocation_scope().is_none() {
+        return Err("Build host requires an Invocation publication".into());
+    }
+    let Some(semantic_vocabulary::TargetMachineCallable::Machine(machine_id)) = module.entry else {
+        return Err("published Build invocation has no machine entry".into());
+    };
+    let entry = module
+        .machine(machine_id)
+        .ok_or("published Build entry is absent")?;
+    let [parameter] = entry.structural_parameters.as_slice() else {
+        return Err("published Build entry lost its one receiver".into());
+    };
+    if !entry.parameters.is_empty()
+        || entry.parameter_order != [terminal_psi::BoundaryParameterKind::Structural]
+        || parameter.position != 0
+        || parameter.access != terminal_psi::StructuralAccess::MutableBorrow
+    {
+        return Err("published Build entry differs from its admitted mutable receiver".into());
+    }
+    terminal_psi::find_structural_type(&module.types.structural_types, parameter.structural_type)
+        .ok_or("published Build receiver has no storage declaration")?;
+    Ok(parameter)
+}
+
 pub struct TerminalBuildHost {
     arguments: Arc<[String]>,
     original_sources: Option<Arc<OriginalBuildSources>>,
     execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     produced: Arc<ProducedTerminalProgram>,
-    accepted: Arc<source_compiler::publication::AcceptedTerminalSource>,
+    accepted: AcceptedBuildOwner,
     providers:
         Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
     account: EvaluationInvocationAccount,
@@ -307,12 +422,13 @@ pub struct TerminalBuildHost {
     execution_profile: Option<target::TargetProfile>,
     default_source: bool,
     default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
-    machine: Arc<package_compilation::build_execution::SelectedBuildMachine>,
+    machine: HostBuildMachine,
     entry_source_span: Option<source_text::SourceSpan>,
     source_map: Option<Arc<source_compiler::representations::source_inputs::SourceMap>>,
 }
 
 impl TerminalBuildHost {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
         produced: Arc<ProducedTerminalProgram>,
@@ -322,6 +438,92 @@ impl TerminalBuildHost {
         >,
         account: &EvaluationInvocationAccount,
         machine: Arc<package_compilation::build_execution::SelectedBuildMachine>,
+        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
+        programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
+        network: package_compilation::build_execution::BuildNetworkInvocation,
+        execution_profile: Option<target::TargetProfile>,
+        default_source: bool,
+        default_sources: Option<Arc<package_compilation::PackageCompilationSourceInputs>>,
+        original_sources: Option<Arc<OriginalBuildSources>>,
+        arguments: Arc<[String]>,
+    ) -> Result<Arc<Self>, String> {
+        let entry_source_span = accepted.source().symbols.symbol_source_span(machine.symbol);
+        Self::init_with_owner(
+            execution_purpose,
+            produced,
+            AcceptedBuildOwner::Legacy(accepted),
+            providers,
+            account,
+            HostBuildMachine::Legacy(machine),
+            entry_source_span,
+            filesystem_scope,
+            programs,
+            network,
+            execution_profile,
+            default_source,
+            default_sources,
+            original_sources,
+            arguments,
+        )
+    }
+
+    /// Construct a Build execution host directly from a source-free
+    /// [`source_compiler::publication::AcceptedTerminalSummary`] and its
+    /// [`ProducedTerminalProgram`] without touching legacy `TypedTrees`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_accepted_summary(
+        execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
+        produced: Arc<ProducedTerminalProgram>,
+        accepted: Arc<source_compiler::publication::AcceptedTerminalSummary>,
+        entry_name: String,
+        entry_source_span: Option<source_text::SourceSpan>,
+        account: &EvaluationInvocationAccount,
+        filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
+        diagnostic_output_bytes: Option<u64>,
+        execution_profile: Option<target::TargetProfile>,
+        default_source: bool,
+        arguments: Arc<[String]>,
+    ) -> Result<Arc<Self>, String> {
+        let providers = Arc::new(
+            crate::build_execution::admission::provider_execution::BuildProviderInstallation::for_summary(
+                &produced,
+                diagnostic_output_bytes,
+            )?,
+        );
+        Self::init_with_owner(
+            execution_purpose,
+            produced,
+            AcceptedBuildOwner::Summary(accepted),
+            providers,
+            account,
+            HostBuildMachine::Summary {
+                name: entry_name,
+                entry_span: entry_source_span,
+                filesystem_reachable: false,
+            },
+            entry_source_span,
+            filesystem_scope,
+            Arc::new(crate::build_execution::host::programs::ProgramInstallation::default()),
+            package_compilation::build_execution::BuildNetworkInvocation::Offline,
+            execution_profile,
+            default_source,
+            None,
+            None,
+            arguments,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn init_with_owner(
+        execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
+        produced: Arc<ProducedTerminalProgram>,
+        accepted: AcceptedBuildOwner,
+        providers: Arc<
+            crate::build_execution::admission::provider_execution::BuildProviderInstallation,
+        >,
+        account: &EvaluationInvocationAccount,
+        machine: HostBuildMachine,
+        entry_source_span: Option<source_text::SourceSpan>,
         filesystem_scope: &package_compilation::BuildMachineFilesystemScope,
         programs: Arc<crate::build_execution::host::programs::ProgramInstallation>,
         network: package_compilation::build_execution::BuildNetworkInvocation,
@@ -371,7 +573,7 @@ impl TerminalBuildHost {
                 &providers.imports,
                 account,
                 filesystem_scope,
-                &machine.name,
+                machine.name(),
                 programs.uses_files(),
             )?;
         let requests = TerminalBuildRequestHost::new(
@@ -403,8 +605,7 @@ impl TerminalBuildHost {
             Some(account),
             requests.reflected_services(),
         )?;
-        let entry_source_span = accepted.source().symbols.symbol_source_span(machine.symbol);
-        let source_map = accepted.source().symbols.source_map();
+        let source_map = accepted.source_map();
         Ok(Arc::new(Self {
             arguments,
             original_sources,
@@ -446,8 +647,14 @@ impl TerminalBuildHost {
         if self.started.swap(true, std::sync::atomic::Ordering::AcqRel) {
             return Err(refuse("Build host has already started its activation".into()).into());
         }
-        let ready_providers =
-            provider_installation::check_backings(&self.accepted, &self.produced, provide)?;
+        let ready_providers = match &self.accepted {
+            AcceptedBuildOwner::Legacy(accepted) => {
+                provider_installation::check_backings(accepted, &self.produced, provide)?
+            }
+            AcceptedBuildOwner::Summary(_) => {
+                provider_installation::check_backings_for_summary(&self.produced)?
+            }
+        };
         let instance = self.instantiate().map_err(refuse)?;
         let work = build_model::work::sponsored_meter(self.account.clone(), Some(0))
             .map_err(|error| refuse(describe(error)))?;
@@ -849,12 +1056,7 @@ impl TerminalBuildActivation {
                 diagnostic.source_span = std::iter::once((machine, CallSite::Operation(operation)))
                     .chain(self.instance.caller_sites())
                     .find_map(|(machine, site)| {
-                        let sources = accepted.closure().elaboration().sources.get(machine)?;
-                        let span = match site {
-                            CallSite::Operation(id) => sources.operations.get(id),
-                            CallSite::Edge(id) => sources.edges.get(id),
-                        }?
-                        .span()?;
+                        let span = accepted.call_site_span(machine, site)?;
                         let file = files.file_at(span)?;
                         (!file.origin.is_toolchain()).then_some(span)
                     });
@@ -874,8 +1076,7 @@ impl TerminalBuildActivation {
         if !matches!(self.state, ActivationState::Returned) {
             return Err("Build completion requires its normal interpreter return".into());
         }
-        let (settings, optimization_report) =
-            crate::build_settings::extract(&self.instance, &self.host.machine)?;
+        let (settings, optimization_report) = self.host.machine.extract_settings(&self.instance)?;
         let destination = project::destination(
             &self.instance,
             &self.host.machine,

@@ -31,11 +31,11 @@ pub struct PreparedBuildExecution {
     original_sources: Option<Arc<super::OriginalBuildSources>>,
     execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
     produced: Arc<source_compiler::publication::ProducedTerminalProgram>,
-    accepted: Arc<source_compiler::publication::AcceptedTerminalSource>,
+    accepted: super::AcceptedBuildOwner,
     providers:
         Arc<crate::build_execution::admission::provider_execution::BuildProviderInstallation>,
     account: build_model::accounting::EvaluationInvocationAccount,
-    machine: Arc<package_compilation::build_execution::SelectedBuildMachine>,
+    machine: super::HostBuildMachine,
     filesystem_scope: package_compilation::BuildMachineFilesystemScope,
     host_issued: bool,
     default_source: bool,
@@ -64,45 +64,64 @@ impl PreparedBuildExecution {
             default_source,
             default_sources,
         } = admitted;
-        let refuse = |reason: String| failed(&machine.name, &reason);
-        let measurement = crate::build_execution::activation::measurement();
-        const INVOCATION_WORK: u64 = 100_000;
-        let sponsor = match evaluation_sponsor {
-            Some(sponsor) => sponsor,
-            None => {
-                let limits = BuildEvaluationSponsorLimits::new(
-                    INVOCATION_WORK,
-                    u64::MAX,
-                    u64::MAX,
-                    u64::MAX,
-                    u64::MAX,
-                    u64::MAX,
-                    u64::MAX,
-                    u64::MAX,
-                )
-                .ok_or_else(|| refuse("invalid standalone Build limits".into()))?;
-                BuildEvaluationSponsor::new_with_measurement(limits, measurement)
-                    .map_err(|error| refuse(error.to_string()))?
-            }
-        };
-        let account = sponsor
-            .begin_invocation(measurement, INVOCATION_WORK)
-            .map_err(|error| refuse(error.to_string()))?;
+        let account = begin_invocation_account(&machine.name, evaluation_sponsor)?;
         Ok(Self {
             arguments,
             network,
             programs,
             original_sources,
             execution_purpose,
-            accepted: prepared,
+            accepted: super::AcceptedBuildOwner::Legacy(prepared),
             produced,
             providers: Arc::new(providers),
             account,
-            machine: Arc::new(machine),
+            machine: super::HostBuildMachine::Legacy(Arc::new(machine)),
             filesystem_scope,
             host_issued: false,
             default_source,
             default_sources,
+            execution_profile,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_side_table(
+        invocation: source_compiler::SideTableBuildInvocation,
+        execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
+        filesystem_scope: package_compilation::BuildMachineFilesystemScope,
+        evaluation_sponsor: Option<BuildEvaluationSponsor>,
+        diagnostic_output_bytes: Option<u64>,
+        execution_profile: Option<target::TargetProfile>,
+        default_source: bool,
+        arguments: Arc<[String]>,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let account = begin_invocation_account(&invocation.entry_name, evaluation_sponsor)?;
+        let providers = crate::build_execution::admission::provider_execution::BuildProviderInstallation::for_summary(
+            &invocation.produced,
+            diagnostic_output_bytes,
+        )
+        .map_err(|reason| failed(&invocation.entry_name, &reason))?;
+        Ok(Self {
+            arguments,
+            network: package_compilation::build_execution::BuildNetworkInvocation::Offline,
+            programs: Arc::new(
+                crate::build_execution::host::programs::ProgramInstallation::default(),
+            ),
+            original_sources: None,
+            execution_purpose,
+            accepted: super::AcceptedBuildOwner::Summary(invocation.accepted),
+            produced: Arc::new(invocation.produced),
+            providers: Arc::new(providers),
+            account,
+            machine: super::HostBuildMachine::Summary {
+                name: invocation.entry_name,
+                entry_span: Some(invocation.entry_span),
+                filesystem_reachable: false,
+            },
+            filesystem_scope,
+            host_issued: false,
+            default_source,
+            default_sources: None,
             execution_profile,
         })
     }
@@ -114,22 +133,46 @@ impl PreparedBuildExecution {
             return Err(self.refuse("Build invocation already issued its execution host"));
         }
         self.host_issued = true;
-        crate::build_execution::TerminalBuildHost::new(
-            self.execution_purpose,
-            Arc::clone(&self.produced),
-            Arc::clone(&self.accepted),
-            Arc::clone(&self.providers),
-            &self.account,
-            Arc::clone(&self.machine),
-            &self.filesystem_scope,
-            Arc::clone(&self.programs),
-            self.network,
-            self.execution_profile,
-            self.default_source,
-            self.default_sources.clone(),
-            self.original_sources.clone(),
-            self.arguments.clone(),
-        )
+        match (&self.accepted, &self.machine) {
+            (
+                super::AcceptedBuildOwner::Legacy(accepted),
+                super::HostBuildMachine::Legacy(machine),
+            ) => crate::build_execution::TerminalBuildHost::new(
+                self.execution_purpose,
+                Arc::clone(&self.produced),
+                Arc::clone(accepted),
+                Arc::clone(&self.providers),
+                &self.account,
+                Arc::clone(machine),
+                &self.filesystem_scope,
+                Arc::clone(&self.programs),
+                self.network,
+                self.execution_profile,
+                self.default_source,
+                self.default_sources.clone(),
+                self.original_sources.clone(),
+                self.arguments.clone(),
+            ),
+            (
+                super::AcceptedBuildOwner::Summary(summary),
+                super::HostBuildMachine::Summary {
+                    name, entry_span, ..
+                },
+            ) => crate::build_execution::TerminalBuildHost::from_accepted_summary(
+                self.execution_purpose,
+                Arc::clone(&self.produced),
+                Arc::clone(summary),
+                name.clone(),
+                *entry_span,
+                &self.account,
+                &self.filesystem_scope,
+                self.providers.diagnostic_output_bytes,
+                self.execution_profile,
+                self.default_source,
+                self.arguments.clone(),
+            ),
+            _ => Err("Build execution owner and machine kind mismatch".into()),
+        }
         .map_err(|reason| self.refuse(&reason))
     }
 
@@ -220,7 +263,7 @@ impl PreparedBuildExecution {
                 .map_err(|reason| self.refuse(&reason))?,
         )?;
         let observation_summary =
-            observations.settle(self.machine.filesystem_reachable, &self.machine.name)?;
+            observations.settle(self.machine.filesystem_reachable(), self.machine.name())?;
         if artifact_only && observation_summary.required_output_settlements().is_empty() {
             return Err(self.refuse("artifact-only Build requires at least one completed output"));
         }
@@ -249,48 +292,103 @@ impl PreparedBuildExecution {
             native_binding_evaluation,
             ..Default::default()
         };
-        let activation = source_compiler::representations::source_symbols::retain_declaration(
-            &self.accepted.source().symbols,
-            self.machine.symbol,
-        )
-        .map_err(|reason| self.refuse(reason))?;
-        // Keep the authored source coordinate from the judgment itself. A
-        // later acquisition can qualify its owner and allocate new symbols.
-        let source = self.accepted.source();
-        let accepted_build_bodies = collect_accepted_build_bodies(
-            &activation,
-            self.accepted
-                .closure()
-                .elaboration()
-                .machines
-                .iter()
-                .filter_map(|(body, &symbol)| {
-                    let machine = source.machine(symbol)?;
-                    let is_instantiated = !source
-                        .machine_instantiation(symbol)
-                        .is_ok_and(|application| application.is_none());
-                    let declaration =
-                        source_compiler::representations::source_symbols::retain_declaration(
-                            &source.symbols,
-                            symbol,
-                        )
-                        .ok()?;
-                    Some((
-                        body,
-                        machine.is_public,
-                        machine.supplies_checked_body(),
-                        is_instantiated,
-                        declaration,
-                    ))
-                }),
-        );
-        let selected_build_declaration =
-            source_admission::RetainedDeclaration::from_retained_parts(
-                activation.source().clone(),
-                activation.span(),
-                activation.kind(),
-            )
-            .map_err(|reason| self.refuse(reason))?;
+        let (accepted_build_bodies, selected_build_declaration, callable_identity) = match (
+            &self.accepted,
+            &self.machine,
+        ) {
+            (
+                super::AcceptedBuildOwner::Legacy(accepted),
+                super::HostBuildMachine::Legacy(machine),
+            ) => {
+                let activation =
+                    source_compiler::representations::source_symbols::retain_declaration(
+                        &accepted.source().symbols,
+                        machine.symbol,
+                    )
+                    .map_err(|reason| self.refuse(reason))?;
+                // Keep the authored source coordinate from the judgment itself. A
+                // later acquisition can qualify its owner and allocate new symbols.
+                let source = accepted.source();
+                let bodies = collect_accepted_build_bodies(
+                        &activation,
+                        accepted
+                            .closure()
+                            .elaboration()
+                            .machines
+                            .iter()
+                            .filter_map(|(body, &symbol)| {
+                                let machine = source.machine(symbol)?;
+                                let is_instantiated = !source
+                                    .machine_instantiation(symbol)
+                                    .is_ok_and(|application| application.is_none());
+                                let declaration =
+                                    source_compiler::representations::source_symbols::retain_declaration(
+                                        &source.symbols,
+                                        symbol,
+                                    )
+                                    .ok()?;
+                                Some((
+                                    body,
+                                    machine.is_public,
+                                    machine.supplies_checked_body(),
+                                    is_instantiated,
+                                    declaration,
+                                ))
+                            }),
+                    );
+                let selected_declaration =
+                    source_admission::RetainedDeclaration::from_retained_parts(
+                        activation.source().clone(),
+                        activation.span(),
+                        activation.kind(),
+                    )
+                    .map_err(|reason| self.refuse(reason))?;
+                (
+                    bodies,
+                    selected_declaration,
+                    machine.normalized_callable_identity.clone(),
+                )
+            }
+            (
+                super::AcceptedBuildOwner::Summary(summary),
+                super::HostBuildMachine::Summary {
+                    name, entry_span, ..
+                },
+            ) => {
+                let entry_span = entry_span
+                    .ok_or_else(|| self.refuse("side-table Build entry lost its source span"))?;
+                let source_file = summary
+                    .source_map()
+                    .and_then(|map| map.file_at(entry_span))
+                    .ok_or_else(|| self.refuse("side-table Build entry lost its source file"))?;
+                let selected_declaration =
+                    source_admission::RetainedDeclaration::from_retained_parts(
+                        source_file.clone(),
+                        entry_span.span,
+                        symbols::SymbolKind::Machine,
+                    )
+                    .map_err(|reason| self.refuse(reason))?;
+                let module = self.produced.view().module();
+                let callable_identity = module
+                    .entry
+                    .and_then(|entry| match entry {
+                        semantic_vocabulary::TargetMachineCallable::Machine(id) => {
+                            module.machine(id)
+                        }
+                        _ => None,
+                    })
+                    .and_then(|body| body.declaration.as_ref())
+                    .and_then(|decl| module.identities.text(decl.callable))
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| name.clone());
+                let bodies =
+                    collect_accepted_build_bodies(&selected_declaration, std::iter::empty());
+                (bodies, selected_declaration, callable_identity)
+            }
+            _ => {
+                return Err(self.refuse("Build execution owner and machine kind mismatch"));
+            }
+        };
         validate_native_exports(declaration.as_ref(), &completed.native_exports)
             .map_err(|reason| self.refuse(&reason))?;
         Ok(ComputedBuildConfig {
@@ -312,15 +410,45 @@ impl PreparedBuildExecution {
             observation_summary: Some(observation_summary),
             executed_entry: Some(crate::build_evaluation_result::ExecutedBuildEntry {
                 declaration: selected_build_declaration,
-                callable_identity: self.machine.normalized_callable_identity.clone(),
+                callable_identity,
             }),
             generated_sources,
         })
     }
 
     fn refuse(&self, reason: &str) -> Vec<Diagnostic> {
-        failed(&self.machine.name, reason)
+        failed(self.machine.name(), reason)
     }
+}
+
+fn begin_invocation_account(
+    machine_name: &str,
+    evaluation_sponsor: Option<BuildEvaluationSponsor>,
+) -> Result<build_model::accounting::EvaluationInvocationAccount, Vec<Diagnostic>> {
+    let refuse = |reason: String| failed(machine_name, &reason);
+    let measurement = crate::build_execution::activation::measurement();
+    const INVOCATION_WORK: u64 = 100_000;
+    let sponsor = match evaluation_sponsor {
+        Some(sponsor) => sponsor,
+        None => {
+            let limits = BuildEvaluationSponsorLimits::new(
+                INVOCATION_WORK,
+                u64::MAX,
+                u64::MAX,
+                u64::MAX,
+                u64::MAX,
+                u64::MAX,
+                u64::MAX,
+                u64::MAX,
+            )
+            .ok_or_else(|| refuse("invalid standalone Build limits".into()))?;
+            BuildEvaluationSponsor::new_with_measurement(limits, measurement)
+                .map_err(|error| refuse(error.to_string()))?
+        }
+    };
+    sponsor
+        .begin_invocation(measurement, INVOCATION_WORK)
+        .map_err(|error| refuse(error.to_string()))
 }
 
 /// The first executable root or provider selection an artifact-only Build

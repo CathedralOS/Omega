@@ -82,6 +82,44 @@ pub(super) fn check_backings(
     Ok(selected)
 }
 
+/// Verify that a source-free [`source_compiler::publication::AcceptedTerminalSummary`]
+/// Build invocation has no authored `ProviderReadiness` backing calls (failing closed
+/// if any are present, since side-table Build invocations do not yet resolve legacy
+/// `TypedTrees` provider backings).
+pub(super) fn check_backings_for_summary(
+    produced: &source_compiler::publication::ProducedTerminalProgram,
+) -> Result<
+    Vec<(BuildProviderRequest, ProducedBuildProvider)>,
+    crate::build_execution::CompileFailure,
+> {
+    use source_compiler::representations::declaration_selection::BuildSelectionRequest;
+    let receiver = produced.view();
+    let calls = produced
+        .build_bindings()
+        .calls_for(receiver)
+        .ok_or_else(|| {
+            vec![
+                diagnostics::Diagnostic::error(
+                    "Build provider bindings lost their artifact custody",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+            ]
+        })?;
+    for call in calls.iter() {
+        if let BuildSelectionRequest::ProviderReadiness(request) = &call.request {
+            return Err(vec![
+                diagnostics::Diagnostic::error(
+                    "side-table Build invocation does not yet admit authored provider readiness backings",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid)
+                .with_source_span(request.backing.source_span),
+            ]
+            .into());
+        }
+    }
+    Ok(Vec::new())
+}
+
 pub(super) fn prepare<'host, 'code>(
     receiver: TerminalExecutionView<'_>,
     request: &BuildProviderRequest,

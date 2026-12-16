@@ -11,7 +11,8 @@ pub use compile_product::ProductDeclarations;
 pub use driver::compile_build::{
     BuildInvocationJudgment, BuildSourceCheck, BuildStageSource, CheckedBuildInvocation,
     PendingBuildImport, PreparedBuildInvocation, ProductDeclarationFrontier,
-    ProductDeclarationSource, TypedBuildInterval,
+    ProductDeclarationSource, SideTableBuildInterval, SideTableBuildInvocation,
+    SideTableBuildJudgment, TypedBuildInterval,
 };
 pub use driver::core_store::{
     CoreArtifactBackend, backend as core_artifact_backend, register_core_artifact_backend,

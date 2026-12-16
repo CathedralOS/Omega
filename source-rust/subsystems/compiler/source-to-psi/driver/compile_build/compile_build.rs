@@ -161,21 +161,20 @@ impl TypedBuildInterval {
 
 /// Zero-`TypedTrees` typed Build interval backed by frozen [`syntax_trees::SyntaxTrees`]
 /// and Stage 02–03 additive side-tables (`ResolvedSideTable`, `TypedSideTable`).
-#[allow(dead_code)]
-pub(crate) struct SideTableBuildInterval {
+pub struct SideTableBuildInterval {
     pub(crate) program: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
     pub(crate) files: Arc<crate::source_inputs::SourceMap>,
+    #[allow(dead_code)]
     pub(crate) build_sources: Vec<SourceId>,
     pub(crate) entry: source_text::SourceSpan,
 }
 
-#[allow(dead_code)]
 impl SideTableBuildInterval {
-    pub(crate) fn source_map(&self) -> &Arc<crate::source_inputs::SourceMap> {
+    pub fn source_map(&self) -> &Arc<crate::source_inputs::SourceMap> {
         &self.files
     }
 
-    pub(crate) fn source_files(&self) -> impl Iterator<Item = &source_admission::SourceFile> {
+    pub fn source_files(&self) -> impl Iterator<Item = &source_admission::SourceFile> {
         self.files.files()
     }
 
@@ -272,6 +271,7 @@ impl SideTableBuildInterval {
 
     /// Retain the exact authored machine declaration coordinate directly from
     /// frozen `SyntaxTrees` + `SourceMap`.
+    #[allow(dead_code)]
     pub(crate) fn retain_machine_declaration(
         &self,
         item_handle: syntax_trees::declarations::ItemHandle,
@@ -297,6 +297,7 @@ impl SideTableBuildInterval {
     /// Returns whether the user Build sources declare any boundary trait,
     /// conformance, or non-entry top-level machine directly from frozen
     /// `SyntaxTrees` + `SourceMap` without touching legacy `TypedTrees`.
+    #[allow(dead_code)]
     pub(crate) fn requires_provisional_subject_check(
         &self,
         build_sources: &[SourceId],
@@ -345,7 +346,7 @@ impl SideTableBuildInterval {
 
     /// Returns source-free `(source_span, is_selected, item_handle)` candidate
     /// rows for Build entry machine selection directly from frozen `SyntaxTrees`.
-    pub(crate) fn machine_selection_entries(
+    pub fn machine_selection_entries(
         &self,
     ) -> Vec<(
         source_text::SourceSpan,
@@ -374,7 +375,7 @@ impl SideTableBuildInterval {
     /// `entry_item`, dropping all frontend AST and side-table memory at the Stage 05
     /// translation cliff and publishing an [`AcceptedTerminalSummary`] +
     /// [`ProducedTerminalProgram`] without `TypedTrees`.
-    pub(crate) fn judge_and_publish_with_timings(
+    pub fn judge_and_publish_with_timings(
         self,
         entry_item: syntax_trees::declarations::ItemHandle,
         publication: terminal_codec::TerminalPublication,
@@ -531,6 +532,7 @@ impl SideTableBuildInterval {
             invocation: SideTableBuildInvocation {
                 accepted,
                 produced,
+                entry_name,
                 entry_span,
                 rejoinable_constants,
             },
@@ -542,17 +544,16 @@ impl SideTableBuildInterval {
 
 /// Zero-`TypedTrees` checked Build invocation produced from a [`SideTableBuildInterval`]
 /// through Stages `04 -> 05 -> 06 -> 07`.
-#[allow(dead_code)]
 pub struct SideTableBuildInvocation {
     pub accepted: Arc<production::AcceptedTerminalSummary>,
     pub produced: ProducedTerminalProgram,
+    pub entry_name: String,
     pub entry_span: source_text::SourceSpan,
     pub rejoinable_constants: Vec<(source_admission::SourceFile, Span, u64)>,
 }
 
 /// Complete zero-`TypedTrees` Build compilation judgment carrying the published
 /// invocation summary, executable Psi program, declaration usage, and stats.
-#[allow(dead_code)]
 pub struct SideTableBuildJudgment {
     pub invocation: SideTableBuildInvocation,
     pub declaration_usage: crate::DeclarationUsageAdvisories,
@@ -851,8 +852,7 @@ impl BuildStageSource {
 
     /// Resolve and type this Build stage directly over frozen `SyntaxTrees` and
     /// Stage 02–03 additive side-tables without constructing legacy `TypedTrees`.
-    #[allow(dead_code)]
-    pub(crate) fn prepare_side_table(
+    pub fn prepare_side_table(
         self,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildInterval, Vec<Diagnostic>> {
@@ -872,8 +872,7 @@ impl BuildStageSource {
     /// Compile, check, and publish this Build stage end-to-end through Stages
     /// `02 -> 03 -> 04 -> 05 -> 06 -> 07` over additive side-tables without
     /// constructing legacy `TypedTrees`.
-    #[allow(dead_code)]
-    pub(crate) fn compile_side_table_with_timings(
+    pub fn compile_side_table_with_timings(
         self,
         timings: &mut CompileTimings,
     ) -> Result<SideTableBuildJudgment, Vec<Diagnostic>> {

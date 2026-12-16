@@ -1,10 +1,10 @@
 //! Interpret the product in the plan lent to the currently executing Build.
+use super::HostBuildMachine;
 use build_model::values::BuildTimeValue;
 use package_compilation::build_declarations::{
     ApplicationDeclaration, BuildDeclaration, BuildEntryPath, BuildRequest, PackageDeclaration,
     ProjectName, SharedLibraryDeclaration, WorkspaceDeclaration,
 };
-use package_compilation::build_execution::SelectedBuildMachine;
 use terminal_interpreter::{TerminalInstance, TerminalObservationRoot};
 
 use crate::build_execution::host::requests::IssuedBuildRequest;
@@ -25,7 +25,7 @@ impl Destination {
 
 pub(super) fn destination(
     instance: &TerminalInstance<'_, '_>,
-    machine: &SelectedBuildMachine,
+    machine: &HostBuildMachine,
     root: TerminalObservationRoot,
     requests: &[IssuedBuildRequest],
     host: &crate::build_execution::host::requests::TerminalBuildRequestHost,
@@ -146,7 +146,7 @@ fn returned_case_handle(
 
 pub(super) fn successor_directory(
     instance: &TerminalInstance<'_, '_>,
-    machine: &SelectedBuildMachine,
+    machine: &HostBuildMachine,
     host: &crate::build_execution::host::filesystem::TerminalBuildFilesystemHost,
 ) -> Result<Option<package_compilation::build_execution::SuccessorDirectory>, String> {
     let program = instance.program();
@@ -179,7 +179,7 @@ pub(super) fn successor_directory(
 
 pub(super) fn successor_directories(
     instance: &TerminalInstance<'_, '_>,
-    machine: &SelectedBuildMachine,
+    machine: &HostBuildMachine,
     host: &crate::build_execution::host::filesystem::TerminalBuildFilesystemHost,
 ) -> Result<package_compilation::build_execution::BuildDirectoryMappings, String> {
     let program = instance.program();
