@@ -1,0 +1,355 @@
+// Unit tests for transparent growable slice spill (>1024 bits) in `bignum_spill.omg`.
+// Verifies:
+//   1. Zero-heap inline 16-limb (1024-bit) fast path (0 spill writes for <=1024 bits).
+//   2. Transparent spill >1024 bits and automatic demotion back to inline <=1024 bits.
+//   3. Arbitrary-width add/sub/mul/div_rem/gcd/shifts/pow10/decimal parsing (>2048 bits).
+//   4. Growable slice migration (`spill_pool_migrate`) preserving prior handles.
+//   5. Spilled `BigRational` arithmetic and IEEE binary64 subnormal `2^-1074` round-trips.
+
+use bignum.omg as bn;
+use bignum_spill.omg as bs;
+
+public data BignumSpillTestBufs {
+    small_storage: [u64; 32];
+    storage: [u64; 4096];
+}
+
+public trait BignumSpillTests {
+    machine run(
+        bufs: @mutable BignumSpillTestBufs
+    )
+        crashes? Trap;
+}
+
+public data BignumSpillTestFn = machine(bufs: @mutable BignumSpillTestBufs) crashes? Trap;
+
+public machine with_spill_bufs<const Test: BignumSpillTestFn>()
+    crashes? Trap
+{
+    mutable bufs: BignumSpillTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> pass(),
+        _ -> fail()
+    }
+    machine pass() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+machine test_inline_fast_path_zero_spill(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap
+{
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let one: |bn|::BigInt = |bn|::bi_one();
+    let p500: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 500u64, @mutable bufs.storage[..], @mutable pool);
+    let p1000: |bn|::BigInt = |bs|::bi_spill_mul(p500, p500, @mutable bufs.storage[..], @mutable pool);
+    let max1024: |bn|::BigInt = |bs|::bi_spill_sub(
+        |bs|::bi_spill_shl_bits(one, 1023u64, @mutable bufs.storage[..], @mutable pool),
+        one,
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    let div_res: |bn|::BigDivRem = |bs|::bi_spill_div_rem(p1000, p500, @mutable bufs.storage[..], @mutable pool);
+    let gcd_res: |bn|::BigInt = |bs|::bi_spill_gcd(p1000, p500, @mutable bufs.storage[..], @mutable pool);
+    let pow300: |bn|::BigInt = |bs|::bi_spill_pow10(300u64, @mutable bufs.storage[..], @mutable pool);
+    let rat_sum: |bn|::BigRational = |bs|::br_spill_add(
+        |bs|::br_spill_new(one, p500, @mutable bufs.storage[..], @mutable pool),
+        |bs|::br_spill_new(one, p500, @mutable bufs.storage[..], @mutable pool),
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+
+    // Every <= 1024-bit operation must stay 100% inline with zero spill-pool writes!
+    require_true(|bs|::bi_is_inline(p500) && !|bs|::bi_is_spilled(p500));
+    require_true(|bs|::bi_is_inline(p1000) && !|bs|::bi_is_spilled(p1000));
+    require_true(|bs|::bi_is_inline(max1024) && |bs|::bi_limb_count(max1024) == 16u64);
+    require_true(div_res.ok && |bs|::bi_is_inline(div_res.q) && |bn|::bi_eq(div_res.q, p500) && |bs|::bi_spill_is_zero(div_res.r));
+    require_true(|bs|::bi_is_inline(gcd_res) && |bn|::bi_eq(gcd_res, p500));
+    require_true(|bs|::bi_is_inline(pow300));
+    require_true(rat_sum.valid != 0u8 && |bs|::bi_is_inline(rat_sum.num) && |bs|::bi_is_inline(rat_sum.den));
+    require_true(pool.used_limbs == 0u64 && pool.spill_count == 0u64 && !pool.capacity_exceeded);
+}
+
+machine test_spill_boundary_demotion_and_fail_closed_interop(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap
+{
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let one: |bn|::BigInt = |bn|::bi_one();
+
+    // 1 << 1024 crosses the 16-limb boundary (17 limbs, 1025 bits).
+    let p1024: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1024u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(p1024) && |bs|::bi_is_valid(p1024));
+    require_true(|bs|::bi_limb_count(p1024) == 17u64);
+    require_true(|bs|::bi_spill_bit_length(p1024, @bufs.storage[..]) == 1025u64);
+    require_true(pool.spill_count == 1u64 && pool.used_limbs == 17u64);
+
+    // Legacy non-spill `bi_add` fails closed on a spilled handle (never misreads handle limbs).
+    let legacy_fail: |bn|::BigInt = |bn|::bi_add(p1024, one);
+    require_true(legacy_fail.overflow == |bn|::BI_STORAGE_OVERFLOW);
+
+    // Subtracting 1 shrinks back to 16 limbs (1024 bits) and demotes automatically to inline!
+    let all_ones_1024: |bn|::BigInt = |bs|::bi_spill_sub(p1024, one, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_inline(all_ones_1024) && !|bs|::bi_is_spilled(all_ones_1024));
+    require_true(|bs|::bi_limb_count(all_ones_1024) == 16u64);
+    require_true(|bs|::bi_spill_bit_length(all_ones_1024, @bufs.storage[..]) == 1024u64);
+    // Pool was rewound when demoted!
+    require_true(pool.used_limbs == 17u64);
+
+    // Adding 1 back to 1024 all-ones spills cleanly again and equals p1024.
+    let restored: |bn|::BigInt = |bs|::bi_spill_add(all_ones_1024, one, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(restored) && |bs|::bi_spill_eq(restored, p1024, @bufs.storage[..]));
+
+    // Shifting a 2048-bit spilled number right by 1025 demotes back to inline (1 << 1023).
+    let p2048: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 2048u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(p2048) && |bs|::bi_limb_count(p2048) == 33u64);
+    let demoted: |bn|::BigInt = |bs|::bi_spill_shr_bits_mag(p2048, 1025u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_inline(demoted) && |bn|::bi_eq(demoted, |bn|::bi_shl_bits(one, 1023u64)));
+
+    // Exact signed arithmetic right shift on spilled negative value.
+    let wide_pos: |bn|::BigInt = |bs|::bi_spill_add(
+        |bs|::bi_spill_shl_bits(one, 1500u64, @mutable bufs.storage[..], @mutable pool),
+        |bn|::bi_from_u64(17u64),
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    let wide_neg: |bn|::BigInt = |bs|::bi_spill_negate(wide_pos);
+    let shr_neg: |bn|::BigInt = |bs|::bi_spill_shr_bits(wide_neg, 1500u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_inline(shr_neg) && |bn|::bi_eq(shr_neg, |bn|::bi_from_i64(-2i64)));
+
+    // Canonical words > 16 limbs spill cleanly; trailing zero limb rejected.
+    let wide_words: [u64; 18] = [
+        7u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        9u64
+    ];
+    let from_words: |bn|::BigInt = |bs|::bi_spill_from_canonical_words(true, @wide_words[..], @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(from_words) && |bs|::bi_spill_is_neg(from_words) && |bs|::bi_limb_count(from_words) == 18u64);
+    require_true(|bs|::bi_get_limb(from_words, @bufs.storage[..], 0u64) == 7u64);
+    require_true(|bs|::bi_get_limb(from_words, @bufs.storage[..], 17u64) == 9u64);
+    let bad_words: [u64; 17] = [
+        1u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    require_true(!|bs|::bi_is_valid(|bs|::bi_spill_from_canonical_words(false, @bad_words[..], @mutable bufs.storage[..], @mutable pool)));
+}
+
+machine test_spilled_mul_and_div(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap
+{
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let one: |bn|::BigInt = |bn|::bi_one();
+
+    // Two inline 11-limb operands whose product is 22 limbs (1401 bits > 1024).
+    let factor_a: |bn|::BigInt = |bn|::bi_add(|bn|::bi_shl_bits(one, 700u64), |bn|::bi_from_u64(19u64));
+    let factor_b: |bn|::BigInt = |bn|::bi_add(|bn|::bi_shl_bits(one, 700u64), |bn|::bi_from_u64(23u64));
+    let product: |bn|::BigInt = |bs|::bi_spill_mul(factor_a, factor_b, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(product) && |bs|::bi_spill_bit_length(product, @bufs.storage[..]) == 1401u64);
+
+    // Exact division round-trips with remainder demotion.
+    let div1: |bn|::BigDivRem = |bs|::bi_spill_div_rem(product, factor_a, @mutable bufs.storage[..], @mutable pool);
+    require_true(div1.ok && |bs|::bi_is_inline(div1.q) && |bn|::bi_eq(div1.q, factor_b) && |bs|::bi_spill_is_zero(div1.r));
+
+    let rem_val: |bn|::BigInt = |bn|::bi_from_u64(999999u64);
+    let shifted_prod: |bn|::BigInt = |bs|::bi_spill_add(product, rem_val, @mutable bufs.storage[..], @mutable pool);
+    let div2: |bn|::BigDivRem = |bs|::bi_spill_div_rem(shifted_prod, factor_a, @mutable bufs.storage[..], @mutable pool);
+    require_true(div2.ok && |bn|::bi_eq(div2.q, factor_b) && |bs|::bi_is_inline(div2.r) && |bn|::bi_eq(div2.r, rem_val));
+}
+
+machine test_spilled_gcd(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap
+{
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let one: |bn|::BigInt = |bn|::bi_one();
+
+    // GCD on >1024-bit spilled integers.
+    let p1200: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1200u64, @mutable bufs.storage[..], @mutable pool);
+    let p1500: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1500u64, @mutable bufs.storage[..], @mutable pool);
+    let gcd_pow2: |bn|::BigInt = |bs|::bi_spill_gcd(p1500, p1200, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(gcd_pow2) && |bs|::bi_spill_eq(gcd_pow2, p1200, @bufs.storage[..]));
+
+    let three_p: |bn|::BigInt = |bs|::bi_spill_mul(|bn|::bi_from_u64(3u64), p1200, @mutable bufs.storage[..], @mutable pool);
+    let five_p: |bn|::BigInt = |bs|::bi_spill_mul(|bn|::bi_from_u64(5u64), p1200, @mutable bufs.storage[..], @mutable pool);
+    let gcd_3_5: |bn|::BigInt = |bs|::bi_spill_gcd(three_p, five_p, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_spill_eq(gcd_3_5, p1200, @bufs.storage[..]));
+}
+
+machine test_spilled_pow10_and_decimal(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap
+{
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+
+    // 10^320 exceeds 1024 bits (10^308 is the 16-limb ceiling) and matches decimal parsing!
+    let pow10_320: |bn|::BigInt = |bs|::bi_spill_pow10(320u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(pow10_320) && |bs|::bi_spill_bit_length(pow10_320, @bufs.storage[..]) == 1064u64);
+    let pow10_310: |bn|::BigInt = |bs|::bi_spill_pow10(310u64, @mutable bufs.storage[..], @mutable pool);
+    let div_pow: |bn|::BigDivRem = |bs|::bi_spill_div_rem(pow10_320, pow10_310, @mutable bufs.storage[..], @mutable pool);
+    require_true(div_pow.ok && |bs|::bi_is_inline(div_pow.q) && |bn|::bi_eq(div_pow.q, |bn|::bi_from_u64(10000000000u64)) && |bs|::bi_spill_is_zero(div_pow.r));
+
+    // Decimal parsing >1024 bits: 1 followed by 309 zeros + 7 = 10^310 + 7.
+    mutable dec_buf: [u8; 311];
+    dec_buf[0u64] = 49u8; // '1'
+    fill_zeros(@mutable dec_buf, 1u64, 310u64);
+    dec_buf[310u64] = 55u8; // '7'
+    let parsed_big: |bn|::BigInt = |bs|::bi_spill_from_decimal(@dec_buf[..], @mutable bufs.storage[..], @mutable pool);
+    let expected_big: |bn|::BigInt = |bs|::bi_spill_add(pow10_310, |bn|::bi_from_u64(7u64), @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(parsed_big) && |bs|::bi_spill_eq(parsed_big, expected_big, @bufs.storage[..]));
+
+    machine fill_zeros(
+        dst: @mutable [u8; 311],
+        idx: u64,
+        end_idx: u64
+    )
+        requires idx <= end_idx && end_idx <= 311u64
+        terminates by end_idx - idx
+    {
+        transition idx < end_idx {
+            true -> {
+                dst[idx] = 48u8;
+                fill_zeros(dst, idx + 1u64, end_idx)
+            },
+            _ -> {}
+        }
+    }
+}
+
+machine test_growable_spill_slice_migration(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap
+{
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let one: |bn|::BigInt = |bn|::bi_one();
+
+    // First spill (17 limbs) fits in `small_storage` (32 limbs).
+    let p1024: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1024u64, @mutable bufs.small_storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(p1024) && !|bs|::spill_pool_needs_grow(pool, 32u64));
+
+    // Squaring `p1024` requires 34 limbs -> exceeds `small_storage` (32 limbs) cleanly!
+    let failed_sq: |bn|::BigInt = |bs|::bi_spill_mul(p1024, p1024, @mutable bufs.small_storage[..], @mutable pool);
+    require_true(!|bs|::bi_is_valid(failed_sq));
+    require_true(|bs|::spill_pool_needs_grow(pool, 32u64));
+    let recommended: u64 = |bs|::spill_pool_recommended_capacity(pool, 32u64);
+    require_true(recommended >= 64u64 && recommended >= pool.required_limbs);
+
+    // Migrate active spilled limbs to the larger `storage` slice; prior `p1024` handle stays valid!
+    let migrated: bool = |bs|::spill_pool_migrate(@bufs.small_storage[..], @mutable bufs.storage[..], @mutable pool);
+    require_true(migrated && !|bs|::spill_pool_needs_grow(pool, 4096u64));
+    require_true(|bs|::bi_spill_bit_length(p1024, @bufs.storage[..]) == 1025u64);
+
+    // Retry squaring on the grown slice -> succeeds cleanly (`2^2048`, 33 limbs)!
+    let p2048: |bn|::BigInt = |bs|::bi_spill_mul(p1024, p1024, @mutable bufs.storage[..], @mutable pool);
+    require_true(|bs|::bi_is_spilled(p2048) && |bs|::bi_limb_count(p2048) == 33u64);
+    require_true(|bs|::bi_spill_bit_length(p2048, @bufs.storage[..]) == 2049u64);
+}
+
+machine test_spilled_rational_and_f64_subnormal_round_trip(
+    bufs: @mutable BignumSpillTestBufs
+)
+    satisfies BignumSpillTests::run
+    crashes? Trap
+{
+    mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
+    let one: |bn|::BigInt = |bn|::bi_one();
+
+    // 1 / 2^1100 + 1 / 2^1108 == 257 / 2^1108 (both denominators > 1024 bits!).
+    let p1100: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1100u64, @mutable bufs.storage[..], @mutable pool);
+    let p1108: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 1108u64, @mutable bufs.storage[..], @mutable pool);
+    let r1: |bn|::BigRational = |bs|::br_spill_new(one, p1100, @mutable bufs.storage[..], @mutable pool);
+    let r2: |bn|::BigRational = |bs|::br_spill_new(one, p1108, @mutable bufs.storage[..], @mutable pool);
+    let r_sum: |bn|::BigRational = |bs|::br_spill_add(r1, r2, @mutable bufs.storage[..], @mutable pool);
+    require_true(r_sum.valid != 0u8);
+    require_true(|bs|::bi_is_inline(r_sum.num) && |bn|::bi_eq(r_sum.num, |bn|::bi_from_u64(257u64)));
+    require_true(|bs|::bi_is_spilled(r_sum.den) && |bs|::bi_spill_eq(r_sum.den, p1108, @bufs.storage[..]));
+
+    // Cross-cancellation demotes product back to inline: (2^1100 / 3) * (3 / 2^1100) == 1.
+    let three: |bn|::BigInt = |bn|::bi_from_u64(3u64);
+    let big_frac: |bn|::BigRational = |bs|::br_spill_new(p1100, three, @mutable bufs.storage[..], @mutable pool);
+    let inv_frac: |bn|::BigRational = |bs|::br_spill_new(three, p1100, @mutable bufs.storage[..], @mutable pool);
+    let unity: |bn|::BigRational = |bs|::br_spill_mul(big_frac, inv_frac, @mutable bufs.storage[..], @mutable pool);
+    require_true(unity.valid != 0u8 && |bs|::bi_is_inline(unity.num) && |bn|::bi_is_one(unity.num) && |bn|::bi_is_one(unity.den));
+
+    // IEEE binary64 min subnormal (2^-1074 = 0x0000_0000_0000_0001) requires 17 limbs (>1024 bits)!
+    let min_sub_ef: |bn|::ExactFloat = |bs|::ef_spill_from_f64_bits(1u64, @mutable bufs.storage[..], @mutable pool);
+    require_true(min_sub_ef.kind == |bn|::EF_FINITE && min_sub_ef.val.valid != 0u8);
+    require_true(|bs|::bi_is_spilled(min_sub_ef.val.den) && |bs|::bi_limb_count(min_sub_ef.val.den) == 17u64);
+    let min_sub_back: u64 = |bs|::br_spill_to_f64_bits(min_sub_ef.val, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool);
+    require_true(min_sub_back == 1u64);
+
+    // Negative min subnormal (-2^-1074 = 0x8000_0000_0000_0001) round-trips bit-exact.
+    let neg_min_sub_bits: u64 = 9223372036854775809u64;
+    let neg_sub_ef: |bn|::ExactFloat = |bs|::ef_spill_from_f64_bits(neg_min_sub_bits, @mutable bufs.storage[..], @mutable pool);
+    require_true(neg_sub_ef.kind == |bn|::EF_FINITE && |bs|::br_spill_to_f64_bits(neg_sub_ef.val, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == neg_min_sub_bits);
+
+    // Normal f64::MIN_POSITIVE (2^-1022 = 0x0010_0000_0000_0000 = 4503599627370496).
+    let min_norm_bits: u64 = 4503599627370496u64;
+    let min_norm_ef: |bn|::ExactFloat = |bs|::ef_spill_from_f64_bits(min_norm_bits, @mutable bufs.storage[..], @mutable pool);
+    require_true(min_norm_ef.kind == |bn|::EF_FINITE && |bs|::br_spill_to_f64_bits(min_norm_ef.val, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == min_norm_bits);
+
+    // Huge spilled rational (2^1500) overflows to +inf under RNE and f64::MAX under RTZ.
+    let huge_rat: |bn|::BigRational = |bs|::br_spill_new(
+        |bs|::bi_spill_shl_bits(one, 1500u64, @mutable bufs.storage[..], @mutable pool),
+        one,
+        @mutable bufs.storage[..],
+        @mutable pool
+    );
+    require_true(|bs|::br_spill_to_f64_bits(huge_rat, |bn|::IEEE_RNE, @mutable bufs.storage[..], @mutable pool) == 9218868437227405312u64);
+    require_true(|bs|::br_spill_to_f64_bits(huge_rat, |bn|::IEEE_RTZ, @mutable bufs.storage[..], @mutable pool) == 9218868437227405311u64);
+}
