@@ -894,7 +894,17 @@ machine evaluate_stage(
             transition analyze_stage(plan, inputs, frontend_workspace) {
                 Analysis::Resolution { result } -> BuildInputResult::Resolution { result: result },
                 Analysis::Typing { result } -> BuildInputResult::Typing { result: result },
-                Analysis::Selection { entry } -> prepare_selected(entry, arguments, inputs, frontend_workspace, publication, artifact, runtime)
+                Analysis::Selection { entry } -> {
+                    transition prepare_selected(entry, inputs, frontend_workspace, publication, artifact) {
+                        BuildCompilation::Refused { reason } -> reason,
+                        BuildCompilation::Published { machine_id, written, fingerprint } -> {
+                            let nested: bool = inputs.child || inputs.successor_name.len != 0;
+                            BuildInputResult::Activation {
+                                result: |activation|::start(artifact, written, fingerprint, machine_id, publication, nested, arguments, runtime)
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -931,34 +941,29 @@ machine analyze_stage(
     }
 }
 
+// Compilation owns the checked publication. Only the coordinator can
+// start an invocation after checking the incoming package handoff.
+data BuildCompilation [copy] {
+    case Refused(reason: BuildInputResult);
+    case Published(machine_id: u32, written: u64, fingerprint: [u8; 32]);
+}
+
 machine prepare_selected(
     entry: |execution|::BuildMachineSelectResult,
-    arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    artifact: @mutable [u8],
-    runtime: @mutable |activation|::InterpreterWorkspace
-) -> BuildInputResult
+    artifact: @mutable [u8]
+) -> BuildCompilation
     terminates?
     crashes? Trap
 {
     transition entry.status != |execution|::ADMIT_OK {
-        true -> BuildInputResult::Selection { entry: entry },
+        true -> BuildCompilation::Refused { reason: BuildInputResult::Selection { entry: entry } },
         false -> {
             transition lower_batch(inputs, frontend_workspace) {
-                BatchStep::Ready ->
-                    check_selected(
-                        entry.symbol_id,
-                        inputs.child || inputs.successor_name.len != 0,
-                        arguments,
-                        @inputs.entry_binding,
-                        frontend_workspace,
-                        publication,
-                        artifact,
-                        runtime
-                    ),
-                BatchStep::Failed { reason } -> reason
+                BatchStep::Ready -> check_selected(entry.symbol_id, @inputs.entry_binding, frontend_workspace, publication, artifact),
+                BatchStep::Failed { reason } -> BuildCompilation::Refused { reason: reason }
             }
         }
     }
@@ -1025,25 +1030,23 @@ machine lower_batch(
 
 machine check_selected(
     symbol: u64,
-    nested: bool,
-    arguments: @|capture|::BuildArguments,
     entry: @|resolver|::ResolvedPage,
     workspace: @mutable |frontend|::Stage06Workspace,
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    artifact: @mutable [u8],
-    runtime: @mutable |activation|::InterpreterWorkspace
-) -> BuildInputResult
+    artifact: @mutable [u8]
+) -> BuildCompilation
     terminates?
     crashes? Trap
 {
     transition symbol > 0 && symbol <= (workspace.resolved.symbol_count as u64) {
-        false -> BuildInputResult::MissingBody,
+        false -> BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
         true -> {
             let spec: u32 = |prep|::find_monomorphic_spec(@workspace.prepared.specs, symbol as u32);
             let id: u32 = |ir|::find_machine_by_spec(@workspace.lowered, spec);
             transition {
-                id == |ir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildInputResult::MissingBody,
-                (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildInputResult::MissingBody,
+                id == |ir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length ->
+                    BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
+                (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildCompilation::Refused { reason: BuildInputResult::MissingBody },
                 |frontend|::check_lowered(@workspace.lowered, @workspace.typed, @mutable workspace.verdict) -> {
                     let admission: |receiver|::Admission = |receiver|::admit(
                         @workspace.parsed.roots,
@@ -1055,7 +1058,7 @@ machine check_selected(
                     transition admission {
                         |receiver|::Admission::Admitted { build_symbol } -> {
                             transition build_symbol > 0 && build_symbol <= (workspace.resolved.symbol_count as u64) {
-                                false -> BuildInputResult::InvalidSelection,
+                                false -> BuildCompilation::Refused { reason: BuildInputResult::InvalidSelection },
                                 true -> {
                                     let result: |frontend|::BuildPublication = |frontend|::publish_checked_build(
                                         id,
@@ -1067,21 +1070,29 @@ machine check_selected(
                                         artifact
                                     );
                                     match result {
-                                        |frontend|::BuildPublication::Refused { status } -> BuildInputResult::PublicationRefused { status: status },
+                                        |frontend|::BuildPublication::Refused { status } ->
+                                            BuildCompilation::Refused {
+                                                reason: BuildInputResult::PublicationRefused { status: status }
+                                            },
                                         |frontend|::BuildPublication::Published { machine_id, written, fingerprint,.. } ->
-                                            BuildInputResult::Activation {
-                                                result: |activation|::start(artifact, written, fingerprint, machine_id, publication, nested, arguments, runtime)
+                                            BuildCompilation::Published {
+                                                machine_id: machine_id,
+                                                written: written,
+                                                fingerprint: fingerprint
                                             }
                                     }
                                 }
                             }
                         },
-                        |receiver|::Admission::Refused { status } -> BuildInputResult::ReceiverRefused { status: status }
+                        |receiver|::Admission::Refused { status } -> BuildCompilation::Refused { reason: BuildInputResult::ReceiverRefused { status: status } }
                     }
                 },
-                _ -> BuildInputResult::Verification {
-                        location: failure_location(workspace),
-                        refusal: workspace.verdict.refusal
+                _ ->
+                    BuildCompilation::Refused {
+                        reason: BuildInputResult::Verification {
+                            location: failure_location(workspace),
+                            refusal: workspace.verdict.refusal
+                        }
                     }
             }
         }
@@ -1597,7 +1608,18 @@ machine plan_children<'stage>(
                                                 Libraries::Resolution -> "cannot resolve successor Build with supplied packages",
                                                 Libraries::Typing -> "cannot type successor Build with supplied packages",
                                                 Libraries::Selected -> "successor Build requires checked package libraries and providers",
-                                                Libraries::Checked -> "successor Build requires checked package services and providers"
+                                                Libraries::Checked { entry as selected } -> {
+                                                    match prepare_selected(
+                                                            selected,
+                                                            @mutable child.inputs,
+                                                            @mutable child.frontend_workspace,
+                                                            @mutable child.publication,
+                                                            @mutable child.artifact[..]
+                                                        ) {
+                                                        BuildCompilation::Refused { reason } -> build_input_error(reason, false),
+                                                        BuildCompilation::Published { .. } -> "successor Build requires checked package services and providers"
+                                                    }
+                                                }
                                             },
                                         |batch|::BatchResult::PageCapacity -> "successor Build imports exceed hosted storage",
                                         |batch|::BatchResult::Refused { .. } -> "cannot parse the captured successor Build",
@@ -1626,7 +1648,7 @@ data Libraries [copy] {
     case Resolution;
     case Typing;
     case Selected;
-    case Checked;
+    case Checked(entry: |execution|::BuildMachineSelectResult);
 }
 
 // The completed parent owns the aliases. The successor owns its entry,
@@ -1676,7 +1698,7 @@ machine check_libraries(
                         _ -> aliases
                     };
                     match checked {
-                        Libraries::Checked -> {},
+                        Libraries::Checked { .. } -> {},
                         _ -> {
                             inputs.prepared.import_count = 0;
                             inputs.prepared.file_count = 0;
@@ -1704,7 +1726,7 @@ machine check_supplied(
         Analysis::Typing { .. } -> Libraries::Typing,
         Analysis::Selection { entry } -> {
             match entry.status == |execution|::ADMIT_OK {
-                true -> Libraries::Checked,
+                true -> Libraries::Checked { entry: entry },
                 false -> Libraries::InvalidEntry
             }
         }
