@@ -1663,6 +1663,21 @@ public machine test_direct_application_reads_record_array()
     require_ok(!(|envelope|::parse_through_check_text(mixed, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_direct_application_projects_a_call_result()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let source: @[u8] = "data Row [copy] { value: u64; tag: u8; } machine make(n: u64) -> Row { Row { value: n, tag: 9u8 } } machine main() crashes? Trap { transition make(42).value == 42 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @work, @mutable publication, @mutable bytes[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
+    let missing: @[u8] = "data Row [copy] { value: u64; } machine make() -> Row { Row { value: 7 } } machine main() { let v: u64 = make().absent; }";
+    require_ok(!(|envelope|::parse_through_check_text(missing, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_direct_application_indexes_an_array_field()
     satisfies ResolvePipelineTests::run
     crashes? Trap

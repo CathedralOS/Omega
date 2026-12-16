@@ -690,15 +690,19 @@ machine direct_field(
     member: |values|::TableMemberExpression,
     ty: u32
 ) -> bool {
+    // A call has its own checked result place. Project it just like
+    // the local that would hold the result. Stores still need a local.
     let id: u64 = member.receiver.arena_index as u64;
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
             && (direct_value(typed, ty) || fixed_scalar_array(typed, ty)) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length
             && id <= typed.expr_types.length {
         false -> false,
-        true ->
-            (roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Name || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Member
-                || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Indexed || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::SavedSubject)
-                && |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_DATA
+        true -> {
+            let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
+            |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_DATA && (receiver in |values|::ExpressionNode::Name
+                || receiver in |values|::ExpressionNode::Member || receiver in |values|::ExpressionNode::Call || receiver in |values|::ExpressionNode::Indexed
+                || receiver in |values|::ExpressionNode::SavedSubject)
+        }
     }
 }
 
