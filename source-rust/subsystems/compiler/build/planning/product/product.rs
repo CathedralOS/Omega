@@ -384,7 +384,10 @@ impl<'a> ProductStage<'a> {
             } else {
                 retained_typing.clone()
             };
-            if partition_typing.is_none() && self.is_side_table_eligible(&source) {
+            if partition_typing.is_none()
+                && self.product.runtime_consents.is_none()
+                && self.is_side_table_eligible(&source)
+            {
                 let mut side_table_timings = if timings.is_enabled() {
                     source_compiler::CompileTimings::enabled()
                 } else {
@@ -474,21 +477,10 @@ impl<'a> ProductStage<'a> {
     }
 
     pub(super) fn is_side_table_eligible(&self, source: &StageSource<'_>) -> bool {
-        self.product.runtime_consents.is_none()
-            && self.product.package_inputs().is_none()
-            && self
-                .product
-                .evaluated()
-                .configuration
-                .enabled_unsafe_atoms
-                .is_empty()
+        self.product.package_inputs().is_none()
             && source.product.subject.is_none()
             && source.product.reach_policy.edges.is_empty()
-            && source.product.policy.native_bindings.is_empty()
-            && source.product.policy.native_exports.is_empty()
             && source.product.default_provider_selections.is_empty()
-            && source.product.native_bindings.evaluation.is_none()
-            && source.product.native_bindings.packages.is_empty()
     }
 
     pub(super) fn side_table_product_ready(
@@ -507,6 +499,7 @@ impl<'a> ProductStage<'a> {
         (!requires_entry || module.entry.is_some())
             && module.interfaces.external_providers.is_empty()
             && provider_work_ready
+            && (!requires_entry || !compiled.has_native_borrow_unsafe_operations())
     }
 
     pub(super) fn published_side_table_program<'b>(

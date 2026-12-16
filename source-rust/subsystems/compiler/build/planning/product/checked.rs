@@ -341,6 +341,31 @@ impl ProductStage<'_> {
                                                 program.check_target(None, &mut target_timings)
                                             })
                                             .and_then(|row| {
+                                                if let Some(accepted) =
+                                                    self.runtime_consent(target)?
+                                                    && let Some(program) = row.program()
+                                                {
+                                                    let bindings: Vec<_> = self
+                                                        .product
+                                                        .package_inputs()
+                                                        .into_iter()
+                                                        .flat_map(|inputs| {
+                                                            inputs
+                                                                .accepted_semantic_bindings()
+                                                                .cloned()
+                                                        })
+                                                        .collect();
+                                                    compiler::verify_runtime_consent(
+                                                        accepted,
+                                                        part_source.product.subject,
+                                                        program,
+                                                        &bindings,
+                                                        &compiled.runtime_declarations,
+                                                    )?;
+                                                }
+                                                Ok(row)
+                                            })
+                                            .and_then(|row| {
                                                 if selected {
                                                     row.into_complete().map(
                                                         |(advisories, program)| {

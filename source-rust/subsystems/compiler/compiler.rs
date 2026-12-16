@@ -110,15 +110,31 @@ pub fn check_with_declaration_usage(
     check_with_retained_typing_and_declaration_usage(source, None, declaration_usage, timings)
 }
 
+/// Verify locked runtime permission consent for a prepared [`NativeProgram`]
+/// against checked [`source_compiler::RuntimePermissionDeclarations`].
+pub fn verify_runtime_consent(
+    accepted: &review_evidence::permission_acceptance::TerminalPermissionAcceptance,
+    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    program: &native_compiler::NativeProgram,
+    semantic_bindings: &[build_providers::acceptance::AcceptedSemanticBinding],
+    runtime_declarations: &source_compiler::RuntimePermissionDeclarations,
+) -> Result<(), Vec<Diagnostic>> {
+    let assumptions = runtime_consent::component_assumptions(program.component_descriptions())?;
+    runtime_consent::compare(
+        accepted,
+        subject,
+        program,
+        &assumptions,
+        semantic_bindings,
+        runtime_declarations,
+    )
+}
+
 fn side_table_source_supports_local_providers(source: &StageSource<'_>) -> bool {
     SideTablePipelineRequest::is_product_stage_source_eligible(source)
         && source.product.subject.is_none()
         && source.product.reach_policy.edges.is_empty()
-        && source.product.policy.native_bindings.is_empty()
-        && source.product.policy.native_exports.is_empty()
         && source.product.default_provider_selections.is_empty()
-        && source.product.native_bindings.evaluation.is_none()
-        && source.product.native_bindings.packages.is_empty()
 }
 
 fn side_table_psi_has_no_external_providers(artifact: &PublishedPsi) -> bool {
@@ -861,6 +877,7 @@ impl Program<'_> {
                         &mut side_table_timings,
                     ) && side_table_psi_has_no_external_providers(&compiled.psi)
                         && side_table_provider_work_ready(&compiled, target_name)
+                        && !compiled.has_native_borrow_unsafe_operations()
                     {
                         let SideTableCompiledProduct {
                             psi,
@@ -893,19 +910,13 @@ impl Program<'_> {
                                 )
                             {
                                 let consent_ok = match runtime_consent {
-                                    Some(accepted) => runtime_consent::component_assumptions(
-                                        prepared.component_descriptions(),
+                                    Some(accepted) => verify_runtime_consent(
+                                        accepted,
+                                        source.product.subject,
+                                        &prepared,
+                                        &target.semantic_bindings,
+                                        &runtime_declarations,
                                     )
-                                    .and_then(|assumptions| {
-                                        runtime_consent::compare(
-                                            accepted,
-                                            source.product.subject,
-                                            &prepared,
-                                            &assumptions,
-                                            &target.semantic_bindings,
-                                            &runtime_declarations,
-                                        )
-                                    })
                                     .is_ok(),
                                     None => runtime_consent::component_assumptions(
                                         prepared.component_descriptions(),
@@ -1690,5 +1701,39 @@ machine main() -> u64 {
         let advisories = check_with_declaration_usage(check_stage, None, &mut check_timings)
             .expect("check_with_declaration_usage succeeds for boundary-trait program");
         assert!(advisories.is_empty());
+    }
+
+    #[test]
+    fn unsafe_services_and_native_export_policy_stage_sources_route_via_side_tables() {
+        let source_text = "\
+machine exported_add(value: u64) -> u64 requires value < 1000u64 { value + 1u64 }
+machine main() -> u64 { exported_add(41u64) }
+";
+        let mut stage = standalone_stage(source_text);
+        let mut policy = semantic_vocabulary::dependency_reach::ExecutionReachPolicy::default();
+        let mut atoms = semantic_vocabulary::dependency_reach::UnsafeAtomSet::new();
+        atoms.insert(semantic_vocabulary::dependency_reach::UnsafeAtom::RawMemoryRead);
+        policy.insert_enabled_unsafe(policy.root, atoms);
+        stage.product.reach_policy = Arc::new(policy);
+
+        assert!(side_table_source_supports_local_providers(&stage));
+
+        let mut timings = CompileTimings::default();
+        let compiled = compile_product_via_side_tables(&stage, None, None, &mut timings)
+            .expect("stage with enabled unsafe atom compiles via side tables");
+        assert!(!compiled.has_native_borrow_unsafe_operations());
+        assert!(
+            compiled
+                .unsafe_services
+                .iter()
+                .all(|(_, atom)| atom.is_none())
+        );
+        assert!(side_table_psi_has_no_external_providers(&compiled.psi));
+
+        // Negative twin: external subject still fails closed for local-provider fast path.
+        let mut external_stage = standalone_stage(source_text);
+        external_stage.product.subject =
+            Some(PackageKeyIdentity::from_digest([0x76; 32]).expect("external package key"));
+        assert!(!side_table_source_supports_local_providers(&external_stage));
     }
 }
