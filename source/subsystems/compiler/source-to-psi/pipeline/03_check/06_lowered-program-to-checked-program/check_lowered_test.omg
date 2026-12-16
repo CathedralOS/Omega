@@ -2295,7 +2295,36 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
     };
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.admitted);
+    let literal: |lpir|::LoweredInst = program.insts[2];
     program.insts[2] = program.insts[3];
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+
+    // A later scalar argument is evaluated between the exclusive borrow
+    // and the call. The subsequent write must see the restored field.
+    let exclusive: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, record, |tside|::REF_ACCESS_MUTABLE, 0);
+    program.insts[2].type_id = exclusive;
+    program.insts[2].arg_b = |tside|::REF_ACCESS_MUTABLE;
+    program.insts[3] = literal;
+    program.locals[1].type_id = exclusive;
+    _ = |lpir|::append_local(@mutable program, 4, |tside|::TYPE_U64, true, false);
+    program.machines[1].param_count = 2;
+    program.machines[1].local_count = 2;
+    program.args[0] = 3;
+    require_ok(|lpir|::append_arg(@mutable program, 4));
+    program.insts[4].imm_u64 = 2;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    // An earlier aggregate use can keep the very same loan live.
+    program.insts[3] = |lpir|::LoweredInst {
+        op: |lpir|::OP_STRUCT_INIT,
+        type_id: record,
+        arg_a: 0,
+        arg_b: 1,
+        ..
+    };
+    program.args[1] = value;
     |checker|::check_lowered_program(@program, @typed, @mutable verdict);
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
