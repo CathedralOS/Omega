@@ -954,6 +954,30 @@ impl SideTableSymbolIndex {
         side_table.file_alias(importer_source, alias_name)
     }
 
+    /// Resolve a bare service-reach authority name against top-level `public` traits
+    /// across all loaded modules (mirroring legacy `service_for_name`), returning
+    /// `None` if absent or ambiguous.
+    pub(crate) fn find_unique_public_top_level_trait(&self, name: &str) -> Option<SymbolId> {
+        let name_id = self.names.lookup(name)?;
+        let mut found: Option<SymbolId> = None;
+        for (slot, record) in self.records.iter().enumerate() {
+            if record.kind == SideTableSymbolKind::Trait
+                && record.name_id == name_id
+                && record.is_public
+                && record
+                    .parent
+                    .and_then(|parent| self.record(parent))
+                    .is_some_and(|parent| parent.kind == SideTableSymbolKind::Module)
+            {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(SymbolId::from_zero_based(slot));
+            }
+        }
+        found
+    }
+
     /// Resolves a qualified path `head::member1::member2...`, handling pipe-delimited
     /// file aliases (`|alias|::Member`) as well as nominal type/variant/state paths.
     pub(crate) fn resolve_qualified_path(
