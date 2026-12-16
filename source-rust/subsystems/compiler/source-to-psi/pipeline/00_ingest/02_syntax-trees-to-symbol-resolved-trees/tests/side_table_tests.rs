@@ -141,8 +141,6 @@ fn side_table_resolves_generics_and_arbitrary_width_builtin_types() {
         }
     ";
 
-    let _legacy = resolve_complete(source_request(source))
-        .unwrap_or_else(|diagnostics| panic!("legacy Stage 02 failed: {diagnostics:?}"));
     let program = resolve_to_side_table(source_request(source));
 
     assert!(
@@ -189,8 +187,6 @@ fn side_table_records_free_machine_overloads_and_disambiguates_calls() {
         }
     ";
 
-    let _legacy = resolve_complete(source_request(source))
-        .unwrap_or_else(|diagnostics| panic!("legacy Stage 02 failed: {diagnostics:?}"));
     let program = resolve_to_side_table(source_request(source));
 
     assert!(

@@ -63,7 +63,10 @@ pub(crate) fn index_file_aliases(
                 .unwrap_or(file.path.as_path())
                 .to_string_lossy()
                 .replace('\\', "/");
-            if relative == "proof/foundation.omg" || relative.ends_with("/proof/foundation.omg") {
+            if relative == "proof/foundation.omg"
+                || relative.ends_with("/proof/foundation.omg")
+                || relative == "foundation.omg"
+            {
                 let module_scope = symbols.ensure_source_module(file.source_id);
                 for &declaration_name in PROOF_FOUNDATION_DECLARATIONS {
                     let name_id = symbols.names.intern(declaration_name);

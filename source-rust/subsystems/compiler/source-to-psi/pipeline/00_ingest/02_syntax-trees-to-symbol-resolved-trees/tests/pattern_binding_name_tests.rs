@@ -7,26 +7,37 @@
 */
 
 use super::domain_lookup_tests::resolve_result;
-use diagnostics::{RefusalKind, ResolutionRefusalKind};
+use super::resolve_side_table_with_core;
+use symbol_resolved_trees::side_table::ResolveRefusalKind;
 
 const READING: &str = "data Reading { case Sample(value: u32); case Idle; }\n";
 
-fn assert_refusal(body: &str, expected_kind: ResolutionRefusalKind, expected_span: &str) {
+fn assert_refusal(body: &str, expected_kind: ResolveRefusalKind, expected_span: &str) {
     let source = format!("{READING}{body}");
-    let errors = resolve_result(&source).expect_err("a reused binding name rejects");
-    let diagnostic = errors
+    let program = resolve_side_table_with_core(&source);
+    let refusal = program
+        .side_table
+        .refusals()
         .iter()
-        .find(|error| error.refusal_kind == Some(RefusalKind::Resolution(expected_kind)))
-        .unwrap_or_else(|| panic!("expected {expected_kind:?}, got {errors:?}"));
-    let span = diagnostic.source_span.expect("refusal span").span;
+        .find(|refusal| refusal.kind == expected_kind)
+        .unwrap_or_else(|| {
+            panic!(
+                "expected {expected_kind:?}, got {:?}",
+                program.side_table.refusals()
+            )
+        });
+    let span = refusal.span.span;
     assert_eq!(&source[span.start..span.end], expected_span);
 }
 
 fn accepts(body: &str) {
     let source = format!("{READING}{body}");
-    if let Err(errors) = resolve_result(&source) {
-        panic!("expected acceptance, got {errors:?}");
-    }
+    let program = resolve_side_table_with_core(&source);
+    assert!(
+        program.is_ok(),
+        "expected acceptance, got {:?}",
+        program.side_table.refusals()
+    );
 }
 
 #[test]
@@ -36,7 +47,7 @@ fn a_match_arm_binding_may_not_reuse_a_parameter_name() {
     accepts(positive);
     assert_refusal(
         &positive.replace("limit", "value"),
-        ResolutionRefusalKind::BindingNameConflict,
+        ResolveRefusalKind::BindingNameConflict,
         "value",
     );
 }
@@ -48,7 +59,7 @@ fn a_match_arm_binding_may_not_reuse_an_earlier_local_name() {
     accepts(positive);
     assert_refusal(
         &positive.replace("base", "value"),
-        ResolutionRefusalKind::BindingNameConflict,
+        ResolveRefusalKind::BindingNameConflict,
         "value",
     );
 }
@@ -60,7 +71,7 @@ fn a_transition_arm_binding_may_not_reuse_a_parameter_name() {
     accepts(positive);
     assert_refusal(
         &positive.replace("limit", "value"),
-        ResolutionRefusalKind::BindingNameConflict,
+        ResolveRefusalKind::BindingNameConflict,
         "value",
     );
 }
@@ -74,7 +85,7 @@ fn a_nested_arm_binding_may_not_reuse_its_enclosing_arm_binding() {
     accepts(positive);
     assert_refusal(
         &positive.replace("value as inner } -> inner", "value } -> value"),
-        ResolutionRefusalKind::BindingNameConflict,
+        ResolveRefusalKind::BindingNameConflict,
         "value",
     );
 }
@@ -88,7 +99,7 @@ fn two_parameters_of_one_machine_may_not_share_a_name() {
     accepts(positive);
     assert_refusal(
         &positive.replace("second", "first"),
-        ResolutionRefusalKind::DuplicateParameter,
+        ResolveRefusalKind::DuplicateParameter,
         "first",
     );
 }
@@ -102,7 +113,7 @@ fn a_nested_machine_may_not_repeat_a_parameter_name() {
     accepts(positive);
     assert_refusal(
         &positive.replace("right: u32", "left: u32"),
-        ResolutionRefusalKind::DuplicateParameter,
+        ResolveRefusalKind::DuplicateParameter,
         "left",
     );
 }
@@ -124,17 +135,19 @@ fn visible_value_binders_reject_local_shadowing() {
         "machine pick(current: u32, sample: u32) -> u32 { transition sample { current -> current, _ -> 0u32 } }",
         "machine pick(sample: u32) -> u32 { match sample { current -> match sample { current -> current } } }",
     ] {
-        let errors = resolve_result(source).expect_err(source);
-        let diagnostic = errors
+        let program = resolve_side_table_with_core(source);
+        let refusal = program
+            .side_table
+            .refusals()
             .iter()
-            .find(|error| {
-                error.refusal_kind
-                    == Some(RefusalKind::Resolution(
-                        ResolutionRefusalKind::BindingNameConflict,
-                    ))
-            })
-            .unwrap_or_else(|| panic!("{source}: expected BindingNameConflict, got {errors:?}"));
-        let span = diagnostic.source_span.expect("binding span").span;
+            .find(|refusal| refusal.kind == ResolveRefusalKind::BindingNameConflict)
+            .unwrap_or_else(|| {
+                panic!(
+                    "{source}: expected BindingNameConflict, got {:?}",
+                    program.side_table.refusals()
+                )
+            });
+        let span = refusal.span.span;
         assert_eq!(&source[span.start..span.end], "current");
     }
 }
