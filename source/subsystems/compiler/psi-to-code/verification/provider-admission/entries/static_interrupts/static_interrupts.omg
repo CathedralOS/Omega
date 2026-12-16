@@ -338,13 +338,13 @@ machine exec_lt(
 // =========================================================================
 
 machine bsearch_u64(
-    arr: @[u64; 16],
+    arr: @[u64],
     lo: u64,
     hi: u64,
     target: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= hi
     terminates by hi - lo
 {
     transition lo < hi {
@@ -364,11 +364,11 @@ machine bsearch_u64(
 }
 
 machine shift_u64_right(
-    arr: @mutable [u64; 16],
+    arr: @mutable [u64],
     pos: u64,
     idx: u64
 )
-    requires pos <= idx && idx < 16
+    requires pos <= idx && idx < arr.length
     terminates by idx - pos
 {
     transition idx > pos {
@@ -381,12 +381,12 @@ machine shift_u64_right(
 }
 
 public machine insert_unique_sorted_u64(
-    arr: @mutable [u64; 16],
+    arr: @mutable [u64],
     len: @mutable u64,
     value: u64
 ) -> bool {
     let n: u64 = $len;
-    transition n >= 16 {
+    transition n >= arr.length {
         true -> false,
         _ ->
             match n > 0 && arr[n - 1] < value {
@@ -396,19 +396,15 @@ public machine insert_unique_sorted_u64(
                     true
                 },
                 _ -> {
-                    let pos: u64 = bsearch_u64(arr, 0, n, value);
+                    let pos: u64 = bsearch_u64(@arr[..], 0, n, value);
                     match pos < n && arr[pos] == value {
                         true -> false,
-                        _ ->
-                            match pos <= n {
-                                true -> {
-                                    shift_u64_right(arr, pos, n);
-                                    arr[pos] = value;
-                                    $len = n + 1;
-                                    true
-                                },
-                                _ -> false
-                            }
+                        _ -> {
+                            shift_u64_right(arr, pos, n);
+                            arr[pos] = value;
+                            $len = n + 1;
+                            true
+                        }
                     }
                 }
             }
@@ -416,11 +412,11 @@ public machine insert_unique_sorted_u64(
 }
 
 public machine contains_sorted_u64(
-    arr: @[u64; 16],
+    arr: @[u64],
     len: u64,
     target: u64
 ) -> bool {
-    transition len > 16 {
+    transition len > arr.length {
         true -> false,
         _ -> {
             let pos: u64 = bsearch_u64(arr, 0, len, target);
@@ -430,16 +426,16 @@ public machine contains_sorted_u64(
 }
 
 // =========================================================================
-// Binary search over OperationSite slices (len <= 32 or len <= 16)
+// Binary search & guarded sort/dedup over OperationSite slices
 // =========================================================================
 
-machine bsearch_site_32(
-    arr: @[OperationSite; 32],
+machine bsearch_site(
+    arr: @[OperationSite],
     lo: u64,
     hi: u64,
     target: OperationSite
 ) -> bool
-    requires lo <= hi && hi <= 32
+    requires lo <= hi && hi <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -451,8 +447,8 @@ machine bsearch_site_32(
                         true -> true,
                         _ ->
                             match site_lt(arr[mid], target) {
-                                true -> bsearch_site_32(arr, mid + 1, hi, target),
-                                _ -> bsearch_site_32(arr, lo, mid, target)
+                                true -> bsearch_site(arr, mid + 1, hi, target),
+                                _ -> bsearch_site(arr, lo, mid, target)
                             }
                     },
                 _ -> false
@@ -462,69 +458,36 @@ machine bsearch_site_32(
     }
 }
 
-machine bsearch_site_16(
-    arr: @[OperationSite; 16],
-    lo: u64,
-    hi: u64,
-    target: OperationSite
-) -> bool
-    requires lo <= hi && hi <= 16
-    terminates by hi - lo
-{
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + (hi - lo) / 2;
-            match mid >= lo && mid < hi && hi - (mid + 1) < hi - lo && mid - lo < hi - lo {
-                true ->
-                    match site_eq(arr[mid], target) {
-                        true -> true,
-                        _ ->
-                            match site_lt(arr[mid], target) {
-                                true -> bsearch_site_16(arr, mid + 1, hi, target),
-                                _ -> bsearch_site_16(arr, lo, mid, target)
-                            }
-                    },
-                _ -> false
-            }
-        },
-        _ -> false
-    }
-}
-
-// =========================================================================
-// Guarded sort + dedup for OperationSite[16] (`covered`)
-// =========================================================================
-
-machine sites_16_is_sorted(
-    arr: @[OperationSite; 16],
+machine sites_is_sorted(
+    arr: @[OperationSite],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
         true ->
             match i > 0 && site_lt(arr[i], arr[i - 1]) {
                 true -> false,
-                _ -> sites_16_is_sorted(arr, i + 1, n)
+                _ -> sites_is_sorted(arr, i + 1, n)
             },
         _ -> true
     }
 }
 
-machine insert_site_16_step(
-    arr: @mutable [OperationSite; 16],
+machine insert_site_step(
+    arr: @mutable [OperationSite],
     j: u64,
     key: OperationSite
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && site_lt(key, arr[j - 1]) {
         true -> {
             arr[j] = arr[j - 1];
-            insert_site_16_step(arr, j - 1, key)
+            insert_site_step(arr, j - 1, key)
         },
         _ -> {
             arr[j] = key;
@@ -532,99 +495,44 @@ machine insert_site_16_step(
     }
 }
 
-machine sort_sites_16_loop(
-    arr: @mutable [OperationSite; 16],
+machine sort_sites_loop(
+    arr: @mutable [OperationSite],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
         true -> {
             let key: OperationSite = arr[i];
-            insert_site_16_step(arr, i, key);
-            sort_sites_16_loop(arr, i + 1, n)
+            insert_site_step(arr, i, key);
+            sort_sites_loop(arr, i + 1, n)
         },
         _ -> {}
     }
 }
 
-machine dedup_sites_16_loop(
-    arr: @mutable [OperationSite; 16],
+machine dedup_sites_loop(
+    arr: @mutable [OperationSite],
     read: u64,
     write: u64,
     n: u64
 ) -> u64
-    requires read <= n && write <= read && n <= 16
+    requires read <= n && write <= read && n <= arr.length
     ensures result <= n
     terminates by n - read
 {
     transition read < n {
         true ->
             match write > 0 && site_eq(arr[read], arr[write - 1]) {
-                true -> dedup_sites_16_loop(arr, read + 1, write, n),
+                true -> dedup_sites_loop(arr, read + 1, write, n),
                 _ -> {
                     arr[write] = arr[read];
-                    dedup_sites_16_loop(arr, read + 1, write + 1, n)
+                    dedup_sites_loop(arr, read + 1, write + 1, n)
                 }
             },
         _ -> write
-    }
-}
-
-machine sites_32_is_sorted(
-    arr: @[OperationSite; 32],
-    i: u64,
-    n: u64
-) -> bool
-    requires i <= n && n <= 32
-    terminates by n - i
-{
-    transition i < n {
-        true ->
-            match i > 0 && site_lt(arr[i], arr[i - 1]) {
-                true -> false,
-                _ -> sites_32_is_sorted(arr, i + 1, n)
-            },
-        _ -> true
-    }
-}
-
-machine insert_site_32_step(
-    arr: @mutable [OperationSite; 32],
-    j: u64,
-    key: OperationSite
-)
-    requires j < 32
-    terminates by j
-{
-    transition j > 0 && site_lt(key, arr[j - 1]) {
-        true -> {
-            arr[j] = arr[j - 1];
-            insert_site_32_step(arr, j - 1, key)
-        },
-        _ -> {
-            arr[j] = key;
-        }
-    }
-}
-
-machine sort_sites_32_loop(
-    arr: @mutable [OperationSite; 32],
-    i: u64,
-    n: u64
-)
-    requires i <= n && n <= 32
-    terminates by n - i
-{
-    transition i < n {
-        true -> {
-            let key: OperationSite = arr[i];
-            insert_site_32_step(arr, i, key);
-            sort_sites_32_loop(arr, i + 1, n)
-        },
-        _ -> {}
     }
 }
 
@@ -633,11 +541,11 @@ machine sort_sites_32_loop(
 // =========================================================================
 
 machine ops_is_sorted(
-    arr: @[ModuleOperation; 32],
+    arr: @[ModuleOperation],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 32
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -665,11 +573,11 @@ machine ops_is_sorted(
 }
 
 machine insert_op_step(
-    arr: @mutable [ModuleOperation; 32],
+    arr: @mutable [ModuleOperation],
     j: u64,
     key: ModuleOperation
 )
-    requires j < 32
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 {
@@ -696,11 +604,11 @@ machine insert_op_step(
 }
 
 machine sort_ops_loop(
-    arr: @mutable [ModuleOperation; 32],
+    arr: @mutable [ModuleOperation],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 32
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -714,11 +622,11 @@ machine sort_ops_loop(
 }
 
 machine ops_has_dup(
-    arr: @[ModuleOperation; 32],
+    arr: @[ModuleOperation],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 32
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -732,13 +640,13 @@ machine ops_has_dup(
 }
 
 machine bsearch_op(
-    arr: @[ModuleOperation; 32],
+    arr: @[ModuleOperation],
     lo: u64,
     hi: u64,
     target: OperationSite
 ) -> u64
-    requires lo <= hi && hi <= 32
-    ensures result <= 32
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -759,19 +667,19 @@ machine bsearch_op(
                             }
                     }
                 },
-                _ -> 32
+                _ -> arr.length
             }
         },
-        _ -> 32
+        _ -> arr.length
     }
 }
 
 machine regs_is_sorted(
-    arr: @[CheckedRegistration; 16],
+    arr: @[CheckedRegistration],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -798,11 +706,11 @@ machine regs_is_sorted(
 }
 
 machine insert_reg_step(
-    arr: @mutable [CheckedRegistration; 16],
+    arr: @mutable [CheckedRegistration],
     j: u64,
     key: CheckedRegistration
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 {
@@ -829,11 +737,11 @@ machine insert_reg_step(
 }
 
 machine sort_regs_loop(
-    arr: @mutable [CheckedRegistration; 16],
+    arr: @mutable [CheckedRegistration],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -847,11 +755,11 @@ machine sort_regs_loop(
 }
 
 machine regs_has_dup(
-    arr: @[CheckedRegistration; 16],
+    arr: @[CheckedRegistration],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -865,13 +773,13 @@ machine regs_has_dup(
 }
 
 machine bsearch_reg(
-    arr: @[CheckedRegistration; 16],
+    arr: @[CheckedRegistration],
     lo: u64,
     hi: u64,
     target: OperationSite
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -892,19 +800,19 @@ machine bsearch_reg(
                             }
                     }
                 },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
 machine cbs_is_sorted(
-    arr: @[CheckedCallback; 32],
+    arr: @[CheckedCallback],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 32
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -918,11 +826,11 @@ machine cbs_is_sorted(
 }
 
 machine insert_cb_step(
-    arr: @mutable [CheckedCallback; 32],
+    arr: @mutable [CheckedCallback],
     j: u64,
     key: CheckedCallback
 )
-    requires j < 32
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && cb_key_lt(key, arr[j - 1]) {
@@ -937,11 +845,11 @@ machine insert_cb_step(
 }
 
 machine sort_cbs_loop(
-    arr: @mutable [CheckedCallback; 32],
+    arr: @mutable [CheckedCallback],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 32
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -955,11 +863,11 @@ machine sort_cbs_loop(
 }
 
 machine cbs_has_dup(
-    arr: @[CheckedCallback; 32],
+    arr: @[CheckedCallback],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 32
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -973,13 +881,13 @@ machine cbs_has_dup(
 }
 
 machine bsearch_cb(
-    arr: @[CheckedCallback; 32],
+    arr: @[CheckedCallback],
     lo: u64,
     hi: u64,
     target: CheckedCallback
 ) -> u64
-    requires lo <= hi && hi <= 32
-    ensures result <= 32
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -995,10 +903,10 @@ machine bsearch_cb(
                                 _ -> bsearch_cb(arr, lo, mid, target)
                             }
                     },
-                _ -> 32
+                _ -> arr.length
             }
         },
-        _ -> 32
+        _ -> arr.length
     }
 }
 
@@ -1007,11 +915,11 @@ machine bsearch_cb(
 // =========================================================================
 
 machine has_non_install_si_boundary(
-    boundaries: @[BoundaryDecl; 16],
+    boundaries: @[BoundaryDecl],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= boundaries.length
     terminates by n - i
 {
     transition i < n {
@@ -1025,12 +933,12 @@ machine has_non_install_si_boundary(
 }
 
 machine fill_covered_loop(
-    helpers: @[AdmittedHelperRow; 16],
-    covered: @mutable [OperationSite; 16],
+    helpers: @[AdmittedHelperRow],
+    covered: @mutable [OperationSite],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= helpers.length && n <= covered.length
     terminates by n - i
 {
     transition i < n {
@@ -1046,11 +954,11 @@ machine fill_covered_loop(
 }
 
 machine all_boundaries_valid_si_op(
-    boundaries: @[BoundaryDecl; 16],
+    boundaries: @[BoundaryDecl],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= boundaries.length
     terminates by n - i
 {
     transition i < n {
@@ -1064,11 +972,11 @@ machine all_boundaries_valid_si_op(
 }
 
 machine all_helpers_valid_si_op(
-    helpers: @[AdmittedHelperRow; 16],
+    helpers: @[AdmittedHelperRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= helpers.length
     terminates by n - i
 {
     transition i < n {
@@ -1083,16 +991,16 @@ machine all_helpers_valid_si_op(
 
 machine check_reached_helpers_loop(
     input: @AdmitInput,
-    reached: @[OperationSite; 32],
-    bounds: @[BoundaryDecl; 16],
-    covered: @[OperationSite; 16],
+    reached: @[OperationSite],
+    bounds: @[BoundaryDecl],
+    covered: @[OperationSite],
     covered_len: u64,
     i: u64,
     ops_n: u64,
     reached_n: u64,
     b_n: u64
 ) -> u64
-    requires i <= ops_n && ops_n <= 32 && reached_n <= 32 && b_n <= 16 && covered_len <= 16
+    requires i <= ops_n && ops_n <= 32 && reached_n <= reached.length && b_n <= bounds.length && covered_len <= covered.length
     terminates by ops_n - i
 {
     transition i < ops_n {
@@ -1102,7 +1010,7 @@ machine check_reached_helpers_loop(
                 true -> SI_ERR_INVALID_KIND,
                 _ -> {
                     let site: OperationSite = OperationSite { machine_id: op.machine_id, operation_id: op.operation_id };
-                    match op.kind == OP_KIND_BOUNDARY_CALL && bsearch_site_32(reached, 0, reached_n, site) {
+                    match op.kind == OP_KIND_BOUNDARY_CALL && bsearch_site(reached, 0, reached_n, site) {
                         true -> {
                             let b_idx: u64 = bsearch_bound(bounds, 0, b_n, op.boundary_id);
                             match b_idx < b_n {
@@ -1111,7 +1019,7 @@ machine check_reached_helpers_loop(
                                     match sk > SI_OP_ENABLE {
                                         true -> SI_ERR_INVALID_KIND,
                                         _ ->
-                                            match sk != SI_OP_NONE && sk != SI_OP_INSTALL && !bsearch_site_16(covered, 0, covered_len, site) {
+                                            match sk != SI_OP_NONE && sk != SI_OP_INSTALL && !bsearch_site(covered, 0, covered_len, site) {
                                                 true -> SI_ERR_HELPER_UNCOVERED,
                                                 _ -> check_reached_helpers_loop(input, reached, bounds, covered, covered_len, i + 1, ops_n, reached_n, b_n)
                                             }
@@ -1139,51 +1047,51 @@ public machine require_helper_associations(
             let b_n: u64 = input.boundaries_len;
             let ops_n: u64 = input.operations_len;
             let helpers_n: u64 = input.helpers_len;
-            match !all_boundaries_valid_si_op(@input.boundaries, 0, b_n) || !all_helpers_valid_si_op(@input.helpers, 0, helpers_n) {
+            match !all_boundaries_valid_si_op(@input.boundaries[..], 0, b_n) || !all_helpers_valid_si_op(@input.helpers[..], 0, helpers_n) {
                 true -> SI_ERR_INVALID_KIND,
                 _ -> {
                     mutable bounds: [BoundaryDecl; 16] = input.boundaries;
                     mutable bounds_dup: bool = false;
                     match b_n > 1 {
                         true -> {
-                            match bounds_is_sorted(@bounds, 1, b_n) {
+                            match bounds_is_sorted(@bounds[..], 1, b_n) {
                                 true -> {},
-                                _ -> sort_bounds_loop(@mutable bounds, 1, b_n)
+                                _ -> sort_bounds_loop(@mutable bounds[..], 1, b_n)
                             };
-                            bounds_dup = bounds_has_dup(@bounds, 1, b_n);
+                            bounds_dup = bounds_has_dup(@bounds[..], 1, b_n);
                         },
                         _ -> {}
                     };
                     match bounds_dup {
                         true -> SI_ERR_DUPLICATE_BOUNDARY,
                         _ ->
-                            match reached_n == 0 || !has_non_install_si_boundary(@bounds, 0, b_n) {
+                            match reached_n == 0 || !has_non_install_si_boundary(@bounds[..], 0, b_n) {
                                 true -> SI_OK,
                                 _ -> {
                                     mutable reached: [OperationSite; 32] = input.reached;
                                     match reached_n > 1 {
                                         true ->
-                                            match sites_32_is_sorted(@reached, 1, reached_n) {
+                                            match sites_is_sorted(@reached[..], 1, reached_n) {
                                                 true -> {},
-                                                _ -> sort_sites_32_loop(@mutable reached, 1, reached_n)
+                                                _ -> sort_sites_loop(@mutable reached[..], 1, reached_n)
                                             },
                                         _ -> {}
                                     };
                                     mutable covered: [OperationSite; 16];
-                                    fill_covered_loop(@input.helpers, @mutable covered, 0, helpers_n);
+                                    fill_covered_loop(@input.helpers[..], @mutable covered[..], 0, helpers_n);
                                     mutable covered_len: u64 = helpers_n;
                                     match helpers_n > 1 {
                                         true -> {
-                                            match sites_16_is_sorted(@covered, 1, helpers_n) {
+                                            match sites_is_sorted(@covered[..], 1, helpers_n) {
                                                 true -> {},
-                                                _ -> sort_sites_16_loop(@mutable covered, 1, helpers_n)
+                                                _ -> sort_sites_loop(@mutable covered[..], 1, helpers_n)
                                             };
-                                            covered_len = dedup_sites_16_loop(@mutable covered, 0, 0, helpers_n);
+                                            covered_len = dedup_sites_loop(@mutable covered[..], 0, 0, helpers_n);
                                         },
                                         _ -> {}
                                     };
                                     let covered_n: u64 = covered_len;
-                                    check_reached_helpers_loop(input, @reached, @bounds, @covered, covered_n, 0, ops_n, reached_n, b_n)
+                                    check_reached_helpers_loop(input, @reached[..], @bounds[..], @covered[..], covered_n, 0, ops_n, reached_n, b_n)
                                 }
                             }
                     }
@@ -1198,13 +1106,13 @@ public machine require_helper_associations(
 // =========================================================================
 
 machine any_registration_reached(
-    regs: @[CheckedRegistration; 16],
+    regs: @[CheckedRegistration],
     i: u64,
     n: u64,
-    reached: @[OperationSite; 32],
+    reached: @[OperationSite],
     reached_n: u64
 ) -> bool
-    requires i <= n && n <= 16 && reached_n <= 32
+    requires i <= n && n <= regs.length && reached_n <= reached.length
     terminates by n - i
 {
     transition i < n {
@@ -1213,7 +1121,7 @@ machine any_registration_reached(
                 machine_id: regs[i].machine_id,
                 operation_id: regs[i].operation_id
             };
-            match bsearch_site_32(reached, 0, reached_n, site) {
+            match bsearch_site(reached, 0, reached_n, site) {
                 true -> true,
                 _ -> any_registration_reached(regs, i + 1, n, reached, reached_n)
             }
@@ -1223,14 +1131,14 @@ machine any_registration_reached(
 }
 
 machine find_selected_registrar(
-    registrars: @[SelectedRegistrar; 16],
+    registrars: @[SelectedRegistrar],
     i: u64,
     n: u64,
     boundary_id: u64,
     app_id: u64
 ) -> u64
-    requires i <= n && n <= 16
-    ensures result <= 16
+    requires i <= n && n <= registrars.length
+    ensures result <= registrars.length
     terminates by n - i
 {
     transition i < n {
@@ -1239,12 +1147,12 @@ machine find_selected_registrar(
                 true -> i,
                 _ -> find_selected_registrar(registrars, i + 1, n, boundary_id, app_id)
             },
-        _ -> 16
+        _ -> registrars.length
     }
 }
 
 machine find_matching_binders(
-    binders: @[RegistrarBinder; 16],
+    binders: @[RegistrarBinder],
     i: u64,
     n: u64,
     reg_boundary: u64,
@@ -1253,7 +1161,7 @@ machine find_matching_binders(
     req: u64,
     acc: BinderSearch
 ) -> BinderSearch
-    requires i <= n && n <= 16 && acc.count <= i
+    requires i <= n && n <= binders.length && acc.count <= i
     terminates by n - i
 {
     transition i < n {
@@ -1278,18 +1186,18 @@ machine find_matching_binders(
 machine check_single_proposal(
     input: @AdmitInput,
     proposal: InstalledInterruptProposal,
-    ops: @[ModuleOperation; 32],
+    ops: @[ModuleOperation],
     ops_n: u64,
-    regs: @[CheckedRegistration; 16],
+    regs: @[CheckedRegistration],
     regs_n: u64,
-    cbs: @[CheckedCallback; 32],
+    cbs: @[CheckedCallback],
     cbs_n: u64,
-    reached: @[OperationSite; 32],
+    reached: @[OperationSite],
     reached_n: u64,
     reg_sel_n: u64,
     binders_n: u64
 ) -> u64
-    requires ops_n <= 32 && regs_n <= 16 && cbs_n <= 32 && reached_n <= 32 && reg_sel_n <= 16 && binders_n <= 16
+    requires ops_n <= ops.length && regs_n <= regs.length && cbs_n <= cbs.length && reached_n <= reached.length && reg_sel_n <= 16 && binders_n <= 16
 {
     let site: OperationSite = OperationSite {
         machine_id: proposal.machine_id,
@@ -1337,14 +1245,14 @@ machine check_single_proposal(
                                                                             || occ.boundary_entry_plan != proposal.boundary_entry_plan || occ.entry_parameters_hash != proposal.entry_parameters_hash {
                                                                         true -> SI_ERR_OCCURRENCE_CHANGED,
                                                                         _ ->
-                                                                            match !bsearch_site_32(reached, 0, reached_n, site) && occ.thunk_entry != input.plan_entry {
+                                                                            match !bsearch_site(reached, 0, reached_n, site) && occ.thunk_entry != input.plan_entry {
                                                                                 true -> SI_ERR_UNREACHED_NON_ENTRY,
                                                                                 _ ->
                                                                                     match !occ.custody_ok {
                                                                                         true -> SI_ERR_CUSTODY_REFUSED,
                                                                                         _ -> {
                                                                                             let sel_idx: u64 = find_selected_registrar(
-                                                                                                @input.registrars,
+                                                                                                @input.registrars[..],
                                                                                                 0,
                                                                                                 reg_sel_n,
                                                                                                 reg.registrar_boundary,
@@ -1364,7 +1272,7 @@ machine check_single_proposal(
                                                                                                                 true -> SI_ERR_REGISTRAR_PLAN_CHANGED,
                                                                                                                 _ -> {
                                                                                                                     let found: BinderSearch = find_matching_binders(
-                                                                                                                        @input.binders,
+                                                                                                                        @input.binders[..],
                                                                                                                         0,
                                                                                                                         binders_n,
                                                                                                                         reg.registrar_boundary,
@@ -1419,22 +1327,29 @@ machine verify_proposals_loop(
     input: @AdmitInput,
     i: u64,
     props_n: u64,
-    ops: @[ModuleOperation; 32],
+    ops: @[ModuleOperation],
     ops_n: u64,
-    regs: @[CheckedRegistration; 16],
+    regs: @[CheckedRegistration],
     regs_n: u64,
-    cbs: @[CheckedCallback; 32],
+    cbs: @[CheckedCallback],
     cbs_n: u64,
-    reached: @[OperationSite; 32],
+    reached: @[OperationSite],
     reached_n: u64,
     reg_sel_n: u64,
     binders_n: u64,
-    apps: @mutable [u64; 16],
+    apps: @mutable [u64],
     apps_len: @mutable u64,
-    placements: @mutable [u64; 16],
+    placements: @mutable [u64],
     placements_len: @mutable u64
 ) -> u64
-    requires i <= props_n && props_n <= 16 && ops_n <= 32 && regs_n <= 16 && cbs_n <= 32 && reached_n <= 32 && reg_sel_n <= 16 && binders_n <= 16
+    requires i <= props_n
+        && props_n <= 16
+        && ops_n <= ops.length
+        && regs_n <= regs.length
+        && cbs_n <= cbs.length
+        && reached_n <= reached.length
+        && reg_sel_n <= 16
+        && binders_n <= 16
     terminates by props_n - i
 {
     transition i < props_n {
@@ -1480,15 +1395,15 @@ machine verify_proposals_loop(
 }
 
 machine check_reached_handlers_complete(
-    cbs: @[CheckedCallback; 32],
+    cbs: @[CheckedCallback],
     i: u64,
     cbs_n: u64,
-    reached: @[OperationSite; 32],
+    reached: @[OperationSite],
     reached_n: u64,
-    apps: @[u64; 16],
+    apps: @[u64],
     apps_len: u64
 ) -> u64
-    requires i <= cbs_n && cbs_n <= 32 && reached_n <= 32
+    requires i <= cbs_n && cbs_n <= cbs.length && reached_n <= reached.length
     terminates by cbs_n - i
 {
     transition i < cbs_n {
@@ -1497,7 +1412,7 @@ machine check_reached_handlers_complete(
                 machine_id: cbs[i].machine_id,
                 operation_id: cbs[i].operation_id
             };
-            match bsearch_site_32(reached, 0, reached_n, site) && !contains_sorted_u64(apps, apps_len, cbs[i].application_index) {
+            match bsearch_site(reached, 0, reached_n, site) && !contains_sorted_u64(apps, apps_len, cbs[i].application_index) {
                 true -> SI_ERR_MISSING_REACHED_HANDLER,
                 _ -> check_reached_handlers_complete(cbs, i + 1, cbs_n, reached, reached_n, apps, apps_len)
             }
@@ -1542,13 +1457,13 @@ public machine admit_static_interrupts(
                             mutable reached: [OperationSite; 32] = input.reached;
                             match reached_n > 1 {
                                 true ->
-                                    match sites_32_is_sorted(@reached, 1, reached_n) {
+                                    match sites_is_sorted(@reached[..], 1, reached_n) {
                                         true -> {},
-                                        _ -> sort_sites_32_loop(@mutable reached, 1, reached_n)
+                                        _ -> sort_sites_loop(@mutable reached[..], 1, reached_n)
                                     },
                                 _ -> {}
                             };
-                            match helpers_n == 0 && props_n == 0 && !any_registration_reached(@input.registrations, 0, regs_n, @reached, reached_n) {
+                            match helpers_n == 0 && props_n == 0 && !any_registration_reached(@input.registrations[..], 0, regs_n, @reached[..], reached_n) {
                                 true -> {
                                     out.status = SI_OK;
                                     out.empty_fast_path = true;
@@ -1565,11 +1480,11 @@ public machine admit_static_interrupts(
                                             mutable ops_dup: bool = false;
                                             match ops_n > 1 {
                                                 true -> {
-                                                    match ops_is_sorted(@ops, 1, ops_n) {
+                                                    match ops_is_sorted(@ops[..], 1, ops_n) {
                                                         true -> {},
-                                                        _ -> sort_ops_loop(@mutable ops, 1, ops_n)
+                                                        _ -> sort_ops_loop(@mutable ops[..], 1, ops_n)
                                                     };
-                                                    ops_dup = ops_has_dup(@ops, 1, ops_n);
+                                                    ops_dup = ops_has_dup(@ops[..], 1, ops_n);
                                                 },
                                                 _ -> {}
                                             };
@@ -1583,11 +1498,11 @@ public machine admit_static_interrupts(
                                                     mutable regs_dup: bool = false;
                                                     match regs_n > 1 {
                                                         true -> {
-                                                            match regs_is_sorted(@regs, 1, regs_n) {
+                                                            match regs_is_sorted(@regs[..], 1, regs_n) {
                                                                 true -> {},
-                                                                _ -> sort_regs_loop(@mutable regs, 1, regs_n)
+                                                                _ -> sort_regs_loop(@mutable regs[..], 1, regs_n)
                                                             };
-                                                            regs_dup = regs_has_dup(@regs, 1, regs_n);
+                                                            regs_dup = regs_has_dup(@regs[..], 1, regs_n);
                                                         },
                                                         _ -> {}
                                                     };
@@ -1601,11 +1516,11 @@ public machine admit_static_interrupts(
                                                             mutable cbs_dup: bool = false;
                                                             match cbs_n > 1 {
                                                                 true -> {
-                                                                    match cbs_is_sorted(@cbs, 1, cbs_n) {
+                                                                    match cbs_is_sorted(@cbs[..], 1, cbs_n) {
                                                                         true -> {},
-                                                                        _ -> sort_cbs_loop(@mutable cbs, 1, cbs_n)
+                                                                        _ -> sort_cbs_loop(@mutable cbs[..], 1, cbs_n)
                                                                     };
-                                                                    cbs_dup = cbs_has_dup(@cbs, 1, cbs_n);
+                                                                    cbs_dup = cbs_has_dup(@cbs[..], 1, cbs_n);
                                                                 },
                                                                 _ -> {}
                                                             };
@@ -1623,19 +1538,19 @@ public machine admit_static_interrupts(
                                                                         input,
                                                                         0,
                                                                         props_n,
-                                                                        @ops,
+                                                                        @ops[..],
                                                                         ops_n,
-                                                                        @regs,
+                                                                        @regs[..],
                                                                         regs_n,
-                                                                        @cbs,
+                                                                        @cbs[..],
                                                                         cbs_n,
-                                                                        @reached,
+                                                                        @reached[..],
                                                                         reached_n,
                                                                         reg_sel_n,
                                                                         binders_n,
-                                                                        @mutable apps,
+                                                                        @mutable apps[..],
                                                                         @mutable apps_len,
-                                                                        @mutable placements,
+                                                                        @mutable placements[..],
                                                                         @mutable placements_len
                                                                     );
                                                                     match p_status != SI_OK {
@@ -1645,12 +1560,12 @@ public machine admit_static_interrupts(
                                                                         },
                                                                         _ -> {
                                                                             let comp_status: u64 = check_reached_handlers_complete(
-                                                                                @cbs,
+                                                                                @cbs[..],
                                                                                 0,
                                                                                 cbs_n,
-                                                                                @reached,
+                                                                                @reached[..],
                                                                                 reached_n,
-                                                                                @apps,
+                                                                                @apps[..],
                                                                                 apps_len
                                                                             );
                                                                             out.status = comp_status;
@@ -1685,11 +1600,11 @@ public machine admit_static_interrupts(
 // =========================================================================
 
 machine scopes_is_sorted(
-    arr: @[AdmittedScopeRow; 16],
+    arr: @[AdmittedScopeRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -1716,11 +1631,11 @@ machine scopes_is_sorted(
 }
 
 machine insert_scope_step(
-    arr: @mutable [AdmittedScopeRow; 16],
+    arr: @mutable [AdmittedScopeRow],
     j: u64,
     key: AdmittedScopeRow
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 {
@@ -1747,11 +1662,11 @@ machine insert_scope_step(
 }
 
 machine sort_scopes_loop(
-    arr: @mutable [AdmittedScopeRow; 16],
+    arr: @mutable [AdmittedScopeRow],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -1765,11 +1680,11 @@ machine sort_scopes_loop(
 }
 
 machine scopes_has_dup(
-    arr: @[AdmittedScopeRow; 16],
+    arr: @[AdmittedScopeRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -1783,13 +1698,13 @@ machine scopes_has_dup(
 }
 
 machine bsearch_scope(
-    arr: @[AdmittedScopeRow; 16],
+    arr: @[AdmittedScopeRow],
     lo: u64,
     hi: u64,
     target: OperationSite
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -1810,19 +1725,19 @@ machine bsearch_scope(
                             }
                     }
                 },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
 machine helpers_is_sorted(
-    arr: @[AdmittedHelperRow; 16],
+    arr: @[AdmittedHelperRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -1836,11 +1751,11 @@ machine helpers_is_sorted(
 }
 
 machine insert_helper_step(
-    arr: @mutable [AdmittedHelperRow; 16],
+    arr: @mutable [AdmittedHelperRow],
     j: u64,
     key: AdmittedHelperRow
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && helper_lt(key, arr[j - 1]) {
@@ -1855,11 +1770,11 @@ machine insert_helper_step(
 }
 
 machine sort_helpers_loop(
-    arr: @mutable [AdmittedHelperRow; 16],
+    arr: @mutable [AdmittedHelperRow],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -1873,11 +1788,11 @@ machine sort_helpers_loop(
 }
 
 machine helpers_has_conflict(
-    arr: @[AdmittedHelperRow; 16],
+    arr: @[AdmittedHelperRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -1891,12 +1806,12 @@ machine helpers_has_conflict(
 }
 
 machine dedup_helpers_loop(
-    arr: @mutable [AdmittedHelperRow; 16],
+    arr: @mutable [AdmittedHelperRow],
     read: u64,
     write: u64,
     n: u64
 ) -> u64
-    requires read <= n && write <= read && n <= 16
+    requires read <= n && write <= read && n <= arr.length
     ensures result <= n
     terminates by n - read
 {
@@ -1914,13 +1829,13 @@ machine dedup_helpers_loop(
 }
 
 machine bsearch_helper(
-    arr: @[AdmittedHelperRow; 16],
+    arr: @[AdmittedHelperRow],
     lo: u64,
     hi: u64,
     target: OperationSite
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -1941,19 +1856,19 @@ machine bsearch_helper(
                             }
                     }
                 },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
 machine bounds_is_sorted(
-    arr: @[BoundaryDecl; 16],
+    arr: @[BoundaryDecl],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -1967,11 +1882,11 @@ machine bounds_is_sorted(
 }
 
 machine insert_bound_step(
-    arr: @mutable [BoundaryDecl; 16],
+    arr: @mutable [BoundaryDecl],
     j: u64,
     key: BoundaryDecl
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && key.boundary_id < arr[j - 1].boundary_id {
@@ -1986,11 +1901,11 @@ machine insert_bound_step(
 }
 
 machine sort_bounds_loop(
-    arr: @mutable [BoundaryDecl; 16],
+    arr: @mutable [BoundaryDecl],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -2004,11 +1919,11 @@ machine sort_bounds_loop(
 }
 
 machine bounds_has_dup(
-    arr: @[BoundaryDecl; 16],
+    arr: @[BoundaryDecl],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -2022,11 +1937,11 @@ machine bounds_has_dup(
 }
 
 machine bounds_has_any_si(
-    arr: @[BoundaryDecl; 16],
+    arr: @[BoundaryDecl],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -2040,13 +1955,13 @@ machine bounds_has_any_si(
 }
 
 machine bsearch_bound(
-    arr: @[BoundaryDecl; 16],
+    arr: @[BoundaryDecl],
     lo: u64,
     hi: u64,
     bid: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -2062,19 +1977,19 @@ machine bsearch_bound(
                                 _ -> bsearch_bound(arr, lo, mid, bid)
                             }
                     },
-                _ -> 16
+                _ -> arr.length
             }
         },
-        _ -> 16
+        _ -> arr.length
     }
 }
 
 machine execs_is_sorted(
-    arr: @[ExecutionPair; 16],
+    arr: @[ExecutionPair],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -2088,11 +2003,11 @@ machine execs_is_sorted(
 }
 
 machine insert_exec_step(
-    arr: @mutable [ExecutionPair; 16],
+    arr: @mutable [ExecutionPair],
     j: u64,
     key: ExecutionPair
 )
-    requires j < 16
+    requires j < arr.length
     terminates by j
 {
     transition j > 0 && exec_lt(key, arr[j - 1]) {
@@ -2107,11 +2022,11 @@ machine insert_exec_step(
 }
 
 machine sort_execs_loop(
-    arr: @mutable [ExecutionPair; 16],
+    arr: @mutable [ExecutionPair],
     i: u64,
     n: u64
 )
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -2125,11 +2040,11 @@ machine sort_execs_loop(
 }
 
 machine execs_has_conflict(
-    arr: @[ExecutionPair; 16],
+    arr: @[ExecutionPair],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -2143,12 +2058,12 @@ machine execs_has_conflict(
 }
 
 machine dedup_execs_loop(
-    arr: @mutable [ExecutionPair; 16],
+    arr: @mutable [ExecutionPair],
     read: u64,
     write: u64,
     n: u64
 ) -> u64
-    requires read <= n && write <= read && n <= 16
+    requires read <= n && write <= read && n <= arr.length
     ensures result <= n
     terminates by n - read
 {
@@ -2166,19 +2081,19 @@ machine dedup_execs_loop(
 }
 
 machine collect_settle_executions(
-    plan_ops: @[PlanOperation; 32],
+    plan_ops: @[PlanOperation],
     i: u64,
     ops_n: u64,
-    bounds: @[BoundaryDecl; 16],
+    bounds: @[BoundaryDecl],
     bounds_n: u64,
-    scopes: @[AdmittedScopeRow; 16],
+    scopes: @[AdmittedScopeRow],
     scopes_n: u64,
-    helpers: @[AdmittedHelperRow; 16],
+    helpers: @[AdmittedHelperRow],
     helpers_n: u64,
-    execs: @mutable [ExecutionPair; 16],
+    execs: @mutable [ExecutionPair],
     execs_len: @mutable u64
 ) -> u64
-    requires i <= ops_n && ops_n <= 32 && bounds_n <= 16 && scopes_n <= 16 && helpers_n <= 16
+    requires i <= ops_n && ops_n <= plan_ops.length && bounds_n <= bounds.length && scopes_n <= scopes.length && helpers_n <= helpers.length
     terminates by ops_n - i
 {
     transition i < ops_n {
@@ -2243,7 +2158,7 @@ machine collect_settle_executions(
                                                     match check_status != SI_OK {
                                                         true -> check_status,
                                                         _ ->
-                                                            match $execs_len >= MAX_EXECUTIONS {
+                                                            match $execs_len >= execs.length {
                                                                 true -> SI_ERR_CAPACITY,
                                                                 _ -> {
                                                                     let cur_n: u64 = $execs_len;
@@ -2279,13 +2194,13 @@ machine collect_settle_executions(
 }
 
 machine classify_executions_loop(
-    execs: @[ExecutionPair; 16],
+    execs: @[ExecutionPair],
     i: u64,
     n: u64,
-    bounds: @[BoundaryDecl; 16],
+    bounds: @[BoundaryDecl],
     bounds_n: u64
 ) -> u64
-    requires i <= n && n <= 16 && bounds_n <= 16
+    requires i <= n && n <= execs.length && bounds_n <= bounds.length
     terminates by n - i
 {
     transition i < n {
@@ -2324,7 +2239,7 @@ public machine settle_static_interrupts(
                     let helpers_n_raw: u64 = input.helpers_len;
                     let bounds_n: u64 = input.boundaries_len;
                     let ops_n: u64 = input.plan_ops_len;
-                    match !all_boundaries_valid_si_op(@input.boundaries, 0, bounds_n) || !all_helpers_valid_si_op(@input.helpers, 0, helpers_n_raw) {
+                    match !all_boundaries_valid_si_op(@input.boundaries[..], 0, bounds_n) || !all_helpers_valid_si_op(@input.helpers[..], 0, helpers_n_raw) {
                         true -> {
                             out.status = SI_ERR_INVALID_KIND;
                             out
@@ -2334,11 +2249,11 @@ public machine settle_static_interrupts(
                             mutable scopes_dup: bool = false;
                             match scopes_n > 1 {
                                 true -> {
-                                    match scopes_is_sorted(@scopes, 1, scopes_n) {
+                                    match scopes_is_sorted(@scopes[..], 1, scopes_n) {
                                         true -> {},
-                                        _ -> sort_scopes_loop(@mutable scopes, 1, scopes_n)
+                                        _ -> sort_scopes_loop(@mutable scopes[..], 1, scopes_n)
                                     };
-                                    scopes_dup = scopes_has_dup(@scopes, 1, scopes_n);
+                                    scopes_dup = scopes_has_dup(@scopes[..], 1, scopes_n);
                                 },
                                 _ -> {}
                             };
@@ -2353,12 +2268,12 @@ public machine settle_static_interrupts(
                                     mutable helpers_conflict: bool = false;
                                     match helpers_n_raw > 1 {
                                         true -> {
-                                            match helpers_is_sorted(@helpers, 1, helpers_n_raw) {
+                                            match helpers_is_sorted(@helpers[..], 1, helpers_n_raw) {
                                                 true -> {},
-                                                _ -> sort_helpers_loop(@mutable helpers, 1, helpers_n_raw)
+                                                _ -> sort_helpers_loop(@mutable helpers[..], 1, helpers_n_raw)
                                             };
-                                            helpers_conflict = helpers_has_conflict(@helpers, 1, helpers_n_raw);
-                                            helpers_n = dedup_helpers_loop(@mutable helpers, 0, 0, helpers_n_raw);
+                                            helpers_conflict = helpers_has_conflict(@helpers[..], 1, helpers_n_raw);
+                                            helpers_n = dedup_helpers_loop(@mutable helpers[..], 0, 0, helpers_n_raw);
                                         },
                                         _ -> {}
                                     };
@@ -2372,11 +2287,11 @@ public machine settle_static_interrupts(
                                             mutable bounds_dup: bool = false;
                                             match bounds_n > 1 {
                                                 true -> {
-                                                    match bounds_is_sorted(@bounds, 1, bounds_n) {
+                                                    match bounds_is_sorted(@bounds[..], 1, bounds_n) {
                                                         true -> {},
-                                                        _ -> sort_bounds_loop(@mutable bounds, 1, bounds_n)
+                                                        _ -> sort_bounds_loop(@mutable bounds[..], 1, bounds_n)
                                                     };
-                                                    bounds_dup = bounds_has_dup(@bounds, 1, bounds_n);
+                                                    bounds_dup = bounds_has_dup(@bounds[..], 1, bounds_n);
                                                 },
                                                 _ -> {}
                                             };
@@ -2386,7 +2301,7 @@ public machine settle_static_interrupts(
                                                     out
                                                 },
                                                 _ ->
-                                                    match !bounds_has_any_si(@bounds, 0, bounds_n) {
+                                                    match !bounds_has_any_si(@bounds[..], 0, bounds_n) {
                                                         true -> {
                                                             out.status = SI_OK;
                                                             out.fast_path_skipped_ops = true;
@@ -2403,16 +2318,16 @@ public machine settle_static_interrupts(
                                                                     mutable execs: [ExecutionPair; 16];
                                                                     mutable execs_len: u64 = 0;
                                                                     let collect_status: u64 = collect_settle_executions(
-                                                                        @input.plan_ops,
+                                                                        @input.plan_ops[..],
                                                                         0,
                                                                         ops_n,
-                                                                        @bounds,
+                                                                        @bounds[..],
                                                                         bounds_n,
-                                                                        @scopes,
+                                                                        @scopes[..],
                                                                         scopes_n,
-                                                                        @helpers,
+                                                                        @helpers[..],
                                                                         helpers_final,
-                                                                        @mutable execs,
+                                                                        @mutable execs[..],
                                                                         @mutable execs_len
                                                                     );
                                                                     match collect_status != SI_OK {
@@ -2432,12 +2347,12 @@ public machine settle_static_interrupts(
                                                                                     mutable execs_conflict: bool = false;
                                                                                     match execs_raw > 1 {
                                                                                         true -> {
-                                                                                            match execs_is_sorted(@execs, 1, execs_raw) {
+                                                                                            match execs_is_sorted(@execs[..], 1, execs_raw) {
                                                                                                 true -> {},
-                                                                                                _ -> sort_execs_loop(@mutable execs, 1, execs_raw)
+                                                                                                _ -> sort_execs_loop(@mutable execs[..], 1, execs_raw)
                                                                                             };
-                                                                                            execs_conflict = execs_has_conflict(@execs, 1, execs_raw);
-                                                                                            final_len = dedup_execs_loop(@mutable execs, 0, 0, execs_raw);
+                                                                                            execs_conflict = execs_has_conflict(@execs[..], 1, execs_raw);
+                                                                                            final_len = dedup_execs_loop(@mutable execs[..], 0, 0, execs_raw);
                                                                                         },
                                                                                         _ -> {}
                                                                                     };
@@ -2455,10 +2370,10 @@ public machine settle_static_interrupts(
                                                                                                 },
                                                                                                 _ -> {
                                                                                                     let cls_status: u64 = classify_executions_loop(
-                                                                                                        @execs,
+                                                                                                        @execs[..],
                                                                                                         0,
                                                                                                         settled_n,
-                                                                                                        @bounds,
+                                                                                                        @bounds[..],
                                                                                                         bounds_n
                                                                                                     );
                                                                                                     out.status = cls_status;
@@ -2522,32 +2437,32 @@ public machine compute_pre_install_reachability_csr(
 ) -> PreInstallReachability {
     mutable result: PreInstallReachability;
     result.status = SI_ERR_CAPACITY;
-    zero_bool_array(@mutable result.can_reach_install, 0u64);
-    zero_bool_array(@mutable result.reachable_before_install, 0u64);
+    zero_bool_array(@mutable result.can_reach_install[..], 0u64);
+    zero_bool_array(@mutable result.reachable_before_install[..], 0u64);
     match block_count <= CFG_MAX_BLOCKS && edges.length <= CFG_MAX_EDGES {
         true ->
             match install_block_index < block_count && (!has_entry || entry_block_index < block_count) && all_edges_in_bounds(edges, block_count, 0u64) {
                 true -> {
                     mutable forward_offsets: [u64; 17];
                     mutable reverse_offsets: [u64; 17];
-                    zero_offsets(@mutable forward_offsets, block_count + 1u64, 0u64);
-                    zero_offsets(@mutable reverse_offsets, block_count + 1u64, 0u64);
-                    let degrees_ok: bool = count_edge_degrees(edges, block_count, @mutable forward_offsets, @mutable reverse_offsets, 0u64);
+                    zero_offsets(@mutable forward_offsets[..], block_count + 1u64, 0u64);
+                    zero_offsets(@mutable reverse_offsets[..], block_count + 1u64, 0u64);
+                    let degrees_ok: bool = count_edge_degrees(edges, block_count, @mutable forward_offsets[..], @mutable reverse_offsets[..], 0u64);
 
                     mutable forward_cursors: [u64; 16];
                     mutable reverse_cursors: [u64; 16];
-                    let forward_prefix_ok: bool = prefix_sum_offsets(@mutable forward_offsets, @mutable forward_cursors, block_count, 0u64);
-                    let reverse_prefix_ok: bool = prefix_sum_offsets(@mutable reverse_offsets, @mutable reverse_cursors, block_count, 0u64);
+                    let forward_prefix_ok: bool = prefix_sum_offsets(@mutable forward_offsets[..], @mutable forward_cursors[..], block_count, 0u64);
+                    let reverse_prefix_ok: bool = prefix_sum_offsets(@mutable reverse_offsets[..], @mutable reverse_cursors[..], block_count, 0u64);
 
                     mutable forward_targets: [u64; 64];
                     mutable reverse_sources: [u64; 64];
                     let scatter_ok: bool = scatter_edges(
                         edges,
                         block_count,
-                        @mutable forward_cursors,
-                        @mutable forward_targets,
-                        @mutable reverse_cursors,
-                        @mutable reverse_sources,
+                        @mutable forward_cursors[..],
+                        @mutable forward_targets[..],
+                        @mutable reverse_cursors[..],
+                        @mutable reverse_sources[..],
                         0u64
                     );
 
@@ -2560,10 +2475,10 @@ public machine compute_pre_install_reachability_csr(
                                 block_count,
                                 false,
                                 install_block_index,
-                                @reverse_offsets,
-                                @reverse_sources,
-                                @mutable result.can_reach_install,
-                                @mutable queue,
+                                @reverse_offsets[..],
+                                @reverse_sources[..],
+                                @mutable result.can_reach_install[..],
+                                @mutable queue[..],
                                 0u64,
                                 1u64
                             );
@@ -2576,10 +2491,10 @@ public machine compute_pre_install_reachability_csr(
                                         block_count,
                                         true,
                                         install_block_index,
-                                        @forward_offsets,
-                                        @forward_targets,
-                                        @mutable result.reachable_before_install,
-                                        @mutable queue,
+                                        @forward_offsets[..],
+                                        @forward_targets[..],
+                                        @mutable result.reachable_before_install[..],
+                                        @mutable queue[..],
                                         0u64,
                                         1u64
                                     );
@@ -2624,13 +2539,13 @@ public machine compute_pre_install_reachability_csr(
     }
 
     machine zero_bool_array(
-        flags: @mutable [bool; 16],
+        flags: @mutable [bool],
         slot_index: u64
     )
-        requires slot_index <= CFG_MAX_BLOCKS
-        terminates by CFG_MAX_BLOCKS - slot_index
+        requires slot_index <= flags.length
+        terminates by flags.length - slot_index
     {
-        transition slot_index < CFG_MAX_BLOCKS {
+        transition slot_index < flags.length {
             true -> {
                 flags[slot_index] = false;
                 zero_bool_array(flags, slot_index + 1u64)
@@ -2640,11 +2555,11 @@ public machine compute_pre_install_reachability_csr(
     }
 
     machine zero_offsets(
-        offsets: @mutable [u64; 17],
+        offsets: @mutable [u64],
         limit_count: u64,
         slot_index: u64
     )
-        requires limit_count <= 17u64 && slot_index <= limit_count
+        requires limit_count <= offsets.length && slot_index <= limit_count
         terminates by limit_count - slot_index
     {
         transition slot_index < limit_count {
@@ -2659,11 +2574,15 @@ public machine compute_pre_install_reachability_csr(
     machine count_edge_degrees(
         edges: @[CfgEdge],
         block_count: u64,
-        forward_offsets: @mutable [u64; 17],
-        reverse_offsets: @mutable [u64; 17],
+        forward_offsets: @mutable [u64],
+        reverse_offsets: @mutable [u64],
         edge_index: u64
     ) -> bool
-        requires block_count <= CFG_MAX_BLOCKS && edges.length <= CFG_MAX_EDGES && edge_index <= edges.length
+        requires block_count <= CFG_MAX_BLOCKS
+            && block_count < forward_offsets.length
+            && block_count < reverse_offsets.length
+            && edges.length <= CFG_MAX_EDGES
+            && edge_index <= edges.length
         terminates by edges.length - edge_index
     {
         transition edge_index < edges.length {
@@ -2690,12 +2609,12 @@ public machine compute_pre_install_reachability_csr(
     }
 
     machine prefix_sum_offsets(
-        offsets: @mutable [u64; 17],
-        cursors: @mutable [u64; 16],
+        offsets: @mutable [u64],
+        cursors: @mutable [u64],
         block_count: u64,
         block_index: u64
     ) -> bool
-        requires block_count <= CFG_MAX_BLOCKS && block_index <= block_count
+        requires block_count <= CFG_MAX_BLOCKS && block_count < offsets.length && block_count <= cursors.length && block_index <= block_count
         terminates by block_count - block_index
     {
         transition block_index < block_count {
@@ -2718,13 +2637,17 @@ public machine compute_pre_install_reachability_csr(
     machine scatter_edges(
         edges: @[CfgEdge],
         block_count: u64,
-        forward_cursors: @mutable [u64; 16],
-        forward_targets: @mutable [u64; 64],
-        reverse_cursors: @mutable [u64; 16],
-        reverse_sources: @mutable [u64; 64],
+        forward_cursors: @mutable [u64],
+        forward_targets: @mutable [u64],
+        reverse_cursors: @mutable [u64],
+        reverse_sources: @mutable [u64],
         edge_index: u64
     ) -> bool
-        requires block_count <= CFG_MAX_BLOCKS && edges.length <= CFG_MAX_EDGES && edge_index <= edges.length
+        requires block_count <= CFG_MAX_BLOCKS
+            && block_count <= forward_cursors.length
+            && block_count <= reverse_cursors.length
+            && edges.length <= CFG_MAX_EDGES
+            && edge_index <= edges.length
         terminates by edges.length - edge_index
     {
         transition edge_index < edges.length {
@@ -2734,7 +2657,7 @@ public machine compute_pre_install_reachability_csr(
                     true -> {
                         let forward_pos: u64 = forward_cursors[edge.source_block];
                         let reverse_pos: u64 = reverse_cursors[edge.target_block];
-                        match forward_pos < CFG_MAX_EDGES && reverse_pos < CFG_MAX_EDGES {
+                        match forward_pos < forward_targets.length && reverse_pos < reverse_sources.length {
                             true -> {
                                 forward_targets[forward_pos] = edge.target_block;
                                 forward_cursors[edge.source_block] = forward_pos + 1u64;
@@ -2754,21 +2677,27 @@ public machine compute_pre_install_reachability_csr(
 
     machine enqueue_neighbors(
         block_count: u64,
-        neighbors: @[u64; 64],
+        neighbors: @[u64],
         edge_cursor: u64,
         edge_end: u64,
-        visited: @mutable [bool; 16],
-        queue: @mutable [u64; 16],
+        visited: @mutable [bool],
+        queue: @mutable [u64],
         tail_index: u64
     ) -> u64
-        requires block_count <= CFG_MAX_BLOCKS && edge_cursor <= edge_end && edge_end <= CFG_MAX_EDGES && tail_index <= block_count
+        requires block_count <= CFG_MAX_BLOCKS
+            && block_count <= visited.length
+            && block_count <= queue.length
+            && edge_cursor <= edge_end
+            && edge_end <= neighbors.length
+            && tail_index <= block_count
         ensures result <= block_count
         terminates by edge_end - edge_cursor
     {
         transition edge_cursor < edge_end {
             true -> {
                 let neighbor_block: u64 = neighbors[edge_cursor];
-                let next_tail: u64 = match neighbor_block < block_count && !visited[neighbor_block] && tail_index < block_count {
+                let next_tail: u64 = match neighbor_block < block_count && neighbor_block < visited.length && !visited[neighbor_block] && tail_index < block_count
+                        && tail_index < queue.length {
                     true -> {
                         visited[neighbor_block] = true;
                         queue[tail_index] = neighbor_block;
@@ -2786,14 +2715,19 @@ public machine compute_pre_install_reachability_csr(
         block_count: u64,
         stop_at_install: bool,
         install_block_index: u64,
-        offsets: @[u64; 17],
-        neighbors: @[u64; 64],
-        visited: @mutable [bool; 16],
-        queue: @mutable [u64; 16],
+        offsets: @[u64],
+        neighbors: @[u64],
+        visited: @mutable [bool],
+        queue: @mutable [u64],
         head_index: u64,
         tail_index: u64
     )
-        requires block_count <= CFG_MAX_BLOCKS && head_index <= tail_index && tail_index <= block_count
+        requires block_count <= CFG_MAX_BLOCKS
+            && block_count < offsets.length
+            && block_count <= visited.length
+            && block_count <= queue.length
+            && head_index <= tail_index
+            && tail_index <= block_count
         terminates by block_count - head_index
     {
         transition head_index < tail_index {
@@ -2804,7 +2738,7 @@ public machine compute_pre_install_reachability_csr(
                     false -> {
                         let start_offset: u64 = offsets[block_index];
                         let end_offset: u64 = offsets[block_index + 1u64];
-                        match start_offset <= end_offset && end_offset <= CFG_MAX_EDGES {
+                        match start_offset <= end_offset && end_offset <= neighbors.length {
                             true -> enqueue_neighbors(block_count, neighbors, start_offset, end_offset, visited, queue, tail_index),
                             false -> tail_index
                         }
