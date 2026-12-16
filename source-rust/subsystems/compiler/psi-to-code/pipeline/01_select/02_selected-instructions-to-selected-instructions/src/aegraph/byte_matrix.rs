@@ -291,7 +291,64 @@ fn misdirecting_only_the_duplicate_result_fails_validation() {
     check(1, &case, &environment, &rows, &region, &outputs);
 }
 
-pub(super) fn generate(target: NativeTarget, count: usize, mut visit: impl FnMut(String)) {
+// Count the settings actually consumed by emission, independently of the
+// generator's stride. One bit per full tuple detects repeats even in a sweep.
+struct Coverage {
+    seen: Vec<u64>,
+    pairs: [[u64; 9]; 9],
+}
+
+impl Coverage {
+    fn new() -> Self {
+        Self {
+            seen: vec![0; CASES.div_ceil(64)],
+            pairs: [[0; 9]; 9],
+        }
+    }
+
+    fn record(&mut self, case: &Case) {
+        let mut settings = [0; 9];
+        settings[..6].copy_from_slice(&case.operators);
+        settings[6] = usize::from(case.scale_by_five);
+        settings[7] = case.branch;
+        settings[8] = case.demand;
+        let mut key = 0;
+        for (position, radix) in [6, 6, 6, 6, 6, 6, 2, 4, 4].into_iter().enumerate() {
+            let value = settings[position];
+            assert!(value < radix, "invalid matrix setting");
+            key = key * radix + value;
+            for (prior, &other) in settings[..position].iter().enumerate() {
+                self.pairs[position][prior] |= 1 << (6 * value + other);
+            }
+        }
+        let mask = 1 << (key % 64);
+        let word = &mut self.seen[key / 64];
+        assert_eq!(*word & mask, 0, "duplicate matrix case");
+        *word |= mask;
+    }
+
+    fn pair_count(&self) -> u32 {
+        self.pairs
+            .iter()
+            .flatten()
+            .map(|bits| bits.count_ones())
+            .sum()
+    }
+}
+
+#[test]
+fn qualification_covers_each_pair_of_matrix_settings() {
+    let mut coverage = Coverage::new();
+    for index in 0..846 {
+        coverage.record(&Case::new(index));
+    }
+    assert_eq!(coverage.pair_count(), 931);
+    coverage.record(&Case::new(846));
+    assert_eq!(coverage.pair_count(), 932);
+    assert!(std::panic::catch_unwind(move || coverage.record(&Case::new(0))).is_err());
+}
+
+pub(super) fn generate(target: NativeTarget, count: usize, mut visit: impl FnMut(String)) -> u32 {
     assert!((1..=CASES).contains(&count));
     let environment = baseline_target_register_environment(target).unwrap();
     let rows = EmitRows::resolve(
@@ -304,10 +361,12 @@ pub(super) fn generate(target: NativeTarget, count: usize, mut visit: impl FnMut
     let mut scratch = RegionScratch::new(REGISTERS);
     let mut temporaries = Vec::new();
     let mut region = Vec::with_capacity(13);
+    let mut coverage = Coverage::new();
     for index in 0..count {
         region.clear();
         temporaries.clear();
         let case = Case::new(index);
+        coverage.record(&case);
         let outputs = case.emit(&rows, &mut region);
         check(index, &case, &environment, &rows, &region, &outputs);
         let mut uses = [0; REGISTERS];
@@ -349,4 +408,5 @@ pub(super) fn generate(target: NativeTarget, count: usize, mut visit: impl FnMut
         }
         visit(capture.row(target.architecture, &region, rewrite));
     }
+    coverage.pair_count()
 }
