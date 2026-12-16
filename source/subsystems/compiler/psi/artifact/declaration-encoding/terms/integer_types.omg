@@ -168,8 +168,7 @@ machine int_shift(
             tbl.entries[slot_index] = tbl.entries[slot_index - 1u64];
             int_shift(tbl, insert_index, slot_index - 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -238,8 +237,7 @@ machine copy_integer_entries(
             dst.entries[dst_start + entry_index] = src[entry_index];
             copy_integer_entries(dst, src, dst_start, entry_count, entry_index + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -255,13 +253,13 @@ machine merge_sorted_entries(
     right: @EncodedIntegerTypesTable,
     right_count: u64,
     right_rem: u64,
-    merged: @mutable [EncodedIntegerEntry; 16],
+    merged: @mutable [EncodedIntegerEntry],
     merged_count: u64
 ) -> MergeEntriesResult
-    requires left_count <= INT_MAX_TYPES && left_rem <= left_count && right_count <= INT_MAX_TYPES && right_rem <= right_count && merged_count <= INT_MAX_TYPES
-    ensures result.merged_count <= INT_MAX_TYPES
+    requires left_count <= INT_MAX_TYPES && left_rem <= left_count && right_count <= INT_MAX_TYPES && right_rem <= right_count && merged_count <= merged.length
+    ensures result.merged_count <= merged.length
     reaches none
-    terminates by INT_MAX_TYPES - merged_count
+    terminates by merged.length - merged_count
 {
     let left_index: u64 = left_count - left_rem;
     let right_index: u64 = right_count - right_rem;
@@ -269,7 +267,7 @@ machine merge_sorted_entries(
         true ->
             match left_rem > 0u64 && right_rem > 0u64 {
                 true ->
-                    match merged_count < INT_MAX_TYPES {
+                    match merged_count < merged.length {
                         true -> {
                             let left_entry: EncodedIntegerEntry = left.entries[left_index];
                             let right_entry: EncodedIntegerEntry = right.entries[right_index];
@@ -310,7 +308,7 @@ machine merge_sorted_entries(
                 _ ->
                     match left_rem > 0u64 {
                         true ->
-                            match merged_count < INT_MAX_TYPES {
+                            match merged_count < merged.length {
                                 true -> {
                                     merged[merged_count] = left.entries[left_index];
                                     merge_sorted_entries(left, left_count, left_rem - 1u64, right, right_count, right_rem, merged, merged_count + 1u64)
@@ -321,7 +319,7 @@ machine merge_sorted_entries(
                                     }
                             },
                         _ ->
-                            match merged_count < INT_MAX_TYPES {
+                            match merged_count < merged.length {
                                 true -> {
                                     merged[merged_count] = right.entries[right_index];
                                     merge_sorted_entries(left, left_count, left_rem, right, right_count, right_rem - 1u64, merged, merged_count + 1u64)
@@ -377,7 +375,7 @@ public machine encoded_integer_types_merge(
                                         src,
                                         src_count,
                                         src_count,
-                                        @mutable merged,
+                                        @mutable merged[..],
                                         0u64
                                     );
                                     match merge_result.status != |err|::CODEC_OK {

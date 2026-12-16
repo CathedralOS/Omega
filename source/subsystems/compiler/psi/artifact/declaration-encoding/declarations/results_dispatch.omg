@@ -420,11 +420,11 @@ public machine decode_reference_regions(
 machine rd_encode_quals_loop(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
-    quals: @[u64; 8],
+    quals: @[u64],
     idx: u64,
     len: u64
 ) -> u8
-    requires idx <= len && len <= RD_MAX_QUALS
+    requires idx <= len && len <= quals.length
     terminates by len - idx
 {
     transition idx < len {
@@ -444,9 +444,9 @@ machine rd_decode_quals_loop(
     bytes: @[u8],
     idx: u64,
     count: u64,
-    out: @mutable [u64; 8]
+    out: @mutable [u64]
 ) -> u8
-    requires idx <= count && count <= RD_MAX_QUALS
+    requires idx <= count && count <= out.length
     terminates by count - idx
 {
     transition idx < count {
@@ -467,20 +467,21 @@ machine rd_decode_quals_loop(
 machine rd_encode_projected_loop(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
-    items: @[PathQualificationWire; 8],
+    items: @[PathQualificationWire],
     idx: u64,
     len: u64
 ) -> u8
-    requires idx <= len && len <= RD_MAX_QUALS
+    requires idx <= len && len <= items.length
     terminates by len - idx
 {
     transition idx < len {
         true -> {
-            let s1: u8 = |pl|::encode_qualification_path(writer, buf, @items[idx].path);
+            let item: PathQualificationWire = items[idx];
+            let s1: u8 = |pl|::encode_qualification_path(writer, buf, @item.path);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 _ -> {
-                    let s2: u8 = |w|::write_id(writer, buf, items[idx].domain);
+                    let s2: u8 = |w|::write_id(writer, buf, item.domain);
                     match s2 != |err|::CODEC_OK {
                         true -> s2,
                         _ -> rd_encode_projected_loop(writer, buf, items, idx + 1u64, len)
@@ -497,14 +498,15 @@ machine rd_decode_projected_loop(
     bytes: @[u8],
     idx: u64,
     count: u64,
-    out: @mutable [PathQualificationWire; 8]
+    out: @mutable [PathQualificationWire]
 ) -> u8
-    requires idx <= count && count <= RD_MAX_QUALS
+    requires idx <= count && count <= out.length
     terminates by count - idx
 {
     transition idx < count {
         true -> {
-            let s1: u8 = |pl|::decode_qualification_path(reader, bytes, @mutable out[idx].path);
+            mutable item: PathQualificationWire = out[idx];
+            let s1: u8 = |pl|::decode_qualification_path(reader, bytes, @mutable item.path);
             match s1 != |err|::CODEC_OK {
                 true -> s1,
                 _ -> {
@@ -512,7 +514,8 @@ machine rd_decode_projected_loop(
                     match rdom.status != |err|::CODEC_OK {
                         true -> rdom.status,
                         _ -> {
-                            out[idx].domain = rdom.value;
+                            item.domain = rdom.value;
+                            out[idx] = item;
                             rd_decode_projected_loop(reader, bytes, idx + 1u64, count, out)
                         }
                     }
@@ -569,14 +572,14 @@ public machine encode_call_result(
                                                     match s4 != |err|::CODEC_OK {
                                                         true -> s4,
                                                         _ -> {
-                                                            let s5: u8 = rd_encode_quals_loop(writer, buf, @res.structural.qualifications, 0u64, qlen);
+                                                            let s5: u8 = rd_encode_quals_loop(writer, buf, @res.structural.qualifications[..], 0u64, qlen);
                                                             match s5 != |err|::CODEC_OK {
                                                                 true -> s5,
                                                                 _ -> {
                                                                     let s6: u8 = |w|::write_len(writer, buf, plen);
                                                                     match s6 != |err|::CODEC_OK {
                                                                         true -> s6,
-                                                                        _ -> rd_encode_projected_loop(writer, buf, @res.structural.projected, 0u64, plen)
+                                                                        _ -> rd_encode_projected_loop(writer, buf, @res.structural.projected[..], 0u64, plen)
                                                                     }
                                                                 }
                                                             }
@@ -653,7 +656,7 @@ public machine decode_call_result(
                                                                 bytes,
                                                                 0u64,
                                                                 rqlen.value,
-                                                                @mutable out.structural.qualifications
+                                                                @mutable out.structural.qualifications[..]
                                                             );
                                                             match sq != |err|::CODEC_OK {
                                                                 true -> sq,
@@ -670,7 +673,7 @@ public machine decode_call_result(
                                                                                         bytes,
                                                                                         0u64,
                                                                                         rplen.value,
-                                                                                        @mutable out.structural.projected
+                                                                                        @mutable out.structural.projected[..]
                                                                                     );
                                                                                     match sp != |err|::CODEC_OK {
                                                                                         true -> sp,

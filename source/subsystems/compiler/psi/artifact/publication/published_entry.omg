@@ -270,7 +270,7 @@ machine span_in_pool(
 }
 
 machine cmp_pool_spans(
-    pool: @[u8; 16384],
+    pool: @[u8],
     pool_len: u64,
     a: |mp|::TextSpan,
     b: |mp|::TextSpan
@@ -279,21 +279,21 @@ machine cmp_pool_spans(
     let la: u64 = a.len as u64;
     let sb: u64 = b.start as u64;
     let lb: u64 = b.len as u64;
-    match pool_len <= PUB_MAX_BYTES && sa <= pool_len && la <= pool_len - sa && sb <= pool_len && lb <= pool_len - sb && sa <= PUB_MAX_BYTES && la <= PUB_MAX_BYTES - sa
-            && sb <= PUB_MAX_BYTES && lb <= PUB_MAX_BYTES - sb {
+    match pool_len <= pool.length && sa <= pool_len && la <= pool_len - sa && sb <= pool_len && lb <= pool_len - sb && sa <= pool.length && la <= pool.length - sa
+            && sb <= pool.length && lb <= pool.length - sb {
         true -> PoolSpanCmp { valid: true, ord: cmp_loop(pool, sa, la, sb, lb, 0u64) },
         _ -> PoolSpanCmp { valid: false, ord: 0i8 }
     }
 
     machine cmp_loop(
-        pool: @[u8; 16384],
+        pool: @[u8],
         sa: u64,
         la: u64,
         sb: u64,
         lb: u64,
         byte_index: u64
     ) -> i8
-        requires byte_index <= la && byte_index <= lb && sa <= PUB_MAX_BYTES && la <= PUB_MAX_BYTES - sa && sb <= PUB_MAX_BYTES && lb <= PUB_MAX_BYTES - sb
+        requires byte_index <= la && byte_index <= lb && sa <= pool.length && la <= pool.length - sa && sb <= pool.length && lb <= pool.length - sb
         terminates by la - byte_index
     {
         transition byte_index < la && byte_index < lb {
@@ -323,7 +323,7 @@ machine cmp_pool_spans(
 }
 
 machine cmp_export_key(
-    pool: @[u8; 16384],
+    pool: @[u8],
     pool_len: u64,
     a: ExportedDataObject,
     b: ExportedDataObject
@@ -600,7 +600,7 @@ public machine pub_canonicalize(
     {
         transition slot_index > 0u64 {
             true -> {
-                let cmp: PoolSpanCmp = cmp_export_key(@m.pool, m.pool_len, m.exported_data[slot_index - 1u64], key);
+                let cmp: PoolSpanCmp = cmp_export_key(@m.pool[..], m.pool_len, m.exported_data[slot_index - 1u64], key);
                 transition cmp.valid && cmp.ord > 0i8 {
                     true -> {
                         m.exported_data[slot_index] = m.exported_data[slot_index - 1u64];
@@ -619,11 +619,11 @@ public machine pub_canonicalize(
 }
 
 machine find_owner_row(
-    rows: @[DeclarationOwnerRow; 256],
+    rows: @[DeclarationOwnerRow],
     count: u64,
     declaration: u32
 ) -> CustodyLookup
-    requires count <= PUB_MAX_OWNERS
+    requires count <= rows.length
 {
     let missing: CustodyLookup = CustodyLookup {
         found: false,
@@ -663,7 +663,7 @@ machine find_owner_row(
                                                 true -> missing,
                                                 _ -> {
                                                     let offset: u64 = (declaration - first.declaration) as u64;
-                                                    match offset < count && offset < PUB_MAX_OWNERS {
+                                                    match offset < count && offset < rows.length {
                                                         true -> {
                                                             let candidate: DeclarationOwnerRow = rows[offset];
                                                             match candidate.declaration == declaration {
@@ -676,7 +676,7 @@ machine find_owner_row(
                                                                     },
                                                                 _ -> {
                                                                     let slot_index: u64 = lb(rows, declaration, 1u64, last_idx - 1u64);
-                                                                    match slot_index < count && slot_index < PUB_MAX_OWNERS && rows[slot_index].declaration == declaration {
+                                                                    match slot_index < count && slot_index < rows.length && rows[slot_index].declaration == declaration {
                                                                         true -> {
                                                                             let row: DeclarationOwnerRow = rows[slot_index];
                                                                             CustodyLookup {
@@ -693,7 +693,7 @@ machine find_owner_row(
                                                         },
                                                         _ -> {
                                                             let slot_index: u64 = lb(rows, declaration, 1u64, last_idx - 1u64);
-                                                            match slot_index < count && slot_index < PUB_MAX_OWNERS && rows[slot_index].declaration == declaration {
+                                                            match slot_index < count && slot_index < rows.length && rows[slot_index].declaration == declaration {
                                                                 true -> {
                                                                     let row: DeclarationOwnerRow = rows[slot_index];
                                                                     CustodyLookup {
@@ -718,27 +718,27 @@ machine find_owner_row(
     }
 
     machine lb(
-        rows: @[DeclarationOwnerRow; 256],
+        rows: @[DeclarationOwnerRow],
         declaration: u32,
         low_index: u64,
         remaining_span: u64
     ) -> u64
-        requires low_index <= PUB_MAX_OWNERS && remaining_span <= PUB_MAX_OWNERS - low_index
-        ensures result <= PUB_MAX_OWNERS
+        requires low_index <= rows.length && remaining_span <= rows.length - low_index
+        ensures result <= rows.length
         terminates by remaining_span
     {
         transition remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let tail_span: u64 = remaining_span - half_span;
-                match half_span < remaining_span && half_span <= PUB_MAX_OWNERS - low_index && tail_span >= 1u64 {
+                match half_span < remaining_span && half_span <= rows.length - low_index && tail_span >= 1u64 {
                     true -> {
                         let middle_index: u64 = low_index + half_span;
                         match rows[middle_index].declaration < declaration {
                             true -> {
                                 let next_low: u64 = middle_index + 1u64;
                                 let next_span: u64 = tail_span - 1u64;
-                                match next_low <= PUB_MAX_OWNERS && next_span <= PUB_MAX_OWNERS - next_low {
+                                match next_low <= rows.length && next_span <= rows.length - next_low {
                                     true -> lb(rows, declaration, next_low, next_span),
                                     _ -> low_index
                                 }
@@ -760,7 +760,7 @@ public machine pub_entry_schema_custody(
 ) -> CustodyLookup {
     let ec: u64 = m.entry_custody_count;
     match ec <= PUB_MAX_OWNERS {
-        true -> find_owner_row(@m.entry_custody, ec, declaration),
+        true -> find_owner_row(@m.entry_custody[..], ec, declaration),
         _ -> CustodyLookup {
                 found: false,
                 is_ok: false,
@@ -776,7 +776,7 @@ public machine pub_calling_schema_custody(
 ) -> CustodyLookup {
     let cc: u64 = m.calling_custody_count;
     match m.calling_custody_ok && cc <= PUB_MAX_OWNERS {
-        true -> find_owner_row(@m.calling_custody, cc, declaration),
+        true -> find_owner_row(@m.calling_custody[..], cc, declaration),
         _ -> CustodyLookup {
                 found: false,
                 is_ok: false,
@@ -907,9 +907,9 @@ public machine pub_validate_declarations(
     let xc: u64 = m.exported_data_count;
     match ec <= PUB_MAX_OWNERS && cc <= PUB_MAX_OWNERS && lc <= PUB_MAX_LOCATIONS && xc <= PUB_MAX_EXPORTS && m.pool_len <= PUB_MAX_BYTES && m.reloc_count <= PUB_MAX_RELOCS {
         true -> {
-            let entry_ok: bool = ec == expected_entry_decls.length && owners_match_slice(@m.entry_custody, expected_entry_decls, 0u64);
+            let entry_ok: bool = ec == expected_entry_decls.length && owners_match_slice(@m.entry_custody[..], expected_entry_decls, 0u64);
             let calling_ok: bool = match m.calling_custody_ok {
-                true -> cc == expected_calling_decls.length && owners_match_slice(@m.calling_custody, expected_calling_decls, 0u64),
+                true -> cc == expected_calling_decls.length && owners_match_slice(@m.calling_custody[..], expected_calling_decls, 0u64),
                 _ -> true
             };
             let locs_ok: bool = locations_sorted_and_known(m, lc, expected_calling_decls, 0u64, 0u64);
@@ -920,11 +920,11 @@ public machine pub_validate_declarations(
     }
 
     machine owners_match_slice(
-        rows: @[DeclarationOwnerRow; 256],
+        rows: @[DeclarationOwnerRow],
         expected: @[u32],
         row_index: u64
     ) -> bool
-        requires row_index <= expected.length && expected.length <= PUB_MAX_OWNERS
+        requires row_index <= expected.length && expected.length <= rows.length
         terminates by expected.length - row_index
     {
         transition row_index < expected.length {
@@ -1035,14 +1035,14 @@ public machine pub_validate_declarations(
     }
 
     machine eight_zero_bytes(
-        pool: @[u8; 16384],
+        pool: @[u8],
         base: u64,
         byte_index: u64
     ) -> bool
-        requires byte_index <= 8u64 && base <= PUB_MAX_BYTES && 8u64 <= PUB_MAX_BYTES - base
+        requires byte_index <= 8u64 && base <= pool.length && 8u64 <= pool.length - base
         terminates by 8u64 - byte_index
     {
-        transition byte_index < 8u64 {
+        transition byte_index < 8u64 && byte_index < pool.length - base {
             true ->
                 match pool[base + byte_index] == 0u8 {
                     true -> eight_zero_bytes(pool, base, byte_index + 1u64),
@@ -1075,7 +1075,7 @@ public machine pub_validate_declarations(
                 match rel.offset >= prev_end && rel.offset <= byte_len && 8u64 <= byte_len - rel.offset {
                     true -> {
                         let abs_off: u64 = byte_start + rel.offset;
-                        match abs_off <= PUB_MAX_BYTES && 8u64 <= PUB_MAX_BYTES - abs_off && eight_zero_bytes(@m.pool, abs_off, 0u64) && slice_contains_u64(
+                        match abs_off <= PUB_MAX_BYTES && 8u64 <= PUB_MAX_BYTES - abs_off && eight_zero_bytes(@m.pool[..], abs_off, 0u64) && slice_contains_u64(
                                 known_machines,
                                 rel.target_machine,
                                 0u64,
@@ -1108,7 +1108,7 @@ public machine pub_validate_declarations(
                 let obj: ExportedDataObject = m.exported_data[export_index];
                 let ordered: bool = match export_index > 0u64 {
                     true -> {
-                        let kcmp: PoolSpanCmp = cmp_export_key(@m.pool, pool_len, m.exported_data[export_index - 1u64], obj);
+                        let kcmp: PoolSpanCmp = cmp_export_key(@m.pool[..], pool_len, m.exported_data[export_index - 1u64], obj);
                         kcmp.valid && kcmp.ord < 0i8
                     },
                     _ -> true
@@ -1157,7 +1157,7 @@ machine write_declarations(
     match st1.code != |rlim|::REC_OK {
         true -> st1,
         _ -> {
-            let st2: |rlim|::RecordStatus = write_owner_vec(@m.entry_custody, m.entry_custody_count, @m.pool, w, out);
+            let st2: |rlim|::RecordStatus = write_owner_vec(@m.entry_custody[..], m.entry_custody_count, @m.pool[..], w, out);
             match st2.code != |rlim|::REC_OK {
                 true -> st2,
                 _ -> {
@@ -1188,28 +1188,28 @@ machine write_declarations(
     }
 
     machine write_pool_str(
-        pool: @[u8; 16384],
+        pool: @[u8],
         ts: |mp|::TextSpan,
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
     ) -> |rlim|::RecordStatus {
         let s0: u64 = ts.start as u64;
         let sl: u64 = ts.len as u64;
-        match s0 <= PUB_MAX_BYTES && sl <= PUB_MAX_BYTES - s0 {
+        match s0 <= pool.length && sl <= pool.length - s0 {
             true -> |rw|::rw_write_str(w, out, @pool[s0..s0 + sl]),
             _ -> |rlim|::status_err(|rlim|::REC_ERR_BUFFER_CAP, w.pos)
         }
     }
 
     machine write_pool_bytes(
-        pool: @[u8; 16384],
+        pool: @[u8],
         ts: |mp|::TextSpan,
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
     ) -> |rlim|::RecordStatus {
         let s0: u64 = ts.start as u64;
         let sl: u64 = ts.len as u64;
-        match s0 <= PUB_MAX_BYTES && sl <= PUB_MAX_BYTES - s0 {
+        match s0 <= pool.length && sl <= pool.length - s0 {
             true -> {
                 let st_seq: |rlim|::RecordStatus = |rw|::rw_sequence(w, out, sl);
                 match st_seq.code != |rlim|::REC_OK {
@@ -1250,13 +1250,13 @@ machine write_declarations(
     }
 
     machine write_owner_vec(
-        rows: @[DeclarationOwnerRow; 256],
+        rows: @[DeclarationOwnerRow],
         count: u64,
-        pool: @[u8; 16384],
+        pool: @[u8],
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8]
     ) -> |rlim|::RecordStatus {
-        match count <= PUB_MAX_OWNERS {
+        match count <= rows.length {
             true -> {
                 let st_seq: |rlim|::RecordStatus = |rw|::rw_sequence(w, out, count);
                 match st_seq.code != |rlim|::REC_OK {
@@ -1269,14 +1269,14 @@ machine write_declarations(
     }
 
     machine write_rows(
-        rows: @[DeclarationOwnerRow; 256],
+        rows: @[DeclarationOwnerRow],
         count: u64,
-        pool: @[u8; 16384],
+        pool: @[u8],
         w: @mutable |rw|::RecordWriter,
         out: @mutable [u8],
         row_index: u64
     ) -> |rlim|::RecordStatus
-        requires row_index <= count && count <= PUB_MAX_OWNERS
+        requires row_index <= count && count <= rows.length
         terminates by count - row_index
     {
         transition row_index < count {
@@ -1330,14 +1330,14 @@ machine write_declarations(
                 let st_t: |rlim|::RecordStatus = |rw|::rw_write_u8(w, out, 0u8);
                 match st_t.code != |rlim|::REC_OK {
                     true -> st_t,
-                    _ -> write_owner_vec(@m.calling_custody, m.calling_custody_count, @m.pool, w, out)
+                    _ -> write_owner_vec(@m.calling_custody[..], m.calling_custody_count, @m.pool[..], w, out)
                 }
             },
             _ -> {
                 let st_t: |rlim|::RecordStatus = |rw|::rw_write_u8(w, out, 1u8);
                 match st_t.code != |rlim|::REC_OK {
                     true -> st_t,
-                    _ -> write_pool_str(@m.pool, m.calling_custody_err, w, out)
+                    _ -> write_pool_str(@m.pool[..], m.calling_custody_err, w, out)
                 }
             }
         }
@@ -1378,7 +1378,7 @@ machine write_declarations(
                 match st0.code != |rlim|::REC_OK {
                     true -> st0,
                     _ -> {
-                        let st1: |rlim|::RecordStatus = write_pool_str(@m.pool, row.location.path, w, out);
+                        let st1: |rlim|::RecordStatus = write_pool_str(@m.pool[..], row.location.path, w, out);
                         match st1.code != |rlim|::REC_OK {
                             true -> st1,
                             _ -> {
@@ -1433,15 +1433,15 @@ machine write_declarations(
         transition export_index < export_count {
             true -> {
                 let obj: ExportedDataObject = m.exported_data[export_index];
-                let st0: |rlim|::RecordStatus = write_pool_str(@m.pool, obj.target, w, out);
+                let st0: |rlim|::RecordStatus = write_pool_str(@m.pool[..], obj.target, w, out);
                 match st0.code != |rlim|::REC_OK {
                     true -> st0,
                     _ -> {
-                        let st1: |rlim|::RecordStatus = write_pool_str(@m.pool, obj.declaration_path, w, out);
+                        let st1: |rlim|::RecordStatus = write_pool_str(@m.pool[..], obj.declaration_path, w, out);
                         match st1.code != |rlim|::REC_OK {
                             true -> st1,
                             _ -> {
-                                let st2: |rlim|::RecordStatus = write_pool_bytes(@m.pool, obj.bytes, w, out);
+                                let st2: |rlim|::RecordStatus = write_pool_bytes(@m.pool[..], obj.bytes, w, out);
                                 match st2.code != |rlim|::REC_OK {
                                     true -> st2,
                                     _ -> {
