@@ -645,14 +645,38 @@ machine supported_clauses(
     }
 }
 
-machine names_local(
+machine names_kind(
     kinds: @[u8],
-    symbol: u32
+    symbol: u32,
+    kind: u8
 ) -> bool {
     transition symbol > 0u32 && symbol as u64 <= kinds.length {
-        true -> kinds[(symbol - 1u32) as u64] == |rside|::KIND_LOCAL,
+        true -> kinds[(symbol - 1u32) as u64] == kind,
         false -> false
     }
+}
+
+// Stage 06 checks loan lifetimes. Stage 07's field projection keeps
+// the base place and field path and checks the final access again.
+machine record_reference(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    let access: u32 = |tside|::type_data_b(@typed.pool, ty);
+    |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_REFERENCE && (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE)
+        && |tside|::type_kind(@typed.pool, |tside|::type_data_a(@typed.pool, ty)) == |tside|::TY_KIND_DATA
+}
+
+machine direct_borrow(
+    roots: @|parser|::ParsedRootItems,
+    typed: @|tside|::TypedSyntaxSideTable,
+    expression: |values|::TableBorrowExpression,
+    ty: u32
+) -> bool {
+    let id: u64 = expression.target.arena_index as u64;
+    record_reference(typed, ty) && |tside|::type_data_b(@typed.pool, ty) == expression.access as u32 && id > 0 && id <= roots.tables.expressions.count
+        && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length && typed.expr_types[id - 1] == |tside|::type_data_a(@typed.pool, ty)
+        && (roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Name || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Member)
 }
 
 machine local_receiver(
@@ -663,7 +687,17 @@ machine local_receiver(
         false -> false,
         true -> {
             let symbol: u32 = workspace.resolved.expr_syms[receiver - 1];
-            names_local(@workspace.resolved.symbol_kind[..], symbol)
+            transition {
+                receiver > workspace.typed.expr_types.length -> false,
+                !record_reference(@workspace.typed, workspace.typed.expr_types[receiver - 1]) ->
+                    names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_LOCAL),
+                _ ->
+                    |tside|::type_data_b(@workspace.typed.pool, workspace.typed.expr_types[receiver - 1]) == |tside|::REF_ACCESS_MUTABLE && names_kind(
+                        @workspace.resolved.symbol_kind[..],
+                        symbol,
+                        |rside|::KIND_PARAMETER
+                    )
+            }
         }
     }
 }
@@ -699,9 +733,9 @@ machine direct_field(
         false -> false,
         true -> {
             let receiver: |values|::ExpressionNode = roots.tables.expressions.nodes[id - 1];
-            |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_DATA && (receiver in |values|::ExpressionNode::Name
-                || receiver in |values|::ExpressionNode::Member || receiver in |values|::ExpressionNode::Call || receiver in |values|::ExpressionNode::Indexed
-                || receiver in |values|::ExpressionNode::SavedSubject)
+            (|tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_DATA || (receiver in |values|::ExpressionNode::Name
+                && record_reference(typed, typed.expr_types[id - 1]))) && (receiver in |values|::ExpressionNode::Name || receiver in |values|::ExpressionNode::Member
+                || receiver in |values|::ExpressionNode::Call || receiver in |values|::ExpressionNode::Indexed || receiver in |values|::ExpressionNode::SavedSubject)
         }
     }
 }
@@ -722,8 +756,10 @@ machine supported_local_store(
             let type_id: u32 = workspace.typed.expr_types[slot];
             match roots.tables.expressions.nodes[slot] {
                 |values|::ExpressionNode::Name { .. } ->
-                    names_local(@workspace.resolved.symbol_kind[..], symbol) && (type_id == |tside|::TYPE_BOOL || local_integer(@workspace.typed, type_id)
-                        || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA),
+                    names_kind(@workspace.resolved.symbol_kind[..], symbol, |rside|::KIND_LOCAL) && (type_id == |tside|::TYPE_BOOL || local_integer(
+                        @workspace.typed,
+                        type_id
+                    ) || |tside|::type_kind(@workspace.typed.pool, type_id) == |tside|::TY_KIND_DATA),
                 |values|::ExpressionNode::Member { value } -> {
                     let receiver: u64 = value.receiver.arena_index as u64;
                     scalar_value(type_id) && local_receiver(workspace, receiver) && direct_field(roots, @workspace.typed, value, type_id)
@@ -1083,6 +1119,8 @@ machine supported_expressions(
         _ -> {
             let node: |values|::ExpressionNode = roots.tables.expressions.nodes[index];
             let supported: bool = match node {
+                |values|::ExpressionNode::Borrow { expression } ->
+                    index < typed.expr_types.length && direct_borrow(roots, typed, expression, typed.expr_types[index]),
                 |values|::ExpressionNode::Member { value } ->
                     index < typed.expr_types.length && (direct_field(roots, typed, value, typed.expr_types[index]) || direct_array_length(
                         roots,

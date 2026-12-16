@@ -1766,6 +1766,36 @@ public machine test_direct_record_and_case_construction()
     require_ok(!(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_direct_application_borrows_record_fields()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 32768];
+    let shared: @[u8] = "data Row [copy] { value: u64; tag: u8; } machine read(r: @Row) -> u64 { r.value } machine main() crashes? Trap { let r: Row = Row { value: 42, tag: 9u8 }; transition read(@r) == 42 { true -> {}, false -> { crash Trap; } } }";
+    let updated: @[u8] = "data Row [copy] { value: u64; tag: u8; } machine modify(r: @mutable Row) { r.value = 7; } machine main() crashes? Trap { mutable r: Row = Row { value: 42, tag: 9u8 }; modify(@mutable r); transition r.value == 7 { true -> {}, false -> { crash Trap; } } }";
+    let invalid: @[u8] = "data Row [copy] { value: u64; tag: u8; } machine modify(r: @Row) { r.value = 7; } machine main() crashes? Trap { let r: Row = Row { value: 42, tag: 9u8 }; modify(@r); transition r.value == 7 { true -> {}, false -> { crash Trap; } } }";
+    check(shared, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    check(updated, @mutable workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!(|envelope|::parse_through_check_text(invalid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+
+    machine check(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace,
+        publication: @mutable |envelope|::ApplicationPublicationWorkspace,
+        bytes: @mutable [u8]
+    )
+        crashes? Trap
+    {
+        require_ok(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::Complete);
+        let output: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, workspace, publication, bytes);
+        require_ok(output.ok && output.written > 0 && output.written <= bytes.length);
+        require_ok(publication.publication.input.structural_param_count == 1 && publication.publication.input.struct_arg_count == 1);
+        require_ok(publication.publication.input.structural_params[0].access == publication.publication.input.struct_args[0].access);
+    }
+}
+
 public machine test_direct_application_reads_bound_fields()
     satisfies ResolvePipelineTests::run
     crashes? Trap
