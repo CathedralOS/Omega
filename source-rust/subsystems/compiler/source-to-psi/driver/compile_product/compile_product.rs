@@ -16,8 +16,18 @@ mod judge_product_roster;
 mod policy;
 mod providers;
 
-pub use bindings::native_binding_declarations;
-pub use bindings::native_bindings::{NativeBindingInputs, PackageNativeBindings};
+pub use bindings::native_binding_declarations::{
+    self, SideTableNativeBindingSelection, collect_captured_from_side_tables,
+    collect_native_bindings_from_side_tables,
+};
+pub use bindings::native_bindings::{
+    NativeBindingInputs, PackageNativeBindings, SideTableNativeBuildSupply,
+};
+pub use bindings::native_export_data::{
+    SideTableAdmittedNativeExportConstant, SideTablePrivateCallbackSlotBinding,
+    partition_root_and_callback_bindings_from_side_tables,
+    validate_exported_data_const_from_side_tables,
+};
 pub use entries::entry_contracts::{
     SideTableEntryContractSchema, select_program_entry_contract_from_side_tables,
 };
@@ -27,11 +37,28 @@ pub use entries::entry_shapes::{
     bound_program_entry_shapes_from_side_tables,
 };
 pub use entries::source_targets;
-pub use policy::declaration_lookup::{ProductDeclarations, collect_root_bindings_from_side_tables};
+pub use policy::behavior_exclusions::{
+    SideTableAuthoredBehaviorExclusion, SideTableBehaviorExclusionKind,
+    admit_from_side_tables as admit_behavior_exclusions_from_side_tables,
+};
+pub use policy::declaration_lookup::{
+    ProductDeclarations, SideTableAuthoredRootGrant, SideTableOpaqueRepresentationSelection,
+    SideTableRootGrantSubject, collect_opaque_representations_from_side_tables,
+    collect_product_root_grants_from_side_tables, collect_root_bindings_from_side_tables,
+};
+pub use policy::declarations::{
+    SideTableAdmittedProductDeclarations,
+    admit_from_side_tables as admit_product_declarations_from_side_tables,
+};
 pub use policy::layout_scopes::{
     SideTableClaimedNativeRoot, SideTableFixedLayoutTargetScope,
     layout_target_scopes_from_side_tables,
 };
+pub use policy::product_policy::{
+    SideTableAdmittedNativeExportMachine, SideTableAdmittedProductPolicy,
+    admit_product_policy_from_side_tables,
+};
+pub use policy::retained_application::rejoin_retained_application_graph_from_side_tables;
 pub use providers::provider_choices;
 pub use providers::provider_declarations;
 

@@ -17,7 +17,11 @@ use provider_choice_inputs::{ProviderSelection, ProviderSelectionSubject};
 use semantic_vocabulary::CrashCause;
 use semantic_vocabulary::source_selections::ProductTarget;
 use source_text::SourceSpan;
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
+use syntax_trees::item::Item;
+use syntax_trees::types::TypeReferenceNode as SyntaxTypeReferenceNode;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::TypedTrees;
 use typed_trees::source_state::data::DataMember;
 use typed_trees::source_state::expression::StaticMachineArgument;
@@ -28,6 +32,249 @@ use super::super::policy::declaration_lookup::ProductScope;
 use crate::declaration_selection::{ProductEntryBinding, RootBindingSelection};
 
 pub(crate) const DATA_ONLY_ANCHOR_NAME: &str = "@foreign-shared-library-data-anchor";
+
+/// Side-table counterpart of [`AdmittedNativeExportConstant`] keyed by Stage 02 [`SymbolId`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableAdmittedNativeExportConstant {
+    pub symbol: SymbolId,
+    pub declaration_path: String,
+    pub target: ProductTarget,
+    pub source_span: SourceSpan,
+}
+
+/// Side-table counterpart of [`PrivateCallbackSlotBinding`] keyed by Stage 02 [`SymbolId`]s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTablePrivateCallbackSlotBinding {
+    pub slot_path: String,
+    pub slot_symbol: SymbolId,
+    pub implementation_path: String,
+    pub implementation_symbol: SymbolId,
+    pub source_span: SourceSpan,
+}
+
+/// Side-table counterpart of [`validate_exported_data_const`]: verifies directly
+/// over frozen `SyntaxTrees` + `ResolvedSideTable` that `symbol` is a `const`
+/// carrying a closed non-generic `CLayout<T>` / `LayoutStorage<T, Policy>` record.
+pub fn validate_exported_data_const_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    symbol: SymbolId,
+    path: &str,
+    source_span: SourceSpan,
+) -> Result<(), Diagnostic> {
+    let refuse = |message: String| {
+        Diagnostic::error(message)
+            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+            .with_source_span(source_span)
+    };
+    let Some(constant) = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .find_map(|handle| {
+            if resolved.item_symbol(dense_index, handle) != Some(symbol) {
+                return None;
+            }
+            match syntax.root_item(handle) {
+                Item::Const(constant) => Some(constant),
+                _ => None,
+            }
+        })
+    else {
+        return Err(refuse(format!(
+            "native data export `{path}` lost its constant declaration"
+        )));
+    };
+    let carrier_node = syntax
+        .tables
+        .type_references
+        .type_reference(constant.declaration.type_reference);
+    let SyntaxTypeReferenceNode::Generic {
+        base_name,
+        arguments,
+        ..
+    } = carrier_node
+    else {
+        return Err(refuse(format!(
+            "native data export `{path}` must have an immutable `CLayout`/`LayoutStorage` type"
+        )));
+    };
+    let carrier_name = base_name.as_str(syntax);
+    let is_layout_carrier = matches!(carrier_name, "CLayout" | "LayoutStorage");
+    if !is_layout_carrier {
+        return Err(refuse(format!(
+            "native data export `{path}` must have an immutable `CLayout`/`LayoutStorage` type, got `{carrier_name}`"
+        )));
+    }
+    let type_args = syntax
+        .tables
+        .type_references
+        .type_reference_handles(*arguments);
+    let Some(&semantic_arg) = type_args.first() else {
+        return Err(refuse(format!(
+            "native data export `{path}` requires a closed record semantic type"
+        )));
+    };
+    let semantic_name = match syntax.tables.type_references.type_reference(semantic_arg) {
+        SyntaxTypeReferenceNode::Named(identifier) => identifier.as_str(syntax),
+        _ => {
+            return Err(refuse(format!(
+                "native data export `{path}` requires a closed record semantic type"
+            )));
+        }
+    };
+    let Some(data_def) = syntax.root_items().find_map(|item| match item {
+        Item::Data(data) if data.name.as_str(syntax) == semantic_name => Some(data),
+        _ => None,
+    }) else {
+        return Err(refuse(format!(
+            "native data export `{path}` requires a closed record semantic type"
+        )));
+    };
+    if !syntax
+        .tables
+        .items
+        .type_parameters(data_def.type_parameters)
+        .is_empty()
+    {
+        return Err(refuse(format!(
+            "native data export `{path}` cannot export an open generic layout record"
+        )));
+    }
+    Ok(())
+}
+
+/// Side-table counterpart of [`partition_root_and_callback_bindings`]: splits
+/// target `ProgramEntry` requests from `PrivateCallbackSlot` bindings directly
+/// over frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+pub fn partition_root_and_callback_bindings_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    requests: &[ProductEntryBinding],
+    targets: &[SourceTarget],
+    allow_private_callback_slots: bool,
+) -> Result<
+    (
+        Vec<ProductEntryBinding>,
+        Vec<SideTablePrivateCallbackSlotBinding>,
+    ),
+    Vec<Diagnostic>,
+> {
+    let mut program_entries = Vec::new();
+    let mut callback_requests = Vec::new();
+    for request in requests {
+        if allow_private_callback_slots && !is_program_entry_slot(request.slot.as_str(), targets) {
+            callback_requests.push(request);
+        } else {
+            program_entries.push(request.clone());
+        }
+    }
+    if callback_requests.is_empty() {
+        return Ok((program_entries, Vec::new()));
+    }
+    let mut bindings: Vec<SideTablePrivateCallbackSlotBinding> =
+        Vec::with_capacity(callback_requests.len());
+    let mut diagnostics = Vec::new();
+    for request in callback_requests {
+        let slot_path = request.slot.as_str();
+        let slot_name = slot_path.rsplit("::").next().unwrap_or(slot_path);
+        let implementation_path = match &request.implementation {
+            RootBindingSelection::AuthoredPath(path) => path.as_str(),
+            RootBindingSelection::Described(described) => described.machine_name.as_str(),
+        };
+        let impl_name = implementation_path
+            .rsplit("::")
+            .next()
+            .unwrap_or(implementation_path);
+        let mut slot_matches = syntax
+            .root_item_handles()
+            .iter()
+            .copied()
+            .filter_map(|handle| {
+                let Item::Const(constant) = syntax.root_item(handle) else {
+                    return None;
+                };
+                if constant.declaration.name.as_str(syntax) != slot_name {
+                    return None;
+                }
+                if !sources.source_is_selected(constant.declaration.name.source_span().source_id) {
+                    return None;
+                }
+                resolved.item_symbol(dense_index, handle)
+            });
+        let Some(slot_symbol) = (match (slot_matches.next(), slot_matches.next()) {
+            (Some(sym), None) => Some(sym),
+            _ => None,
+        }) else {
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "private callback slot `{slot_path}` has no unique selected declaration"
+                ))
+                .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
+                .with_source_span(request.source_span),
+            );
+            continue;
+        };
+        let mut impl_matches = syntax
+            .root_item_handles()
+            .iter()
+            .copied()
+            .filter_map(|handle| {
+                let Item::Machine(machine) = syntax.root_item(handle) else {
+                    return None;
+                };
+                if machine.name.as_str(syntax) != impl_name {
+                    return None;
+                }
+                if !sources.source_is_selected(machine.name.source_span().source_id) {
+                    return None;
+                }
+                resolved.item_symbol(dense_index, handle)
+            });
+        let Some(implementation_symbol) = (match (impl_matches.next(), impl_matches.next()) {
+            (Some(sym), None) => Some(sym),
+            _ => None,
+        }) else {
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "private callback implementation `{implementation_path}` has no unique selected machine"
+                ))
+                .with_refusal_kind(DriverRefusalKind::RootBindingTargetNotFound)
+                .with_source_span(request.source_span),
+            );
+            continue;
+        };
+        if let Some(existing) = bindings
+            .iter()
+            .find(|existing| existing.slot_symbol == slot_symbol)
+        {
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "private callback slot `{slot_path}` is already bound to `{}`; it cannot also bind `{implementation_path}`",
+                    existing.implementation_path
+                ))
+                .with_refusal_kind(DriverRefusalKind::RootBindingDuplicateSlot)
+                .with_source_span(request.source_span),
+            );
+            continue;
+        }
+        bindings.push(SideTablePrivateCallbackSlotBinding {
+            slot_path: slot_path.to_owned(),
+            slot_symbol,
+            implementation_path: implementation_path.to_owned(),
+            implementation_symbol,
+            source_span: request.source_span,
+        });
+    }
+    if diagnostics.is_empty() {
+        Ok((program_entries, bindings))
+    } else {
+        Err(diagnostics)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct AdmittedNativeExportConstant {
@@ -1604,5 +1851,126 @@ mod tests {
             .write_primitive(0, primitive("u32"), &int_const(0x1122_3344))
             .expect("big-endian u32 field");
         assert_eq!(&be_bytes[0..4], &[0x11, 0x22, 0x33, 0x44]);
+    }
+
+    #[test]
+    fn side_table_native_export_const_validation_and_callback_partitioning() {
+        use super::{
+            partition_root_and_callback_bindings_from_side_tables,
+            validate_exported_data_const_from_side_tables,
+        };
+        use crate::declaration_selection::{ProductEntryBinding, RootBindingSelection};
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        let source_text = "\
+data CLayout<T> { value: T; }
+data Header { version: u32; }
+const HEADER: CLayout<Header> = 0;
+const BAD_CONST: u32 = 1;
+const MY_CALLBACK_SLOT: u32 = 2;
+machine on_event() { }
+";
+        let mut sources = crate::source_inputs::SourceMap::from_files(Vec::new());
+        let source_id = sources
+            .add_with_metadata(
+                PathBuf::from("src/lib.omg"),
+                source_text.to_owned(),
+                PathBuf::from("src"),
+                None,
+                source_admission::SourceOrigin::User,
+            )
+            .source_id;
+
+        let mut syntax = syntax_trees::SyntaxTrees::default();
+        let mut scratch = tokens::TokenScratch::default();
+        let lexed =
+            source_lexer::lex_unit_reusing(source_text, &mut scratch).expect("lex export source");
+        source_parser::parse_with_origin(
+            &mut syntax,
+            source_id,
+            Arc::from(source_text),
+            Some(true),
+            &lexed,
+        )
+        .expect("parse export source");
+
+        let resolved = syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(
+            syntax_trees_to_symbol_resolved_trees::ResolutionRequest::new(syntax),
+        );
+        assert!(resolved.is_ok(), "unexpected Stage 02 refusals");
+
+        let find_const_sym = |name: &str| {
+            resolved
+                .ast
+                .root_item_handles()
+                .iter()
+                .copied()
+                .find_map(|handle| match resolved.ast.root_item(handle) {
+                    syntax_trees::item::Item::Const(constant)
+                        if constant.declaration.name.as_str(&resolved.ast) == name =>
+                    {
+                        resolved
+                            .side_table
+                            .item_symbol(&resolved.dense_index, handle)
+                    }
+                    _ => None,
+                })
+                .expect("const symbol present")
+        };
+
+        let span = source_text::SourceSpan::new(source_id, source_text::Span::new(0, 5));
+        let header_sym = find_const_sym("HEADER");
+        validate_exported_data_const_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            header_sym,
+            "HEADER",
+            span,
+        )
+        .expect("CLayout<Header> const should be valid for export");
+
+        let bad_sym = find_const_sym("BAD_CONST");
+        let err = validate_exported_data_const_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            bad_sym,
+            "BAD_CONST",
+            span,
+        )
+        .unwrap_err();
+        assert_eq!(
+            err.refusal_kind,
+            Some(DriverRefusalKind::NativeBindingInvalid.into())
+        );
+
+        let requests = vec![
+            ProductEntryBinding {
+                slot: "linux_x86_64::ProgramEntry".to_owned(),
+                implementation: RootBindingSelection::AuthoredPath("on_event".to_owned()),
+                source_span: span,
+            },
+            ProductEntryBinding {
+                slot: "MY_CALLBACK_SLOT".to_owned(),
+                implementation: RootBindingSelection::AuthoredPath("on_event".to_owned()),
+                source_span: span,
+            },
+        ];
+        let (entries, callbacks) = partition_root_and_callback_bindings_from_side_tables(
+            &resolved.ast,
+            &resolved.dense_index,
+            &resolved.side_table,
+            &sources,
+            &requests,
+            &[],
+            true,
+        )
+        .expect("partition should separate ProgramEntry and PrivateCallbackSlot");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(callbacks.len(), 1);
+        assert_eq!(callbacks[0].slot_path, "MY_CALLBACK_SLOT");
+        assert_eq!(callbacks[0].implementation_path, "on_event");
     }
 }

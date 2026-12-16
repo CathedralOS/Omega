@@ -29,7 +29,10 @@ use crate::source_state::product_operand::{
 };
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use semantic_vocabulary::PackageKeyIdentity;
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
+use syntax_trees::item::Item;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 
 use super::super::policy::retained_application;
 pub use provider_choice_inputs::NativeBindingSelection;
@@ -37,6 +40,194 @@ use retained_product_selections::CapturedNativeDeclaration;
 
 pub use provider_choice_inputs::require_canonical_requirement;
 use provider_choice_inputs::requirement_owner;
+
+/// Side-table counterpart of [`NativeBindingSelection`] anchored to Stage 02
+/// [`SymbolId`]s rather than legacy `TypedTrees` `SymbolHandle`s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableNativeBindingSelection {
+    pub supplier_package: Option<PackageKeyIdentity>,
+    pub target: semantic_vocabulary::source_selections::ProductTarget,
+    pub subject: SymbolId,
+    pub requirement_name: String,
+    pub locator: semantic_vocabulary::NativeBindingLocator,
+    pub source_span: source_text::SourceSpan,
+}
+
+fn resolve_boundary_requirement_in_syntax(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    operand_path: &str,
+) -> Option<(SymbolId, String)> {
+    let (owner_path, method_name) = operand_path.rsplit_once("::")?;
+    let owner_name = owner_path.rsplit("::").next().unwrap_or(owner_path);
+    let mut matches = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let Item::Trait(definition) = syntax.root_item(handle) else {
+                return None;
+            };
+            if !definition.is_boundary || definition.name.as_str(syntax) != owner_name {
+                return None;
+            }
+            let span = definition.name.source_span();
+            if !sources.source_is_selected(span.source_id) {
+                return None;
+            }
+            let file = sources.get(span.source_id)?;
+            if file.dependency_scope != source_provenance::DependencyScope::Product {
+                return None;
+            }
+            let has_method = syntax
+                .tables
+                .items
+                .state_signatures(definition.machines)
+                .iter()
+                .map(|&signature_handle| syntax.tables.items.state_signature(signature_handle))
+                .any(|signature| signature.name.as_str(syntax) == method_name);
+            if !has_method {
+                return None;
+            }
+            let subject_symbol = resolved.item_symbol(dense_index, handle)?;
+            Some((subject_symbol, method_name.to_owned()))
+        });
+    match (matches.next(), matches.next()) {
+        (Some(found), None) => Some(found),
+        _ => None,
+    }
+}
+
+/// Side-table counterpart of `collect`: admits executed `Build::bind_native`
+/// requests directly over frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`,
+/// with zero `TypedTrees` dependency.
+pub fn collect_native_bindings_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    supplier_package: Option<PackageKeyIdentity>,
+    executed: &[ExecutedNativeBinding],
+) -> Result<Vec<SideTableNativeBindingSelection>, Vec<Diagnostic>> {
+    let mut selections = Vec::with_capacity(executed.len());
+    for event in executed {
+        let request = event.request.as_ref();
+        request.validate_shape().map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(request.source_span),
+            ]
+        })?;
+        if request.operation != BuildOperation::NativeBinding {
+            return Err(vec![
+                Diagnostic::error("native binding has the wrong designated operation")
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(request.source_span),
+            ]);
+        }
+        let [operand] = request.operands.as_ref() else {
+            return Err(vec![
+                Diagnostic::error("native binding lost its exact requirement operand")
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(request.source_span),
+            ]);
+        };
+        let Some((subject, requirement_name)) = resolve_boundary_requirement_in_syntax(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            &operand.path,
+        ) else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "native binding operand `{}` does not resolve to one visible Product boundary requirement",
+                    operand.path
+                ))
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                .with_source_span(operand.source_span),
+            ]);
+        };
+        if selections
+            .iter()
+            .any(|existing: &SideTableNativeBindingSelection| {
+                existing.target == event.target
+                    && existing.subject == subject
+                    && existing.requirement_name == requirement_name
+            })
+        {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "native binding for `{}` on target `{}` was selected more than once",
+                    operand.path,
+                    event.target.canonical_name()
+                ))
+                .with_refusal_kind(DriverRefusalKind::NativeBindingConflict)
+                .with_source_span(request.source_span),
+            ]);
+        }
+        selections.push(SideTableNativeBindingSelection {
+            supplier_package,
+            target: event.target,
+            subject,
+            requirement_name,
+            locator: event.locator.clone(),
+            source_span: request.source_span,
+        });
+    }
+    Ok(selections)
+}
+
+/// Side-table counterpart of `collect_captured`: rejoins captured dependency
+/// native binding intents directly over frozen `SyntaxTrees` + `ResolvedSideTable`
+/// + `SourceMap`, with zero `TypedTrees` dependency.
+pub fn collect_captured_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    declarations: &[CapturedNativeDeclaration],
+    intents: &[CapturedNativeIntent],
+) -> Result<Vec<SideTableNativeBindingSelection>, Vec<Diagnostic>> {
+    let mut selections = Vec::with_capacity(intents.len());
+    for intent in intents {
+        let Some(captured) = declarations.get(intent.declaration as usize) else {
+            return Err(vec![
+                Diagnostic::error(
+                    "captured native binding intent references a missing declaration",
+                )
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+            ]);
+        };
+        let Some((subject, requirement_name)) = resolve_boundary_requirement_in_syntax(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            &captured.requirement_identity,
+        ) else {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "captured native binding `{}` has no unique visible boundary requirement in Product sources",
+                    captured.requirement_identity
+                ))
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+            ]);
+        };
+        selections.push(SideTableNativeBindingSelection {
+            supplier_package: captured.requirement.source().package_identity,
+            target: intent.target,
+            subject,
+            requirement_name,
+            locator: intent.locator.clone(),
+            source_span: source_text::SourceSpan::default(),
+        });
+    }
+    Ok(selections)
+}
 
 /// A Build often binds several methods of the same service on several targets.
 pub(in super::super) fn service_commitments<'program>(

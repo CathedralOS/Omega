@@ -9,7 +9,134 @@ use crate::source_state::product_operand::{
 };
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
+use syntax_trees::item::Item;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+
+/// Side-table counterpart of [`DeclaredRequest`] keyed by Stage 02 [`SymbolId`].
+pub struct SideTableDeclaredRequest<'request> {
+    pub request: &'request ProductDeclarationRequest,
+    pub author: SymbolId,
+}
+
+/// Side-table counterpart of [`AuthoredRequests`]: resolves Build request authors
+/// directly from frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap` without `TypedTrees`.
+pub struct SideTableAuthoredRequests<'request> {
+    row_keys: Vec<OccurrenceKey>,
+    rows: Vec<SideTableDeclaredRequest<'request>>,
+}
+
+impl<'request> SideTableAuthoredRequests<'request> {
+    pub fn rows(&self) -> &[SideTableDeclaredRequest<'request>] {
+        &self.rows
+    }
+
+    pub fn new_from_side_tables(
+        syntax: &SyntaxTrees,
+        dense_index: &DenseSyntaxIndex,
+        resolved: &ResolvedSideTable,
+        sources: &crate::source_inputs::SourceMap,
+        declared: &'request [Arc<ProductDeclarationRequest>],
+        operation: BuildOperation,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let mut requests = declared
+            .iter()
+            .filter(|request| request.operation == operation)
+            .map(|request| {
+                let span = request.source_span;
+                (
+                    (span.source_id.0, span.span.start, span.span.end),
+                    request.as_ref(),
+                )
+            })
+            .collect::<Vec<_>>();
+        if requests.is_empty() {
+            return Ok(Self {
+                row_keys: Vec::new(),
+                rows: Vec::new(),
+            });
+        }
+        requests.sort_unstable_by_key(|(request_key, _)| *request_key);
+        let mut row_keys = Vec::with_capacity(requests.len());
+        let mut rows = Vec::with_capacity(requests.len());
+        for (request_key, request) in requests {
+            let author = resolve_build_author_in_syntax(
+                syntax,
+                dense_index,
+                resolved,
+                sources,
+                request.source_span,
+            )
+            .ok_or_else(|| {
+                refusal(
+                    request,
+                    DriverRefusalKind::BuildRequestAuthorInvalid,
+                    "Build request has no authoritative Build-scope machine in frozen syntax",
+                )
+            })?;
+            row_keys.push(request_key);
+            rows.push(SideTableDeclaredRequest { request, author });
+        }
+        Ok(Self { row_keys, rows })
+    }
+
+    pub fn lookup_executed(
+        &self,
+        event: &ExecutedProductSelection,
+    ) -> Result<&SideTableDeclaredRequest<'request>, Vec<Diagnostic>> {
+        let span = event.request.source_span;
+        let selected = (span.source_id.0, span.span.start, span.span.end);
+        let Ok(index) = self.row_keys.binary_search(&selected) else {
+            return Err(refusal(
+                &event.request,
+                DriverRefusalKind::BuildRequestOccurrenceMissing,
+                "executed Build request has no matching authored declaration",
+            ));
+        };
+        Ok(&self.rows[index])
+    }
+}
+
+pub(crate) fn resolve_build_author_in_syntax(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    span: source_text::SourceSpan,
+) -> Option<SymbolId> {
+    let file = sources.get(span.source_id)?;
+    if file.dependency_scope != source_provenance::DependencyScope::Build {
+        return None;
+    }
+    let mut matching_machines = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let Item::Machine(machine) = syntax.root_item(handle) else {
+                return None;
+            };
+            if machine.name.source_span().source_id != span.source_id {
+                return None;
+            }
+            resolved.item_symbol(dense_index, handle)
+        });
+    // Prefer an exact span match on a machine name; otherwise fall back to the
+    // single Build machine in the file.
+    for &handle in syntax.root_item_handles() {
+        let Item::Machine(machine) = syntax.root_item(handle) else {
+            continue;
+        };
+        if machine.name.source_span() == span {
+            return resolved.item_symbol(dense_index, handle);
+        }
+    }
+    match (matching_machines.next(), matching_machines.next()) {
+        (Some(author), None) => Some(author),
+        _ => None,
+    }
+}
 
 pub(crate) fn has_operation(
     declared: &[Arc<ProductDeclarationRequest>],

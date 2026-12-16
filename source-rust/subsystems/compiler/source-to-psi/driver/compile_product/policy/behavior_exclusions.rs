@@ -1,7 +1,10 @@
 //! Retain the restrictions the Build actually selected. Each evaluated enum
 //! case or boundary-service operand is authenticated against its original Build
 //! call and author before entering the canonical exclusion set.
-use super::declaration_lookup::authored_requests::{AuthoredRequests, has_operation, refusal};
+use super::declaration_lookup::authored_requests::{
+    AuthoredRequests, SideTableAuthoredRequests, has_operation, refusal,
+    resolve_build_author_in_syntax,
+};
 use crate::declaration_selection::{
     BuildOperation, ExclusionVocabulary, ExecutedEnumExclusion, ExecutedProductSelection,
     ProductDeclarationRequest, ProductOperandRole,
@@ -11,12 +14,246 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use semantic_vocabulary::{CrashCause, TerminalAuthorityClass};
 use source_provenance::DependencyScope;
 use std::sync::Arc;
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
+use syntax_trees::item::Item;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 use typed_trees::TypedTrees;
 use typed_trees::expression::BuildSelectionRequest;
 use typed_trees::product_operand::{
     ProductDeclarationLookup, ProductRequestAuthors, visit_build_selection_occurrences,
 };
+
+/// Side-table counterpart of [`AuthoredBehaviorExclusionKind`] decoupled from `TypedTrees`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SideTableBehaviorExclusionKind {
+    CrashCause(CrashCause),
+    PhysicalAuthorityClass(TerminalAuthorityClass),
+    Service {
+        symbol: SymbolId,
+        display_name: String,
+    },
+}
+
+/// Side-table counterpart of [`AuthoredBehaviorExclusion`] keyed by Stage 02 [`SymbolId`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableAuthoredBehaviorExclusion {
+    pub kind: SideTableBehaviorExclusionKind,
+    pub selecting_machine: SymbolId,
+    pub source_span: source_text::SourceSpan,
+}
+
+fn resolve_excluded_service_in_syntax(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    request: &ProductDeclarationRequest,
+) -> Result<(SymbolId, String), Vec<Diagnostic>> {
+    request.validate_shape().map_err(|reason| {
+        refusal(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            reason,
+        )
+    })?;
+    let [operand] = request.operands.as_ref() else {
+        return Err(refusal(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            "service exclusion requires one exact boundary trait operand",
+        ));
+    };
+    let tail_name = operand
+        .path
+        .rsplit("::")
+        .next()
+        .unwrap_or(operand.path.as_str());
+    let mut matches = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let Item::Trait(definition) = syntax.root_item(handle) else {
+                return None;
+            };
+            if !definition.is_boundary
+                || !definition.lifetime_parameters.is_empty()
+                || !syntax
+                    .tables
+                    .items
+                    .type_parameters(definition.type_parameters)
+                    .is_empty()
+                || definition.name.as_str(syntax) != tail_name
+            {
+                return None;
+            }
+            let span = definition.name.source_span();
+            let file = sources.get(span.source_id)?;
+            if !sources.source_is_selected(span.source_id)
+                || file.dependency_scope != DependencyScope::Product
+            {
+                return None;
+            }
+            let symbol = resolved.item_symbol(dense_index, handle)?;
+            Some((symbol, definition.name.as_str(syntax).to_owned()))
+        });
+    match (matches.next(), matches.next()) {
+        (Some(found), None) => Ok(found),
+        _ => Err(refusal(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            format!(
+                "service exclusion operand `{}` must name one visible boundary trait declaration",
+                operand.path
+            ),
+        )),
+    }
+}
+
+fn evaluated_case_from_vocabulary(
+    vocabulary: ExclusionVocabulary,
+    code: u64,
+) -> Result<SideTableBehaviorExclusionKind, &'static str> {
+    let index = usize::try_from(code).map_err(|_| "behavior exclusion case is out of range")?;
+    let name = vocabulary
+        .cases()
+        .get(index)
+        .ok_or("behavior exclusion case is out of range")?;
+    match vocabulary {
+        ExclusionVocabulary::CrashCause => {
+            let cause = match *name {
+                "Trap" => CrashCause::Trap,
+                "Abort" => CrashCause::Abort,
+                _ => return Err("unsupported Build crash cause"),
+            };
+            Ok(SideTableBehaviorExclusionKind::CrashCause(cause))
+        }
+        ExclusionVocabulary::PhysicalAuthorityClass => {
+            let class = TerminalAuthorityClass::ALL
+                .get(index)
+                .copied()
+                .ok_or("unsupported physical authority class")?;
+            Ok(SideTableBehaviorExclusionKind::PhysicalAuthorityClass(
+                class,
+            ))
+        }
+    }
+}
+
+/// Side-table counterpart of [`admit`]: validates and retains service and enum
+/// behavior exclusions directly over frozen `SyntaxTrees` + `ResolvedSideTable`
+/// + `SourceMap`, with zero `TypedTrees` dependency.
+#[allow(clippy::too_many_arguments)]
+pub fn admit_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    activation: Option<SymbolId>,
+    declared: &[Arc<ProductDeclarationRequest>],
+    executed: &[ExecutedProductSelection],
+    enums: &[ExecutedEnumExclusion],
+) -> Result<Vec<SideTableAuthoredBehaviorExclusion>, Vec<Diagnostic>> {
+    let mut exclusions = Vec::new();
+    if has_operation(declared, executed, BuildOperation::ServiceExclusion) {
+        let authored = SideTableAuthoredRequests::new_from_side_tables(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            declared,
+            BuildOperation::ServiceExclusion,
+        )?;
+        for row in authored.rows() {
+            resolve_excluded_service_in_syntax(
+                syntax,
+                dense_index,
+                resolved,
+                sources,
+                row.request,
+            )?;
+        }
+        for event in executed
+            .iter()
+            .filter(|event| event.request.operation == BuildOperation::ServiceExclusion)
+        {
+            if activation.is_none() {
+                return Err(refusal(
+                    &event.request,
+                    DriverRefusalKind::BuildRequestActivationMissing,
+                    "service exclusion has no authoritative Build activation",
+                ));
+            }
+            let row = authored.lookup_executed(event)?;
+            let (symbol, display_name) = resolve_excluded_service_in_syntax(
+                syntax,
+                dense_index,
+                resolved,
+                sources,
+                row.request,
+            )?;
+            let selection = SideTableAuthoredBehaviorExclusion {
+                kind: SideTableBehaviorExclusionKind::Service {
+                    symbol,
+                    display_name,
+                },
+                selecting_machine: row.author,
+                source_span: row.request.source_span,
+            };
+            if !exclusions.contains(&selection) {
+                exclusions.push(selection);
+            }
+        }
+    }
+    let Some(first) = enums.first() else {
+        return Ok(exclusions);
+    };
+    if activation.is_none() {
+        return Err(vec![
+            Diagnostic::error("behavior exclusion has no authoritative Build activation")
+                .with_refusal_kind(DriverRefusalKind::BuildRequestActivationMissing)
+                .with_source_span(first.request.source_span),
+        ]);
+    }
+    for event in enums {
+        let span = event.request.source_span;
+        let author = resolve_build_author_in_syntax(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            event.selecting_machine,
+        )
+        .ok_or_else(|| {
+            vec![
+                Diagnostic::error(
+                    "executed behavior exclusion has no authoritative Build-scope author",
+                )
+                .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid)
+                .with_source_span(span),
+            ]
+        })?;
+        let kind = evaluated_case_from_vocabulary(event.request.vocabulary, event.code).map_err(
+            |reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid)
+                        .with_source_span(span),
+                ]
+            },
+        )?;
+        let selection = SideTableAuthoredBehaviorExclusion {
+            kind,
+            selecting_machine: author,
+            source_span: span,
+        };
+        if !exclusions.contains(&selection) {
+            exclusions.push(selection);
+        }
+    }
+    Ok(exclusions)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct EnumExclusionOccurrenceKey {
