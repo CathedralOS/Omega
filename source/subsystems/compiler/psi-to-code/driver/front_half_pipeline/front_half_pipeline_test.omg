@@ -541,10 +541,10 @@ machine check_call_arguments(
 {
     let direct: |selected_ir|::SelectedInstructionEntry = program.instructions[1];
     let external: |selected_ir|::SelectedInstructionEntry = program.instructions[2];
-    require_ok(direct.opcode == |selected_ir|::SEL_OP_CALL_DIRECT && direct.call_target_id == 10 && direct.call_arg_count == 2);
-    require_ok(direct.call_argument_vregs[0] == 0 && direct.call_argument_vregs[1] == 1);
-    require_ok(external.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL && external.call_target_id == 20 && external.call_arg_count == 2);
-    require_ok(external.call_argument_vregs[0] == 4 && external.call_argument_vregs[1] == 2);
+    require_ok(direct.opcode == |selected_ir|::SEL_OP_CALL_DIRECT && direct.call_target_id == 10 && direct.arguments.start == 0 && direct.arguments.count == 2);
+    require_ok(program.arguments.vregs[0] == 0 && program.arguments.vregs[1] == 1);
+    require_ok(external.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL && external.call_target_id == 20 && external.arguments.start == 2 && external.arguments.count == 2);
+    require_ok(program.arguments.count == 4 && program.arguments.vregs[2] == 4 && program.arguments.vregs[3] == 2);
 }
 
 public machine test_positive_control_branch_fusion_calls_and_storage_for_both_targets(
@@ -688,21 +688,30 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
     require_ok(bad_offset.status_code == |selected_ir|::REWRITE_REFUSAL_ADDRESS_OFFSET);
 }
 
-public machine test_register_call_limit_is_a_selection_constraint(
+public machine test_selection_and_rewrites_preserve_the_full_call_span(
     bufs: @mutable FrontHalfTestBufs
 )
     satisfies FrontHalfPipelineTests::run
     crashes? Trap
 {
     seed_control_call_and_storage_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
-    bufs.input_program.arguments.count = 11;
-    bufs.input_program.operations[2].arguments.count = 9;
+    bufs.input_program.arguments.count = 66;
+    bufs.input_program.arguments.values[65] = 4;
+    bufs.input_program.operations[2].arguments.count = 64;
     let outcome: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
         @bufs.input_program,
         @mutable bufs.abstract_program,
         @mutable bufs.selected_program
     );
-    require_ok(bufs.abstract_program.admitted && bufs.abstract_program.arguments.count == 11);
-    require_ok(!outcome.admitted && outcome.failed_stage == |driver|::FRONT_HALF_STAGE_SELECT);
-    require_ok(outcome.status_code == |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL);
+    require_ok(outcome.admitted && bufs.abstract_program.admitted && bufs.abstract_program.arguments.count == 66);
+    let call: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[2];
+    require_ok(call.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL && call.arguments.start == 2 && call.arguments.count == 64);
+    require_ok(bufs.selected_program.arguments.count == 66 && bufs.selected_program.arguments.vregs[65] == 4);
+    bufs.input_program.arguments.count = 65;
+    let truncated: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(!truncated.admitted && !bufs.selected_program.admitted);
 }

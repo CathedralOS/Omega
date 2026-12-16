@@ -143,11 +143,38 @@ public const MAX_SELECTED_VREGS: u64 = 128u64;
 public const MAX_SELECTED_INSTRUCTIONS: u64 = 8192u64;
 public const MAX_SELECTED_BLOCKS: u64 = 2048u64;
 
+// A selected call owns a range of virtual registers in argument order.
+// Rewriting an operand never changes the admitted input or another call.
+public const MAX_SCALAR_PARAMETERS: u64 = 64;
+
+public data CallArgumentSpan [copy] {
+    start: u64;
+    count: u64;
+}
+
+public data CallArguments {
+    count: u64;
+    vregs: [u64; MAX_SELECTED_INSTRUCTIONS];
+}
+
+public machine contains_arguments(
+    table: @CallArguments,
+    span: CallArgumentSpan
+) -> bool
+    ensures !result || (span.start <= table.vregs.length && span.count <= table.vregs.length - span.start)
+{
+    transition {
+        span.start > table.vregs.length || span.count > table.vregs.length - span.start -> false,
+        table.count > table.vregs.length || span.start > table.count || span.count > table.count - span.start -> false,
+        _ -> span.count <= MAX_SCALAR_PARAMETERS
+    }
+}
+
 public data SelectedFunctionEntry [copy] {
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;
-    parameter_carriers: [|arithmetic|::ClosedIntegerDesc; 8];
+    parameter_carriers: [|arithmetic|::ClosedIntegerDesc; MAX_SCALAR_PARAMETERS];
     blocks_start: u64;
     blocks_len: u64;
     storage_id: u64;
@@ -188,10 +215,7 @@ public data SelectedInstructionEntry [copy] {
     logical_imm_encoded: bool;
     logical_imm_bits: u32;
     call_target_id: u64;
-    call_arg_count: u64;
-    // Source order is positional, including repeated arguments. The target
-    // calling convention sets physical destinations after allocation.
-    call_argument_vregs: [u64; 8];
+    arguments: CallArgumentSpan;
     reads_flags: bool;
     writes_flags: bool;
 }
@@ -253,6 +277,7 @@ public data SelectedTerminatorEntry [copy] {
 }
 
 public data SelectedInstructionProgram {
+    arguments: CallArguments;
     admitted: bool;
     refusal_code: u32;
     refusal_site: u64;

@@ -87,6 +87,7 @@ machine record_select_refusal(
     out_selected.function_count = 0u64;
     out_selected.block_count = 0u64;
     out_selected.instruction_count = 0u64;
+    out_selected.arguments.count = 0;
     refusal_code
 }
 
@@ -1050,9 +1051,10 @@ machine select_single_operation(
                                                                             let span: |abstract_ir|::CallArgumentSpan = operation.arguments;
                                                                             let arg_count: u64 = span.count;
                                                                             let start: u64 = span.start;
-                                                                            mutable values: [u64; 8];
+                                                                            let first: u64 = out_selected.arguments.count;
                                                                             transition |abstract_ir|::contains_arguments(@abstract_program.arguments, span)
-                                                                                    && arg_count <= values.length {
+                                                                                    && arg_count <= |selected_ir|::MAX_SCALAR_PARAMETERS && first <= out_selected.arguments.vregs.length
+                                                                                    && arg_count <= out_selected.arguments.vregs.length - first {
                                                                                 false ->
                                                                                     record_select_refusal(
                                                                                         out_selected,
@@ -1063,7 +1065,7 @@ machine select_single_operation(
                                                                                     transition check_call_args_defined(
                                                                                             state,
                                                                                             @abstract_program.arguments.values[start..start + arg_count],
-                                                                                            @mutable values[..arg_count],
+                                                                                            @mutable out_selected.arguments.vregs[first..first + arg_count],
                                                                                             block_id,
                                                                                             emit_pos,
                                                                                             0
@@ -1075,6 +1077,7 @@ machine select_single_operation(
                                                                                                 operation_index
                                                                                             ),
                                                                                         true -> {
+                                                                                            out_selected.arguments.count = first + arg_count;
                                                                                             let call_opcode: u8 = match op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
                                                                                                 true -> |selected_ir|::SEL_OP_CALL_DIRECT,
                                                                                                 false -> |selected_ir|::SEL_OP_CALL_EXTERNAL
@@ -1086,8 +1089,10 @@ machine select_single_operation(
                                                                                                     register_class: operation.register_class,
                                                                                                     destination_vreg: operation.result_value_id,
                                                                                                     call_target_id: operation.call_target_id,
-                                                                                                    call_arg_count: arg_count,
-                                                                                                    call_argument_vregs: values,
+                                                                                                    arguments: |selected_ir|::CallArgumentSpan {
+                                                                                                        start: first,
+                                                                                                        count: arg_count
+                                                                                                    },
                                                                                                     writes_flags: true,
                                                                                                     ..
                                                                                                 }
@@ -2139,6 +2144,7 @@ public machine select_range(
                             out_selected.function_count = 0u64;
                             out_selected.block_count = 0u64;
                             out_selected.instruction_count = 0u64;
+                            out_selected.arguments.count = 0;
                             out_selected.vreg_count = 0u64;
                             out_selected.shifted_alu_fusions = 0u64;
                             out_selected.branch_fusions = 0u64;
