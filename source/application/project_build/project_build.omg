@@ -499,8 +499,13 @@ public machine evaluate_build(
     crashes? Trap
 {
     mutable chain: |successor|::ClosedChain;
-    let first: BuildInputResult = evaluate_stage(plan, logical_path, arguments, inputs, frontend_workspace, publication, artifact, runtime);
-    follow(first, plan.selected_target_profile, @mutable chain, arguments, inputs, frontend_workspace, publication, artifact, runtime)
+    transition |build_sources|::restart_root(@mutable frontend_workspace.parsed, inputs) {
+        false -> BuildInputResult::InvalidSelection,
+        true -> {
+            let first: BuildInputResult = evaluate_stage(plan, logical_path, arguments, inputs, frontend_workspace, publication, artifact, runtime);
+            follow(first, plan.selected_target_profile, @mutable chain, arguments, inputs, frontend_workspace, publication, artifact, runtime)
+        }
+    }
 }
 
 // Only normal return can select the next entry. Resolve the path before
