@@ -42,6 +42,8 @@ machine service(
     let index: u64 = input.service_count;
     let existing: u64 = find(@catalog.owners[..], owner, index);
     transition {
+        owner == 0 || (owner as u64) > resolved.has_applied_boundary_parent.length -> 0,
+        resolved.has_applied_boundary_parent[(owner - 1) as u64] -> 0,
         existing != 0 -> existing,
         index >= catalog.owners.length || index >= input.services.length -> 0,
         _ -> {
@@ -241,7 +243,7 @@ public machine publish_reach(
     terminates by |ir|::MAX_LOWERED_MACHINES - slot
 {
     transition {
-        slot == input.machine_count -> true,
+        slot == input.machine_count -> declare_services(program, resolved, catalog, input, program.service_closure_count),
         slot >= |ir|::MAX_LOWERED_MACHINES || slot >= input.machines.length -> false,
         _ -> {
             let first: u64 = input.machine_service_id_count;
@@ -353,6 +355,104 @@ machine append_services(
                 false -> {}
             };
             append_services(selected, root, input, at + 1)
+        }
+    }
+}
+
+// Service IDs follow publication order. Keep the IDs already assigned
+// to used services, then intern uncalled declarations and their parents.
+machine declare_services(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput,
+    n: u64
+) -> bool
+    terminates by n
+{
+    transition {
+        n == 0 -> publish_parents(program, resolved, catalog, input, 0),
+        n > program.service_closures.length -> false,
+        _ -> {
+            let owner: u64 = program.service_closures[n - 1].owner;
+            transition {
+                owner == 0 || owner > resolved.symbol_count as u64 || owner > resolved.symbol_kind.length -> false,
+                service(resolved, owner as u32, catalog, input) == 0 -> false,
+                _ -> declare_services(program, resolved, catalog, input, n - 1)
+            }
+        }
+    }
+}
+
+machine publish_parents(
+    program: @|ir|::LoweredProgram,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    catalog: @mutable Catalog,
+    input: @mutable |codec|::CanonicalPublishInput,
+    slot: u64
+) -> bool
+    requires slot <= |codec|::CANONICAL_MAX_SERVICES
+    terminates by |codec|::CANONICAL_MAX_SERVICES - slot
+{
+    transition {
+        program.service_closure_count == 0 || slot == input.service_count -> true,
+        slot >= catalog.owners.length || slot >= input.services.length -> false,
+        _ -> {
+            let row: u64 = lookup(@program.service_closures[..], catalog.owners[slot] as u64, program.service_closure_count);
+            let first: u64 = input.service_parent_count;
+            mutable selected: [bool; |codec|::CANONICAL_MAX_SERVICES] = zero_value::<[bool; |codec|::CANONICAL_MAX_SERVICES]>();
+            transition {
+                row == 0 || row > program.service_closures.length -> false,
+                !mark_services(@program.service_closures[row - 1].symbols[..], program.service_closures[row - 1].count, resolved, catalog, input, @mutable selected[..], 0) ->
+                    false,
+                !selected[slot] -> false,
+                _ -> {
+                    selected[slot] = false;
+                    transition append_parents(@selected[..], input, 0) {
+                        false -> false,
+                        true -> {
+                            input.services[slot].first_parent = first;
+                            input.services[slot].parent_count = input.service_parent_count -| first;
+                            publish_parents(program, resolved, catalog, input, slot + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lookup(
+        rows: @[|ir|::ServiceClosure],
+        owner: u64,
+        n: u64
+    ) -> u64
+        terminates by n
+    {
+        transition {
+            n == 0 || n > rows.length -> 0,
+            rows[n - 1].owner == owner -> n,
+            _ -> lookup(rows, owner, n - 1)
+        }
+    }
+}
+
+machine append_parents(
+    selected: @[bool],
+    input: @mutable |codec|::CanonicalPublishInput,
+    at: u64
+) -> bool
+    requires at <= selected.length
+    terminates by selected.length - at
+{
+    let index: u64 = input.service_parent_count;
+    transition {
+        at == selected.length -> true,
+        !selected[at] -> append_parents(selected, input, at + 1),
+        index >= input.service_parents.length -> false,
+        _ -> {
+            input.service_parents[index] = at + 1;
+            input.service_parent_count = index + 1;
+            append_parents(selected, input, at + 1)
         }
     }
 }

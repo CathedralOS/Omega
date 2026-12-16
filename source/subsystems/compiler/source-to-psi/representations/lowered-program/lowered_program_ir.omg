@@ -264,7 +264,17 @@ public data ServiceRows {
     counts: [u64; MAX_LOWERED_MACHINES];
 }
 
+// Sorted source symbols, including the owner. Artifact service IDs are
+// assigned later, even for services used only by boundary calls.
+public data ServiceClosure {
+    owner: u64;
+    symbols: [u64; MAX_SERVICE_REACH];
+    count: u64;
+}
+
 public data LoweredProgram {
+    service_closures: [ServiceClosure; MAX_SERVICE_REACH];
+    service_closure_count: u64;
     reach: ServiceRows;
     entries: ServiceRows;
     result_fields: [ResultFieldIdentity; MAX_LOWERED_MACHINES];
@@ -334,6 +344,7 @@ public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
     program.zeroable_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
+    program.service_closure_count = 0;
     program.reach.authored = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.reach.counts = zero_value::<[u64; MAX_LOWERED_MACHINES]>();
     program.entries.authored = zero_value::<[bool; MAX_LOWERED_MACHINES]>();

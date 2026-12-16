@@ -203,7 +203,7 @@ public machine lower_prepared_file(
         true -> {
             emit(Pass::Records, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0);
             emit(Pass::Machines, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0);
-            |stage05|::finish_lowered_program(program)
+            |stage05|::finish_lowered_program(resolved, typed, program)
         }
     }
 }
@@ -297,7 +297,7 @@ public machine lower_with_entry(
             let result: ModuleResult = match lowered in ModuleResult::Complete {
                 false -> lowered,
                 true -> {
-                    |stage05|::finish_lowered_program(program);
+                    |stage05|::finish_lowered_program(resolved, typed, program);
                     match |lpir|::is_ok(program) {
                         true -> lowered,
                         false -> ModuleResult::Capacity
