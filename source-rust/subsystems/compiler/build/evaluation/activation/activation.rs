@@ -539,6 +539,7 @@ impl TerminalBuildHost {
         network: package_compilation::build_execution::BuildNetworkInvocation,
         execution_profile: Option<target::TargetProfile>,
         default_source: bool,
+        original_sources: Option<Arc<OriginalBuildSources>>,
         arguments: Arc<[String]>,
     ) -> Result<Arc<Self>, String> {
         Self::init_with_owner(
@@ -555,7 +556,7 @@ impl TerminalBuildHost {
             execution_profile,
             default_source,
             None,
-            None,
+            original_sources,
             arguments,
         )
     }

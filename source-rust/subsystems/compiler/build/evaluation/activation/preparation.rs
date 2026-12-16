@@ -95,6 +95,7 @@ impl PreparedBuildExecution {
         evaluation_sponsor: Option<BuildEvaluationSponsor>,
         execution_profile: Option<target::TargetProfile>,
         default_source: bool,
+        original_sources: Option<Arc<super::OriginalBuildSources>>,
         arguments: Arc<[String]>,
     ) -> Result<Self, Vec<Diagnostic>> {
         let account = begin_invocation_account(&invocation.entry_name, evaluation_sponsor)?;
@@ -107,7 +108,7 @@ impl PreparedBuildExecution {
             arguments,
             network,
             programs,
-            original_sources: None,
+            original_sources,
             execution_purpose,
             accepted: super::AcceptedBuildOwner::Summary(invocation.accepted),
             produced: Arc::new(invocation.produced),
@@ -169,6 +170,7 @@ impl PreparedBuildExecution {
                 self.network,
                 self.execution_profile,
                 self.default_source,
+                self.original_sources.clone(),
                 self.arguments.clone(),
             ),
             _ => Err("Build execution owner and machine kind mismatch".into()),
