@@ -721,3 +721,54 @@ fn side_table_resolves_conformance_nested_states_open_const_impls_and_generic_va
         program.side_table.refusals()
     );
 }
+
+#[test]
+fn side_table_resolves_inherited_trait_defaults_nested_data_dependent_fields_and_carrier_domains() {
+    let source = "
+        trait Reading {
+            machine floor() -> u64 ensures result >= 7;
+        }
+        Seven satisfies Reading {
+            machine floor() -> u64 ensures result >= 7 { 7 }
+        }
+        trait Carrier<Mark, const Reader: Reading, Tag> {
+            machine floor() -> u64 ensures result >= 7 {
+                Reading::floor::<Reader>()
+            }
+        }
+        Chosen satisfies Carrier<u64, Seven, i32> {}
+
+        data ReadingRecord [copy] {
+            #1 common: u64;
+            #2 kind: data Kind [copy] {
+                #90 case Sample(#1 value: u64);
+                #7 case Empty;
+            };
+        }
+
+        data Tree<Nodes: u64, Total: u64> {
+            case Empty;
+            case Fork(
+                left_nodes: u64,
+                left_total: u64,
+                left [erased]: Tree<left_nodes, left_total>
+            );
+        }
+
+        domain [u8; 31]::Utf8 requires true;
+        domain [u8; 4]::Utf8 requires true;
+
+        machine step(left_nodes: u64, left_total: u64, left [erased]: Tree<left_nodes, left_total>) -> u64 {
+            let _v: u64 = Chosen::floor();
+            let _k: ReadingRecord = ReadingRecord { common: 1, kind: ReadingRecord::Kind::Sample { value: 2 } };
+            left_nodes + left_total
+        }
+    ";
+
+    let program = resolve_to_side_table(source_request(source));
+    assert!(
+        program.is_ok(),
+        "inherited trait defaults, nested inline data types, dependent variant/param scopes, and carrier-scoped domains should resolve cleanly: {:?}",
+        program.side_table.refusals()
+    );
+}

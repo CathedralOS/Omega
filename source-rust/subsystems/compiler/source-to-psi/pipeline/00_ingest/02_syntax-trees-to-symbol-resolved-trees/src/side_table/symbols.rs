@@ -676,6 +676,17 @@ impl SideTableSymbolIndex {
             };
             let resolved_member = self.names.lookup(segment).and_then(|segment_name_id| {
                 self.find_direct_child_in_namespace(lookup_parent, segment_name_id, mask)
+                    .or_else(|| {
+                        // Inherited trait default methods on a Conformance (`Chosen::floor`
+                        // when `Chosen satisfies Carrier<...> {}` inherits `Carrier::floor`).
+                        let parent_record = self.record(lookup_parent)?;
+                        if parent_record.kind == SideTableSymbolKind::Conformance {
+                            let trait_target = parent_record.alias_target_symbol?;
+                            self.find_direct_child_in_namespace(trait_target, segment_name_id, mask)
+                        } else {
+                            None
+                        }
+                    })
             });
             let Some(member) = resolved_member else {
                 // Callable-contract and proof predicates (`F::ensures(...)`, `F::requires(...)`,
