@@ -1914,3 +1914,174 @@ public machine propagate_cold_blocks_kahn_worklist(
         }
     }
 }
+
+public const FREQUENCY_CLAMP_MAX: u64 = 1000000u64;
+
+machine freq_saturating_add(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= FREQUENCY_CLAMP_MAX || b >= FREQUENCY_CLAMP_MAX {
+        true -> FREQUENCY_CLAMP_MAX,
+        false -> {
+            let s: u64 = a + b;
+            match s > FREQUENCY_CLAMP_MAX {
+                true -> FREQUENCY_CLAMP_MAX,
+                false -> s
+            }
+        }
+    }
+}
+
+// Mirrors `pgo_layout/profile.rs::FunctionBranchWeights::frequencies` (`#16751`):
+// uses sampled incoming edge counts clamped to `1_000_000` where present, and
+// retains the cold/loop/warm layout priors for unprofiled blocks.
+public machine compute_block_frequencies(
+    blocks: @[BlockSummary],
+    block_count: u64,
+    is_cold: @[bool],
+    in_loop: @[bool],
+    profile: @[EmpiricalEdge],
+    profile_count: u64,
+    has_sampled: @mutable [bool],
+    sampled_sum: @mutable [u64],
+    out_weights: @mutable [u64]
+)
+    requires block_count <=
+    blocks.length && block_count <= is_cold.length && block_count <= in_loop.length
+    requires block_count <= has_sampled.length && block_count <= sampled_sum.length && block_count <= out_weights.length
+    requires profile_count <= profile.length
+{
+    init_priors(block_count, is_cold, in_loop, has_sampled, sampled_sum, out_weights, 0u64);
+    match profile_count == 0u64 {
+        true -> {},
+        false -> {
+            accumulate_edges(blocks, block_count, profile, profile_count, has_sampled, sampled_sum, 0u64);
+            apply_sampled(block_count, @has_sampled[..], @sampled_sum[..], out_weights, 0u64);
+        }
+    }
+
+    machine init_priors(
+        n: u64,
+        cold: @[bool],
+        loop_flags: @[bool],
+        has_s: @mutable [bool],
+        sum_s: @mutable [u64],
+        weights: @mutable [u64],
+        i: u64
+    )
+        requires n <= cold.length && n <= loop_flags.length && n <= has_s.length && n <= sum_s.length && n <= weights.length && i <= n
+        terminates by n - i
+    {
+        match i >= n {
+            true -> {},
+            false -> {
+                weights[i] = match cold[i] {
+                    true -> WEIGHT_COLD,
+                    false ->
+                        match loop_flags[i] {
+                            true -> WEIGHT_HOT,
+                            false -> WEIGHT_WARM
+                        }
+                };
+                has_s[i] = false;
+                sum_s[i] = 0u64;
+                init_priors(n, cold, loop_flags, has_s, sum_s, weights, i + 1u64)
+            }
+        }
+    }
+
+    machine record_edge(
+        blks: @[BlockSummary],
+        n: u64,
+        prof: @[EmpiricalEdge],
+        p_count: u64,
+        src: u64,
+        dst: u64,
+        has_s: @mutable [bool],
+        sum_s: @mutable [u64]
+    )
+        requires n <= blks.length && n <= has_s.length && n <= sum_s.length && p_count <= prof.length && src < n
+    {
+        match dst < n {
+            false -> {},
+            true -> {
+                let emp_idx: u64 = lookup_empirical_loop(prof, p_count, blks[src].block_id, blks[dst].block_id, 0u64);
+                match emp_idx < p_count {
+                    false -> {},
+                    true -> {
+                        let prev: u64 = match has_s[dst] {
+                            true -> sum_s[dst],
+                            false -> 0u64
+                        };
+                        has_s[dst] = true;
+                        sum_s[dst] = freq_saturating_add(prev, prof[emp_idx].count);
+                    }
+                }
+            }
+        }
+    }
+
+    machine accumulate_edges(
+        blks: @[BlockSummary],
+        n: u64,
+        prof: @[EmpiricalEdge],
+        p_count: u64,
+        has_s: @mutable [bool],
+        sum_s: @mutable [u64],
+        src: u64
+    )
+        requires n <= blks.length && n <= has_s.length && n <= sum_s.length && p_count <= prof.length && src <= n
+        terminates by n - src
+    {
+        match src >= n {
+            true -> {},
+            false -> {
+                let s: BlockSummary = blks[src];
+                match s.term_kind == TERM_JUMP {
+                    true -> {
+                        record_edge(blks, n, prof, p_count, src, s.taken_or_jump, has_s, sum_s);
+                    },
+                    false ->
+                        match s.term_kind == TERM_COND {
+                            true -> {
+                                record_edge(blks, n, prof, p_count, src, s.taken_or_jump, has_s, sum_s);
+                                match s.fallthrough != s.taken_or_jump {
+                                    true -> {
+                                        record_edge(blks, n, prof, p_count, src, s.fallthrough, has_s, sum_s);
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        }
+                };
+                accumulate_edges(blks, n, prof, p_count, has_s, sum_s, src + 1u64)
+            }
+        }
+    }
+
+    machine apply_sampled(
+        n: u64,
+        has_s: @[bool],
+        sum_s: @[u64],
+        weights: @mutable [u64],
+        i: u64
+    )
+        requires n <= has_s.length && n <= sum_s.length && n <= weights.length && i <= n
+        terminates by n - i
+    {
+        match i >= n {
+            true -> {},
+            false -> {
+                match has_s[i] {
+                    true -> {
+                        weights[i] = sum_s[i];
+                    },
+                    false -> {}
+                };
+                apply_sampled(n, has_s, sum_s, weights, i + 1u64)
+            }
+        }
+    }
+}

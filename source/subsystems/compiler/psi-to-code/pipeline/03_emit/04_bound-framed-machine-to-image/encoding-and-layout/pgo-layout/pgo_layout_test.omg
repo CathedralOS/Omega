@@ -1209,3 +1209,98 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
     );
     require_ok(cold_cnt == 1u64 && !is_cold[0] && !is_cold[1] && is_cold[2]);
 }
+
+public machine test_block_frequencies_priors_and_clamped_samples()
+    satisfies PgoLayoutTests::run
+    crashes? Trap
+{
+    let blocks: [|pgo|::BlockSummary; 3] = [
+        |pgo|::BlockSummary {
+            block_id: 10u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_COND,
+            taken_or_jump: 1u64,
+            fallthrough: 2u64,
+            can_flip: true
+        },
+        |pgo|::BlockSummary {
+            block_id: 20u32,
+            directly_cold: false,
+            has_call: false,
+            has_return: false,
+            term_kind: |pgo|::TERM_JUMP,
+            taken_or_jump: 1u64,
+            fallthrough: 0u64,
+            can_flip: false
+        },
+        |pgo|::BlockSummary {
+            block_id: 30u32,
+            directly_cold: true,
+            has_call: false,
+            has_return: true,
+            term_kind: |pgo|::TERM_NONE,
+            taken_or_jump: 0u64,
+            fallthrough: 0u64,
+            can_flip: false
+        }
+    ];
+    let is_cold: [bool; 3] = [false, false, true];
+    let in_loop: [bool; 3] = [false, true, false];
+    let empty_prof: [|pgo|::EmpiricalEdge; 1] = [|pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
+    mutable has_s: [bool; 3] = [false, false, false];
+    mutable sum_s: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable weights: [u64; 3] = [0u64, 0u64, 0u64];
+
+    // 1. Empty profile retains layout priors (warm=10, loop=100, cold=1).
+    |pgo|::compute_block_frequencies(
+        @blocks[..],
+        3u64,
+        @is_cold[..],
+        @in_loop[..],
+        @empty_prof[..],
+        0u64,
+        @mutable has_s[..],
+        @mutable sum_s[..],
+        @mutable weights[..]
+    );
+    require_ok(weights[0u64] == |pgo|::WEIGHT_WARM && weights[1u64] == |pgo|::WEIGHT_HOT && weights[2u64] == |pgo|::WEIGHT_COLD);
+
+    // 2. Profiled incoming edges sum into dst and clamp at 1_000_000 while unprofiled blocks keep priors.
+    let prof: [|pgo|::EmpiricalEdge; 2] = [
+        |pgo|::EmpiricalEdge { src_block_id: 10u32, dst_block_id: 20u32, count: 600000u64 },
+        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 20u32, count: 700000u64 }
+    ];
+    |pgo|::compute_block_frequencies(
+        @blocks[..],
+        3u64,
+        @is_cold[..],
+        @in_loop[..],
+        @prof[..],
+        2u64,
+        @mutable has_s[..],
+        @mutable sum_s[..],
+        @mutable weights[..]
+    );
+    require_ok(weights[0u64] == |pgo|::WEIGHT_WARM && weights[1u64] == |pgo|::FREQUENCY_CLAMP_MAX && weights[2u64] == |pgo|::WEIGHT_COLD);
+
+    // 3. Exact non-clamping incoming sum: 25 + 40 = 65 on block 1, 3 on block 2.
+    let prof2: [|pgo|::EmpiricalEdge; 3] = [
+        |pgo|::EmpiricalEdge { src_block_id: 10u32, dst_block_id: 20u32, count: 25u64 },
+        |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 20u32, count: 40u64 },
+        |pgo|::EmpiricalEdge { src_block_id: 10u32, dst_block_id: 30u32, count: 3u64 }
+    ];
+    |pgo|::compute_block_frequencies(
+        @blocks[..],
+        3u64,
+        @is_cold[..],
+        @in_loop[..],
+        @prof2[..],
+        3u64,
+        @mutable has_s[..],
+        @mutable sum_s[..],
+        @mutable weights[..]
+    );
+    require_ok(weights[0u64] == |pgo|::WEIGHT_WARM && weights[1u64] == 65u64 && weights[2u64] == 3u64);
+}

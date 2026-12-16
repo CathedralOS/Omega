@@ -2,6 +2,7 @@
 // Mirrors Rust tests in `budget.rs` and `identities.rs`.
 
 use budget.omg as bg;
+use emission.omg as em;
 use identities.omg as id;
 
 public trait OptimizationRecordsTests {
@@ -170,4 +171,81 @@ machine test_identity_domains_distinct_and_streamed_agrees()
     require_true(!|id|::identity_encoder_init(@mutable enc, 99u8, 4u64));
 
     require_true(all_distinct && |id|::digest_equals(@streamed[..], @contiguous[..]));
+}
+
+// Mirrors `emission.rs::compare_only_complete_unambiguous_pairs` (`#16751`)
+// plus exact 128-bit `emission_cost_score` carry checks.
+machine test_emission_compare_only_complete_unambiguous_pairs()
+    satisfies OptimizationRecordsTests::run
+    crashes? Trap
+{
+    let a: |em|::EmissionCost = |em|::EmissionCost {
+        instructions: 5u64,
+        loads: 0u64,
+        stores: 0u64,
+        critical: 0u64
+    };
+    let b: |em|::EmissionCost = |em|::EmissionCost {
+        instructions: 6u64,
+        loads: 0u64,
+        stores: 0u64,
+        critical: 0u64
+    };
+    mutable pairs: [|em|::EmissionPair; 8];
+    mutable count: u64 = 0u64;
+    mutable phase: u8 = |em|::EMISSION_PHASE_CANDIDATE;
+
+    count = |em|::emission_finalist(@mutable pairs[..], count, phase, 1u64);
+    count = |em|::emission_finalist(@mutable pairs[..], count, phase, 2u64);
+    count = |em|::emission_finalist(@mutable pairs[..], count, phase, 3u64);
+    count = |em|::emission_finalist(@mutable pairs[..], count, phase, 4u64);
+    require_true(count == 4u64 && |em|::emission_measuring(@pairs[..], count, phase, 1u64));
+    require_true(!|em|::emission_measuring(@pairs[..], count, phase, 99u64));
+
+    |em|::emission_record(@mutable pairs[..], count, phase, 1u64, b);
+    |em|::emission_record(@mutable pairs[..], count, phase, 2u64, b);
+    |em|::emission_record(@mutable pairs[..], count, phase, 3u64, b);
+    |em|::emission_record(@mutable pairs[..], count, phase, 4u64, b);
+    // Conflicting duplicate candidate measurement marks id 2 ambiguous.
+    |em|::emission_record(@mutable pairs[..], count, phase, 2u64, a);
+
+    require_true(|em|::emission_baseline_has_work(@pairs[..], count));
+    phase = |em|::EMISSION_PHASE_ORDINARY;
+    require_true(|em|::emission_prefer_ordinary(@pairs[..], count, phase, 1u64));
+    require_true(!|em|::emission_prefer_ordinary(@pairs[..], count, phase, 2u64));
+
+    |em|::emission_record(@mutable pairs[..], count, phase, 1u64, a);
+    |em|::emission_record(@mutable pairs[..], count, phase, 4u64, b);
+
+    phase = |em|::EMISSION_PHASE_PUBLISH;
+    mutable completed: [|em|::EmissionCompletedPair; 8];
+    let done: u64 = |em|::emission_finish_collect(@pairs[..], count, @mutable completed[..]);
+    require_true(done == 2u64);
+    require_true(completed[0u64].id == 1u64 && |em|::emission_cost_eq(completed[0u64].candidate, b) && |em|::emission_cost_eq(completed[0u64].ordinary, a));
+    require_true(completed[1u64].id == 4u64 && |em|::emission_cost_eq(completed[1u64].candidate, b) && |em|::emission_cost_eq(completed[1u64].ordinary, b));
+
+    // Ordinary wins when score <= candidate (id 1: 20 <= 24; id 4: 24 <= 24); incomplete id 3 stays false.
+    require_true(|em|::emission_prefer_ordinary(@pairs[..], count, phase, 1u64));
+    require_true(|em|::emission_prefer_ordinary(@pairs[..], count, phase, 4u64));
+    require_true(!|em|::emission_prefer_ordinary(@pairs[..], count, phase, 3u64));
+    require_true(!|em|::emission_prefer_ordinary(@pairs[..], count, phase, 2u64));
+
+    // Exact 128-bit score formula: 4*inst + 2*loads + 4*stores + critical.
+    let mixed: |em|::EmissionCost = |em|::EmissionCost {
+        instructions: 10u64,
+        loads: 3u64,
+        stores: 2u64,
+        critical: 7u64
+    };
+    let sc: |em|::EmissionScore = |em|::emission_cost_score(mixed);
+    require_true(sc.hi == 0u64 && sc.lo == 61u64);
+    // Max u64 across all four axes carries cleanly into hi = 10, lo = U64_MAX - 10.
+    let huge: |em|::EmissionCost = |em|::EmissionCost {
+        instructions: 18446744073709551615u64,
+        loads: 18446744073709551615u64,
+        stores: 18446744073709551615u64,
+        critical: 18446744073709551615u64
+    };
+    let sh: |em|::EmissionScore = |em|::emission_cost_score(huge);
+    require_true(sh.hi == 10u64 && sh.lo == 18446744073709551605u64);
 }

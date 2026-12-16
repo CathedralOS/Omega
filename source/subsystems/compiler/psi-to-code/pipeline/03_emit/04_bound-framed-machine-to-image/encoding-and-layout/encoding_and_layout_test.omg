@@ -3126,3 +3126,36 @@ public machine test_x86_liveness_decode_and_bmi2_carry_fold()
         }
     }
 }
+
+// Mirrors `tests.rs::emitted_score_counts_memory_and_register_dependencies` (`#16751`)
+// plus unknown-instruction barrier serialization.
+public machine test_emitted_block_cost_dependencies_memory_and_barriers()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // Serial chain: mov rax, rcx (`48 89 c1`); mov rcx, rdx (`48 89 ca`) -> critical = 2 * weight.
+    let serial_bytes: [u8; 6] = [0x48u8, 0x89u8, 0xc1u8, 0x48u8, 0x89u8, 0xcau8];
+    let offsets2: [u64; 2] = [0u64, 3u64];
+    let lens2: [u64; 2] = [3u64, 3u64];
+    let serial: |pdl|::EmittedBlockCost = |pdl|::estimate_x86_block_cost(@serial_bytes[..], @offsets2[..], @lens2[..], 10u64);
+
+    // Parallel moves: mov rax, rcx (`48 89 c1`); mov rax, rdx (`48 89 c2`) -> critical = 1 * weight.
+    let parallel_bytes: [u8; 6] = [0x48u8, 0x89u8, 0xc1u8, 0x48u8, 0x89u8, 0xc2u8];
+    let parallel: |pdl|::EmittedBlockCost = |pdl|::estimate_x86_block_cost(@parallel_bytes[..], @offsets2[..], @lens2[..], 10u64);
+    require_true(serial.critical > parallel.critical && serial.critical == 20u64 && parallel.critical == 10u64);
+    require_true(serial.instructions == 20u64 && parallel.instructions == 20u64);
+
+    // Memory load + store + empty elided row: mov rax, [rsp] (`48 8b 04 24`); mov [rsp], rax (`48 89 04 24`); [].
+    let mem_bytes: [u8; 8] = [0x48u8, 0x8bu8, 0x04u8, 0x24u8, 0x48u8, 0x89u8, 0x04u8, 0x24u8];
+    let mem_offs: [u64; 3] = [0u64, 4u64, 8u64];
+    let mem_lens: [u64; 3] = [4u64, 4u64, 0u64];
+    let mem: |pdl|::EmittedBlockCost = |pdl|::estimate_x86_block_cost(@mem_bytes[..], @mem_offs[..], @mem_lens[..], 10u64);
+    require_true(mem.loads == 10u64 && mem.stores == mem.loads && mem.instructions == 2u64 * mem.loads && mem.critical == 50u64);
+
+    // Unknown barrier (`ud2`: `0f 0b`) serializes subsequent instructions across all registers.
+    let bar_bytes: [u8; 8] = [0x48u8, 0x89u8, 0xc1u8, 0x0fu8, 0x0bu8, 0x48u8, 0x89u8, 0xc2u8];
+    let bar_offs: [u64; 3] = [0u64, 3u64, 5u64];
+    let bar_lens: [u64; 3] = [3u64, 2u64, 3u64];
+    let bar: |pdl|::EmittedBlockCost = |pdl|::estimate_x86_block_cost(@bar_bytes[..], @bar_offs[..], @bar_lens[..], 1u64);
+    require_true(bar.instructions == 3u64 && bar.critical == 3u64);
+}
