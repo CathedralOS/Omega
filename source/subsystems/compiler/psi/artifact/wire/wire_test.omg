@@ -488,6 +488,11 @@ public machine test_semantic_prefix()
         @identities[..]
     );
     require_true(written.ok && written.next_pos == output.length && same_prefix(@encoded[..], @output[..], 0));
+    require_true(|prefix|::prefix_slots(@encoded[..]) == 6);
+    require_true(|prefix|::prefix_slots(@encoded[..25]) == 0);
+    encoded[25] = 255;
+    require_true(|prefix|::prefix_slots(@encoded[..]) == 0);
+    encoded[25] = 0;
     mutable slots: [|prefix|::IdentitySlot; 6];
     mutable work: |wire|::LoadAccount = |wire|::LoadAccount { used: 0, limit: 10000 };
     let result: |prefix|::PrefixResult = |prefix|::decode_semantic_prefix(@encoded[..], @mutable slots[..], @mutable work);

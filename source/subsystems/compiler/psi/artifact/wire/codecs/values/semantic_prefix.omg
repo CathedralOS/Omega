@@ -114,6 +114,29 @@ public machine decode_semantic_prefix(
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount
 ) -> PrefixResult {
+    mutable needed: u64 = 0;
+    decode_sized(encoded, @mutable needed, slots, work)
+}
+
+// Probe only the framing through the checked count. Never trust a count
+// that could not even fit its length fields in the remaining semantic bytes.
+// The real decode still charges work and validates every identity.
+public machine prefix_slots(
+    encoded: @[u8]
+) -> u64 {
+    mutable none: [IdentitySlot; 1];
+    mutable work: |loading|::LoadAccount = |loading|::LoadAccount { .. };
+    mutable needed: u64 = 0;
+    _ = decode_sized(encoded, @mutable needed, @mutable none[..0], @mutable work);
+    needed
+}
+
+machine decode_sized(
+    encoded: @[u8],
+    needed: @mutable u64,
+    slots: @mutable [IdentitySlot],
+    work: @mutable |loading|::LoadAccount
+) -> PrefixResult {
     // Rust checks the format before reading the vocabulary, even on a short header.
     transition {
         encoded.length < 8u64 -> PrefixResult::InvalidHeader { reason: SemanticHeaderError::UnexpectedEnd },
@@ -135,7 +158,7 @@ public machine decode_semantic_prefix(
                             PrefixResult::InvalidHeader {
                                 reason: SemanticHeaderError::UnsupportedVocabularyMarker { marker: vocabulary.value }
                             },
-                        _ -> read_entry(encoded, @mutable reader, slots, work)
+                        _ -> read_entry(encoded, @mutable reader, needed, slots, work)
                     }
                 }
             }
@@ -146,14 +169,15 @@ public machine decode_semantic_prefix(
 machine read_entry(
     encoded: @[u8],
     pos: @mutable |records|::WireReader,
+    needed: @mutable u64,
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount
 ) -> PrefixResult {
     let present: |records|::ReadU8Result = |records|::read_u8(pos, encoded);
     transition {
         present.status != |err|::CODEC_OK -> PrefixResult::Truncated,
-        present.value == 0 -> read_count(encoded, pos, slots, work, CallableEntry::None),
-        present.value == 1 -> read_callable(encoded, pos, slots, work),
+        present.value == 0 -> read_count(encoded, pos, needed, slots, work, CallableEntry::None),
+        present.value == 1 -> read_callable(encoded, pos, needed, slots, work),
         _ -> PrefixResult::InvalidEntry
     }
 }
@@ -161,6 +185,7 @@ machine read_entry(
 machine read_callable(
     encoded: @[u8],
     pos: @mutable |records|::WireReader,
+    needed: @mutable u64,
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount
 ) -> PrefixResult {
@@ -173,8 +198,8 @@ machine read_callable(
             transition {
                 id.status == |err|::CODEC_ERR_UNEXPECTED_END -> PrefixResult::Truncated,
                 id.status != |err|::CODEC_OK -> PrefixResult::InvalidEntry,
-                tag.value == 1 -> read_count(encoded, pos, slots, work, CallableEntry::Machine { id: id.value }),
-                _ -> read_count(encoded, pos, slots, work, CallableEntry::Boundary { id: id.value })
+                tag.value == 1 -> read_count(encoded, pos, needed, slots, work, CallableEntry::Machine { id: id.value }),
+                _ -> read_count(encoded, pos, needed, slots, work, CallableEntry::Boundary { id: id.value })
             }
         }
     }
@@ -192,6 +217,7 @@ machine charge(
 machine read_count(
     encoded: @[u8],
     pos: @mutable |records|::WireReader,
+    needed: @mutable u64,
     slots: @mutable [IdentitySlot],
     work: @mutable |loading|::LoadAccount,
     entry: CallableEntry
@@ -203,6 +229,7 @@ machine read_count(
         count == 0 -> PrefixResult::InvalidIdentities,
         _ -> {
             let size: u64 = count * 2;
+            $needed = size;
             transition {
                 size < count || size > slots.length -> PrefixResult::ResourceLimit,
                 charge(work, size) -> {

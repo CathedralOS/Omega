@@ -21,6 +21,13 @@ use {control_graph}/control_graph.omg;
 use refusals.omg;
 
 public data PsiVerifyWorkspace {
+    ids: [|semantic_prefix|::IdentitySlot; 8192];
+    state: VerificationState;
+}
+
+// Saved programs supply a separately sized identity index. Keep the same
+// verifier and the same target, manifest and body checks for both callers.
+public data VerificationState {
     digest: |digest_encoder|::DomainDigestEncoder;
     inspection: |scalar_inspection|::InspectionWorkspace;
     scalar_parameters: [|scalar_body|::ScalarValue; 1024];
@@ -134,10 +141,19 @@ public machine inspect_artifact_manifest(
     limits: |closed_module|::PsiLoadLimits,
     workspace: @mutable PsiVerifyWorkspace
 ) -> ManifestInspection {
+    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable workspace.ids[..], @mutable workspace.state)
+}
+
+public machine inspect_artifact_manifest_with_slots(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    workspace: @mutable VerificationState
+) -> ManifestInspection {
     match |module_inspection|::read(
             artifact_bytes,
             limits,
-            @mutable workspace.inspection.ids[..],
+            ids,
             @mutable workspace.inspection.declaration_scratch[..],
             @mutable workspace.inspection.metadata,
             @mutable workspace.inspection.tables
@@ -166,6 +182,15 @@ public machine verify_psiart_v4_module(
     policy: @PsiVerifyPolicy,
     workspace: @mutable PsiVerifyWorkspace
 ) -> |refusals|::ArtifactVerifyOutcome {
+    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable workspace.ids[..], @mutable workspace.state)
+}
+
+public machine verify_psiart_v4_module_with_slots(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    workspace: @mutable VerificationState
+) -> |refusals|::ArtifactVerifyOutcome {
     let decoded: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(artifact_bytes, policy.limits);
     transition decoded.status != |artifact_envelope|::ENV_OK {
         true ->
@@ -191,7 +216,7 @@ public machine verify_psiart_v4_module(
                         false -> {
                             transition decoded.slices.has_debug {
                                 true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::UnsupportedDebugSection },
-                                false -> verify_decoded_module(artifact_bytes, policy, workspace, decoded.slices.marker, decoded.account)
+                                false -> verify_decoded_module(artifact_bytes, policy, ids, workspace, decoded.slices.marker, decoded.account)
                             }
                         }
                     }
@@ -204,20 +229,21 @@ public machine verify_psiart_v4_module(
 machine verify_decoded_module(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
-    workspace: @mutable PsiVerifyWorkspace,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    workspace: @mutable VerificationState,
     format_marker: u16,
     envelope_account: |closed_module|::LoadAccount
 ) -> |refusals|::ArtifactVerifyOutcome {
     match |module_inspection|::read(
             artifact_bytes,
             policy.limits,
-            @mutable workspace.inspection.ids[..],
+            ids,
             @mutable workspace.inspection.declaration_scratch[..],
             @mutable workspace.inspection.metadata,
             @mutable workspace.inspection.tables
         ) {
         |module_inspection|::ModuleInspection::Module { summary } ->
-            verify_module_custody_and_admission(artifact_bytes, policy, workspace, format_marker, envelope_account, @summary),
+            verify_module_custody_and_admission(artifact_bytes, policy, ids, workspace, format_marker, envelope_account, @summary),
         |module_inspection|::ModuleInspection::RecordRefusal { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: map_record_refusal(reason) },
         |module_inspection|::ModuleInspection::InvalidCatalog { status, failed_section, failed_offset } ->
             |refusals|::ArtifactVerifyOutcome::Refused {
@@ -235,7 +261,8 @@ machine verify_decoded_module(
 machine verify_module_custody_and_admission(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
-    workspace: @mutable PsiVerifyWorkspace,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    workspace: @mutable VerificationState,
     format_marker: u16,
     envelope_account: |closed_module|::LoadAccount,
     summary: @|module_inspection|::ModuleSummary
@@ -283,7 +310,7 @@ machine verify_module_custody_and_admission(
                                     |refusals|::ArtifactVerifyOutcome::Refused {
                                         reason: |refusals|::VerifyRefusal::AdmissionTransitionFailed { status: admission.status }
                                     },
-                                false -> verify_entry_and_bodies(artifact_bytes, policy, workspace, format_marker, summary, @manifest, @admission.module)
+                                false -> verify_entry_and_bodies(artifact_bytes, policy, ids, workspace, format_marker, summary, @manifest, @admission.module)
                             }
                         }
                     }
@@ -296,7 +323,8 @@ machine verify_module_custody_and_admission(
 machine verify_entry_and_bodies(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
-    workspace: @mutable PsiVerifyWorkspace,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    workspace: @mutable VerificationState,
     format_marker: u16,
     summary: @|module_inspection|::ModuleSummary,
     manifest: @|wire_loading|::TerminalArtifactManifest,
@@ -319,7 +347,7 @@ machine verify_entry_and_bodies(
                         @artifact_bytes[start..start + size],
                         @summary.counts,
                         @workspace.inspection.tables,
-                        @workspace.inspection.ids[..],
+                        ids,
                         summary.identity_count,
                         @name[..length]
                     ) == entry_machine_id
@@ -350,7 +378,7 @@ machine verify_entry_and_bodies(
                             work_used: summary.work.used
                         }
                     },
-                false -> verify_scalar_program_bodies(artifact_bytes, policy, workspace, format_marker, summary, manifest, admitted, entry_machine_id)
+                false -> verify_scalar_program_bodies(artifact_bytes, policy, ids, workspace, format_marker, summary, manifest, admitted, entry_machine_id)
             }
         }
     }
@@ -366,7 +394,8 @@ data BodyAuditTotals [copy] {
 machine verify_scalar_program_bodies(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
-    workspace: @mutable PsiVerifyWorkspace,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    workspace: @mutable VerificationState,
     format_marker: u16,
     module_summary: @|module_inspection|::ModuleSummary,
     manifest: @|wire_loading|::TerminalArtifactManifest,
@@ -398,6 +427,7 @@ machine verify_scalar_program_bodies(
             @mutable workspace.scalar_operations[..],
             @mutable workspace.scalar_arguments[..],
             native_admission,
+            ids,
             @mutable workspace.inspection
         ) {
         |scalar_inspection|::InspectionStatus::Program -> {

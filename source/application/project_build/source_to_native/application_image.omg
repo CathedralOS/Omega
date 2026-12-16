@@ -1,3 +1,4 @@
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // A default Build selects main in the named file. Use its checked publication
 // for each target. The general scalar compiler also accepts non-application
 // results, so it cannot stand in for entry-contract admission here.
@@ -89,7 +90,8 @@ public machine emit_default_application(
                         published.entry_machine_id,
                         published.fingerprint,
                         @mutable workspace.backend_workspace,
-                        @mutable workspace.verification.inspection,
+                        @mutable workspace.verification.ids[..],
+                        @mutable workspace.verification.state.inspection,
                         image
                     )
             }
@@ -158,10 +160,30 @@ public machine emit_saved_application(
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome {
+    emit_saved_with_slots(
+        artifact,
+        manifest,
+        target,
+        @mutable workspace.verification.ids[..],
+        @mutable workspace.verification.state,
+        @mutable workspace.backend_workspace,
+        image
+    )
+}
+
+public machine emit_saved_with_slots(
+    artifact: @[u8],
+    manifest: [u8; 32],
+    target: u8,
+    ids: @mutable [|prefix|::IdentitySlot],
+    verification: @mutable |verify|::VerificationState,
+    backend: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    image: @mutable [u8]
+) -> Outcome {
     mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
     policy.manifest = |verify|::ManifestRequirement::Identity { digest: manifest };
     policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-    transition |verify|::verify_psiart_v4_module(artifact, @policy, @mutable workspace.verification) {
+    transition |verify|::verify_psiart_v4_module_with_slots(artifact, @policy, ids, verification) {
         |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
             match reason {
                 |refusals|::VerifyRefusal::ManifestCustodyMismatch -> Outcome::ManifestMismatch,
@@ -169,15 +191,7 @@ public machine emit_saved_application(
                 _ -> Outcome::PublicationFailed
             },
         |refusals|::ArtifactVerifyOutcome::Verified { summary } ->
-            emit_image(
-                artifact,
-                target,
-                summary.entry_machine_id,
-                summary.program_fingerprint,
-                @mutable workspace.backend_workspace,
-                @mutable workspace.verification.inspection,
-                image
-            )
+            emit_image(artifact, target, summary.entry_machine_id, summary.program_fingerprint, backend, ids, @mutable verification.inspection, image)
     }
 }
 
@@ -187,6 +201,7 @@ machine emit_image(
     entry: u64,
     fingerprint: [u8; 32],
     workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     image: @mutable [u8]
 ) -> Outcome {
@@ -196,6 +211,7 @@ machine emit_image(
         target,
         workspace,
         image,
+        ids,
         scratch
     );
     native_outcome(emitted, target, entry, fingerprint, image.length)
@@ -299,7 +315,16 @@ public machine inspect_saved_application(
     manifest: [u8; 32],
     workspace: @mutable Workspace
 ) -> SavedInspection {
-    transition |verify|::inspect_artifact_manifest(artifact, |closed|::default_load_limits(), @mutable workspace.verification) {
+    inspect_saved_with_slots(artifact, manifest, @mutable workspace.verification.ids[..], @mutable workspace.verification.state)
+}
+
+public machine inspect_saved_with_slots(
+    artifact: @[u8],
+    manifest: [u8; 32],
+    ids: @mutable [|prefix|::IdentitySlot],
+    verification: @mutable |verify|::VerificationState
+) -> SavedInspection {
+    transition |verify|::inspect_artifact_manifest_with_slots(artifact, |closed|::default_load_limits(), ids, verification) {
         |verify|::ManifestInspection::Inspected { value } ->
             match |closed|::digest32_eq(@value.identity, @manifest) {
                 true -> SavedInspection::Matched,

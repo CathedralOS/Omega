@@ -78,6 +78,34 @@ public machine read(
     read_with_declarations(bytes, budget, identities, declaration_scratch, @mutable metadata, @mutable goals[..0])
 }
 
+// The ordered names and catalog scratch each need one row per identity.
+// Between them reserve the proof index, bounded by the wire receipt size.
+// Invalid framing is diagnosed by the ordinary decoder with empty scratch.
+public machine identity_slots(
+    bytes: @[u8],
+    budget: |closed|::PsiLoadLimits
+) -> u64 {
+    let envelope: |envelope|::EnvelopeDecodeResult = |envelope|::envelope_decode_within(bytes, budget);
+    let at: |envelope|::EnvelopeSlices = envelope.slices;
+    transition {
+        envelope.status != |envelope|::ENV_OK || at.semantic_start > bytes.length || at.semantic_len > bytes.length - at.semantic_start -> 0,
+        _ -> {
+            let names: u64 = |prefix|::prefix_slots(@bytes[at.semantic_start..at.semantic_start + at.semantic_len]);
+            // At least 48 bytes per seal, up to two keys per seal. The site
+            // bitset can represent at most 8192 buckets.
+            let bound: u64 = at.pub_evidence_len / 24;
+            let evidence: u64 = match bound < 8192 {
+                true -> bound,
+                false -> 8192
+            };
+            transition names == 0 || names > 18446744073709551615u64 - evidence {
+                true -> 0,
+                false -> names + evidence
+            }
+        }
+    }
+}
+
 // The metadata output holds declaration attachments. Machine names and
 // callers are checked in place and remain in the publication record slice.
 public machine read_with_declarations(
