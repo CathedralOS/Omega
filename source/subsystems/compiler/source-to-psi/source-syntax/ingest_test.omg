@@ -106,25 +106,40 @@ public machine test_compact_keyword_vocabulary()
     mutable stream: |tokens|::CompactTokenStream;
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
     check(result.status == |lexer|::OK && stream.finished && stream.token_len == 67u64);
-    check_words(@stream, 0u64);
-
-    machine check_words(stream: @|tokens|::CompactTokenStream, i: u64)
-        requires i <= 34u64
-        crashes? Trap
-        terminates by 34u64 - i
-    {
-        transition i < 34u64 {
-            true -> {
-                let expected: u8 = match i < (|keywords|::KW_COUNT as u64) {
-                    true -> |tokens|::compact_encode_keyword(i as u8),
-                    false -> |tokens|::KIND_IDENTIFIER
-                };
-                check(stream.kinds[i * 2u64] == expected);
-                check_words(stream, i + 1u64);
-            },
-            false -> {}
-        }
-    }
+    check(stream.kinds[0] == |tokens|::compact_encode_keyword(|keywords|::KW_AS));
+    check(stream.kinds[2] == |tokens|::compact_encode_keyword(|keywords|::KW_CALLING_CONVENTION));
+    check(stream.kinds[4] == |tokens|::compact_encode_keyword(|keywords|::KW_CAPABILITY));
+    check(stream.kinds[6] == |tokens|::compact_encode_keyword(|keywords|::KW_CONTAINS));
+    check(stream.kinds[8] == |tokens|::compact_encode_keyword(|keywords|::KW_DATA));
+    check(stream.kinds[10] == |tokens|::compact_encode_keyword(|keywords|::KW_ELSE));
+    check(stream.kinds[12] == |tokens|::compact_encode_keyword(|keywords|::KW_FALSE));
+    check(stream.kinds[14] == |tokens|::compact_encode_keyword(|keywords|::KW_FOREIGN));
+    check(stream.kinds[16] == |tokens|::compact_encode_keyword(|keywords|::KW_HOST));
+    check(stream.kinds[18] == |tokens|::compact_encode_keyword(|keywords|::KW_IF));
+    check(stream.kinds[20] == |tokens|::compact_encode_keyword(|keywords|::KW_LET));
+    check(stream.kinds[22] == |tokens|::compact_encode_keyword(|keywords|::KW_LIBRARY));
+    check(stream.kinds[24] == |tokens|::compact_encode_keyword(|keywords|::KW_LOOP));
+    check(stream.kinds[26] == |tokens|::compact_encode_keyword(|keywords|::KW_MACHINE));
+    check(stream.kinds[28] == |tokens|::compact_encode_keyword(|keywords|::KW_MATCH));
+    check(stream.kinds[30] == |tokens|::compact_encode_keyword(|keywords|::KW_OWNS));
+    check(stream.kinds[32] == |tokens|::compact_encode_keyword(|keywords|::KW_PLATFORM));
+    check(stream.kinds[34] == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
+    check(stream.kinds[36] == |tokens|::compact_encode_keyword(|keywords|::KW_RETURN));
+    check(stream.kinds[38] == |tokens|::compact_encode_keyword(|keywords|::KW_SELF_VALUE));
+    check(stream.kinds[40] == |tokens|::compact_encode_keyword(|keywords|::KW_STATE));
+    check(stream.kinds[42] == |tokens|::compact_encode_keyword(|keywords|::KW_STRUCT));
+    check(stream.kinds[44] == |tokens|::compact_encode_keyword(|keywords|::KW_TARGET));
+    check(stream.kinds[46] == |tokens|::compact_encode_keyword(|keywords|::KW_TRANSITION));
+    check(stream.kinds[48] == |tokens|::compact_encode_keyword(|keywords|::KW_TRUE));
+    check(stream.kinds[50] == |tokens|::compact_encode_keyword(|keywords|::KW_USE));
+    check(stream.kinds[52] == |tokens|::compact_encode_keyword(|keywords|::KW_WHEN));
+    check(stream.kinds[54] == |tokens|::compact_encode_keyword(|keywords|::KW_WHILE));
+    check(stream.kinds[56] == |tokens|::KIND_IDENTIFIER);
+    check(stream.kinds[58] == |tokens|::KIND_IDENTIFIER);
+    check(stream.kinds[60] == |tokens|::KIND_IDENTIFIER);
+    check(stream.kinds[62] == |tokens|::KIND_IDENTIFIER);
+    check(stream.kinds[64] == |tokens|::KIND_IDENTIFIER);
+    check(stream.kinds[66] == |tokens|::KIND_IDENTIFIER);
 }
 
 public machine test_compact_runs_cross_simd_windows()
