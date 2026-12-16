@@ -464,6 +464,10 @@ machine direct_application(
                     // An executable test does not establish a qualification on a stored value.
                     roots.tables.type_references.constraint_count == 0 && supported_domain(workspace, index as u32, declaration),
                 |parser|::Root::Constant { .. } -> supported_constant(workspace, index as u32),
+                // An unused import has no selected declaration or runtime effect.
+                // A qualified reference still needs the checked source batch.
+                |parser|::Root::Use { index as ordinal } ->
+                    ordinal < roots.import_count && ordinal < roots.imports.length && roots.imports[ordinal].qualifiers.count == 0,
                 |parser|::Root::Machine { declaration } -> supported_machine(roots, declaration),
                 _ -> false
             };
