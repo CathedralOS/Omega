@@ -308,6 +308,12 @@ machine path_tag(
     (|vals|::wshr64(tags, ((index * 8u64) & 63u64) as u8) & 255u64) as u8
 }
 
+public machine starts_with_index(
+    path: PathKey
+) -> bool {
+    path.len > 0 && path_tag(path.tags, 0) == SEG_KIND_INDEX
+}
+
 public machine path_append(
     base: PathKey,
     seg_tag: u8,
@@ -2457,7 +2463,7 @@ public machine copy_projected_element(
 ) -> bool {
     let index: u64 = path.ids[0u64];
     transition {
-        source.kind != PLACE_ELEM_VIEW || path.len != 1u8 || path_tag(path.tags, 0u64) != SEG_KIND_INDEX -> false,
+        source.kind != PLACE_ELEM_VIEW || path.len != 1u8 || !starts_with_index(path) -> false,
         index >= source.len || source.offset > |bs_store|::U64_MAX_VALUE - index || vm.next_root_id == |bs_store|::U64_MAX_VALUE -> false,
         _ -> {
             // Cells on a fresh root only append. Keep them private until
