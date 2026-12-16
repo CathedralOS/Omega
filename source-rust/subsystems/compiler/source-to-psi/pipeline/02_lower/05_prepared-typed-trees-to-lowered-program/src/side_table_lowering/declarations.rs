@@ -710,7 +710,7 @@ fn plan_machine_states(
         let state = states
             .get(state_index)
             .map(|&state_handle| context.syntax.items.state(state_handle));
-        let signature = lower_machine_signature(
+        let mut signature = lower_machine_signature(
             context,
             machine_id,
             spec_id,
@@ -718,6 +718,29 @@ fn plan_machine_states(
             machine_decl,
             state,
         )?;
+        if let MachineSource::ConformanceMember {
+            conformance_item, ..
+        } = source
+            && let Some(reaches_span) =
+                boundary_trait_method_reaches(context, conformance_item, &machine_name)
+            && !reaches_span.is_empty()
+        {
+            let mut services = context.lower_service_reaches(reaches_span);
+            match &mut signature.reaches {
+                Ceiling::Authored(existing) => {
+                    for service in services {
+                        if !existing.contains(&service) {
+                            existing.push(service);
+                        }
+                    }
+                }
+                Ceiling::Inferred => {
+                    services.sort_unstable();
+                    services.dedup();
+                    signature.reaches = Ceiling::Authored(services);
+                }
+            }
+        }
         let pushed_id = signatures.push(signature);
         debug_assert_eq!(pushed_id, machine_id);
 
@@ -1379,6 +1402,37 @@ fn collect_machine_refs_in_expr(
         }
         _ => {}
     }
+}
+
+fn boundary_trait_method_reaches(
+    context: &SideTableContext<'_>,
+    conformance_item: ItemHandle,
+    method_name: &str,
+) -> Option<arena::HandleSpan<syntax_trees::types::TypeReferenceHandle>> {
+    let Item::Conformance(conformance) = context.syntax.items.item(conformance_item) else {
+        return None;
+    };
+    let target_trait_name = conformance.trait_name.as_str(context.syntax);
+    let target_leaf = target_trait_name
+        .rsplit("::")
+        .next()
+        .unwrap_or(target_trait_name);
+    for &item_handle in &context.syntax.roots.items {
+        let Item::Trait(trait_def) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        if !trait_def.is_boundary || trait_def.name.as_str(context.syntax) != target_leaf {
+            continue;
+        }
+        for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
+            let state_sig = context.syntax.items.state_signature(sig_handle);
+            if state_sig.name.as_str(context.syntax) == method_name {
+                return Some(state_sig.service_reaches);
+            }
+        }
+        return Some(Default::default());
+    }
+    None
 }
 
 fn builtin_atomic_cell_for_name(name: &str) -> Option<AtomicCellType> {
