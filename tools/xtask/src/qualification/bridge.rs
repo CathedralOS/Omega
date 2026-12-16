@@ -28,6 +28,8 @@ impl Suite {
     }
 }
 const SUITES: &[&Suite] = &[
+    &SCALAR_PROOFS,
+    &SCALAR_WIRE,
     &SELECTIONS,
     &BRIDGE,
     &EXTRACTION,
@@ -38,6 +40,43 @@ const SUITES: &[&Suite] = &[
     &SHIFT_IMAGES,
     &PUBLISHED_OBJECTS,
 ];
+
+const SCALAR_PROOFS: Suite = Suite {
+    label: "optimizer-scalar-proofs",
+    build: "source/subsystems/compiler/psi/semantics/scalars/proof-bearing-scalar/build.omg",
+    group: "PsiSemanticsProofBearingScalarTests::run",
+    required: &[
+        "test_canonical_goal_arith_and_cast_shapes",
+        "test_canonical_goal_shift_and_division_shapes",
+        "test_proof_bearing_cohort_and_trapping_dispatch",
+    ],
+    filter_group: false,
+    additional_groups: &[(
+        "FormationTests::run",
+        &["proof_bearing_scalar_cohort_and_policy_test"],
+    )],
+};
+
+const SCALAR_WIRE: Suite = Suite {
+    label: "optimizer-scalar-wire",
+    build: "source/subsystems/compiler/psi/artifact/wire/build.omg",
+    group: "codecs::machines::ScalarMachineBodyTests::run",
+    required: &[
+        "codecs::machines::test_checked_rust_machine",
+        "codecs::machines::test_dispatch_arrival",
+        "codecs::machines::test_guarded_crash_requires_visible_boolean_values",
+        "codecs::machines::test_integer_constant_wire_bounds",
+        "codecs::machines::test_integer_operations_keep_their_safety_obligations",
+        "codecs::machines::test_rust_folded_mutual_call",
+        "codecs::machines::test_rust_folded_self_call",
+        "codecs::machines::test_rust_termination_opt_out",
+        "codecs::machines::test_rust_trapping_shift_preserves_the_primitive",
+        "codecs::machines::test_scalar_operand_types",
+        "codecs::machines::test_unit_result_matches_the_terminator",
+    ],
+    filter_group: true,
+    additional_groups: &[],
+};
 
 const ALLOCATION: Suite = Suite {
     label: "optimizer-allocation",
@@ -353,7 +392,7 @@ pub(super) fn verify(root: &Path, directory: &Path, cli: &Path, host: &str) -> R
             .stdin(Stdio::null())
             .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
             .args(["build", "--target", host, "--compare-tests"]);
-        // Check entire packages by default. The foundation and emitter packages contain
+        // Check entire packages by default. The foundation, wire and emitter packages contain
         // unrelated tests, so request only their verification groups.
         if suite.filter_group {
             for (group, _) in suite.groups() {
@@ -423,6 +462,10 @@ mod tests {
             );
         }
         for name in [
+            "test_canonical_goal_shift_and_division_shapes",
+            "test_proof_bearing_cohort_and_trapping_dispatch",
+            "codecs::machines::test_rust_trapping_shift_preserves_the_primitive",
+            "codecs::machines::test_integer_operations_keep_their_safety_obligations",
             "test_trapping_shift_preserves_psi_site_and_distinct_operand_carriers",
             "test_fixed_pair_preserves_only_live_incoming_divisor",
             "test_local_value_numbering_cse_commutative_and_invalidation",
@@ -492,6 +535,11 @@ mod tests {
         for changed in [
             format!("{report}test plan for {extra}{PLAN}\ntest {extra}{PASS}\n"),
             report.replacen(PASS, "passed on Psi interpreter", 1),
+            report.replacen(
+                PASS,
+                "failed on both engines; native/Psi comparison agrees",
+                1,
+            ),
             report.replacen(PLAN, "native unavailable", 1),
             report.replacen(host, "linux_arm64", 1),
             report.replacen(suite.required[0], "unpaired", 1),
