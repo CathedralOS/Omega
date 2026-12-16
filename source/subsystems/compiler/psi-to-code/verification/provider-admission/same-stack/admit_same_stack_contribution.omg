@@ -198,12 +198,12 @@ public machine admit_same_stack_contribution(
 }
 
 machine sift_down_digests(
-    arr: @mutable [[u8; 32]; 64],
+    arr: @mutable [[u8; 32]],
     heap_len: u64,
     root_index: u64,
     steps_remaining: u64
 )
-    requires heap_len <= MAX_HOSTED_FOREIGN_FRAMES && root_index < heap_len
+    requires heap_len <= MAX_HOSTED_FOREIGN_FRAMES && heap_len <= arr.length && root_index < heap_len
     terminates by steps_remaining
 {
     transition steps_remaining > 0u64 && root_index < 1073741824u64 {
@@ -237,11 +237,11 @@ machine sift_down_digests(
 }
 
 machine build_digests_heap(
-    arr: @mutable [[u8; 32]; 64],
+    arr: @mutable [[u8; 32]],
     cnt: u64,
     remaining: u64
 )
-    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES && remaining <= cnt
+    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES && cnt <= arr.length && remaining <= cnt
     terminates by remaining
 {
     transition remaining > 0u64 {
@@ -255,10 +255,10 @@ machine build_digests_heap(
 }
 
 machine extract_digests_heap(
-    arr: @mutable [[u8; 32]; 64],
+    arr: @mutable [[u8; 32]],
     heap_len: u64
 )
-    requires heap_len <= MAX_HOSTED_FOREIGN_FRAMES
+    requires heap_len <= MAX_HOSTED_FOREIGN_FRAMES && heap_len <= arr.length
     terminates by heap_len
 {
     transition heap_len > 1u64 {
@@ -275,12 +275,12 @@ machine extract_digests_heap(
 }
 
 machine dedup_sorted_digests_loop(
-    arr: @mutable [[u8; 32]; 64],
+    arr: @mutable [[u8; 32]],
     cnt: u64,
     read_index: u64,
     write_index: u64
 ) -> u64
-    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES && read_index <= cnt && write_index <= read_index && write_index > 0u64
+    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES && cnt <= arr.length && read_index <= cnt && write_index <= read_index && write_index > 0u64
     ensures result <= cnt
     terminates by cnt - read_index
 {
@@ -301,10 +301,10 @@ machine dedup_sorted_digests_loop(
 }
 
 machine sort_dedup_digests(
-    arr: @mutable [[u8; 32]; 64],
+    arr: @mutable [[u8; 32]],
     cnt: u64
 ) -> u64
-    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES
+    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES && cnt <= arr.length
     ensures result <= cnt
 {
     match cnt <= 1u64 {
@@ -318,13 +318,13 @@ machine sort_dedup_digests(
 }
 
 machine digest_present_sorted_loop(
-    arr: @[[u8; 32]; 64],
+    arr: @[[u8; 32]],
     low_index: u64,
     high_index: u64,
     target: @[u8; 32],
     steps_remaining: u64
 ) -> bool
-    requires low_index <= high_index && high_index <= MAX_HOSTED_FOREIGN_FRAMES
+    requires low_index <= high_index && high_index <= MAX_HOSTED_FOREIGN_FRAMES && high_index <= arr.length
     terminates by steps_remaining
 {
     transition low_index < high_index && steps_remaining > 0u64 {
@@ -344,11 +344,11 @@ machine digest_present_sorted_loop(
 // Append `item` in O(1) while spare capacity remains; compact via heapsort+dedup
 // only when full so duplicates never cause false capacity overflow.
 machine append_digest_compacting(
-    arr: @mutable [[u8; 32]; 64],
+    arr: @mutable [[u8; 32]],
     cnt: u64,
     item: [u8; 32]
 ) -> u64
-    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES
+    requires cnt <= MAX_HOSTED_FOREIGN_FRAMES && MAX_HOSTED_FOREIGN_FRAMES <= arr.length
 {
     transition cnt < MAX_HOSTED_FOREIGN_FRAMES {
         true -> {
@@ -363,7 +363,7 @@ machine append_digest_compacting(
                     compacted + 1u64
                 },
                 _ ->
-                    match digest_present_sorted_loop(arr, 0u64, compacted, @item, 7u64) {
+                    match digest_present_sorted_loop(@arr[..], 0u64, compacted, @item, 7u64) {
                         true -> compacted,
                         false -> 65u64
                     }
@@ -392,20 +392,20 @@ public machine with_hosted_foreign_frames(
         receipts: @[[u8; 32]]
     ) -> u8 {
         mutable unique: [[u8; 32]; 64];
-        let u_cnt: u64 = collect_unique(receipts, 0u64, @mutable unique, 0u64);
+        let u_cnt: u64 = collect_unique(receipts, 0u64, @mutable unique[..], 0u64);
         transition u_cnt > MAX_HOSTED_FOREIGN_FRAMES {
             true -> ERR_HOSTED_FRAMES_CAPACITY,
-            _ -> merge_and_commit(enc, admitted, @unique, u_cnt)
+            _ -> merge_and_commit(enc, admitted, @unique[..], u_cnt)
         }
     }
 
     machine collect_unique(
         receipts: @[[u8; 32]],
         i: u64,
-        unique: @mutable [[u8; 32]; 64],
+        unique: @mutable [[u8; 32]],
         cnt: u64
     ) -> u64
-        requires i <= receipts.length, cnt <= MAX_HOSTED_FOREIGN_FRAMES
+        requires i <= receipts.length, cnt <= MAX_HOSTED_FOREIGN_FRAMES, MAX_HOSTED_FOREIGN_FRAMES <= unique.length
         terminates by receipts.length - i
     {
         transition i < receipts.length {
@@ -423,17 +423,17 @@ public machine with_hosted_foreign_frames(
     machine merge_and_commit(
         enc: @mutable |de|::DomainDigestEncoder,
         admitted: @mutable AdmittedSameStackContribution,
-        unique: @[[u8; 32]; 64],
+        unique: @[[u8; 32]],
         u_cnt: u64
     ) -> u8
-        requires u_cnt <= MAX_HOSTED_FOREIGN_FRAMES
+        requires u_cnt <= MAX_HOSTED_FOREIGN_FRAMES, u_cnt <= unique.length
     {
         let cur_cnt: u64 = admitted.hosted_foreign_frame_count;
         transition cur_cnt > MAX_HOSTED_FOREIGN_FRAMES {
             true -> ERR_HOSTED_FRAMES_CAPACITY,
             _ -> {
                 mutable staged: [[u8; 32]; 64] = admitted.hosted_foreign_frames;
-                let merged_cnt: u64 = merge_loop(unique, 0u64, u_cnt, @mutable staged, cur_cnt);
+                let merged_cnt: u64 = merge_loop(unique, 0u64, u_cnt, @mutable staged[..], cur_cnt);
                 match merged_cnt <= MAX_HOSTED_FOREIGN_FRAMES {
                     true -> {
                         let domain: [u8; 45] = "omega.task.same-stack-contribution.hosted.v1\0";
@@ -453,13 +453,13 @@ public machine with_hosted_foreign_frames(
     }
 
     machine merge_loop(
-        unique: @[[u8; 32]; 64],
+        unique: @[[u8; 32]],
         i: u64,
         u_cnt: u64,
-        dst: @mutable [[u8; 32]; 64],
+        dst: @mutable [[u8; 32]],
         dst_cnt: u64
     ) -> u64
-        requires i <= u_cnt, u_cnt <= MAX_HOSTED_FOREIGN_FRAMES, dst_cnt <= MAX_HOSTED_FOREIGN_FRAMES
+        requires i <= u_cnt, u_cnt <= MAX_HOSTED_FOREIGN_FRAMES, u_cnt <= unique.length, dst_cnt <= MAX_HOSTED_FOREIGN_FRAMES, MAX_HOSTED_FOREIGN_FRAMES <= dst.length
         terminates by u_cnt - i
     {
         transition i < u_cnt {
@@ -476,11 +476,11 @@ public machine with_hosted_foreign_frames(
 
     machine hash_unique(
         enc: @mutable |de|::DomainDigestEncoder,
-        unique: @[[u8; 32]; 64],
+        unique: @[[u8; 32]],
         i: u64,
         u_cnt: u64
     )
-        requires i <= u_cnt, u_cnt <= MAX_HOSTED_FOREIGN_FRAMES
+        requires i <= u_cnt, u_cnt <= MAX_HOSTED_FOREIGN_FRAMES, u_cnt <= unique.length
         terminates by u_cnt - i
     {
         transition i < u_cnt {
