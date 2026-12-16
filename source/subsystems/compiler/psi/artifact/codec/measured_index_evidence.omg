@@ -2,9 +2,53 @@
 // length instruction's result even when its lower bound is a literal.
 use publication/canonical_publish.omg as publish;
 use integer_evidence.omg as integer;
+use publication/declaration_tags.omg as tags;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_semantics_structural_projections}/primitive_place.omg as place;
 use {wire}/codec_bytes.omg as bytes;
+
+// The selector and obligation must agree on the proof and the path.
+// A measured read copies the record into an owned place even though
+// the containing slice is shared. push_field_copy checks copyability.
+public machine copy_element(
+    input: @mutable |publish|::CanonicalPublishInput,
+    machine_id: u64,
+    producer: u64,
+    source: u64,
+    element: u64,
+    obligation: u64,
+    index: u64,
+    length: u64,
+    selector: |integer|::OperandFact,
+    extent: |integer|::OperandFact
+) -> u64 {
+    let first: u64 = input.path_seg_count;
+    let seals: u64 = input.evidence_seal_count;
+    let used: u64 = input.evidence_payload_len;
+    let goal: |place|::MeasuredIndexGoal = |place|::MeasuredIndexGoal::LessThan { obligation: obligation, index: index, length: length };
+    transition {
+        first >= input.path_segs.length || !push(input, machine_id, goal, selector, extent) -> 0,
+        _ -> {
+            input.path_segs[first] = |publish|::PublishedPathSeg {
+                tag: |tags|::SEG_RUNTIME_INDEX,
+                u64_a: index,
+                u64_b: obligation,
+                ..
+            };
+            input.path_seg_count = first + 1;
+            let result: u64 = |publish|::push_field_copy(input, producer, element, source, first, 1, |tags|::ACCESS_OWNED);
+            match result == 0 {
+                true -> {
+                    input.path_seg_count = first;
+                    input.evidence_seal_count = seals;
+                    input.evidence_payload_len = used;
+                },
+                false -> {}
+            };
+            result
+        }
+    }
+}
 
 // Both operands are u64 values in the measured-index goal. The facts
 // belong to those values at this projection, before any later effects.
