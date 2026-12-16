@@ -1424,6 +1424,29 @@ machine decode_operation_payload(
     }
 }
 
+public data IntegerInputs [copy] {
+    status: u8;
+    first: u64;
+    second: u64;
+}
+
+// The same operands precede an Exact operation's obligation or follow
+// the primitive in a Trapping operation. Only a cast omits the second ID.
+machine read_integer_inputs(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    row: |scalar|::ProofBearingRow
+) -> IntegerInputs {
+    let left: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    transition left.status == |codec|::CODEC_OK && row.operands != |scalar|::OPERANDS_EXACT_CAST {
+        false -> IntegerInputs { status: left.status, first: left.value, second: 0 },
+        true -> {
+            let right: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            IntegerInputs { status: right.status, first: left.value, second: right.value }
+        }
+    }
+}
+
 // A matching seal must name the goal for these exact SSA values and
 // this result carrier. Keep the coordinates during the normal catalog walk.
 machine read_integer_goal(
@@ -1435,49 +1458,40 @@ machine read_integer_goal(
     row: |scalar|::ProofBearingRow,
     result: |places|::ScalarTypeWire
 ) -> u8 {
-    let left: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    transition left.status == |codec|::CODEC_OK {
-        false -> left.status,
+    let inputs: IntegerInputs = read_integer_inputs(reader, bytes, row);
+    transition inputs.status == |codec|::CODEC_OK {
+        false -> inputs.status,
         true -> {
-            let right: |wire|::ReadU64Result = match row.operands == |scalar|::OPERANDS_EXACT_CAST {
-                true -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0 },
-                false -> |wire|::read_id(reader, bytes)
-            };
-            transition right.status == |codec|::CODEC_OK {
-                false -> right.status,
+            let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+            match obligation.status == |codec|::CODEC_OK {
                 true -> {
-                    let obligation: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                    match obligation.status == |codec|::CODEC_OK {
-                        true -> {
-                            let site: |evidence|::IntegerSite = |evidence|::IntegerSite {
-                                operation: row.tag,
-                                sign: match result.tag == |places|::SCALAR_INTEGER {
-                                    true -> result.sub_tag,
-                                    false -> 0
-                                },
-                                width: result.width_bits,
-                                left: left.value,
-                                right: right.value,
-                                ..
-                            };
-                            let i: u64 = |evidence|::match_index(keys, sites, obligation.value);
-                            match {
-                                i >= keys.length -> {},
-                                i >= goals.length -> {
-                                    sites.exhausted = true;
-                                },
-                                _ -> {
-                                    goals[i].site = site;
-                                    goals[i].previous = sites.goal_head;
-                                    sites.goal_head = i + 1;
-                                }
-                            };
+                    let site: |evidence|::IntegerSite = |evidence|::IntegerSite {
+                        operation: row.tag,
+                        sign: match result.tag == |places|::SCALAR_INTEGER {
+                            true -> result.sub_tag,
+                            false -> 0
                         },
-                        false -> {}
+                        width: result.width_bits,
+                        left: inputs.first,
+                        right: inputs.second,
+                        ..
                     };
-                    obligation.status
-                }
-            }
+                    let i: u64 = |evidence|::match_index(keys, sites, obligation.value);
+                    match {
+                        i >= keys.length -> {},
+                        i >= goals.length -> {
+                            sites.exhausted = true;
+                        },
+                        _ -> {
+                            goals[i].site = site;
+                            goals[i].previous = sites.goal_head;
+                            sites.goal_head = i + 1;
+                        }
+                    };
+                },
+                false -> {}
+            };
+            obligation.status
         }
     }
 }
@@ -1565,7 +1579,7 @@ machine decode_operation_kind_mid(
         operation_tag == 85u8 -> skip_canonical_structural_field(reader, bytes),
         operation_tag == 89u8 || operation_tag == 108u8 -> decode_projected_place_only(reader, bytes, keys, sites),
         operation_tag == 90u8 -> decode_projected_primitive_store(reader, bytes, keys, sites),
-        operation_tag == 91u8 -> decode_trapping_integer(reader, bytes),
+        operation_tag == 91u8 -> decode_trapping_integer(reader, bytes).inputs.status,
         operation_tag == 92u8 -> decode_element_view_read(reader, bytes, keys, sites, true),
         operation_tag == 93u8 -> decode_atomic_access(reader, bytes, keys, sites, false),
         operation_tag == 94u8 || operation_tag == 103u8 -> |codec|::CODEC_OK,
@@ -2142,17 +2156,24 @@ machine decode_projected_primitive_store(
     }
 }
 
-machine decode_trapping_integer(
+public data TrappingIntegerRead [copy] {
+    primitive: u8;
+    exact: |scalar|::ProofBearingRow;
+    inputs: IntegerInputs;
+}
+
+public machine decode_trapping_integer(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8]
-) -> u8 {
-    let trap_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
-        trap_tag.status != |codec|::CODEC_OK -> trap_tag.status,
-        trap_tag.value >= 1u8 && trap_tag.value <= 7u8 -> skip_fixed_ids(reader, bytes, 2u64),
-        trap_tag.value == 8u8 -> |wire|::read_id(reader, bytes).status,
-        _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+) -> TrappingIntegerRead {
+    let primitive: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    let exact: |scalar|::ProofBearingRow = |scalar|::trapping_row(primitive.value);
+    let inputs: IntegerInputs = match {
+        primitive.status != |codec|::CODEC_OK -> IntegerInputs { status: primitive.status, .. },
+        !exact.valid -> IntegerInputs { status: |codec|::CODEC_ERR_INVALID_TAG, .. },
+        _ -> read_integer_inputs(reader, bytes, exact)
+    };
+    TrappingIntegerRead { primitive: primitive.value, exact: exact, inputs: inputs }
 }
 
 machine decode_atomic_access(
