@@ -611,7 +611,8 @@ machine direct_field(
 ) -> bool {
     let id: u64 = member.receiver.arena_index as u64;
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
-            && direct_value(typed, ty) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
+            && (direct_value(typed, ty) || fixed_scalar_array(typed, ty)) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length
+            && id <= typed.expr_types.length {
         false -> false,
         true ->
             (roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Name || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Member
@@ -669,8 +670,7 @@ machine supported_default(
                     local.defaulted == |lpir|::can_zero_record(@workspace.lowered, element),
                 !local.defaulted -> false,
                 kind == |tside|::TY_KIND_DATA -> |lpir|::can_zero_record(@workspace.lowered, element),
-                kind == |tside|::TY_KIND_ARRAY ->
-                    scalar_value(element) && |tside|::scalar_array_extent(@workspace.typed.pool, ty) in |tside|::FixedArrayLength::Literal,
+                kind == |tside|::TY_KIND_ARRAY -> fixed_scalar_array(@workspace.typed, ty),
                 _ -> ty == |tside|::TYPE_BOOL || local_integer(@workspace.typed, ty)
             }
         }
@@ -938,6 +938,15 @@ machine scalar_value(
     type_id: u32
 ) -> bool {
     type_id == |tside|::TYPE_BOOL || integer_scalar(type_id)
+}
+
+// An indexed read can project a fixed scalar array directly from
+// its record. Stage 07 keeps the field and index in the same path.
+machine fixed_scalar_array(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32
+) -> bool {
+    scalar_value(|tside|::type_data_a(@typed.pool, ty)) && |tside|::scalar_array_extent(@typed.pool, ty) in |tside|::FixedArrayLength::Literal
 }
 
 machine direct_value(
