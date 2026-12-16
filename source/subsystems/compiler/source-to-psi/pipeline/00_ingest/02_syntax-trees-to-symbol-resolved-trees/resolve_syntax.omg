@@ -93,6 +93,7 @@ const WORK_BLOCK_STMT: u8 = 9u8;
 const WORK_STATIC_ARGUMENT: u8 = 10u8;
 const WORK_SHARED_REFEREE: u8 = 11u8;
 const WORK_CALLEE: u8 = 12u8;
+const WORK_CONST_ARG: u8 = 13u8;
 
 public data NamePool = |rside|::NamePool;
 public data ResolveRefusal = |rside|::ResolveRefusal;
@@ -365,6 +366,7 @@ public machine init_side_table(
         seed_if_absent(resolved, |rside|::KIND_TRAIT, NS_TYPE, "MachineControl", true);
 
         // Built-in scalar/atomic types matching Rust Stage 02 STANDARD_BUILTIN_TYPES.
+        seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Atomic", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Never", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "Unit", false);
         seed_if_absent(resolved, |rside|::KIND_BUILTIN_TYPE, NS_TYPE, "AtomicBool", false);
@@ -2391,15 +2393,48 @@ machine resolve_requirement_call(
             match tables.expressions.nodes[receiver - 1] {
                 |exprs|::ExpressionNode::Name { name, members, application } -> {
                     let id: u32 = intern_identifier(source, @tables.expressions.path_text, name, resolved);
-                    let selected: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
+                    let selected_val: Candidate = candidate(resolved, scope, name.source_span.source_id, id);
+                    let conf_sym: u32 = match selected_val.symbol == SYMBOL_NONE {
+                        true -> lookup_lexical(resolved, scope, id, |rside|::NS_CONFORMANCE),
+                        false -> SYMBOL_NONE
+                    };
+                    let selected: Candidate = match conf_sym != SYMBOL_NONE {
+                        true -> Candidate { symbol: conf_sym, .. },
+                        false -> selected_val
+                    };
                     let owner: u64 = selected.symbol as u64;
                     transition {
                         members.count != 1 || |exprs|::has_application(application) || owner == 0 || owner > MAX_SYMBOLS || owner >(resolved.symbol_count as u64) ->
                             false,
-                        resolved.symbol_kind[owner - 1] != |rside|::KIND_TRAIT -> false,
+                        resolved.symbol_kind[owner - 1] != |rside|::KIND_TRAIT && resolved.symbol_kind[owner - 1] != |rside|::KIND_CONFORMANCE -> false,
                         _ -> {
                             let leaf: u32 = intern_identifier(source, @tables.expressions.path_text, call.target, resolved);
-                            let member: u32 = |rside|::find_child_by_name_and_kind(resolved, selected.symbol, leaf, |rside|::KIND_STATE);
+                            let member: u32 = match resolved.symbol_kind[owner - 1] == |rside|::KIND_TRAIT {
+                                true -> |rside|::find_child_by_name_and_kind(resolved, selected.symbol, leaf, |rside|::KIND_STATE),
+                                false -> {
+                                    let direct: u32 = |rside|::find_child_by_name_and_kind(resolved, selected.symbol, leaf, |rside|::KIND_MACHINE);
+                                    match direct != SYMBOL_NONE {
+                                        true -> direct,
+                                        false -> {
+                                            let trait_name: u32 = resolved.implementation_heads[owner - 1].name;
+                                            let trait_sym: u32 = match trait_name != 0 {
+                                                true -> lookup_lexical(resolved, scope, trait_name, NS_TYPE),
+                                                false -> SYMBOL_NONE
+                                            };
+                                            match trait_sym > 0 && (trait_sym as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(trait_sym - 1) as u64] == |rside|::KIND_TRAIT {
+                                                true -> {
+                                                    let req: u32 = |rside|::find_child_by_name_and_kind(resolved, trait_sym, leaf, |rside|::KIND_STATE);
+                                                    match req != SYMBOL_NONE {
+                                                        true -> req,
+                                                        false -> |rside|::find_child_by_name_and_kind(resolved, trait_sym, leaf, |rside|::KIND_MACHINE)
+                                                    }
+                                                },
+                                                false -> SYMBOL_NONE
+                                            }
+                                        }
+                                    }
+                                }
+                            };
                             let span: |rel|::SyntaxSpan = call.target.source_span.span;
                             match member == SYMBOL_NONE {
                                 true -> record_refusal(resolved, REFUSAL_UNDECLARED_IDENTIFIER, span.start, span.end, 0, 0),
@@ -2703,7 +2738,7 @@ machine resolve_name_expression(
     }
 
     // A parameter or local can have the same name as the carrier of a
-    // Type::Case, Conformance::member, or Trait::requirement path.
+    // Type::Case, Type::Domain, Conformance::member, or Trait::requirement path.
     machine local_case(
         resolved: @ResolvedSyntaxSideTable,
         scope: u32,
@@ -2716,7 +2751,15 @@ machine resolve_name_expression(
                 let owner: u32 = lookup_lexical(resolved, scope, head, NS_TYPE);
                 let data_variant: u32 = match {
                     owner == SYMBOL_NONE || (owner as u64) > MAX_SYMBOLS -> SYMBOL_NONE,
-                    resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_DATA -> |rside|::find_child_by_name_and_kind(resolved, owner, leaf, KIND_VARIANT),
+                    resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_DATA -> {
+                        let v: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, leaf, KIND_VARIANT);
+                        match v != SYMBOL_NONE {
+                            true -> v,
+                            false -> find_attached_domain(resolved, resolved.symbol_name[(owner - 1) as u64], leaf, resolved.domain_count)
+                        }
+                    },
+                    resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_BUILTIN_TYPE ->
+                        find_attached_domain(resolved, resolved.symbol_name[(owner - 1) as u64], leaf, resolved.domain_count),
                     resolved.symbol_kind[(owner - 1) as u64] == |rside|::KIND_TRAIT -> {
                         let req: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, leaf, |rside|::KIND_STATE);
                         match req != SYMBOL_NONE {
@@ -2737,10 +2780,52 @@ machine resolve_name_expression(
                                 let member_machine: u32 = |rside|::find_child_by_name_and_kind(resolved, conformance, leaf, |rside|::KIND_MACHINE);
                                 match member_machine != SYMBOL_NONE {
                                     true -> member_machine,
-                                    false -> |rside|::find_child_by_name_and_kind(resolved, conformance, leaf, KIND_CONSTANT)
+                                    false -> {
+                                        let member_const: u32 = |rside|::find_child_by_name_and_kind(resolved, conformance, leaf, KIND_CONSTANT);
+                                        match member_const != SYMBOL_NONE {
+                                            true -> member_const,
+                                            false -> {
+                                                let trait_name: u32 = resolved.implementation_heads[(conformance - 1) as u64].name;
+                                                let trait_sym: u32 = match trait_name != 0 {
+                                                    true -> lookup_lexical(resolved, scope, trait_name, NS_TYPE),
+                                                    false -> SYMBOL_NONE
+                                                };
+                                                match trait_sym > 0 && (trait_sym as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(trait_sym - 1) as u64] == |rside|::KIND_TRAIT {
+                                                    true -> {
+                                                        let req: u32 = |rside|::find_child_by_name_and_kind(resolved, trait_sym, leaf, |rside|::KIND_STATE);
+                                                        match req != SYMBOL_NONE {
+                                                            true -> req,
+                                                            false -> |rside|::find_child_by_name_and_kind(resolved, trait_sym, leaf, |rside|::KIND_MACHINE)
+                                                        }
+                                                    },
+                                                    false -> SYMBOL_NONE
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        machine find_attached_domain(
+            resolved: @ResolvedSyntaxSideTable,
+            owner_name: u32,
+            leaf_name: u32,
+            remaining: u64
+        ) -> u32
+            terminates by remaining
+        {
+            transition remaining == 0 || remaining > resolved.domains.length {
+                true -> SYMBOL_NONE,
+                false -> {
+                    let item: |rside|::MembershipDomain = resolved.domains[remaining - 1];
+                    transition item.leaf_name == leaf_name && item.owner_name == owner_name {
+                        true -> item.symbol,
+                        false -> find_attached_domain(resolved, owner_name, leaf_name, remaining - 1)
                     }
                 }
             }
@@ -2842,10 +2927,39 @@ machine enqueue_application(
     resolved: @mutable ResolvedSyntaxSideTable
 ) {
     let id: u64 = target as u64;
+    let has_local_formals: bool = id > 0 && id <= MAX_SYMBOLS && arguments.count > 0 && arguments.count == resolved.type_parameters[id - 1].count
+        && resolved.type_parameters[id - 1].start.arena_index > 0 && resolved.type_parameters[id - 1].start.generation == tables.text.sources[0].generation;
     transition {
+        has_local_formals -> push_arguments(source, tables, target, arguments, scope, stack, resolved, arguments.count),
         !resolved.has_file_selection || id == 0 || id > MAX_SYMBOLS || resolved.generic_binders[id - 1].plain_types || arguments.count != resolved.type_parameters[id - 1].count ->
             enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved),
         _ -> push_arguments(source, tables, target, arguments, scope, stack, resolved, arguments.count)
+    }
+
+    machine formal_is_const_value(
+        tables: @|trees|::SyntaxTreeTables,
+        target: u32,
+        offset: u32,
+        resolved: @ResolvedSyntaxSideTable
+    ) -> bool {
+        let id: u64 = target as u64;
+        transition id == 0 || id > MAX_SYMBOLS {
+            true -> false,
+            false -> {
+                let formals: |rel|::PageHandleSpan = resolved.type_parameters[id - 1];
+                let formal_slot: u64 = ((formals.start.arena_index as u64) -| 1) + (offset as u64);
+                transition formals.start.arena_index == 0 || formals.start.generation != tables.text.sources[0].generation || offset >= formals.count
+                        || formal_slot >= tables.generics.types.length {
+                    true -> false,
+                    false ->
+                        match tables.generics.types[formal_slot].kind {
+                            |decl|::TypeParameterKind::Const { .. } -> true,
+                            |decl|::TypeParameterKind::Value { .. } -> true,
+                            _ -> false
+                        }
+                }
+            }
+        }
     }
 
     machine push_arguments(
@@ -2870,9 +2984,19 @@ machine enqueue_application(
                         record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, 0),
                     _ -> {
                         let handle: |rel|::PageHandle = tables.type_references.arguments[slot];
-                        match |implementations|::argument(source, tables, target, offset, handle, scope, resolved) {
-                            false -> push_work(stack, WORK_TYPE, handle, scope, resolved),
-                            true -> {}
+                        let handled_impl: bool = match resolved.has_file_selection && target > 0 && (target as u64) <= MAX_SYMBOLS && !resolved.generic_binders[(target -1) as u64].plain_types {
+                            true -> |implementations|::argument(source, tables, target, offset, handle, scope, resolved),
+                            false -> false
+                        };
+                        match handled_impl {
+                            true -> {},
+                            false -> {
+                                let work_kind: u8 = match formal_is_const_value(tables, target, offset, resolved) {
+                                    true -> WORK_CONST_ARG,
+                                    false -> WORK_TYPE
+                                };
+                                push_work(stack, work_kind, handle, scope, resolved);
+                            }
                         };
                         push_arguments(source, tables, target, arguments, scope, stack, resolved, offset)
                     }
@@ -3652,7 +3776,7 @@ machine drain_worklist(
                     true -> {
                         let item: WorkItem = stack.items[top_index];
                         match {
-                            item.kind == WORK_TYPE || item.kind == WORK_SHARED_REFEREE ->
+                            item.kind == WORK_TYPE || item.kind == WORK_SHARED_REFEREE || item.kind == WORK_CONST_ARG ->
                                 process_type_item(
                                     source,
                                     tables,
@@ -3661,6 +3785,7 @@ machine drain_worklist(
                                     item.handle,
                                     item.scope_symbol,
                                     item.kind == WORK_SHARED_REFEREE,
+                                    item.kind == WORK_CONST_ARG,
                                     stack,
                                     resolved
                                 ),
@@ -3702,6 +3827,7 @@ machine drain_worklist(
         handle: |rel|::PageHandle,
         scope_symbol: u32,
         shared_referee: bool,
+        allow_const_value: bool,
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable
     ) {
@@ -3743,7 +3869,32 @@ machine drain_worklist(
                                 }
                             },
                             |types|::TypeReferenceNode::Named { name } -> {
-                                resolved.type_syms[slot] = |declarations|::resolve_static_name(source, tables, name, scope_symbol, NS_TYPE, resolved);
+                                let const_val: u32 = match allow_const_value && name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1
+                                        && name.path.start.arena_index > 0 && (name.path.start.arena_index as u64) <= tables.type_references.names.length {
+                                    true -> {
+                                        let leaf: |ids|::Identifier = tables.type_references.names[(name.path.start.arena_index - 1) as u64];
+                                        let leaf_id: u32 = |declarations|::identifier_name(
+                                            source,
+                                            @tables.type_references.generated_names,
+                                            leaf,
+                                            true,
+                                            resolved
+                                        );
+                                        match leaf_id != 0 {
+                                            true -> lookup_lexical(resolved, scope_symbol, leaf_id, NS_VALUE | |rside|::NS_CONFORMANCE),
+                                            false -> SYMBOL_NONE
+                                        }
+                                    },
+                                    false -> SYMBOL_NONE
+                                };
+                                match const_val != SYMBOL_NONE {
+                                    true -> {
+                                        resolved.type_syms[slot] = const_val;
+                                    },
+                                    false -> {
+                                        resolved.type_syms[slot] = |declarations|::resolve_static_name(source, tables, name, scope_symbol, NS_TYPE, resolved);
+                                    }
+                                };
                             },
                             |types|::TypeReferenceNode::Generic { base_name, lifetime_arguments, arguments } -> {
                                 let fixed: u32 = match lifetime_arguments.count == 0 {
@@ -3756,7 +3907,12 @@ machine drain_worklist(
                                     },
                                     false -> {
                                         let symbol: u32 = |declarations|::resolve_static_name(source, tables, base_name, scope_symbol, NS_TYPE, resolved);
-                                        match symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE {
+                                        let atomic_name: u32 = lookup_name_id(@resolved.names, "Atomic");
+                                        let is_builtin_atomic: bool = symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE
+                                            && atomic_name != 0 && resolved.symbol_name[(symbol - 1) as u64] == atomic_name && arguments.count == 1
+                                            && lifetime_arguments.count == 0;
+                                        match symbol > 0 && (symbol as u64) <= MAX_SYMBOLS && resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_BUILTIN_TYPE
+                                                && !is_builtin_atomic {
                                             true -> record_refusal(resolved, |rside|::REFUSAL_INVALID_CONSTRUCTOR_APPLICATION, 0, 0, symbol, 0),
                                             false -> {
                                                 resolved.type_syms[slot] = symbol;
@@ -4587,7 +4743,7 @@ machine resolve_access_policy(
                             // Support bare (`access Observe`), parameterized (`access IssuedBy<...>`),
                             // and module-qualified (`access |layout|::IssuedBy<...>`) access policies,
                             // while keeping non-module multi-segment paths fail-closed.
-                            let selected: u32 = match path.count == 1 || is_module_qualified {
+                            let direct_selected: u32 = match path.count == 1 || is_module_qualified {
                                 true ->
                                     |declarations|::resolve_named_path(
                                         resolved,
@@ -4597,6 +4753,26 @@ machine resolve_access_policy(
                                         |declarations|::PathRole::AccessPolicy
                                     ),
                                 false -> SYMBOL_NONE
+                            };
+                            let selected: u32 = match direct_selected == SYMBOL_NONE && path.count == 1 && span.start < span.end && span.end <= source.length
+                                    && source[span.start] == 124u8 {
+                                true -> {
+                                    let leaf_start: u64 = find_module_leaf(source, span.start + 1, span.end);
+                                    match leaf_start < span.end {
+                                        true -> {
+                                            let leaf_name: u32 = |rside|::intern_name(@mutable resolved.names, @source[leaf_start..span.end]);
+                                            |declarations|::resolve_named_path(
+                                                resolved,
+                                                resolved.active_module,
+                                                leaf_name,
+                                                last.source_span.source_id,
+                                                |declarations|::PathRole::AccessPolicy
+                                            )
+                                        },
+                                        false -> SYMBOL_NONE
+                                    }
+                                },
+                                false -> direct_selected
                             };
                             match selected == SYMBOL_NONE {
                                 true -> record_refusal(resolved, |rside|::REFUSAL_INVALID_DOMAIN_ACCESS_POLICY, span.start, span.end, owner, 0),
@@ -4609,6 +4785,26 @@ machine resolve_access_policy(
                 },
                 _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
             }
+    }
+
+    machine find_module_leaf(
+        source: @[u8],
+        pos: u64,
+        limit: u64
+    ) -> u64
+        requires pos <= limit && limit <= source.length
+        ensures result <= limit
+        terminates by limit - pos
+    {
+        transition limit >= 3 && pos < limit - 2 {
+            true -> {
+                transition source[pos] == 124u8 && source[pos + 1] == 58u8 && source[pos + 2] == 58u8 {
+                    true -> pos + 3,
+                    false -> find_module_leaf(source, pos + 1, limit)
+                }
+            },
+            false -> limit
+        }
     }
 }
 
