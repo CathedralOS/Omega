@@ -1243,6 +1243,46 @@ machine shared_slice(
     view
 }
 
+// Only a literal under a written shared borrow receives the destination
+// element type. A named place keeps its declared type and access.
+machine borrowed_literal_type(
+    expressions: @|exprs|::ExpressionTable,
+    slot: u64,
+    expected: u32,
+    actual: u32,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires slot < expressions.nodes.length && slot < typed.expr_types.length
+{
+    let referent: u32 = |tside|::type_data_a(@typed.pool, expected);
+    let child: u64 = match expressions.nodes[slot] {
+        |exprs|::ExpressionNode::Borrow { expression } ->
+            match expression.access == |semantics|::REF_SHARED {
+                true -> expression.target.arena_index as u64,
+                false -> 0
+            },
+        _ -> 0
+    };
+    transition {
+        child == 0 || child > expressions.count || child > expressions.nodes.length || child > typed.expr_types.length -> actual,
+        |tside|::type_kind(@typed.pool, referent) != |tside|::TY_KIND_ARRAY -> actual,
+        _ ->
+            match expressions.nodes[child - 1] {
+                |exprs|::ExpressionNode::ArrayLiteral { elements } -> {
+                    let landed: u32 = array_destination_type(expressions, elements, child - 1, referent, typed);
+                    match landed == referent {
+                        true -> {
+                            typed.expr_types[slot] = expected;
+                            expected
+                        },
+                        false -> actual
+                    }
+                },
+                _ -> actual
+            }
+    }
+}
+
 // construction_destinations.rs and typing_queries/literals.rs land the
 // receiving carrier on this occurrence only. An existing byte view never
 // implicitly becomes an array. The frozen page keeps the decoded byte range.
@@ -1255,10 +1295,13 @@ machine destination_type(
 ) -> u32 {
     let actual: u32 = case_destination_type(tables, resolved, handle, expected, typed);
     let index: u64 = handle.arena_index as u64;
-    transition |tside|::type_kind(@typed.pool, expected) == |tside|::TY_KIND_ARRAY && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length
-            && index <= typed.expr_types.length {
-        false -> actual,
-        true -> {
+    let kind: u8 = |tside|::type_kind(@typed.pool, expected);
+    transition {
+        index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > typed.expr_types.length -> actual,
+        kind == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, expected) == |tside|::REF_ACCESS_SHARED ->
+            borrowed_literal_type(@tables.expressions, index - 1, expected, actual, typed),
+        kind != |tside|::TY_KIND_ARRAY -> actual,
+        _ -> {
             let slot: u64 = index - 1;
             match tables.expressions.nodes[slot] {
                 |exprs|::ExpressionNode::ArrayLiteral { elements } -> array_destination_type(@tables.expressions, elements, slot, expected, typed),
@@ -1916,8 +1959,17 @@ machine check_call_arguments(
                             true -> accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1)
                         }
                     },
-                    fk == |tside|::TY_KIND_ARRAY && ak == |tside|::TY_KIND_ARRAY ->
-                        accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
+                    fk == |tside|::TY_KIND_ARRAY && ak == |tside|::TY_KIND_ARRAY -> {
+                        // intern_array gives equal extents one identity. Inferring
+                        // an element type cannot relax a fixed length.
+                        let extent: |tside|::FixedArrayLength = |tside|::array_length(pool, formal);
+                        transition {
+                            extent in |tside|::FixedArrayLength::Missing -> false,
+                            !(extent in |tside|::FixedArrayLength::ConstParameter) && |tside|::type_data_b(pool, formal) != |tside|::type_data_b(pool, actual) ->
+                                false,
+                            _ -> accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1)
+                        }
+                    },
                     fk == |tside|::TY_KIND_SLICE && ak == |tside|::TY_KIND_SLICE ->
                         accepts_generic_call_argument(pool, |tside|::type_data_a(pool, formal), |tside|::type_data_a(pool, actual), depth - 1),
                     fk == |tside|::TY_KIND_GENERIC_INSTANCE && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
@@ -1951,12 +2003,7 @@ machine check_call_arguments(
                 let expected_type: u32 = typed.pool.args[parameter_base + offset];
                 // construction_destinations pairs each argument with its selected formal.
                 let argument_type: u32 = destination_type(tables, resolved, argument, expected_type, typed);
-                match |tside|::accepts_call_argument(@typed.pool, expected_type, argument_type) || accepts_generic_call_argument(
-                        @typed.pool,
-                        expected_type,
-                        argument_type,
-                        8u64
-                    ) {
+                match accepts_generic_call_argument(@typed.pool, expected_type, argument_type, 8u64) {
                     true -> {},
                     false ->
                         |tside|::record_refusal(

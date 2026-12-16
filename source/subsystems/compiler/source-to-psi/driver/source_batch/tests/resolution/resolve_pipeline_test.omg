@@ -2225,6 +2225,15 @@ public machine test_fixed_array_extent_identity()
     crashes? Trap
 {
     mutable workspace: |envelope|::Stage03Workspace;
+    accept("machine total(xs: @[i64; 2]) -> i64 { xs[0] } machine main() { let n: i64 = total(@[1, 2]); }", @mutable workspace);
+    accept("machine take(xs: @[u8; 2]) {} machine main() { take(@[0, 255]); }", @mutable workspace);
+    reject("machine take(xs: @[i64; 2]) {} machine main() { take(@[1]); }", @mutable workspace);
+    reject("machine take(xs: @[u8; 2]) {} machine main() { take(@[1u8]); }", @mutable workspace);
+    reject("machine take(xs: @[u8; 2]) {} machine send(xs: @[u8; 1]) { take(xs); }", @mutable workspace);
+    reject("machine take(xs: [u8; 2]) {} machine send(xs: [u8; 3]) { take(xs); }", @mutable workspace);
+    reject("machine take(xs: @[u8; 2]) {} machine main() { take(@[1, 256]); }", @mutable workspace);
+    reject("machine take(xs: @[u8; 2]) {} machine main() { let x: [u64; 2] = [1, 2]; take(@x); }", @mutable workspace);
+    reject("machine take(xs: @mutable [u8; 2]) {} machine main() { take(@[1, 2]); }", @mutable workspace);
     accept("machine f(x: [u8; 4294967297]) -> [u8; 4294967297] { x }", @mutable workspace);
     reject("machine f(x: [u8; 4294967297]) -> [u8; 4294967296] { x }", @mutable workspace);
     accept("machine f<const N: u32>(x: [u8; N]) -> [u8; N] { x }", @mutable workspace);
