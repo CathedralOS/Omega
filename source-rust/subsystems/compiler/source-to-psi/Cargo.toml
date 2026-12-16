@@ -45,6 +45,7 @@ provider-choice-inputs = { path = "representations/provider-choice-inputs" }
 published-source-invocation = { path = "representations/published-source-invocation" }
 source-declarations = { path = "representations/symbol-resolved-trees/declarations" }
 source-symbol-table = { path = "representations/symbol-resolved-trees/symbol-table" }
+symbol-resolved-trees = { path = "representations/symbol-resolved-trees" }
 prepared-source = { path = "representations/prepared-source" }
 typed-trees = { path = "representations/typed-trees" }
 source-parser = { path = "pipeline/00_ingest/01_tokens-to-syntax-trees" }
@@ -75,7 +76,6 @@ terminal-work = { path = "../psi/semantics/work" }
 tokens = { path = "representations/tokens" }
 
 [dev-dependencies]
-symbol-resolved-trees = { path = "representations/symbol-resolved-trees" }
 numerics = { path = "../foundation/numerics" }
 proof-admission = { path = "../psi/semantics/proofs/bounded" }
 lowered-program-to-checked-program = { path = "pipeline/03_check/06_lowered-program-to-checked-program", features = ["test-support"] }

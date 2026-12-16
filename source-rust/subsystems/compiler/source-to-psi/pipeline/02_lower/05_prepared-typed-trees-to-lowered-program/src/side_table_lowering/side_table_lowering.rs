@@ -107,5 +107,78 @@ pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elab
     let bodies = lower_machine_bodies(&context, &signatures)?;
 
     // Translation cliff: emit canonical Terminal Psi and drop all frontend side-tables.
-    crate::elaboration::lower_generic(entry, &bodies, &signatures, &context.records, &[])
+    let mut elaboration =
+        crate::elaboration::lower_generic(entry, &bodies, &signatures, &context.records, &[])?;
+
+    // Populate per-machine checked declarations and operational envelopes so Stage 06
+    // (`effects/ceilings.rs` and `psi/semantics/invocations/callable_envelopes.rs`)
+    // verifies every lowered machine's operational contract.
+    let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+    let mut machine_envelopes = Vec::with_capacity(signatures.len());
+    for (machine_id, signature) in signatures.iter() {
+        let suspends = signature.operational.suspension.unwrap_or(false);
+        let blocks = signature.operational.blocking.unwrap_or(false);
+        let termination = match signature.termination {
+            crate::body::Termination::Promised => {
+                terminal_psi::TerminalCallableTermination::Terminates {
+                    premises: Vec::new(),
+                }
+            }
+            crate::body::Termination::Silent => {
+                terminal_psi::TerminalCallableTermination::NotGuaranteed
+            }
+        };
+        if let Some(plan) = context
+            .machine_plans
+            .iter()
+            .find(|plan| plan.machine_id == machine_id)
+            && let syntax_trees::item::Item::Machine(machine_decl) =
+                context.syntax.items.item(plan.item_handle)
+        {
+            let machine_name = machine_decl.name.as_str(context.syntax);
+            let machine_identity = identities.intern(machine_name);
+            let state_identity = identities.intern(&format!("{machine_name}::entry"));
+            let semantic_identity =
+                identities.intern(&format!("side_table::{machine_name}#{}", machine_id.get()));
+            let callable_identity = identities.intern(&format!("machine {machine_name}"));
+            let result_identity = identities.intern("result");
+            if let Some(terminal_machine) = elaboration
+                .module
+                .machines
+                .iter_mut()
+                .find(|machine| machine.id == machine_id)
+            {
+                let parameter_types = (0..terminal_machine.parameter_order.len())
+                    .map(|index| identities.intern(&format!("param_{index}")))
+                    .collect();
+                terminal_machine.declaration = Some(terminal_psi::CheckedMachineDeclaration {
+                    crypto_round: None,
+                    machine: terminal_psi::NominalDeclarationIdentity::new(machine_identity),
+                    state: terminal_psi::NominalDeclarationIdentity::new(state_identity),
+                    semantic_declaration: semantic_identity,
+                    parameter_types,
+                    callable: callable_identity,
+                    result_type: result_identity,
+                    contract: [0; 32],
+                    published_may_suspend: suspends,
+                    published_may_block: blocks,
+                    specialization: None,
+                });
+            }
+        }
+        machine_envelopes.push(Some(terminal_psi::TerminalMachineEnvelope {
+            machine: machine_id,
+            envelope: terminal_psi::TerminalCallableEnvelope {
+                service_reach: Vec::new(),
+                invocations: Vec::new(),
+                suspends,
+                blocks,
+                termination,
+            },
+        }));
+    }
+    elaboration.module.identities = identities.build();
+    elaboration.module.execution.callables.machine_envelopes = machine_envelopes;
+
+    Ok(elaboration)
 }

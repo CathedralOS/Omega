@@ -27,6 +27,10 @@ pub use driver::parse_source_batch::{
     CompilationSources, FileImportAdvisories, ParsedSourceBatch, ParsedSourceSummary,
     RetainedSourceParse, SourceImport, SourceImportTarget, SourceInput, SourceItems, SourceSyntax,
 };
+pub use driver::side_table_pipeline::{
+    SideTableCheckedProgram, SideTableLoweredCompilation, SideTablePipelineRequest,
+    check_syntax_via_side_tables, lower_syntax_to_psi_via_side_tables,
+};
 pub use driver::stage_sources::ParsedStageSources;
 pub use driver::{compile_product, compile_time_invocations, registered_tests};
 pub use inspection::{
