@@ -14,6 +14,7 @@ use production/field_projection.omg as projection;
 use production/machine_results.omg as results;
 use {compiler_foundation}/semantic-records/source/source_selections.omg as selections;
 use production/boundary_calls.omg as boundaries;
+use production/call_arguments.omg;
 use {compiler_foundation}/language-core/build_ops.omg;
 use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {syntax_trees_text}/storage/relocation.omg as handles;
@@ -1817,6 +1818,22 @@ public machine test_publish_canonical_psiart_multiblock_comparisons_widen_and_ca
         _ -> require_ok(false)
     };
     program.crash_routes[0].guaranteed = false;
+
+    // The caller passes 10 to the helper. The checked bound contributes
+    // one wire precondition and this invocation must own its obligation.
+    program.locals[0].entry_range = |lowered_ir|::EntryRange::Bounded { minimum: 0, maximum: 10 };
+    let constrained: |canonical_stage07|::CanonicalPsiPublishResult = |canonical_stage07|::publish_canonical_psiart(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    );
+    require_ok(constrained.ok && constrained.written > 0 && bufs.workspace.input.machines[0].contract_require_count == 1);
+    require_ok(bufs.workspace.input.struct_id_count == 1 && bufs.workspace.input.struct_ids[0] == 1);
+    require_ok(bufs.workspace.scratch.obligation_owners[1] == 1);
+    program.locals[0].entry_range = |lowered_ir|::EntryRange::Unrestricted;
 
     // A predicate cannot be widened into an unconditional scalar promise.
     program.crash_routes[2].unconditional = false;
@@ -6400,6 +6417,49 @@ public machine test_fixed_array_structural_join(
     // Negative twin 2: dropping one incoming join argument must be refused.
     |lowered_ir|::set_block_terminator(@mutable program_j, j2, |lowered_ir|::TERM_JUMP, 0, 0, j_join, 0);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@resolved_j, @typed_j, @program_j, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
+}
+
+public machine test_direct_call_requirements_follow_the_published_callee(
+    bufs: @mutable CanonicalPsiartTestBufs
+)
+    satisfies PublishCanonicalPsiartTests::nested_arrays_and_borrows
+    crashes? Trap
+{
+    |canonical_publish|::reset_publish_input(@mutable bufs.workspace.input);
+    bufs.workspace.input.machine_count = 2;
+    bufs.workspace.input.machines[0] = |canonical_publish|::PublishedMachineSpec { id: 1, .. };
+    bufs.workspace.input.machines[1] = |canonical_publish|::PublishedMachineSpec { id: 2, contract_require_count: 2, .. };
+    bufs.workspace.input.op_count = 4;
+    bufs.workspace.input.ops[0] = |scalar_body|::ScalarOperation { kind: |scalar_body|::UNIT_CALL, callee: 2, .. };
+    bufs.workspace.input.ops[1] = |scalar_body|::ScalarOperation { kind: |scalar_body|::SCALAR_CALL, callee: 1, .. };
+    bufs.workspace.input.ops[2] = |scalar_body|::ScalarOperation {
+        kind: |canonical_publish|::OP_STRUCTURAL_DISPATCH,
+        constant: 0,
+        ..
+    };
+    bufs.workspace.input.ops[3] = |scalar_body|::ScalarOperation { kind: |scalar_body|::SCALAR_CALL, callee: 2, .. };
+    bufs.workspace.input.struct_op_count = 1;
+    bufs.workspace.input.struct_ops[0] = |canonical_publish|::PublishedStructOp {
+        op_tag: |structural|::OP_CALL_STRUCTURAL,
+        id_a: 2,
+        count_a: 1,
+        ..
+    };
+    let bodies: [|call_arguments|::Caller; 2] = [
+        |call_arguments|::Caller { first: 0, end: 3, next_obligation: 4 },
+        |call_arguments|::Caller { first: 3, end: 4, next_obligation: 1 }
+    ];
+    require_ok(|call_arguments|::bind_requirements(@mutable bufs.workspace.input, @bodies[..]));
+    // Calls to machine 2 own two requirements each. Machine 1 already
+    // discharged three local obligations. The recursive caller starts fresh.
+    require_ok(bufs.workspace.input.struct_id_count == 6 && bufs.workspace.input.struct_op_count == 3);
+    require_ok(bufs.workspace.input.struct_ops[1].count_b == 2 && bufs.workspace.input.struct_ops[1].first_b == 0);
+    require_ok(bufs.workspace.input.ops[1].kind == |scalar_body|::SCALAR_CALL);
+    require_ok(bufs.workspace.input.struct_ops[0].first_b == 2 && bufs.workspace.input.struct_ops[0].count_b == 2 && bufs.workspace.input.struct_ops[0].count_a == 1);
+    require_ok(bufs.workspace.input.struct_ops[2].first_b == 4 && bufs.workspace.input.struct_ops[2].count_b == 2);
+    require_ok(bufs.workspace.input.struct_ids[0] == 4 && bufs.workspace.input.struct_ids[1] == 5 && bufs.workspace.input.struct_ids[2] == 6 && bufs.workspace.input.struct_ids[3] == 7);
+    require_ok(bufs.workspace.input.struct_ids[4] == 1 && bufs.workspace.input.struct_ids[5] == 2);
+    require_ok(!|call_arguments|::bind_requirements(@mutable bufs.workspace.input, @bodies[..]));
 }
 
 public machine test_conditional_requires_and_ensures_contracts(

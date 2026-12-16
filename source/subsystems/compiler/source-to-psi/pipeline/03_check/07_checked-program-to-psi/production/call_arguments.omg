@@ -317,3 +317,143 @@ public machine direct(
         }
     }
 }
+
+// A forward or recursive call may precede the callee's published contract.
+// Keep the caller's operation span and resume its own obligation numbering
+// once parameter bounds and comparisons have been normalized for every body.
+public data Caller [copy] {
+    first: u64;
+    end: u64;
+    next_obligation: u64;
+}
+
+public machine bind_requirements(
+    input: @mutable |codec|::CanonicalPublishInput,
+    callers: @[Caller]
+) -> bool {
+    input.op_count <= input.ops.length && bodies(input, callers, 0)
+
+    machine bodies(
+        input: @mutable |codec|::CanonicalPublishInput,
+        callers: @[Caller],
+        index: u64
+    ) -> bool
+        requires index <= callers.length
+        terminates by callers.length - index
+    {
+        transition index == callers.length {
+            true -> true,
+            false -> {
+                let caller: Caller = callers[index];
+                transition {
+                    caller.first > caller.end || caller.end > input.op_count || caller.end > input.ops.length || caller.next_obligation == 0 -> false,
+                    !operations(input, caller.first, caller.end, caller.next_obligation) -> false,
+                    _ -> bodies(input, callers, index + 1)
+                }
+            }
+        }
+    }
+
+    machine operations(
+        input: @mutable |codec|::CanonicalPublishInput,
+        slot: u64,
+        end: u64,
+        next: u64
+    ) -> bool
+        requires slot <= end && end <= input.ops.length
+        terminates by end - slot
+    {
+        transition slot == end {
+            true -> true,
+            false -> {
+                let op: |scalar|::ScalarOperation = input.ops[slot];
+                let id: u64 = |codec|::direct_call_callee(input, op);
+                transition {
+                    id == 0 -> operations(input, slot + 1, end, next),
+                    id > input.machine_count || id > input.machines.length || input.machines[id - 1].id != id -> false,
+                    _ -> {
+                        let target: |codec|::PublishedMachineSpec = input.machines[id - 1];
+                        let count: u64 = target.contract_require_count as u64;
+                        transition {
+                            count == 0 -> operations(input, slot + 1, end, next),
+                            count > 18446744073709551615u64 - next -> false,
+                            !attach(input, slot, op, target, next, count) -> false,
+                            _ -> operations(input, slot + 1, end, next + count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The full call form already has a counted lane for requirement IDs.
+    // Promote compact scalar calls only when that lane is needed.
+    machine attach(
+        input: @mutable |codec|::CanonicalPublishInput,
+        slot: u64,
+        op: |scalar|::ScalarOperation,
+        target: |codec|::PublishedMachineSpec,
+        next: u64,
+        count: u64
+    ) -> bool
+        requires slot < input.ops.length, count <= 18446744073709551615u64 - next
+    {
+        let first: u64 = input.struct_id_count;
+        let compact: bool = |scalar|::direct_call(op.kind);
+        let row: u64 = match compact {
+            true -> input.struct_op_count,
+            false -> op.constant
+        };
+        transition {
+            row >= input.struct_ops.length || first > input.struct_ids.length || count > input.struct_ids.length - first -> false,
+            !compact && (row >= input.struct_op_count || input.struct_ops[row].count_b != 0) -> false,
+            _ -> {
+                match compact {
+                    true -> {
+                        let unit: bool = op.kind == |scalar|::UNIT_CALL;
+                        input.struct_ops[row] = |codec|::PublishedStructOp {
+                            op_tag: match unit {
+                                true -> |wire|::OP_CALL_UNIT,
+                                false -> |wire|::OP_CALL_SCALAR
+                            },
+                            result_kind: match unit {
+                                true -> |tags|::CALL_RESULT_UNIT,
+                                false -> |tags|::CALL_RESULT_SCALAR
+                            },
+                            sub_tag: target.promises.crash_mask,
+                            id_a: target.id,
+                            ..
+                        };
+                        input.struct_op_count = row + 1;
+                        input.ops[slot].kind = |codec|::OP_STRUCTURAL_DISPATCH;
+                        input.ops[slot].constant = row;
+                        input.ops[slot].callee = 0;
+                    },
+                    false -> {}
+                };
+                input.struct_ops[row].first_b = first as u32;
+                input.struct_ops[row].count_b = count as u32;
+                input.struct_id_count = first + count;
+                ids(@mutable input.struct_ids[first..first + count], next, 0)
+            }
+        }
+    }
+
+    machine ids(
+        output: @mutable [u64],
+        first: u64,
+        index: u64
+    ) -> bool
+        requires index <= output.length
+        terminates by output.length - index
+    {
+        transition {
+            index == output.length -> true,
+            first == 0 || index > 18446744073709551615u64 - first -> false,
+            _ -> {
+                output[index] = first + index;
+                ids(output, first, index + 1)
+            }
+        }
+    }
+}
