@@ -380,7 +380,7 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
     consts
 }
 
-fn spill_register_of_memory_access(
+pub(super) fn spill_register_of_memory_access(
     role: selected_instructions::SelectedMemoryAccessRole,
 ) -> Option<VirtualRegisterId> {
     use selected_instructions::{LocalStorageSlotId, SelectedMemoryAccessRole as R};
