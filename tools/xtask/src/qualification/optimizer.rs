@@ -48,11 +48,14 @@ const PUBLISHED_OBJECTS: &[&str] = &[
     "fact_transport_accounting_tests::obligations_cannot_move_between_contract_clauses",
     "fact_transport_accounting_tests::sealed_obligations_keep_distinct_owners_and_reject_injected_copies",
 ];
+// First prefix covering every pair among six operators, scale, branch and output demand.
+const MATRIX_CASES: usize = 847;
 const POSITIVE: &[&str] = &[
     "aegraph::byte_replay::compare_production_traces",
     "aegraph::byte_replay::generated_scalar_matrix",
 ];
 const REQUIRED: &[&str] = &[
+    "aegraph::byte_matrix::qualification_covers_each_pair_of_matrix_settings",
     "aegraph::byte_matrix::misdirecting_only_the_duplicate_result_fails_validation - should panic",
     "aegraph::byte_replay::an_omitted_shared_dependency_is_fatal - should panic",
     "aegraph::byte_replay::correspondence::tests::second_occurrence_of_same_graph_has_wrong_input - should panic",
@@ -258,11 +261,11 @@ fn check_reports(log: &str) -> Result<(), String> {
     check_inventory(log)?;
     for isa in ["x86_64", "arm64"] {
         let checked = single_report(log, &format!("DAG matrix {isa} checked="))?;
-        if !checked.starts_with("64/1492992 elapsed=") {
+        if !checked.starts_with(&format!("{MATRIX_CASES}/1492992 pairs=932 elapsed=")) {
             return Err(format!("unexpected scalar matrix for {isa}: {checked}"));
         }
         let matrix = single_report(log, &format!("DAG matrix {isa} replayed="))?;
-        if !matrix.starts_with("64 elapsed=") {
+        if !matrix.starts_with(&format!("{MATRIX_CASES} elapsed=")) {
             return Err(format!("missing scalar matrix for {isa}"));
         }
         for kind in ["proposal", "region"] {
@@ -273,7 +276,7 @@ fn check_reports(log: &str) -> Result<(), String> {
                 .map(complete_visits)
                 .collect::<Result<Vec<_>, _>>()?;
             counts.sort_unstable();
-            if counts != [64, 93] {
+            if counts != [93, MATRIX_CASES] {
                 return Err(format!("missing or duplicate {kind} coverage for {isa}"));
             }
         }
@@ -331,7 +334,7 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
                     command.env_remove(key);
                 }
             }
-            command.env("OMEGA_DAG_CASES", "64");
+            command.env("OMEGA_DAG_CASES", MATRIX_CASES.to_string());
             if strict {
                 command
                     .env("OMEGA_DAG_REQUIRE_LINEAGE", "1")
@@ -470,10 +473,12 @@ mod tests {
         log.push_str("DAG provenance X86_64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130\n");
         log.push_str("DAG inventory X86_64 input=416 output=364 visits=32 admitted=161 barriers=163 settlements=1 unavailable=0 no_registers=0 terminators=63\n");
         for isa in ["x86_64", "arm64"] {
-            log.push_str(&format!("DAG matrix {isa} checked=64/1492992 elapsed=1s\n"));
-            log.push_str(&format!("DAG matrix {isa} replayed=64 elapsed=1s\n"));
+            log.push_str(&format!(
+                "DAG matrix {isa} checked=847/1492992 pairs=932 elapsed=1s\n"
+            ));
+            log.push_str(&format!("DAG matrix {isa} replayed=847 elapsed=1s\n"));
             for kind in ["proposal", "region"] {
-                for count in [93, 64] {
+                for count in [93, 847] {
                     log.push_str(&format!("DAG {kind} {isa} visits captured={count} uncaptured=0 solved={count}/{count} optimal={count}/{count} minimum_bytes=32 excess_bytes=0\n"));
                 }
             }
@@ -495,8 +500,10 @@ mod tests {
             log.replacen("no_registers=0", "no_registers=1", 1),
             log.replacen("changed_unresolved=0", "changed_unresolved=1", 1),
             log.replacen("missing_literals=0", "missing_literals=1", 1),
-            log.replacen("checked=64/1492992", "checked=63/1492992", 1),
-            log.replacen("checked=64/1492992", "checked=64/64", 1),
+            log.replacen("pairs=932", "pairs=931", 1),
+            log.replacen("pairs=932 ", "", 1),
+            log.replacen("checked=847/1492992", "checked=846/1492992", 1),
+            log.replacen("checked=847/1492992", "checked=847/847", 1),
             format!("{log}DAG inventory X86_64 input=0\n"),
             format!(
                 "{log}DAG lineage regions=186 indexed_regions=0 legacy_regions=186 checked_transports=0\n"
@@ -515,9 +522,9 @@ mod tests {
             log.replace("rejected=0", "rejected=1"),
             log.replace("missing=0", "missing=1"),
             log.replacen("solved=93/93", "solved=93/94", 1),
-            log.replacen("optimal=64/64", "optimal=64/63", 1),
+            log.replacen("optimal=847/847", "optimal=847/846", 1),
             log.replacen("solved=93/93", "solved=92/93", 1),
-            log.replacen("optimal=64/64", "optimal=63/64", 1),
+            log.replacen("optimal=847/847", "optimal=846/847", 1),
             log.replacen("uncaptured=0", "uncaptured=1", 1),
             log.replacen("excess_bytes=0", "excess_bytes=1", 1),
             log.replace("legacy_regions=0", "legacy_regions=1"),
@@ -529,9 +536,9 @@ mod tests {
             log.replace("checked=186", "checked=185"),
             log.replace("arm64", "x86_64"),
             log.replace("proposal", "region"),
-            log.replace("captured=64", "captured=63"),
+            log.replace("captured=847", "captured=846"),
             log.replace("captured=93", "captured=92"),
-            log.replace("replayed=64", "replayed=0"),
+            log.replace("replayed=847", "replayed=0"),
             format!("{log}{log}"),
         ] {
             assert!(check_reports(&change).is_err());

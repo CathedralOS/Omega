@@ -1026,10 +1026,10 @@ fn generated_scalar_matrix() {
     ] {
         let mut corpus = Corpus::default();
         let start = std::time::Instant::now();
-        byte_matrix::generate(target, count, |row| corpus.add(&row));
+        let pairs = byte_matrix::generate(target, count, |row| corpus.add(&row));
         assert_eq!(corpus.visits.len() + corpus.uncaptured, count);
         eprintln!(
-            "DAG matrix {arch} checked={count}/{} elapsed={:?}",
+            "DAG matrix {arch} checked={count}/{} pairs={pairs} elapsed={:?}",
             byte_matrix::CASES,
             start.elapsed()
         );
