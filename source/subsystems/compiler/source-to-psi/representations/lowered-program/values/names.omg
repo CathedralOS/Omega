@@ -144,21 +144,20 @@ public machine names_init(
 
 machine copy_to_slab(
     src: @[u8],
-    dst: @mutable [u8; 512],
+    dst: @mutable [u8],
     src_i: u64,
     dst_i: u64
 )
     requires src_i <= src.length
-    requires dst_i <= NAMES_MAX_TEXT
+    requires dst_i <= dst.length
     terminates by src.length - src_i
 {
-    transition src_i < src.length && dst_i < NAMES_MAX_TEXT {
+    transition src_i < src.length && dst_i < dst.length {
         true -> {
             dst[dst_i] = src[src_i];
             copy_to_slab(src, dst, src_i + 1u64, dst_i + 1u64)
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -172,7 +171,7 @@ public machine names_intern_text(
     transition n == 0u64 || cur > NAMES_MAX_TEXT || n > NAMES_MAX_TEXT - cur {
         true -> NameSpan { start: 0u32, len: 0u32 },
         _ -> {
-            copy_to_slab(value, @mutable names.text, 0u64, cur);
+            copy_to_slab(value, @mutable names.text[..], 0u64, cur);
             names.text_len = cur + n;
             NameSpan { start: cur as u32, len: n as u32 }
         }
@@ -313,7 +312,7 @@ public machine names_lookup_callee(
 ) -> LookupNameResult {
     let n: u64 = names.callee_count;
     transition n <= NAMES_MAX_ENTRIES {
-        true -> find_span_name(@names.callees, site, 0u64, n),
+        true -> find_span_name(@names.callees[..], site, 0u64, n),
         _ -> LookupNameResult { found: false, span: NameSpan { start: 0u32, len: 0u32 } }
     }
 }
@@ -341,18 +340,18 @@ public machine names_lookup_arm(
 ) -> LookupNameResult {
     let n: u64 = names.arm_count;
     transition n <= NAMES_MAX_ENTRIES {
-        true -> find_span_name(@names.arms, site, 0u64, n),
+        true -> find_span_name(@names.arms[..], site, 0u64, n),
         _ -> LookupNameResult { found: false, span: NameSpan { start: 0u32, len: 0u32 } }
     }
 }
 
 machine find_span_name(
-    entries: @[SpanNameEntry; 32],
+    entries: @[SpanNameEntry],
     site: SourceSpanKey,
     i: u64,
     n: u64
 ) -> LookupNameResult
-    requires i <= n && n <= NAMES_MAX_ENTRIES
+    requires i <= n && n <= entries.length
     terminates by n - i
 {
     transition i < n {
@@ -546,8 +545,7 @@ machine render_push_byte(
             out.bytes[n] = b;
             out.len = n + 1u64;
         },
-        _ -> {
-        }
+        _ -> {}
     }
 }
 
@@ -560,8 +558,7 @@ machine render_push_span(
     let len: u64 = span.len as u64;
     transition start <= NAMES_MAX_TEXT && len <= NAMES_MAX_TEXT - start {
         true -> emit(names, start, len, 0u64, out),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine emit(
@@ -579,8 +576,7 @@ machine render_push_span(
                 render_push_byte(out, names.text[start + i]);
                 emit(names, start, len, i + 1u64, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
@@ -595,8 +591,7 @@ public machine names_render_authored(
     let n: u64 = clause.piece_count;
     transition n <= NAMES_MAX_PIECES {
         true -> walk(names, clause, 0u64, n, out),
-        _ -> {
-        }
+        _ -> {}
     }
 
     machine walk(
@@ -625,8 +620,7 @@ public machine names_render_authored(
                 };
                 walk(names, clause, i + 1u64, n, out)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }

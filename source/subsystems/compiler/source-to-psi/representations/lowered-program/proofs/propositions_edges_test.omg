@@ -79,7 +79,7 @@ public machine test_propositions_interning_inputs_and_conjuncts(
     same_parts[0u64] = eq_12;
     same_parts[1u64] = eq_12;
     same_parts[2u64] = truth_id;
-    let conj_same: u64 = |pr|::mp_intern_conjunction(@mutable bufs.mp, @same_parts, 3u64);
+    let conj_same: u64 = |pr|::mp_intern_conjunction(@mutable bufs.mp, @same_parts[..], 3u64);
     let same_in: |pr|::PropInputs = |pr|::mp_inputs_of(@bufs.mp, conj_same);
     require_true(|pr|::prop_span_eq(same_in.span, eq_in.span));
     require_true(same_in.complete);
@@ -89,7 +89,7 @@ public machine test_propositions_interning_inputs_and_conjuncts(
     outer_parts[0u64] = conj_same;
     outer_parts[1u64] = lt_23;
     outer_parts[2u64] = atom;
-    let conj_outer: u64 = |pr|::mp_intern_conjunction(@mutable bufs.mp, @outer_parts, 3u64);
+    let conj_outer: u64 = |pr|::mp_intern_conjunction(@mutable bufs.mp, @outer_parts[..], 3u64);
     let out_in: |pr|::PropInputs = |pr|::mp_inputs_of(@bufs.mp, conj_outer);
     require_true(!out_in.complete);
     require_true(out_in.span.len == 3u64);
@@ -100,7 +100,7 @@ public machine test_propositions_interning_inputs_and_conjuncts(
     // Flattening conjuncts preserves left-to-right order: [eq_12, eq_12, truth_id, lt_23, atom].
     mutable out: [u64; 32];
     mutable out_len: u64 = 0u64;
-    require_true(|pr|::mp_conjuncts(@bufs.mp, conj_outer, @mutable out, @mutable out_len));
+    require_true(|pr|::mp_conjuncts(@bufs.mp, conj_outer, @mutable out[..], @mutable out_len));
     require_true(out_len == 5u64);
     require_true(out[0u64] == eq_12);
     require_true(out[1u64] == eq_12);
@@ -111,10 +111,10 @@ public machine test_propositions_interning_inputs_and_conjuncts(
     // Non-conjunction fast path and out-of-range refusal.
     mutable leaf_out: [u64; 32];
     mutable leaf_len: u64 = 0u64;
-    require_true(|pr|::mp_conjuncts(@bufs.mp, lt_23, @mutable leaf_out, @mutable leaf_len));
+    require_true(|pr|::mp_conjuncts(@bufs.mp, lt_23, @mutable leaf_out[..], @mutable leaf_len));
     require_true(leaf_len == 1u64);
     require_true(leaf_out[0u64] == lt_23);
-    require_true(!|pr|::mp_conjuncts(@bufs.mp, 999u64, @mutable leaf_out, @mutable leaf_len));
+    require_true(!|pr|::mp_conjuncts(@bufs.mp, 999u64, @mutable leaf_out[..], @mutable leaf_len));
 }
 
 public machine test_edge_dispositions_and_invocation_rows(
