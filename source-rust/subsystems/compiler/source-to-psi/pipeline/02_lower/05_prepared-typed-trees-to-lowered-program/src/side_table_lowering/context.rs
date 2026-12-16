@@ -1494,6 +1494,14 @@ impl<'a> SideTableContext<'a> {
             metadata.case_names = case_names;
             metadata.case_field_names = case_field_names;
         }
+        if cache_type_id.is_some() && !definition.requires_facts.is_empty() {
+            let data_requires = super::contracts::lower_data_requires(
+                self, machine_id, record_id, definition, type_args,
+            )?;
+            if let Some(record_row) = self.records.get_mut(record_id) {
+                record_row.requires = data_requires;
+            }
+        }
         Ok(record_id)
     }
 

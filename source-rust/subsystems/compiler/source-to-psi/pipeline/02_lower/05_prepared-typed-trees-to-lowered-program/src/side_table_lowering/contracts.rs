@@ -299,6 +299,7 @@ pub(crate) fn lower_machine_contracts(
 
     let mut requires_clauses = Vec::new();
     let mut ensures_clauses = Vec::new();
+    let mut authored_crash_routes: Vec<terminal_psi::CrashRouteBucket> = Vec::new();
 
     for contract in contracts {
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
@@ -313,13 +314,34 @@ pub(crate) fn lower_machine_contracts(
                     lower_proof_fact(context, &ensures_scope, fact, &mut ensures_clauses)?;
                 }
             }
-            CapabilityContractKind::Crashes { modality, .. } => {
+            CapabilityContractKind::Crashes {
+                cause, modality, ..
+            } => {
                 if modality == language_core::OperationalModality::Must {
                     signature.operational.must_crash = true;
+                }
+                if !facts.is_empty() {
+                    let mut guard_clauses = Vec::new();
+                    for fact in facts {
+                        lower_proof_fact(context, &requires_scope, fact, &mut guard_clauses)?;
+                    }
+                    let guard = crash_guard_from_clauses(guard_clauses, machine_id)?;
+                    push_crash_route(&mut authored_crash_routes, cause, guard);
+                } else {
+                    push_crash_route(
+                        &mut authored_crash_routes,
+                        cause,
+                        terminal_psi::CrashRouteGuard::Truth,
+                    );
                 }
             }
             CapabilityContractKind::EnsuresForResultCase { .. } => {}
         }
+    }
+
+    if !authored_crash_routes.is_empty() {
+        authored_crash_routes.sort_by_key(|bucket| bucket.cause);
+        signature.crashes = crate::body::CrashCeiling::Authored(authored_crash_routes);
     }
 
     if !requires_clauses.is_empty() {
@@ -374,6 +396,7 @@ pub(crate) fn lower_state_signature_contracts(
     );
     let mut requires_clauses = Vec::new();
     let mut ensures_clauses = Vec::new();
+    let mut authored_crash_routes: Vec<terminal_psi::CrashRouteBucket> = Vec::new();
     for contract in contracts {
         let facts: Vec<ProofFact> = context.syntax.items.proof_facts(contract.facts).to_vec();
         match contract.kind {
@@ -387,13 +410,33 @@ pub(crate) fn lower_state_signature_contracts(
                     lower_proof_fact(context, &ensures_scope, fact, &mut ensures_clauses)?;
                 }
             }
-            CapabilityContractKind::Crashes { modality, .. } => {
+            CapabilityContractKind::Crashes {
+                cause, modality, ..
+            } => {
                 if modality == language_core::OperationalModality::Must {
                     signature.operational.must_crash = true;
+                }
+                if !facts.is_empty() {
+                    let mut guard_clauses = Vec::new();
+                    for fact in facts {
+                        lower_proof_fact(context, &requires_scope, fact, &mut guard_clauses)?;
+                    }
+                    let guard = crash_guard_from_clauses(guard_clauses, machine_id)?;
+                    push_crash_route(&mut authored_crash_routes, cause, guard);
+                } else {
+                    push_crash_route(
+                        &mut authored_crash_routes,
+                        cause,
+                        terminal_psi::CrashRouteGuard::Truth,
+                    );
                 }
             }
             CapabilityContractKind::EnsuresForResultCase { .. } => {}
         }
+    }
+    if !authored_crash_routes.is_empty() {
+        authored_crash_routes.sort_by_key(|bucket| bucket.cause);
+        signature.crashes = crate::body::CrashCeiling::Authored(authored_crash_routes);
     }
     if !requires_clauses.is_empty() {
         signature.requires = crate::canonical::clauses(
@@ -613,12 +656,18 @@ fn lower_proposition(
                 } else {
                     lower_proposition(context, scope, bin.right)?
                 };
-                crate::canonical::conjunction(vec![left, right], scope.machine_id)
+                let mut parts = Vec::new();
+                push_flattened_conjunction(left, &mut parts);
+                push_flattened_conjunction(right, &mut parts);
+                crate::canonical::conjunction(parts, scope.machine_id)
             }
             BinaryOperator::Or => {
                 let left = lower_proposition(context, scope, bin.left)?;
                 let right = lower_proposition(context, scope, bin.right)?;
-                crate::canonical::disjunction(vec![left, right], scope.machine_id)
+                let mut parts = Vec::new();
+                push_flattened_disjunction(left, &mut parts);
+                push_flattened_disjunction(right, &mut parts);
+                crate::canonical::disjunction(parts, scope.machine_id)
             }
             BinaryOperator::Equal
             | BinaryOperator::NotEqual
@@ -740,6 +789,16 @@ fn lower_proposition(
                 Unserved::Expression("unknown domain in contract membership expression"),
             ))
         }
+        ExpressionNode::Call(call) => {
+            if let Some(prop) = try_eval_compile_time_contract_call(context, scope, &call) {
+                return Ok(prop);
+            }
+            Err(refuse(
+                scope.machine_id,
+                Construct::Machine,
+                Unserved::Expression("unsupported call expression in contract proposition"),
+            ))
+        }
         _ => {
             let (term, scalar_ty) =
                 lower_scalar_term(context, scope, expr_handle, Some(ScalarType::Boolean))?;
@@ -849,10 +908,14 @@ fn lower_scalar_term(
         ExpressionNode::Boolean(value) => Ok((ScalarTerm::Boolean(value), ScalarType::Boolean)),
         ExpressionNode::Float(spelling) => {
             let raw_text = spelling.as_str(context.syntax);
-            let format = match expected_scalar {
-                Some(ScalarType::IeeeFloat(fmt)) => fmt,
-                _ if raw_text.ends_with("f32") => IeeeFloatFormat::Binary32,
-                _ => IeeeFloatFormat::Binary64,
+            let format = if raw_text.ends_with("f32") {
+                IeeeFloatFormat::Binary32
+            } else if raw_text.ends_with("f64") {
+                IeeeFloatFormat::Binary64
+            } else if let Some(ScalarType::IeeeFloat(fmt)) = expected_scalar {
+                fmt
+            } else {
+                IeeeFloatFormat::Binary64
             };
             let cleaned = raw_text
                 .trim_end_matches("f32")
@@ -1442,4 +1505,106 @@ fn scalar_type_from_type_id(context: &SideTableContext<'_>, type_id: TypeId) -> 
             }
         }
     }
+}
+
+fn push_flattened_conjunction(prop: Proposition, out: &mut Vec<Proposition>) {
+    match &prop {
+        Proposition::Truth => {}
+        Proposition::Conjunction(parts) => {
+            for part in parts {
+                push_flattened_conjunction(part.clone(), out);
+            }
+        }
+        _ => out.push(prop),
+    }
+}
+
+fn push_flattened_disjunction(prop: Proposition, out: &mut Vec<Proposition>) {
+    match &prop {
+        Proposition::Falsehood => {}
+        Proposition::Disjunction(parts) => {
+            for part in parts {
+                push_flattened_disjunction(part.clone(), out);
+            }
+        }
+        _ => out.push(prop),
+    }
+}
+
+fn crash_guard_from_clauses(
+    mut clauses: Vec<Proposition>,
+    machine_id: MachineId,
+) -> Checked<terminal_psi::CrashRouteGuard> {
+    if clauses.is_empty() {
+        return Ok(terminal_psi::CrashRouteGuard::Truth);
+    }
+    let prop = if clauses.len() == 1 {
+        clauses.pop().unwrap()
+    } else {
+        let mut flat = Vec::new();
+        for clause in clauses {
+            push_flattened_conjunction(clause, &mut flat);
+        }
+        crate::canonical::conjunction(flat, machine_id)?
+    };
+    match prop {
+        Proposition::Truth => Ok(terminal_psi::CrashRouteGuard::Truth),
+        other => Ok(terminal_psi::CrashRouteGuard::Predicate(
+            terminal_psi::CrashPredicateTerm::new(other),
+        )),
+    }
+}
+
+fn push_crash_route(
+    routes: &mut Vec<terminal_psi::CrashRouteBucket>,
+    cause: semantic_vocabulary::CrashCause,
+    guard: terminal_psi::CrashRouteGuard,
+) {
+    if let Some(bucket) = routes.iter_mut().find(|bucket| bucket.cause == cause) {
+        if !bucket.alternatives.contains(&guard) {
+            bucket.alternatives.push(guard);
+        }
+    } else {
+        routes.push(terminal_psi::CrashRouteBucket {
+            cause,
+            alternatives: vec![guard],
+        });
+    }
+}
+
+fn try_eval_compile_time_contract_call(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    call: &syntax_trees::expression::TableCallExpression,
+) -> Option<Proposition> {
+    let ExpressionNode::Name { members, .. } = context.syntax.expressions.expression(call.callee)
+    else {
+        return None;
+    };
+    let callee_name = context
+        .syntax
+        .expressions
+        .identifier_path_members(*members)
+        .last()?
+        .as_str(context.syntax);
+    if callee_name == "is_fixed_width_integer" {
+        let is_fixed_int = scope
+            .self_scalar
+            .as_ref()
+            .is_some_and(|(_, scalar)| matches!(scalar, ScalarType::Integer(_)))
+            || scope.spec_type_args.first().copied().is_some_and(|raw_ty| {
+                TypeId::new(raw_ty).is_some_and(|type_id| {
+                    matches!(
+                        scalar_type_from_type_id(context, type_id),
+                        Some(ScalarType::Integer(_))
+                    )
+                })
+            });
+        return Some(if is_fixed_int {
+            Proposition::Truth
+        } else {
+            Proposition::Falsehood
+        });
+    }
+    None
 }
