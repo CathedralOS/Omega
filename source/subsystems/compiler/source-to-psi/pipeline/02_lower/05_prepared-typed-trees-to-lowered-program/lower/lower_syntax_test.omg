@@ -243,6 +243,23 @@ public machine test_lower_add_machine_to_ssa()
     require_ok(|lowerer|::is_ok(@program) && program.blocks[0].exit_origin.statement == 1 && program.blocks[0].exit_origin.start == 10);
     tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(last) };
 
+    // Operator selection is a call, even when the spelling is primitive.
+    // Missing preparation must never silently switch back to addition.
+    typed.call_targets[last] = add_sym;
+    typed.expr_types[last] = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U64, 7, 0);
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, add_decl, add_sym, @mutable program);
+    require_ok(program.refusal.kind == |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL);
+    prepared.calls[last].target = |pside|::CallTarget::Machine { spec: spec_id };
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(source, "", @tables, @resolved, @typed, @prepared, @params, @clauses, add_decl, add_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program) && program.inst_count == 5 && program.insts[4].op == |lpir|::OP_CALL);
+    require_ok(program.insts[4].arg_a == spec_id && program.insts[4].type_id == |tside|::TYPE_U64 && program.insts[4].imm_u64 == 2);
+    require_ok(program.arg_count == 2 && program.args[0] == 3 && program.args[1] == 4);
+    typed.call_targets[last] = 0;
+    typed.expr_types[last] = |tside|::TYPE_U64;
+    prepared.calls[last].target = |pside|::CallTarget::Missing;
+
     // Reusing an expression slot for a synthesized parameter clears its origin.
     program.origins[0] = program.origins[4];
     // A folded value cannot materialize a proof type in an ordinary expression.

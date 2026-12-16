@@ -1473,7 +1473,12 @@ machine finish_lower_expr(
             transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |pside|::MAX_PREPARED_EXPRS {
                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
-                    let expr_ty: u32 = instance_type(@val_map.substitutions, typed.expr_types[slot], program);
+                    let declared: u32 = typed.expr_types[slot];
+                    let runtime: u32 = match |tside|::type_kind(@typed.pool, declared) == |tside|::TY_KIND_POLICY_INTEGER {
+                        true -> |tside|::type_data_a(@typed.pool, declared),
+                        false -> declared
+                    };
+                    let expr_ty: u32 = instance_type(@val_map.substitutions, runtime, program);
                     let span_start: u64 = tables.expressions.spans[slot].span.start;
                     let span_end: u64 = tables.expressions.spans[slot].span.end;
                     let folded: |pside|::ConstValue = prepared.expr_const[slot];
@@ -1638,8 +1643,26 @@ machine finish_lower_expr(
                                     let suffix: u64 = written_suffix(expression.policy);
                                     let invalid_policy: bool = (suffix > 3) || (suffix != 0u64 && strict_op == 0u64) || (|s5_policy|::is_shift_op(strict_op)
                                         && suffix <= 2u64 && |s5_policy|::policy_term_kind(strict_op, suffix, true) == 0u64);
-                                    match invalid_policy {
-                                        true -> {
+                                    match {
+                                        typed.call_targets[slot] != 0 -> {
+                                            let spec: u32 = |pside|::machine_spec(prepared.calls[slot]);
+                                            let start: u32 = program.arg_count;
+                                            match {
+                                                spec == |pside|::SPEC_NONE -> {
+                                                    |lpir|::record_refusal(
+                                                        program,
+                                                        |lpir|::LOWER_REFUSAL_UNRESOLVED_CALL,
+                                                        span_start,
+                                                        span_end,
+                                                        typed.call_targets[slot]
+                                                    );
+                                                    |lpir|::VALUE_NONE
+                                                },
+                                                !|lpir|::append_arg(program, lhs_val) || !|lpir|::append_arg(program, rhs_val) -> |lpir|::VALUE_NONE,
+                                                _ -> |lpir|::append_inst(program, block_id, |lpir|::OP_CALL, expr_ty, spec, start, 2)
+                                            }
+                                        },
+                                        invalid_policy -> {
                                             |lpir|::record_refusal(
                                                 program,
                                                 |lpir|::LOWER_REFUSAL_INVALID_POLICY,
@@ -1649,7 +1672,7 @@ machine finish_lower_expr(
                                             );
                                             |lpir|::VALUE_NONE
                                         },
-                                        false -> {
+                                        _ -> {
                                             // A runtime operand or a policy suffix keeps the
                                             // parent executable. Land its constant children too.
                                             let operand_type: u32 = match expr_ty == |tside|::TYPE_BOOL {

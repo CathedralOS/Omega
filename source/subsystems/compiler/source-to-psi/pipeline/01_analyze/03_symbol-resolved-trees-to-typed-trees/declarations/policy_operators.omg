@@ -10,6 +10,7 @@ use {syntax_trees_text}/types/types.omg;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as side;
 use {stage03_selections}/operator_calls.omg as operators;
+use types/type_declarations.omg;
 
 const INVALID: u32 = 4294967295u32;
 
@@ -141,7 +142,7 @@ public machine select(
     let lhs: bool = |side|::type_kind(@typed.pool, left) == |side|::TY_KIND_POLICY_INTEGER;
     let rhs: bool = |side|::type_kind(@typed.pool, right) == |side|::TY_KIND_POLICY_INTEGER;
     transition {
-        (!lhs && !rhs) || expression.policy != |numeric|::ARITH_EXACT || slot >= typed.call_targets.length -> 0,
+        (!lhs && !rhs) || expression.policy != |numeric|::ARITH_EXACT || slot >= typed.call_targets.length || slot >= typed.inferred_calls.length -> 0,
         _ -> {
             let qualified: u32 = match lhs {
                 true -> left,
@@ -169,8 +170,26 @@ public machine select(
                     let target: u32 = candidate(@typed.policy_operators[..], pattern, 0, 0);
                     match target != 0 {
                         true -> {
-                            typed.call_targets[slot] = target;
-                            qualified
+                            // same_binder established a single T for both operands and
+                            // the result. Specialize the selected machine on its carrier.
+                            let start: u32 = typed.pool.args_count;
+                            transition |side|::append_type_arg(@mutable typed.pool, carrier) {
+                                false -> {
+                                    |side|::record_refusal(typed, |side|::TYPE_REFUSAL_CAPACITY, 0, 0, target, carrier);
+                                    0
+                                },
+                                true -> {
+                                    let applied: u32 = |type_declarations|::finish_instance(target, start, 1, typed);
+                                    match applied != |side|::TYPE_NONE {
+                                        true -> {
+                                            typed.inferred_calls[slot] = applied;
+                                            typed.call_targets[slot] = target;
+                                            qualified
+                                        },
+                                        false -> 0
+                                    }
+                                }
+                            }
                         },
                         false -> 0
                     }
