@@ -2382,6 +2382,68 @@ public machine test_shared_call_temporary_expires_without_closing_sibling_loans(
     require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
 }
 
+public machine test_call_borrow_beside_an_immutable_byte_literal()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let record: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_DATA, 10, 0, 0);
+    let exclusive: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, record, |tside|::REF_ACCESS_MUTABLE, 0);
+    let slice: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0, 0);
+    let bytes: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice, |tside|::REF_ACCESS_SHARED, 0);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let binding: u32 = |lpir|::append_local(@mutable program, 2, record, true, true);
+    let input: u32 = |lpir|::append_local(@mutable program, 3, bytes, true, false);
+    let label: u32 = |lpir|::append_local(@mutable program, 4, bytes, false, false);
+    let block: u32 = |lpir|::append_block(@mutable program);
+    let receiver: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_PARAM, record, binding, 0, 0);
+    let supplied: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_PARAM, bytes, input, 0, 0);
+    let value: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_UINT, |tside|::TYPE_U64, 0, 0, 7);
+    program.literal_bytes[0] = 97;
+    program.literal_count = 1;
+    let literal: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CONST_BYTES, bytes, 0, 1, 0);
+    _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_STORE_LOCAL, bytes, label, literal, 0);
+    let borrowed: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_BORROW, exclusive, receiver, |tside|::REF_ACCESS_MUTABLE, 0);
+    let loaded: u32 = |lpir|::append_inst(@mutable program, block, |lpir|::OP_LOAD_LOCAL, bytes, label, 0, 0);
+    require_ok(|lpir|::append_arg(@mutable program, borrowed));
+    require_ok(|lpir|::append_arg(@mutable program, loaded));
+    _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_CALL, |tside|::TYPE_UNIT, 2, 0, 2);
+    _ = |lpir|::append_inst(@mutable program, block, |lpir|::OP_FIELD_WRITE, |tside|::TYPE_U64, receiver, value, 8);
+    finish_write_test(@mutable program, block);
+    program.machines[0].param_count = 2;
+    _ = |lpir|::append_local(@mutable program, 5, exclusive, true, false);
+    _ = |lpir|::append_local(@mutable program, 6, bytes, true, false);
+    let callee: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::set_block_terminator(@mutable program, callee, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 7,
+        spec_id: 2,
+        param_start: 3,
+        param_count: 2,
+        local_start: 3,
+        local_count: 2,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: callee,
+        block_start: 1,
+        block_count: 1,
+        ..
+    };
+    program.machine_count = 2;
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.admitted);
+
+    program.locals[2].is_mutable = true;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+    program.locals[2].is_mutable = false;
+    program.insts[4].arg_b = supplied;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_LOAN_CONFLICT);
+}
+
 public machine test_inline_bitmask_fast_path_and_spill_over_64()
     satisfies CheckLoweredTests::run
     crashes? Trap

@@ -1773,6 +1773,7 @@ machine finish_call_borrow(
     typed: @|tside|::TypedSyntaxSideTable,
     call: |lpir|::LoweredInst,
     call_id: u32,
+    block_idx: u32,
     first_formal: u64,
     states: @mutable LocalStateTable,
     workspace: @mutable MachineCheckWorkspace
@@ -1794,7 +1795,7 @@ machine finish_call_borrow(
                 source.op != |lpir|::OP_BORROW || |tside|::type_kind(@typed.pool, source.type_id) != |tside|::TY_KIND_REFERENCE -> {},
                 source.arg_b != |tside|::type_data_b(@typed.pool, source.type_id) || source.arg_b > |tside|::REF_ACCESS_MUTABLE -> {},
                 workspace.loan_access[last] != reference_access(source.arg_b) || root >= |lpir|::MAX_LOWERED_LOCALS || loan.path_len > segments -> {},
-                !sole_carrier(program, typed, call, first_formal, previous, 0, false) -> {},
+                !sole_carrier(program, typed, call, block_idx, first_formal, previous, 0, false) -> {},
                 _ -> {
                     match source.arg_b == |tside|::REF_ACCESS_MUTABLE {
                         true -> {
@@ -1820,6 +1821,7 @@ machine finish_call_borrow(
         program: @|lpir|::LoweredProgram,
         typed: @|tside|::TypedSyntaxSideTable,
         call: |lpir|::LoweredInst,
+        block_idx: u32,
         first: u64,
         borrowed: u32,
         offset: u64,
@@ -1846,18 +1848,49 @@ machine finish_call_borrow(
                     id == 0 || slot >= program.insts.length || formal == |tside|::TYPE_NONE -> false,
                     _ -> {
                         let arg: |lpir|::LoweredInst = program.insts[slot];
-                        // A checked byte literal refers only to the program literal
-                        // pool. A shared slice from any other source can carry a loan.
-                        let literal: bool = arg.op == |lpir|::OP_CONST_BYTES && formal == arg.type_id && |tside|::type_kind(@typed.pool, formal) == |tside|::TY_KIND_REFERENCE
-                            && valid_literal(program, typed, arg);
+                        let literal: bool = literal_argument(program, typed, block_idx, id, arg, formal);
                         let plain: bool = literal || formal == |tside|::TYPE_BOOL || |tside|::is_numeric_type(@typed.pool, formal) || (arg.op == |lpir|::OP_CASE_INIT
                             && arg.arg_b == 0);
                         transition {
                             id == borrowed && (found || formal != arg.type_id) -> false,
                             id != borrowed && (!plain || !|tside|::types_compatible(@typed.pool, formal, arg.type_id)) -> false,
-                            _ -> sole_carrier(program, typed, call, first, borrowed, offset + 1, found || id == borrowed)
+                            _ -> sole_carrier(program, typed, call, block_idx, first, borrowed, offset + 1, found || id == borrowed)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// A direct literal or a single immutable binding to one cannot carry
+// another argument's loan. Do not infer this from the slice type alone.
+machine literal_argument(
+    program: @|lpir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    block_idx: u32,
+    id: u32,
+    arg: |lpir|::LoweredInst,
+    formal: u32
+) -> bool {
+    let local: u64 = (arg.arg_a as u64) -| 1;
+    let block: u64 = (block_idx as u64) -| 1;
+    transition {
+        formal != arg.type_id || |tside|::type_kind(@typed.pool, formal) != |tside|::TY_KIND_REFERENCE -> false,
+        arg.op == |lpir|::OP_CONST_BYTES -> valid_literal(program, typed, arg),
+        arg.op != |lpir|::OP_LOAD_LOCAL || arg.arg_a == 0 || local >= program.locals.length || arg.arg_a > program.local_count -> false,
+        program.locals[local].is_param || program.locals[local].is_mutable || program.locals[local].type_id != formal -> false,
+        block_idx == 0 || block >= program.blocks.length -> false,
+        _ -> {
+            let start: u64 = program.blocks[block].inst_start as u64;
+            let end: u64 = start + (program.blocks[block].inst_count as u64);
+            let source: u32 = resolve_immutable_local_init(program, block_idx, id);
+            let slot: u64 = (source as u64) -| 1;
+            transition {
+                (id as u64) > end || source == 0 || source >= id || slot < start || slot >= program.insts.length -> false,
+                _ -> {
+                    let init: |lpir|::LoweredInst = program.insts[slot];
+                    init.op == |lpir|::OP_CONST_BYTES && init.type_id == formal && valid_literal(program, typed, init)
                 }
             }
         }
@@ -4121,7 +4154,7 @@ machine check_instruction(
                     let first: u64 = |tside|::type_data_a(@typed.pool, signature) as u64;
                     match |cverdict|::is_ok(verdict) {
                         true -> {
-                            finish_call_borrow(program, typed, inst, inst_id, first, states, workspace);
+                            finish_call_borrow(program, typed, inst, inst_id, block_idx, first, states, workspace);
                             check_boundary_crash(typed, inst.arg_a, inst_id, machine_idx, block_idx, workspace, verdict);
                         },
                         false -> {}
@@ -4172,7 +4205,7 @@ machine check_instruction(
                                     );
                                     let first: u64 = callee.param_start as u64;
                                     match |cverdict|::is_ok(verdict) && callee.return_type == inst.type_id {
-                                        true -> finish_call_borrow(program, typed, inst, inst_id, first, states, workspace),
+                                        true -> finish_call_borrow(program, typed, inst, inst_id, block_idx, first, states, workspace),
                                         false -> {}
                                     };
                                     |call_progress|::record(@mutable workspace.calls, program, typed, machine_idx, callee_id, block_idx, inst_id, verdict);
