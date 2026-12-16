@@ -142,11 +142,7 @@ public machine argument(
                                             true
                                         },
                                         _ -> {
-                                            let at: u64 = name.path.start.arena_index as u64;
-                                            let span: |spans|::SyntaxSpan = match at > 0 && at <= tables.type_references.names.length {
-                                                true -> tables.type_references.names[at - 1].source_span.span,
-                                                false -> |spans|::SyntaxSpan { .. }
-                                            };
+                                            let span: |spans|::SyntaxSpan = argument_span(tables, name.path.start);
                                             |symbols|::record_refusal(resolved, |symbols|::REFUSAL_UNDECLARED_TYPE, span.start, span.end, required, selected);
                                             true
                                         }
@@ -170,4 +166,15 @@ machine forwarded(
 ) -> bool {
     let target: u32 = resolve(resolved, scope, name, |symbols|::NS_TYPE);
     target > 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && resolved.symbol_kind[(target -1) as u64] == |symbols|::KIND_GENERIC_PARAM
+}
+
+machine argument_span(
+    tables: @|trees|::SyntaxTreeTables,
+    first: |spans|::PageHandle
+) -> |spans|::SyntaxSpan {
+    let slot: u64 = (first.arena_index as u64) -| 1;
+    transition {
+        first.arena_index == 0 || slot >= tables.type_references.names.length -> |spans|::SyntaxSpan { .. },
+        _ -> tables.type_references.names[slot].source_span.span
+    }
 }
