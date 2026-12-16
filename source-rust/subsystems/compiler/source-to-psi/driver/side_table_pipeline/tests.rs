@@ -3674,3 +3674,46 @@ machine main() -> u64 {
         "expected mismatched `Choice<'environment, 8u64>` vs `observed::<7u64>` to fail closed"
     );
 }
+
+#[test]
+fn side_table_borrow_match_and_record_loan_soundness_twins() {
+    let root = repo_root();
+    let product_inputs = standalone_product_inputs();
+    for rel in [
+        "samples/spec/language/exclusive_match_arm/local/main.omg",
+        "samples/spec/language/exclusive_match_arm/main.omg",
+        "samples/spec/language/match_computed_root/local/main.omg",
+    ] {
+        let src = std::fs::read_to_string(root.join(rel)).unwrap();
+        let side_psi =
+            publish_additive_portable_for_entry(&src, "main", true).unwrap_or_else(|errs| {
+                panic!(
+                    "expected positive sample `{rel}` to publish via side tables, got: {:?}",
+                    errs.first().map(|d| d.message.as_str())
+                )
+            });
+        assert_sealed_psi_artifact(&side_psi);
+        if let Ok(legacy_psi) = publish_legacy_portable(&src, "main", true) {
+            let side_exec = execute_sealed_psi_artifact(&side_psi);
+            let legacy_exec = execute_sealed_psi_artifact(&legacy_psi);
+            assert!(
+                matches!(legacy_exec, SealedPsiExecutionOutcome::Executed(_)),
+                "`{rel}`: expected legacy Executed(_), got {legacy_exec:?}"
+            );
+            assert_eq!(
+                side_exec, legacy_exec,
+                "Psi execution parity mismatch for `{rel}`"
+            );
+        }
+    }
+    for rel in [
+        "samples/spec/language/exclusive_match_arm/invalid_local/main.omg",
+        "samples/spec/language/match_computed_root/invalid_local/main.omg",
+    ] {
+        let files = vec![rel.to_owned()];
+        assert!(
+            publish_sample_files_via_side_tables(&root, &files, &product_inputs).is_err(),
+            "expected negative sample `{rel}` to fail closed"
+        );
+    }
+}
