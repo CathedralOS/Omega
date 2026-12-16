@@ -3,6 +3,18 @@
 
 use {wire}/codec_bytes.omg as cb;
 
+public data X64SavedRegister [copy] {
+    is_xmm: bool;
+    reg_num: u8;
+    offset: u64;
+}
+
+public data X64ChainMergeResult [copy] {
+    ok: bool;
+    frame_bytes: u64;
+    saved_count: u64;
+}
+
 public data X64DecodeResult [copy] {
     ok: bool;
     frame_bytes: u64;
@@ -69,10 +81,21 @@ data Arm64CodeStep [copy] {
     saved_count: u64;
 }
 
-// Mirrors `decode_x64_info` in `unwind_records.rs`.
-public machine decode_x64_unwind_info(
+machine add_u64_checked(
+    a: u64,
+    b: u64
+) -> |cb|::OptU64 {
+    transition b > 18446744073709551615u64 - a {
+        true -> |cb|::OptU64 { some: false, value: 0u64 },
+        _ -> |cb|::OptU64 { some: true, value: a + b }
+    }
+}
+
+machine decode_x64_unwind_info_impl(
     buf: @[u8],
-    pos: u64
+    pos: u64,
+    record_saved: bool,
+    saved_out: @mutable [X64SavedRegister]
 ) -> X64DecodeResult {
     let fail_res: X64DecodeResult = X64DecodeResult {
         ok: false,
@@ -87,7 +110,7 @@ public machine decode_x64_unwind_info(
         _ -> {
             transition pos + 3u64 >= buf.length {
                 true -> fail_res,
-                _ -> decode_hdr(buf, pos, fail_res)
+                _ -> decode_hdr(buf, pos, record_saved, saved_out, fail_res)
             }
         }
     }
@@ -95,6 +118,8 @@ public machine decode_x64_unwind_info(
     machine decode_hdr(
         buf: @[u8],
         pos: u64,
+        record_saved: bool,
+        saved_out: @mutable [X64SavedRegister],
         fail_res: X64DecodeResult
     ) -> X64DecodeResult
         requires pos <= 18446744073709551000u64 && pos + 3u64 < buf.length
@@ -107,7 +132,7 @@ public machine decode_x64_unwind_info(
         let frame_reg: u8 = buf[pos + 3u64];
         transition version != 1u8 || frame_reg != 0u8 || (flags & 251u8) != 0u8 || buf.length - (pos + 4u64) < count + count {
             true -> fail_res,
-            _ -> walk_slots(buf, pos + 4u64, count, 0u64, prolog, 255u8, 0u64, 0u64, (flags & 4u8) != 0u8, fail_res)
+            _ -> walk_slots(buf, pos + 4u64, count, 0u64, prolog, 255u8, 0u64, 0u64, (flags & 4u8) != 0u8, record_saved, saved_out, fail_res)
         }
     }
 
@@ -121,6 +146,34 @@ public machine decode_x64_unwind_info(
         read_u16_checked(buf, slots_base + slot_index + slot_index)
     }
 
+    machine record_saved_reg(
+        record_saved: bool,
+        saved_out: @mutable [X64SavedRegister],
+        saved_count: u64,
+        is_xmm: bool,
+        reg_num: u8,
+        offset: u64
+    ) -> |cb|::OptU64 {
+        let next_cnt: |cb|::OptU64 = add_u64_checked(saved_count, 1u64);
+        transition !next_cnt.some {
+            true -> |cb|::OptU64 { some: false, value: 0u64 },
+            _ -> {
+                transition !record_saved {
+                    true -> next_cnt,
+                    _ -> {
+                        transition saved_count < saved_out.length {
+                            true -> {
+                                saved_out[saved_count] = X64SavedRegister { is_xmm: is_xmm, reg_num: reg_num, offset: offset };
+                                next_cnt
+                            },
+                            _ -> |cb|::OptU64 { some: false, value: 0u64 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine walk_slots(
         buf: @[u8],
         slots_base: u64,
@@ -131,6 +184,8 @@ public machine decode_x64_unwind_info(
         frame_bytes: u64,
         saved_count: u64,
         chained: bool,
+        record_saved: bool,
+        saved_out: @mutable [X64SavedRegister],
         fail_res: X64DecodeResult
     ) -> X64DecodeResult
         requires slots_base <= 18446744073709551004u64 && count <= 255u64 && slot_index <= count
@@ -149,7 +204,7 @@ public machine decode_x64_unwind_info(
                         transition offset > prolog || offset > prev_off {
                             true -> fail_res,
                             _ -> {
-                                let step: X64SlotStep = step_op(buf, slots_base, count, slot_index, op, info, frame_bytes, saved_count);
+                                let step: X64SlotStep = step_op(buf, slots_base, count, slot_index, op, info, frame_bytes, saved_count, record_saved, saved_out);
                                 let next_slot: u64 = step.next_index;
                                 transition step.ok && next_slot <= count {
                                     true -> {
@@ -165,6 +220,8 @@ public machine decode_x64_unwind_info(
                                                     step.frame_bytes,
                                                     step.saved_count,
                                                     chained,
+                                                    record_saved,
+                                                    saved_out,
                                                     fail_res
                                                 ),
                                             _ -> fail_res
@@ -181,16 +238,6 @@ public machine decode_x64_unwind_info(
         }
     }
 
-    machine add_frame(
-        a: u64,
-        b: u64
-    ) -> |cb|::OptU64 {
-        transition b > 18446744073709551615u64 - a {
-            true -> |cb|::OptU64 { some: false, value: 0u64 },
-            _ -> |cb|::OptU64 { some: true, value: a + b }
-        }
-    }
-
     machine step_op(
         buf: @[u8],
         slots_base: u64,
@@ -199,7 +246,9 @@ public machine decode_x64_unwind_info(
         op: u8,
         info: u8,
         frame_bytes: u64,
-        saved_count: u64
+        saved_count: u64,
+        record_saved: bool,
+        saved_out: @mutable [X64SavedRegister]
     ) -> X64SlotStep
         requires slots_base <= 18446744073709551004u64 && count <= 255u64 && slot_index < count
     {
@@ -215,8 +264,8 @@ public machine decode_x64_unwind_info(
                 transition info == 4u8 {
                     true -> fail_step,
                     _ -> {
-                        let nf: |cb|::OptU64 = add_frame(frame_bytes, 8u64);
-                        let ns: |cb|::OptU64 = add_frame(saved_count, 1u64);
+                        let nf: |cb|::OptU64 = add_u64_checked(frame_bytes, 8u64);
+                        let ns: |cb|::OptU64 = record_saved_reg(record_saved, saved_out, saved_count, false, info, frame_bytes);
                         transition nf.some && ns.some {
                             true -> X64SlotStep {
                                     ok: true,
@@ -234,7 +283,7 @@ public machine decode_x64_unwind_info(
                 transition op == 2u8 {
                     true -> {
                         let delta: u64 = ((info as u64) + 1u64) << 3u64;
-                        let nf: |cb|::OptU64 = add_frame(frame_bytes, delta);
+                        let nf: |cb|::OptU64 = add_u64_checked(frame_bytes, delta);
                         transition nf.some {
                             true -> X64SlotStep {
                                     ok: true,
@@ -257,7 +306,7 @@ public machine decode_x64_unwind_info(
                                             false -> fail_step,
                                             _ -> {
                                                 let delta: u64 = (s1.value as u64) << 3u64;
-                                                let nf: |cb|::OptU64 = add_frame(frame_bytes, delta);
+                                                let nf: |cb|::OptU64 = add_u64_checked(frame_bytes, delta);
                                                 transition nf.some {
                                                     true ->
                                                         X64SlotStep {
@@ -285,7 +334,7 @@ public machine decode_x64_unwind_info(
                                                     true -> fail_step,
                                                     _ -> {
                                                         let delta: u64 = (s1.value as u64) | ((s2.value as u64) << 16u64);
-                                                        let nf: |cb|::OptU64 = add_frame(frame_bytes, delta);
+                                                        let nf: |cb|::OptU64 = add_u64_checked(frame_bytes, delta);
                                                         transition nf.some {
                                                             true ->
                                                                 X64SlotStep {
@@ -301,7 +350,8 @@ public machine decode_x64_unwind_info(
                                             }
                                         }
                                     },
-                                    _ -> step_save_op(count, slot_index, op, info, frame_bytes, saved_count, fail_step)
+                                    _ ->
+                                        step_save_op(buf, slots_base, count, slot_index, op, info, frame_bytes, saved_count, record_saved, saved_out, fail_step)
                                 }
                             }
                         }
@@ -312,53 +362,98 @@ public machine decode_x64_unwind_info(
     }
 
     machine step_save_op(
+        buf: @[u8],
+        slots_base: u64,
         count: u64,
         slot_index: u64,
         op: u8,
         info: u8,
         frame_bytes: u64,
         saved_count: u64,
+        record_saved: bool,
+        saved_out: @mutable [X64SavedRegister],
         fail_step: X64SlotStep
     ) -> X64SlotStep
-        requires count <= 255u64 && slot_index < count
+        requires slots_base <= 18446744073709551004u64 && count <= 255u64 && slot_index < count
     {
         // Reject saving RSP (info == 4) on nonvol GPR saves (op == 4 || op == 5).
         transition (op == 4u8 || op == 5u8) && info == 4u8 {
             true -> fail_step,
             _ -> {
+                // UWOP_SAVE_NONVOL (4: scaled * 8) / UWOP_SAVE_XMM128 (8: scaled * 16)
                 transition op == 4u8 || op == 8u8 {
                     true -> {
                         transition slot_index + 1u64 >= count {
                             true -> fail_step,
                             _ -> {
-                                let ns: |cb|::OptU64 = add_frame(saved_count, 1u64);
-                                transition ns.some {
-                                    true -> X64SlotStep {
-                                            ok: true,
-                                            next_index: slot_index + 2u64,
-                                            frame_bytes: frame_bytes,
-                                            saved_count: ns.value
-                                        },
-                                    _ -> fail_step
+                                let s1: |cb|::OptU16 = slot_at(buf, slots_base, slot_index + 1u64);
+                                transition !s1.some {
+                                    true -> fail_step,
+                                    _ -> {
+                                        let rel_off: u64 = match op == 8u8 {
+                                            true -> (s1.value as u64) << 4u64,
+                                            _ -> (s1.value as u64) << 3u64
+                                        };
+                                        let abs_off: |cb|::OptU64 = add_u64_checked(frame_bytes, rel_off);
+                                        transition !abs_off.some {
+                                            true -> fail_step,
+                                            _ -> {
+                                                let ns: |cb|::OptU64 = record_saved_reg(record_saved, saved_out, saved_count, op == 8u8, info, abs_off.value);
+                                                transition ns.some {
+                                                    true ->
+                                                        X64SlotStep {
+                                                            ok: true,
+                                                            next_index: slot_index + 2u64,
+                                                            frame_bytes: frame_bytes,
+                                                            saved_count: ns.value
+                                                        },
+                                                    _ -> fail_step
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                     },
                     _ -> {
+                        // UWOP_SAVE_NONVOL_FAR (5) / UWOP_SAVE_XMM128_FAR (9)
                         transition op == 5u8 || op == 9u8 {
                             true -> {
                                 transition slot_index + 2u64 >= count {
                                     true -> fail_step,
                                     _ -> {
-                                        let ns: |cb|::OptU64 = add_frame(saved_count, 1u64);
-                                        transition ns.some {
-                                            true -> X64SlotStep {
-                                                    ok: true,
-                                                    next_index: slot_index + 3u64,
-                                                    frame_bytes: frame_bytes,
-                                                    saved_count: ns.value
-                                                },
-                                            _ -> fail_step
+                                        let s1: |cb|::OptU16 = slot_at(buf, slots_base, slot_index + 1u64);
+                                        let s2: |cb|::OptU16 = slot_at(buf, slots_base, slot_index + 2u64);
+                                        transition !s1.some || !s2.some {
+                                            true -> fail_step,
+                                            _ -> {
+                                                let rel_off: u64 = (s1.value as u64) | ((s2.value as u64) << 16u64);
+                                                let abs_off: |cb|::OptU64 = add_u64_checked(frame_bytes, rel_off);
+                                                transition !abs_off.some {
+                                                    true -> fail_step,
+                                                    _ -> {
+                                                        let ns: |cb|::OptU64 = record_saved_reg(
+                                                            record_saved,
+                                                            saved_out,
+                                                            saved_count,
+                                                            op == 9u8,
+                                                            info,
+                                                            abs_off.value
+                                                        );
+                                                        transition ns.some {
+                                                            true ->
+                                                                X64SlotStep {
+                                                                    ok: true,
+                                                                    next_index: slot_index + 3u64,
+                                                                    frame_bytes: frame_bytes,
+                                                                    saved_count: ns.value
+                                                                },
+                                                            _ -> fail_step
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -411,6 +506,99 @@ public machine decode_x64_unwind_info(
                             parent_begin: pb.value,
                             parent_end: pe.value
                         }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `decode_x64_info` in `unwind_records.rs` (#19272), recording every
+// saved register with its accumulated `frame_bytes + rel_offset` post-prologue RSP offset.
+public machine decode_x64_unwind_info_into(
+    buf: @[u8],
+    pos: u64,
+    saved_out: @mutable [X64SavedRegister]
+) -> X64DecodeResult {
+    decode_x64_unwind_info_impl(buf, pos, true, saved_out)
+}
+
+// Mirrors `decode_x64_info` in `unwind_records.rs` without writing saved register rows.
+public machine decode_x64_unwind_info(
+    buf: @[u8],
+    pos: u64
+) -> X64DecodeResult {
+    mutable empty_saved: [X64SavedRegister; 0] = [];
+    decode_x64_unwind_info_impl(buf, pos, false, @mutable empty_saved[..])
+}
+
+machine shift_saved_offsets_loop(
+    saved: @mutable [X64SavedRegister],
+    count: u64,
+    idx: u64,
+    delta: u64
+) -> bool
+    requires count <= saved.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> true,
+        _ -> {
+            let shifted: |cb|::OptU64 = add_u64_checked(saved[idx].offset, delta);
+            transition !shifted.some {
+                true -> false,
+                _ -> {
+                    saved[idx].offset = shifted.value;
+                    shift_saved_offsets_loop(saved, count, idx + 1u64, delta)
+                }
+            }
+        }
+    }
+}
+
+machine append_child_saved_loop(
+    dst: @mutable [X64SavedRegister],
+    base: u64,
+    child: @[X64SavedRegister],
+    child_count: u64,
+    idx: u64
+)
+    requires child_count <= child.length && idx <= child_count && base <= dst.length && child_count <= dst.length - base
+    terminates by child_count - idx
+{
+    transition idx >= child_count {
+        true -> {},
+        _ -> {
+            dst[base + idx] = child[idx];
+            append_child_saved_loop(dst, base, child, child_count, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors `read_x64` chained-row accumulation in `unwind_records.rs` (#19272):
+// shifts all parent saved-register offsets by `child_frame_bytes`, appends
+// `child_saved[0..child_saved_count]`, and returns total `frame_bytes` and `saved_count`.
+public machine merge_x64_chained_row(
+    parent_frame_bytes: u64,
+    saved_buf: @mutable [X64SavedRegister],
+    parent_saved_count: u64,
+    child_frame_bytes: u64,
+    child_saved: @[X64SavedRegister],
+    child_saved_count: u64
+) -> X64ChainMergeResult {
+    let fail_res: X64ChainMergeResult = X64ChainMergeResult { ok: false, frame_bytes: 0u64, saved_count: 0u64 };
+    let next_frame: |cb|::OptU64 = add_u64_checked(parent_frame_bytes, child_frame_bytes);
+    transition !next_frame.some || parent_saved_count > saved_buf.length || child_saved_count > child_saved.length || child_saved_count > saved_buf.length - parent_saved_count {
+        true -> fail_res,
+        _ -> {
+            transition !shift_saved_offsets_loop(saved_buf, parent_saved_count, 0u64, child_frame_bytes) {
+                true -> fail_res,
+                _ -> {
+                    append_child_saved_loop(saved_buf, parent_saved_count, child_saved, child_saved_count, 0u64);
+                    X64ChainMergeResult {
+                        ok: true,
+                        frame_bytes: next_frame.value,
+                        saved_count: parent_saved_count + child_saved_count
+                    }
                 }
             }
         }
