@@ -5,8 +5,7 @@ use optimization_core::OptimizationWorkBudget;
 
 use crate::allocation::StagedOptimizedFixedPrecoloredSegmentHomes;
 use crate::allocation::{
-    FixedViewCopyError, MaterializedFixedViewCopies,
-    OptimizedFixedPrecoloredSegmentHomeCustodyError, StagedOptimizedAllocationLegality,
+    FixedViewCopyError, MaterializedFixedViewCopies, StagedOptimizedAllocationLegality,
     ValidatedAllocatorAvailability,
 };
 use optimization_core::{
@@ -81,7 +80,6 @@ impl StagedOptimizedFixedViewCopyCustodyReceipt {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OptimizedFixedViewCopyCustodyError {
-    UpstreamSegmentHomes(OptimizedFixedPrecoloredSegmentHomeCustodyError),
     Materialization(FixedViewCopyError),
     Revalidation(FixedViewCopyError),
 }

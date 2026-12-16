@@ -87,7 +87,6 @@ pub enum RecoveryClassificationError {
     FunctionMismatch { function: usize },
     ChoiceMismatch { function: usize },
     VictimMismatch { function: usize, register: u32 },
-    ClassificationMismatch { function: usize },
     UsageMismatch,
 }
 

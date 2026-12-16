@@ -70,8 +70,6 @@ pub enum AllocatorAvailabilityError {
     NonCanonicalAllowlist,
     UnknownView { view: u16 },
     ViewNotEnvironmentAllocatable { view: u16 },
-    NonCanonicalPlan,
-    PlanMismatch,
 }
 
 failed_display!(

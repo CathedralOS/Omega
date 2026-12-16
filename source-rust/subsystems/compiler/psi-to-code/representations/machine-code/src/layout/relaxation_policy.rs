@@ -22,7 +22,6 @@ pub enum OptimizedX86BranchRelaxationError {
     DuplicateInstruction(SelectedInstructionId),
     MissingTargetBlock(SelectedBlockId),
     OffsetOverflow,
-    NonContiguousBlock(SelectedBlockId),
     BranchFallthroughMismatch(SelectedInstructionId),
     MalformedBranch(SelectedInstructionId),
     BranchEffectsMismatch(SelectedInstructionId),

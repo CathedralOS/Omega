@@ -261,7 +261,6 @@ pub enum RuntimeSpillAllocationError {
     Legality(AllocationLegalityError),
     Homes(crate::allocation::RegisterHomeError),
     Manifest(PostAllocationOptimizationManifestError),
-    RecoveryNotRequired,
 }
 
 failed_display!(

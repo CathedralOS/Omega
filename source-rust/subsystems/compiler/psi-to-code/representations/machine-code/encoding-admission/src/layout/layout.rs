@@ -21,9 +21,6 @@ pub use validation::{derive_order, validate_function, validate_row};
 pub enum OptimizedResolvedSelectedFormLayoutError {
     CurrentProgram(post_allocation_machine::program_validation::PhysicalProgramValidationError),
     RootMismatch,
-    MixedOrdinaryAndStructuralFunctions,
-    StructuralReturnRosterMismatch(SelectedInstructionId),
-    StructuralEncodingMismatch(SelectedInstructionId),
     UnsupportedFunctionShape(MachineId),
     DuplicateInstruction(SelectedInstructionId),
     MissingInstruction(SelectedInstructionId),
@@ -33,8 +30,6 @@ pub enum OptimizedResolvedSelectedFormLayoutError {
     BranchFallthroughMismatch(SelectedInstructionId),
     BranchEffectsMismatch(SelectedInstructionId),
     BranchSizeMismatch(SelectedInstructionId),
-    OptimizationCustodyMismatch,
-    OptimizationByteSavingsMismatch,
     X86_64(X86_64SelectedFormEncodingError),
     Aarch64(Aarch64SelectedFormEncodingError),
     ArtifactMismatch,

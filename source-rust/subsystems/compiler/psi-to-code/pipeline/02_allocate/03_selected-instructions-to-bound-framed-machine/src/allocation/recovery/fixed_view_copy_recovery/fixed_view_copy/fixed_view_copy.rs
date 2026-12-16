@@ -106,9 +106,6 @@ pub enum FixedViewCopyError {
     },
     UnsupportedPolicy,
     SegmentEvidenceMismatch,
-    UnsupportedSegmentBoundarySet {
-        function: usize,
-    },
     UnsupportedTransitionSite {
         function: usize,
         register: u32,
@@ -137,10 +134,6 @@ pub enum FixedViewCopyError {
         function: usize,
     },
     NonCanonicalCopies,
-    CopyMismatch {
-        index: usize,
-    },
-    TransformedPlanMismatch,
     ReceiptMismatch,
 }
 

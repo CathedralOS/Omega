@@ -295,18 +295,7 @@ pub enum AccessCallCustodyError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccessViewInputTranslationError {
-    UnsupportedInputCount(usize),
-    SelectionCountMismatch { expected: usize, actual: usize },
-    InputIsNotDirectEntry,
-    UnsupportedEntryFunctionShape(MachineId),
-    SelectionRowMismatch,
-    PlacementIdentityMismatch,
-    AccessPlanHasNoConcreteSize,
-    TargetPointerShapeUnsupported,
     AbiPlan(PlanDiagnostic),
-    CandidatePlanMismatch,
-    CandidateEntryCallPlanMismatch,
-    CandidateInputRosterMismatch,
 }
 
 impl From<AccessViewInputTranslationError> for LoweringError {

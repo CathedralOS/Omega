@@ -90,7 +90,6 @@ pub enum PostAllocationOptimizationManifestError {
     RootMismatch,
     UnresolvedFixedViewTransitions,
     StatisticsOverflow,
-    ContentMismatch,
 }
 
 crate::decode_error_display! { PostAllocationOptimizationManifestError, "invalid post-allocation optimization manifest" }

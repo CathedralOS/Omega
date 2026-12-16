@@ -268,7 +268,6 @@ pub enum NativeProgramEntrySettlementError {
     SourceMachineSubstitution,
     TerminalPsiSubstitution,
     PhysicalEntrySubstitution,
-    TerminalEntrySubstitution,
     TerminalEntryMultiplicity(usize),
 }
 
