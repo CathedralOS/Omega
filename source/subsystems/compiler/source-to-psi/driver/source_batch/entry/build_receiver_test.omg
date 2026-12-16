@@ -13,6 +13,7 @@ use {omega_source_text}/source_text.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as sources;
 use {stage07_build_custody}/receiver.omg as admission;
+use {checked_program_to_psi}/production/build_requests.omg as requests;
 
 public trait BuildReceiverTests {
     machine run()
@@ -66,7 +67,32 @@ public machine test_selected_build_publishes_the_installed_borrow_before_main()
     satisfies BuildReceiverTests::run
     crashes? Trap
 {
-    exercise("machine build(builder: @mutable BuildPlan) {} machine main() {}", true, |admission|::RECEIVER_OK, true);
+    exercise("machine build(builder: @mutable BuildPlan) {} machine main() {}", true, |admission|::RECEIVER_OK, true, false);
+}
+
+public machine test_selected_build_keeps_both_calls_to_one_dependency_method()
+    satisfies BuildReceiverTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "machine build(b: @mutable BuildPlan) { let fs: ChildFilesystem = ChildFilesystem {}; _ = BuildRequestOperations::register_path_dependency(b, false, \"\", \"a\", DependencyOptions {}, @fs); _ = BuildRequestOperations::register_path_dependency(b, false, \"\", \"b\", DependencyOptions {}, @fs); } machine main() {}";
+    exercise(source, true, |admission|::RECEIVER_OK, true, true);
+}
+
+machine verify_site(
+    site: |requests|::Call,
+    published: @|frontend|::ApplicationPublicationWorkspace,
+    id: u32
+)
+    crashes? Trap
+{
+    check(site.request in |requests|::Request::RegisterPath);
+    check(site.machine_id == id as u64 && site.boundary_id == 1);
+    let offset: u64 = site.operation_id -| 1;
+    check(offset < published.publication.input.op_count && offset < published.publication.input.ops.length);
+    check(published.publication.input.ops[offset].id == site.operation_id);
+    let index: u64 = published.publication.input.ops[offset].constant;
+    check(index < published.publication.input.struct_op_count && index < published.publication.input.struct_ops.length);
+    check(published.publication.input.struct_ops[index].id_a == site.boundary_id)
 }
 
 machine verify(
@@ -76,14 +102,15 @@ machine verify(
 )
     crashes? Trap
 {
-    exercise(source, installed, expected, false)
+    exercise(source, installed, expected, false, false)
 }
 
 machine exercise(
     source: @[u8],
     installed: bool,
     expected: u64,
-    publish: bool
+    publish: bool,
+    requests_expected: bool
 )
     crashes? Trap
 {
@@ -92,7 +119,7 @@ machine exercise(
     let bytes: @[u8] = match publish {
         false -> "<build-prelude>public data BuildPlan<'storage> { name: @'storage [u8]; } public data Other {}",
         true ->
-            "<build-prelude>public data BuildPlan<'storage> { arguments: @'storage[@'storage[u8]]; product: BuildProduct<'storage>; identifier: @'storage[u8]; elf_interpreter: ElfInterpreterSelection<'storage>; } public data BuildProduct<'storage> { case Unselected; case Package(name: @'storage[u8]); case Application(name: @'storage[u8]); } public data ElfInterpreterSelection<'storage> { linux_arm64: @'storage[u8]; linux_x86_64: @'storage[u8]; }"
+            "<build-prelude>public data BuildPlan<'storage> { arguments: @'storage[@'storage[u8]]; product: BuildProduct<'storage>; identifier: @'storage[u8]; elf_interpreter: ElfInterpreterSelection<'storage>; } public data BuildProduct<'storage> { case Unselected; case Package(name: @'storage[u8]); case Application(name: @'storage[u8]); } public data ElfInterpreterSelection<'storage> { linux_arm64: @'storage[u8]; linux_x86_64: @'storage[u8]; } public data DependencyOptions [copy] {} public data DependencyRegistration [copy] {} public data ChildFilesystem<'view> {} public boundary trait BuildRequestOperations { machine register_path_dependency<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], location: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches none; }"
     };
     mutable work: |frontend|::Stage06Workspace;
     mutable pages: [|batch|::ParsedSource; 1];
@@ -193,17 +220,30 @@ machine exercise(
                         @mutable buffer[..]
                     );
                     match outcome {
-                        |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written,.. } -> {
+                        |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
                             check(machine_id == id && machine_symbol == selected && build_plan_symbol == plan);
                             check(written > 0 && written <= buffer.length);
                             check(publication.publication.input.structural_case_count == 3);
                             check(publication.publication.input.structural_field_count == 8);
+                            let sites: @|requests|::Companions = @publication.publication.boundaries.requests;
+                            check(sites.entry_id == id as u64 && !sites.refused);
+                            check(sites.fingerprint[0] == fingerprint[0] && sites.fingerprint[31] == fingerprint[31]);
+                            match requests_expected {
+                                false -> check(sites.count == 0),
+                                true -> {
+                                    check(sites.count == 2 && publication.publication.input.boundary_machine_count == 1);
+                                    check(sites.calls[0].operation_id > 0 && sites.calls[0].operation_id < sites.calls[1].operation_id);
+                                    verify_site(sites.calls[0], @publication, id);
+                                    verify_site(sites.calls[1], @publication, id);
+                                }
+                            };
                         },
                         |frontend|::BuildPublication::Refused { .. } -> {
                             crash Trap;
                         }
                     };
                     check(|frontend|::publish_checked_build(id, first.root_syms[1], plan, 1, @work, @mutable publication, @mutable buffer[..]) in |frontend|::BuildPublication::Refused);
+                    check(publication.publication.boundaries.requests.entry_id == 0);
                 },
                 false -> {}
             };
