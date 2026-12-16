@@ -89,6 +89,12 @@ public machine test_invalid_last_site_never_installs_a_prefix(
     buffers.companion.roots.count = 1;
     |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
     buffers.companion.roots.count = 0;
+    buffers.companion.providers.count = 1;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.count = 0;
+    |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
+    buffers.companion.count = 3;
+    buffers.companion.providers.count = 0;
     buffers.companion.calls[2].request = |source|::Request::PrepareService { occurrence: 1, service: 4 };
     |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session));
     buffers.companion.calls[2].request = |source|::Request::DescribeService { occurrence: 1, service: 4 };

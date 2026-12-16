@@ -50,9 +50,10 @@ public machine install(
     let count: u64 = companion.count;
     let last: u64 = session.last_activation;
     transition {
-        // A paired root binding needs its own activation ticket and
-        // resolved Product paths. A dependency site cannot answer it.
-        companion.refused || companion.roots.count != 0 || entry == 0 || companion.entry_id != entry -> false,
+        // Paired root and provider bindings need their own activation
+        // tickets. Neither contributes a dependency registration row.
+        companion.refused || companion.roots.count != 0 || companion.providers.count != 0 -> false,
+        entry == 0 || companion.entry_id != entry -> false,
         !same_fingerprint(@companion.fingerprint, fingerprint, 0) -> false,
         count > companion.calls.length || count > session.calls.length || count > session.host.sites.length -> false,
         count == 0 -> true,
