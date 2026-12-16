@@ -739,6 +739,18 @@ fn apply_fixup(
         FixupKind::Aarch64Branch26 => (4, 0x03ff_ffff),
         FixupKind::Absolute64 => (8, u64::MAX),
     };
+    if matches!(
+        kind,
+        FixupKind::Aarch64Page21
+            | FixupKind::Aarch64Load64Low12
+            | FixupKind::Aarch64AddLow12
+            | FixupKind::Aarch64Branch26
+    ) {
+        require(
+            offset.is_multiple_of(4) && source_address.is_multiple_of(4),
+            "AArch64 procedure-linkage fixup site is not four-byte aligned",
+        )?;
+    }
     let end = checked_sum(offset, width, "fixup field end")?;
     let slice = bytes.get_mut(offset..end).ok_or_else(|| {
         Diagnostic::error("procedure-linkage fixup exceeds section storage")
@@ -787,11 +799,11 @@ fn apply_fixup(
         }
         FixupKind::Aarch64AddLow12 => (target_address & 0xfff) << 10,
         FixupKind::Aarch64Branch26 => {
-            let delta = i128::from(target_address) - i128::from(source_address);
             require(
-                delta % 4 == 0,
+                target_address.is_multiple_of(4),
                 "AArch64 procedure branch target is not instruction-aligned",
             )?;
+            let delta = i128::from(target_address) - i128::from(source_address);
             let immediate = delta / 4;
             require(
                 (-(1_i128 << 25)..(1_i128 << 25)).contains(&immediate),

@@ -2,6 +2,7 @@ use crate::image_elf::constants::{
     ELF_HEADER_SIZE, IMAGE_BASE, PROGRAM_HEADER_COUNT, PROGRAM_HEADER_SIZE, elf_page_size,
 };
 use crate::image_elf::static_executable::layout::{align_to, align_to_u64};
+use diagnostics::Diagnostic;
 use image::{FinalImage, FinalImageLayout};
 
 pub(crate) struct ElfSections {
@@ -29,7 +30,13 @@ impl ElfSections {
 /// text start where earlier images placed it.
 const TEXT_OFFSET_ALIGNMENT: usize = 0x1000;
 
-pub(crate) fn plan_elf_sections(image: &FinalImage) -> ElfSections {
+pub(crate) fn plan_elf_sections(image: &FinalImage) -> Result<ElfSections, Diagnostic> {
+    if !image.memory.bss_alignment.is_power_of_two() {
+        return Err(
+            Diagnostic::error("source BSS alignment must be a nonzero power of two")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed),
+        );
+    }
     let page_size = elf_page_size(image.target.architecture);
     let text_offset = align_to(
         ELF_HEADER_SIZE + PROGRAM_HEADER_SIZE * PROGRAM_HEADER_COUNT,
@@ -53,9 +60,12 @@ pub(crate) fn plan_elf_sections(image: &FinalImage) -> ElfSections {
     );
     let data_memory_size = (bss_address - data_address)
         .checked_add(image.memory.bss_size as u64)
-        .expect("ELF data memory size overflow");
+        .ok_or_else(|| {
+            Diagnostic::error("ELF data memory size overflows u64")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })?;
 
-    ElfSections {
+    Ok(ElfSections {
         text_offset,
         data_offset,
         text_address,
@@ -63,5 +73,5 @@ pub(crate) fn plan_elf_sections(image: &FinalImage) -> ElfSections {
         bss_address,
         data_memory_size,
         page_size,
-    }
+    })
 }

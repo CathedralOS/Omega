@@ -129,3 +129,58 @@ fn got_plt_header_words_and_import_custody_match_target_abi() {
         assert_eq!(resolved.import_data_regions.regions.len(), IMPORTS.len());
     }
 }
+
+#[test]
+fn apply_fixup_rejects_misaligned_aarch64_sites_and_targets() {
+    use super::{FixupKind, apply_fixup};
+
+    // Negative: misaligned offset or source_address on ADRP/BL must fail even when
+    // target - source is a multiple of 4.
+    let mut bytes = [0u8; 12];
+    assert!(
+        apply_fixup(
+            &mut bytes,
+            2,
+            FixupKind::Aarch64Page21,
+            0x40_1000,
+            0x40_2000
+        )
+        .is_err()
+    );
+    assert!(
+        apply_fixup(
+            &mut bytes,
+            0,
+            FixupKind::Aarch64Page21,
+            0x40_1002,
+            0x40_2000
+        )
+        .is_err()
+    );
+    assert!(
+        apply_fixup(
+            &mut bytes,
+            0,
+            FixupKind::Aarch64Branch26,
+            0x40_1002,
+            0x40_1006
+        )
+        .is_err()
+    );
+    assert!(
+        apply_fixup(
+            &mut bytes,
+            0,
+            FixupKind::Aarch64Branch26,
+            0x40_1000,
+            0x40_1002
+        )
+        .is_err()
+    );
+
+    // Positive twins: 4-byte aligned offset, source_address, and branch target succeed.
+    let mut adrp = 0x9000_0010u32.to_le_bytes();
+    assert!(apply_fixup(&mut adrp, 0, FixupKind::Aarch64Page21, 0x40_1000, 0x40_2000).is_ok());
+    let mut bl = 0x9400_0000u32.to_le_bytes();
+    assert!(apply_fixup(&mut bl, 0, FixupKind::Aarch64Branch26, 0x40_1000, 0x40_1004).is_ok());
+}

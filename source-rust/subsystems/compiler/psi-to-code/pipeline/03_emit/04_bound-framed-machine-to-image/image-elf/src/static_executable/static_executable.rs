@@ -65,7 +65,7 @@ pub fn emit_elf_executable(mut image: FinalImage) -> Result<ExecutableImageOutpu
         return Err(Diagnostic::error(message)
             .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
     }
-    let sections = plan_elf_sections(&image);
+    let sections = plan_elf_sections(&image)?;
     let layout = sections.final_image_layout();
     let entry_address = elf_entry_address(&image, sections.text_address)?;
 
