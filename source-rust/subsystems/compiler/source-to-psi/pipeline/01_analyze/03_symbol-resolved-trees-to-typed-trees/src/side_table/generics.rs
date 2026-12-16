@@ -114,15 +114,33 @@ pub(super) fn generic_bindings_for_owner(
     owner_symbol: u32,
     type_arguments: &[u32],
 ) -> Vec<(u32, TypeId)> {
+    let owner_entries: Vec<&GenericParamEntry> = generic_params
+        .iter()
+        .filter(|entry| entry.owner_symbol == owner_symbol)
+        .collect();
+    let const_count = owner_entries.iter().filter(|entry| entry.is_const).count();
+    let align_to_const_only =
+        type_arguments.len() < owner_entries.len() && type_arguments.len() == const_count;
     let mut bindings = Vec::new();
-    for entry in generic_params {
-        if entry.owner_symbol != owner_symbol {
-            continue;
-        }
+    let mut const_cursor = 0usize;
+    for entry in owner_entries {
         let Some(param_symbol) = entry.param_symbol else {
+            if entry.is_const {
+                const_cursor += 1;
+            }
             continue;
         };
-        if let Some(&arg_raw) = type_arguments.get(entry.param_index as usize)
+        let arg_index = if align_to_const_only {
+            if !entry.is_const {
+                continue;
+            }
+            let idx = const_cursor;
+            const_cursor += 1;
+            idx
+        } else {
+            entry.param_index as usize
+        };
+        if let Some(&arg_raw) = type_arguments.get(arg_index)
             && let Some(arg_type) = TypeId::new(arg_raw)
         {
             bindings.push((param_symbol.raw(), arg_type));
@@ -371,6 +389,40 @@ fn infer_generic_bindings_bounded(
                     owner_symbol,
                     f_elem,
                     a_elem,
+                    bindings,
+                    depth + 1,
+                );
+            }
+        }
+        TypeKind::Machine
+            if actual_row.kind == TypeKind::Machine
+                && formal_row.data_second == actual_row.data_second =>
+        {
+            let f_params = pool.arguments_slice(formal_row.data_first, formal_row.data_second);
+            let a_params = pool.arguments_slice(actual_row.data_first, actual_row.data_second);
+            for (&f_raw, &a_raw) in f_params.iter().zip(a_params.iter()) {
+                if let (Some(fp), Some(ap)) = (TypeId::new(f_raw), TypeId::new(a_raw)) {
+                    infer_generic_bindings_bounded(
+                        pool,
+                        generic_params,
+                        owner_symbol,
+                        fp,
+                        ap,
+                        bindings,
+                        depth + 1,
+                    );
+                }
+            }
+            if let (Some(fr), Some(ar)) = (
+                TypeId::new(formal_row.data_third),
+                TypeId::new(actual_row.data_third),
+            ) {
+                infer_generic_bindings_bounded(
+                    pool,
+                    generic_params,
+                    owner_symbol,
+                    fr,
+                    ar,
                     bindings,
                     depth + 1,
                 );
