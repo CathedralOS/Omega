@@ -8,6 +8,7 @@ use {canonical_native_pipeline}/canonical_native_pipeline.omg as native;
 use {canonical_native_pipeline}/psiart_to_canonical_native.omg as psiart_bridge;
 use application_image.omg as application;
 use {psi_verify}/verify.omg;
+use {psi_verify}/refusals.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publisher;
@@ -192,11 +193,11 @@ public machine test_refuses_unsupported_target_after_psi_publish(
 // Each target supplies its own installed declaration, application, service
 // surface and physical digest. Calling requests are still test fixtures.
 machine prepare_saved_targets(
-    buffers: @mutable SourceToNativeTestBuffers
+    buffers: @mutable SourceToNativeTestBuffers,
+    source: @[u8]
 ) -> u64
     crashes? Trap
 {
-    let source: @[u8] = "machine main() {}";
     require_ok(|frontend|::parse_through_check_text(source, @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     let checked: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
@@ -281,7 +282,7 @@ public machine test_hosted_policy_identities(
     satisfies SourceToNativeTests::run
     crashes? Trap
 {
-    require_ok(prepare_saved_targets(buffers) == 1);
+    require_ok(prepare_saved_targets(buffers, "machine main() {}") == 1);
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
     mutable sources: |seed|::EntryContractSeeds;
@@ -460,7 +461,7 @@ public machine test_checked_saved_application_refusals(
     satisfies SourceToNativeTests::run
     crashes? Trap
 {
-    let entry_machine_id: u64 = prepare_saved_targets(buffers);
+    let entry_machine_id: u64 = prepare_saved_targets(buffers, "machine main() {}");
     let missing: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
     require_ok(|application|::verify_portable_application(missing, |target_profile_mod|::PROFILE_LINUX_X64, @mutable buffers.application_workspace) in |application|::Outcome::MissingEntryContract);
     require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
@@ -482,11 +483,12 @@ public machine test_checked_saved_application_refusals(
 }
 
 machine retain_saved_targets(
-    buffers: @mutable SourceToNativeTestBuffers
+    buffers: @mutable SourceToNativeTestBuffers,
+    source: @[u8]
 )
     crashes? Trap
 {
-    let entry_machine_id: u64 = prepare_saved_targets(buffers);
+    let entry_machine_id: u64 = prepare_saved_targets(buffers, source);
     require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
     let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
     let publication: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry_machine_id);
@@ -518,7 +520,7 @@ public machine test_checked_saved_application_inspection(
     satisfies SourceToNativeTests::run
     crashes? Trap
 {
-    retain_saved_targets(buffers);
+    retain_saved_targets(buffers, "machine main() {}");
     let bytes: @[u8] = retained_bytes(@buffers.retained);
     require_ok(|application|::inspect_saved_application(bytes, buffers.retained.manifest, @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
     buffers.image_output[0] = 33;
@@ -532,13 +534,71 @@ public machine test_checked_saved_application_inspection(
     require_ok(buffers.image_output[0] == 33);
 }
 
+// Both comparisons publish the same installed application. Keep this
+// group selectable for interpreter runs with a larger work allowance.
+public trait SavedLocalStorageTests {
+    machine run(
+        buffers: @mutable SourceToNativeTestBuffers
+    )
+        crashes? Trap;
+}
+
+machine local_case_source(
+) -> @[u8] {
+    "data Choice { case One; case Two; } machine main() { let x: Choice = Choice::One; }"
+}
+
+public machine test_local_case_requires_named_host_policy(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SavedLocalStorageTests::run
+    crashes? Trap
+{
+    let entry: u64 = prepare_saved_targets(buffers, local_case_source());
+    require_ok(|entry_fixture|::add_installed_calling(@mutable buffers.application_workspace.publication.publication.input));
+    let publication: |frontend|::ApplicationPublication = publish_saved_targets(buffers, entry);
+    let length: u64 = publication.written;
+    transition length <= buffers.application_workspace.artifact.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let bytes: @[u8] = @buffers.application_workspace.artifact[..length];
+            let generic: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+            require_ok(|verify|::verify_psiart_v4_module(bytes, @generic, @mutable buffers.application_workspace.verification) in |refusals|::ArtifactVerifyOutcome::Refused);
+            mutable contained: |verify|::PsiVerifyPolicy = |verify|::default_contained_verify_policy();
+            contained.entry = |verify|::target_entry("linux_x86_64");
+            require_ok(|verify|::verify_psiart_v4_module(bytes, @contained, @mutable buffers.application_workspace.verification) in |refusals|::ArtifactVerifyOutcome::Refused);
+        }
+    }
+}
+
+public machine test_checked_saved_application_with_local_case(
+    buffers: @mutable SourceToNativeTestBuffers
+)
+    satisfies SavedLocalStorageTests::run
+    crashes? Trap
+{
+    let linux: u8 = |target_profile_mod|::PROFILE_LINUX_X64;
+    retain_saved_targets(buffers, local_case_source());
+    let bytes: @[u8] = retained_bytes(@buffers.retained);
+    require_ok(|application|::emit_saved_application(
+        bytes,
+        buffers.retained.manifest,
+        linux,
+        @mutable buffers.application_workspace,
+        @mutable buffers.image_output[..]
+    ) in |application|::Outcome::Ready);
+    require_ok(buffers.image_output[0] == 127 && buffers.image_output[1] == 69 && buffers.image_output[2] == 76 && buffers.image_output[3] == 70);
+}
+
 public machine test_checked_saved_application_targets(
     buffers: @mutable SourceToNativeTestBuffers
 )
     satisfies SourceToNativeTests::run
     crashes? Trap
 {
-    retain_saved_targets(buffers);
+    retain_saved_targets(buffers, "machine main() {}");
     let bytes: @[u8] = retained_bytes(@buffers.retained);
     require_ok(|application|::emit_saved_application(
         bytes,
@@ -1013,7 +1073,7 @@ public machine test_unbound_saved_psi_has_no_alpha_entry(
     crashes? Trap
 {
     let slot: |target_profile_mod|::EntrySlotInfo = |target_profile_mod|::profile_program_entry_slot(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP);
-    retain_saved_targets(buffers);
+    retain_saved_targets(buffers, "machine main() {}");
     require_ok(|application|::emit_saved_application(
         retained_bytes(@buffers.retained),
         buffers.retained.manifest,
