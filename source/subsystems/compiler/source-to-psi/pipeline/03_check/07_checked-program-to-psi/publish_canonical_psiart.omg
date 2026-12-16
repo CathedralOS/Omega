@@ -1091,9 +1091,26 @@ machine capture_field(
     }
 }
 
-// A root replacement uses the same operation as a field replacement,
-// with an empty path. Keep the original destination across control flow.
+// Indexed scalar stores and structural replacements both address the
+// complete destination path. A scalar carries a value ID, never a place.
+machine element_value(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    workspace: @CanonicalPsiPublishWorkspace,
+    slot: u64,
+    inst: |lowered_ir|::LoweredInst
+) -> u64 {
+    let id: u64 = inst.imm_u64;
+    let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id);
+    transition {
+        id == 0 || id > slot || id > program.insts.length || id > workspace.val_remap.length || id > workspace.val_types.length -> 0,
+        program.insts[id - 1].type_id != inst.type_id || !|scalar_body|::same_type(scalar, workspace.val_types[id - 1]) -> 0,
+        _ -> workspace.val_remap[id - 1]
+    }
+}
+
 machine emit_replacement(
+    typed: @|typed_table|::TypedSyntaxSideTable,
     program: @|lowered_ir|::LoweredProgram,
     slot: u64,
     destination: u64,
@@ -1103,34 +1120,48 @@ machine emit_replacement(
 ) -> MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS
 {
-    let replacement: u64 = replacement_place(program, workspace, slot, program.insts[slot]);
+    let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    let scalar: bool = inst.op == |lowered_ir|::OP_INDEX_WRITE && !|projection|::nominal(@typed.pool, inst.type_id);
+    let replacement: u64 = match scalar {
+        true -> element_value(typed, program, workspace, slot, inst),
+        false -> replacement_place(program, workspace, slot, inst)
+    };
     let first: u64 = workspace.input.path_seg_count;
     let argument: u64 = workspace.input.struct_arg_count;
     let index: u64 = workspace.input.struct_op_count;
     let target: u64 = workspace.input.op_count;
     transition {
-        destination == 0 || replacement == 0 || replacement == destination -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
-        argument >= workspace.input.struct_args.length || index >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
+        destination == 0 || replacement == 0 || (!scalar && replacement == destination) -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+        (!scalar && argument >= workspace.input.struct_args.length) || index >= workspace.input.struct_ops.length || target >= workspace.input.ops.length ->
             block_state_error(CANONICAL_PUB_CAPACITY),
         path.count > 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || path.count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first || !|projection|::append_path(path, @mutable workspace.input, path.count, false) ->
             block_state_error(CANONICAL_PUB_CAPACITY),
         _ -> {
-            workspace.input.struct_args[argument] = |canonical_publish|::PublishedStructArg {
-                place_id: replacement,
-                access: |declaration|::ACCESS_OWNED,
-                ..
-            };
-            workspace.input.struct_arg_count = argument + 1;
-            workspace.input.struct_ops[index] = |canonical_publish|::PublishedStructOp {
-                op_tag: |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE,
+            mutable operation: |canonical_publish|::PublishedStructOp = |canonical_publish|::PublishedStructOp {
                 result_kind: |block_wire|::TAG_OP_RESULT_UNIT,
                 id_a: destination,
                 first_a: first as u32,
                 count_a: path.count as u32,
-                first_b: argument as u32,
-                count_b: 1,
                 ..
             };
+            match scalar {
+                true -> {
+                    operation.op_tag = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
+                    operation.id_b = replacement;
+                },
+                false -> {
+                    workspace.input.struct_args[argument] = |canonical_publish|::PublishedStructArg {
+                        place_id: replacement,
+                        access: |declaration|::ACCESS_OWNED,
+                        ..
+                    };
+                    workspace.input.struct_arg_count = argument + 1;
+                    operation.op_tag = |stores|::OP_STORE_STRUCTURAL_FIELD_REPLACE;
+                    operation.first_b = argument as u32;
+                    operation.count_b = 1;
+                }
+            };
+            workspace.input.struct_ops[index] = operation;
             workspace.input.struct_op_count = index + 1;
             workspace.input.ops[target] = |scalar_body|::ScalarOperation {
                 id: state.next_op_id,
@@ -1198,7 +1229,7 @@ machine emit_projection(
                 !aggregate && |storage|::fixed_storage_scalar(inst.type_id) == |typed_table|::TYPE_NONE -> block_state_error(CANONICAL_PUB_UNSUPPORTED_TYPE),
                 write && (|typed_table|::type_kind(@typed.pool, source) != |typed_table|::TY_KIND_REFERENCE || |typed_table|::type_data_b(@typed.pool, source) != |typed_table|::REF_ACCESS_MUTABLE) && !writable_record_root(program, program.insts[root], place, workspace) ->
                     invalid,
-                aggregate -> emit_replacement(program, slot, place, @path, state, workspace),
+                aggregate -> emit_replacement(typed, program, slot, place, @path, state, workspace),
                 write && ((inst.arg_b as u64) > slot || stored == 0 || !|scalar_body|::same_type(scalar, lookup_remapped_type(@workspace.val_types[..], inst.arg_b))) ->
                     invalid,
                 count > 16 || first > |canonical_publish|::CANONICAL_MAX_PATH_SEGS || count > |canonical_publish|::CANONICAL_MAX_PATH_SEGS - first ->
@@ -1309,7 +1340,7 @@ machine emit_selected_element(
                 place == 0 -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
                 inst.op == |lowered_ir|::OP_INDEX_WRITE -> {
                     transition borrowed || writable_record_root(program, base, place, workspace) {
-                        true -> emit_replacement(program, slot, place, @path, state, workspace),
+                        true -> emit_replacement(typed, program, slot, place, @path, state, workspace),
                         false -> block_state_error(CANONICAL_PUB_INVALID_OPERAND)
                     }
                 },
@@ -1383,7 +1414,7 @@ machine emit_array_access(
                 extent == 0 || inst.type_id == |typed_table|::TYPE_NONE || |typed_table|::type_kind(@typed.pool, collection) != |typed_table|::TY_KIND_ARRAY ->
                     invalid,
                 record && |typed_table|::type_data_a(@typed.pool, collection) != inst.type_id -> invalid,
-                !record && (inst.op == |lowered_ir|::OP_INDEX_WRITE || fixed_scalar_element(typed, collection) != inst.type_id) -> invalid,
+                !record && fixed_scalar_element(typed, collection) != inst.type_id -> invalid,
                 selector == 0 || !is_local_integer(ty) || (fixed && index.imm_u64 >= extent) -> invalid,
                 index.op == |lowered_ir|::OP_CONST_INTEGER128 && (index.arg_a != 0 || index.arg_b != 0) -> invalid,
                 !fixed && !|canonical_publish|::canonical_push_runtime_index_seal_with_facts(@mutable workspace.input, state.machine_id, state.next_obligation_id, selector, ty, extent, fact) ->
@@ -1809,7 +1840,7 @@ machine emit_place(
                                 home.storage == 0 || home.storage != place.storage -> invalid,
                                 _ -> {
                                     let root: |projection|::Projection = |projection|::Projection { .. };
-                                    emit_replacement(program, slot, |projection|::whole(home), @root, next, workspace)
+                                    emit_replacement(typed, program, slot, |projection|::whole(home), @root, next, workspace)
                                 }
                             }
                         }
