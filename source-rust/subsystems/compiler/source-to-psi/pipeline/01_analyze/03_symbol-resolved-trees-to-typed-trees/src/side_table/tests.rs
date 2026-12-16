@@ -565,7 +565,9 @@ fn types_traits_conformances_domains_slices_and_arrays_end_to_end() {
 
 #[test]
 fn checks_trait_coherence_missing_methods_and_signature_mismatches() {
-    let duplicate_conformance = "
+    // Per `wiki/spec/language/conformances.md#declaration-and-selection`, distinct named
+    // conformances may satisfy the same trait application with different machines.
+    let distinct_named_conformances = "
         data Item { value: i32; }
         trait Measure<T> {
             machine score(item: @T) -> i32;
@@ -577,13 +579,12 @@ fn checks_trait_coherence_missing_methods_and_signature_mismatches() {
             machine score(item: @Item) -> i32 { item.value + 1 }
         }
     ";
-    let dup = parse_resolve_and_type(duplicate_conformance);
+    let named = parse_resolve_and_type(distinct_named_conformances);
     assert!(
-        dup.refusals()
-            .iter()
-            .any(|r| r.kind == TypeRefusalKind::ContractMismatch),
-        "expected ContractMismatch for duplicate conformance, got {:?}",
-        dup.refusals()
+        named.is_ok(),
+        "distinct named conformances for the same trait application are valid per spec; stage02={:?}, stage03={:?}",
+        named.resolved.refusals(),
+        named.refusals()
     );
 
     let missing_method = "
@@ -783,6 +784,74 @@ fn types_collection_length_and_domain_entry_exit_casts() {
     assert!(
         typed.is_ok(),
         "slice/array .length and domain entry/exit casts should type cleanly; stage02={:?}, stage03={:?}",
+        typed.resolved.refusals(),
+        typed.refusals()
+    );
+}
+
+#[test]
+fn types_named_conformance_coherence_and_member_selectors() {
+    let source = "
+        data CombineOperation = machine(left: u64, right: u64) -> u64;
+
+        trait WeightedCombine {
+            machine combine(left: u64, right: u64) -> u64;
+        }
+
+        UnitCombine satisfies WeightedCombine {
+            machine combine(left: u64, right: u64) -> u64 {
+                left + right
+            }
+        }
+
+        OtherCombine satisfies WeightedCombine {
+            machine combine(left: u64, right: u64) -> u64 {
+                right + left
+            }
+        }
+
+        machine main() -> u64 {
+            let first: CombineOperation = UnitCombine::combine;
+            let second: CombineOperation = OtherCombine::combine;
+            first(60u64, 40u64) + second(60u64, 40u64)
+        }
+    ";
+    let typed = parse_resolve_and_type(source);
+    assert!(
+        typed.is_ok(),
+        "distinct named conformances and conformance member selectors should type cleanly; stage02={:?}, stage03={:?}",
+        typed.resolved.refusals(),
+        typed.refusals()
+    );
+}
+
+#[test]
+fn types_range_slicing_generic_index_bounds_and_discard_assignments() {
+    let source = "
+        data Record { key: u64; }
+
+        public machine read_array<'backing, Element [copy], const Extent: u64, Index>(
+            items: @'backing [Element; Extent], index: Index
+        ) -> Element
+        reaches none
+        requires 0 <= index && index < Extent;
+
+        machine count(records: @[Record]) -> u64 {
+            records.length
+        }
+
+        machine main() -> u64 {
+            let records: [Record; 2] = [Record { key: 1 }, Record { key: 2 }];
+            _ = count(@records[..]);
+            let prefix: u64 = count(records[..1]);
+            let suffix: u64 = count(records[1..]);
+            prefix + suffix
+        }
+    ";
+    let typed = parse_resolve_and_type(source);
+    assert!(
+        typed.is_ok(),
+        "range slicing, generic index bounds, and discard assignments should type cleanly; stage02={:?}, stage03={:?}",
         typed.resolved.refusals(),
         typed.refusals()
     );

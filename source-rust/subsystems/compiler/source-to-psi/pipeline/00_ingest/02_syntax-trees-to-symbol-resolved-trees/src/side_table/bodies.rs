@@ -1575,6 +1575,24 @@ fn resolve_static_machine_argument(
     }
 }
 
+fn is_discard_assignment_target(
+    syntax: &syntax_trees::SyntaxTrees,
+    target: ExpressionHandle,
+) -> bool {
+    if !target.is_valid() {
+        return false;
+    }
+    let ExpressionNode::Name {
+        members,
+        application: None,
+    } = syntax.expressions.expression(target)
+    else {
+        return false;
+    };
+    let path_members = syntax.expressions.identifier_path_members(*members);
+    path_members.len() == 1 && path_members[0].as_str(syntax) == "_"
+}
+
 fn resolve_statement(
     program: &mut ResolvedSyntaxProgram,
     symbols: &mut SideTableSymbolIndex,
@@ -1632,7 +1650,9 @@ fn resolve_statement(
             }
         }
         StatementNode::Assignment(assign) => {
-            resolve_expression(program, symbols, scope, source_id, assign.target, false);
+            if !is_discard_assignment_target(&program.ast, assign.target) {
+                resolve_expression(program, symbols, scope, source_id, assign.target, false);
+            }
             resolve_expression(program, symbols, scope, source_id, assign.value, false);
         }
         StatementNode::Call(call) => {

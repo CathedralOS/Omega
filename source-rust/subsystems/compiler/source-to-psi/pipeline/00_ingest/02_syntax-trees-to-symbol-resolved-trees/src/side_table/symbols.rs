@@ -50,6 +50,7 @@ pub(crate) enum SideTableSymbolKind {
     Conformance = 25,
     Measure = 26,
     GenericConstParam = 27,
+    FixedCore = 28,
 }
 
 impl SideTableSymbolKind {
@@ -69,6 +70,7 @@ impl SideTableSymbolKind {
                 | Self::Capability
                 | Self::GenericParam
                 | Self::GenericConstParam
+                | Self::FixedCore
         );
         let is_value = matches!(
             self,
@@ -84,9 +86,13 @@ impl SideTableSymbolKind {
                 | Self::TypeAlias
                 | Self::Trait
                 | Self::BuiltinFunction
+                | Self::FixedCore
         );
         let is_domain = matches!(self, Self::Domain);
-        let is_mathematical = matches!(self, Self::MathematicalDefinition | Self::Proposition);
+        let is_mathematical = matches!(
+            self,
+            Self::MathematicalDefinition | Self::Proposition | Self::FixedCore
+        );
 
         ((namespace_mask & NS_TYPE) != 0 && is_type)
             || ((namespace_mask & NS_VALUE) != 0 && is_value)
@@ -525,10 +531,12 @@ impl SideTableSymbolIndex {
             );
         }
 
-        // Otherwise resolve head in type/value/module scope, then walk members.
-        let Some(mut current) =
-            self.lexical_candidate(scope, raw_head, NS_TYPE | NS_VALUE | NS_DOMAIN)
-        else {
+        // Otherwise resolve head in type/value/module/conformance scope, then walk members.
+        let Some(mut current) = self.lexical_candidate(
+            scope,
+            raw_head,
+            NS_TYPE | NS_VALUE | NS_DOMAIN | NS_CONFORMANCE,
+        ) else {
             return QualifiedNameLookup::NotFound;
         };
 
@@ -538,7 +546,7 @@ impl SideTableSymbolIndex {
             let mask = if is_last {
                 final_namespace_mask
             } else {
-                NS_TYPE | NS_VALUE
+                NS_TYPE | NS_VALUE | NS_CONFORMANCE
             };
             let lookup_parent = self.follow_alias_target(current);
             let Some(segment_name_id) = self.names.lookup(segment) else {
@@ -597,7 +605,7 @@ impl SideTableSymbolIndex {
             let mask = if is_last {
                 final_namespace_mask
             } else {
-                NS_TYPE | NS_VALUE
+                NS_TYPE | NS_VALUE | NS_CONFORMANCE
             };
             let lookup_parent = self.follow_alias_target(current);
             let Some(segment_name_id) = self.names.lookup(segment) else {
