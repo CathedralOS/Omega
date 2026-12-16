@@ -152,7 +152,7 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
     let synthetic_base = concat!(
         "# omega-bench-results/1\n",
         "W\tsynth\thost\tcheck\t3\tPASS\t100000000\t90000000\t104857600\t10\t5\t0\t2\t1\t4\n",
-        "S\tsynth\tProduct (source)\tPsi 05: PreparedTypedTrees -> LoweredProgram\t10000\t1\t1000\tprepared_bodies\t5000\tlowered_instructions\n",
+        "S\tsynth\tProduct (source)\tPsi 05: PreparedSideTable -> LoweredProgram\t10000\t1\t1000\tprepared_bodies\t5000\tlowered_instructions\n",
         "S\tsynth\tProduct (source)\tPsi 06: LoweredProgram -> CheckedProgram\t20000\t1\t5000\tlowered_instructions\t5000\tchecked_instructions\n",
         "S\tsynth\tProduct (source)\tless volume\t10000\t1\t1000\tnodes\t1\toutput\n",
         "S\tsynth\tProduct (source)\thigher throughput\t10000\t1\t1000\tnodes\t1\toutput\n",
@@ -162,7 +162,7 @@ fn tools_bench_psi_runner_lists_runs_floor_and_diffs() {
     let synthetic_cand = concat!(
         "# omega-bench-results/1\n",
         "W\tsynth\thost\tcheck\t3\tPASS\t150000000\t140000000\t125829120\t15\t8\t0\t2\t1\t4\n",
-        "S\tsynth\tProduct (source)\tPsi 05: PreparedTypedTrees -> LoweredProgram\t15000\t1\t1500\tprepared_bodies\t7500\tlowered_instructions\n",
+        "S\tsynth\tProduct (source)\tPsi 05: PreparedSideTable -> LoweredProgram\t15000\t1\t1500\tprepared_bodies\t7500\tlowered_instructions\n",
         "S\tsynth\tProduct (source)\tPsi 06: LoweredProgram -> CheckedProgram\t30000\t1\t5000\tlowered_instructions\t5000\tchecked_instructions\n",
         "S\tsynth\tProduct (source)\tless volume\t6000\t1\t600\tnodes\t1\toutput\n",
         "S\tsynth\tProduct (source)\thigher throughput\t6000\t1\t1000\tnodes\t1\toutput\n",

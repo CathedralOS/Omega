@@ -399,4 +399,61 @@ mod tests {
             32
         );
     }
+
+    #[test]
+    fn observe_build_from_side_tables_marks_used_and_unused_build_imports() {
+        let build_id = SourceId(0);
+        let files = crate::source_inputs::SourceMap::from_files(vec![SourceFile {
+            source_id: build_id,
+            path: PathBuf::from("build.omg"),
+            package_root: PathBuf::from("."),
+            source: Arc::from(
+                "use helper.omg as helper;\nuse unused.omg as unused;\nmachine build_entry() -> u64 reaches none { |helper|::value() }\n",
+            ),
+            origin: SourceOrigin::User,
+            package_identity: None,
+            resolution_stratum: SourceResolutionStratum::Base,
+            dependency_scope: DependencyScope::Build,
+        }]);
+        let stage = ParsedStageSources::parse(Arc::new(files), vec![build_id], Vec::new())
+            .expect("Build stage sources parse");
+
+        let syntax = stage.syntax.trees.as_ref();
+        let dense_index = syntax_trees::DenseSyntaxIndex::from_trees(syntax);
+        let mut prepared = prepared_source::side_table::PreparedSideTable::default();
+        // Register `build_entry` as prepared/specialized without touching TypedTrees.
+        for &handle in syntax.root_item_handles() {
+            if let Item::Machine(machine) = syntax.root_item(handle)
+                && machine.name.as_str(syntax) == "build_entry"
+            {
+                let slot = dense_index
+                    .items
+                    .slot_index(handle)
+                    .expect("machine item slot");
+                prepared
+                    .specs
+                    .push(prepared_source::side_table::SpecializationEntry {
+                        declaration_symbol_id: 1,
+                        declaration_index: slot,
+                        is_nested: false,
+                        type_args: prepared_source::side_table::DenseSliceRange::default(),
+                        key_hash: 0,
+                        body_expression_base: 0,
+                        body_expression_count: 0,
+                        specialized_types: prepared_source::side_table::DenseSliceRange::default(),
+                        specialized_symbols: prepared_source::side_table::DenseSliceRange::default(
+                        ),
+                        specialized_coercions:
+                            prepared_source::side_table::DenseSliceRange::default(),
+                        specialized_consts: prepared_source::side_table::DenseSliceRange::default(),
+                    });
+            }
+        }
+
+        let mut advisories = FileImportAdvisories::default();
+        advisories.observe_build_from_side_tables(&stage, &dense_index, &prepared);
+        let warnings = advisories.warnings();
+        assert_eq!(warnings.len(), 1, "only `unused` should warn: {warnings:?}");
+        assert!(warnings[0].message.contains("unused file import `unused`"));
+    }
 }
