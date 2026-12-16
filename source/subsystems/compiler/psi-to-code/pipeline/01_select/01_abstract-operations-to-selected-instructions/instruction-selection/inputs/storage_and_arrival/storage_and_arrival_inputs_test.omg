@@ -1,5 +1,6 @@
 use storage_and_arrival_inputs.omg as sa;
 use storage_origin_input.omg as soi;
+use primitive_local_input.omg as pli;
 
 public trait StorageAndArrivalInputsTests {
     machine run()
@@ -584,4 +585,238 @@ public machine test_storage_origin_csr_bfs_and_dfs_parity()
     );
     assert_true(!wide_ref.resolved && wide_ref.unknown_storage_hit);
     assert_true(!wide_csr.resolved && wide_csr.unknown_storage_hit);
+}
+
+public machine test_primitive_local_codecs_and_read_geometry()
+    satisfies StorageAndArrivalInputsTests::run
+    crashes? Trap
+{
+    // Primitive local lookup: unique valid Unrestricted passes; duplicate or non-Unrestricted fails closed.
+    let locals: [|pli|::PrimitiveLocalCand; 4] = [
+        |pli|::PrimitiveLocalCand {
+            operation_id: 10u64,
+            place_id: 1u64,
+            structural_type: 100u64,
+            scalar_tag: 64u64,
+            shape_bytes: 8u32,
+            shape_align: 8u16,
+            is_establish_primitive_local: true,
+            has_scalar_result: false,
+            multiplicity: |sa|::MULT_UNRESTRICTED,
+            qual_establishments_empty: true,
+            projected_quals_empty: true,
+            claims_empty: true,
+            declares_op_result: true,
+            type_is_matching_primitive_scalar: true,
+            register_storage_shape_matches: true
+        },
+        |pli|::PrimitiveLocalCand {
+            operation_id: 11u64,
+            place_id: 2u64,
+            structural_type: 101u64,
+            scalar_tag: 64u64,
+            shape_bytes: 8u32,
+            shape_align: 8u16,
+            is_establish_primitive_local: true,
+            has_scalar_result: false,
+            multiplicity: |sa|::MULT_AFFINE,
+            qual_establishments_empty: true,
+            projected_quals_empty: true,
+            claims_empty: true,
+            declares_op_result: true,
+            type_is_matching_primitive_scalar: true,
+            register_storage_shape_matches: true
+        },
+        |pli|::PrimitiveLocalCand {
+            operation_id: 12u64,
+            place_id: 3u64,
+            structural_type: 102u64,
+            scalar_tag: 64u64,
+            shape_bytes: 8u32,
+            shape_align: 8u16,
+            is_establish_primitive_local: true,
+            has_scalar_result: false,
+            multiplicity: |sa|::MULT_UNRESTRICTED,
+            qual_establishments_empty: true,
+            projected_quals_empty: true,
+            claims_empty: true,
+            declares_op_result: true,
+            type_is_matching_primitive_scalar: true,
+            register_storage_shape_matches: true
+        },
+        |pli|::PrimitiveLocalCand {
+            operation_id: 13u64,
+            place_id: 3u64,
+            structural_type: 102u64,
+            scalar_tag: 64u64,
+            shape_bytes: 8u32,
+            shape_align: 8u16,
+            is_establish_primitive_local: true,
+            has_scalar_result: false,
+            multiplicity: |sa|::MULT_UNRESTRICTED,
+            qual_establishments_empty: true,
+            projected_quals_empty: true,
+            claims_empty: true,
+            declares_op_result: true,
+            type_is_matching_primitive_scalar: true,
+            register_storage_shape_matches: true
+        }
+    ];
+    let l1: |pli|::OptPrimitiveLocal = |pli|::find_primitive_local(@locals[..], 1u64);
+    assert_true(l1.found && l1.operation_id == 10u64 && l1.shape_bytes == 8u32);
+    assert_true(!|pli|::find_primitive_local(@locals[..], 2u64).found);
+    assert_true(!|pli|::find_primitive_local(@locals[..], 3u64).found);
+
+    // read_parameter: sig_param first, else unique non-entry block arrival.
+    let sig_params: [|pli|::ParamRow; 2] = [
+        |pli|::ParamRow {
+            place_id: 20u64,
+            structural_type: 200u64,
+            access: |sa|::ACCESS_SHARED_BORROW
+        },
+        |pli|::ParamRow {
+            place_id: 21u64,
+            structural_type: 201u64,
+            access: |sa|::ACCESS_WRITE_ONLY_BORROW
+        }
+    ];
+    let arrivals: [|pli|::BlockArrivalRow; 2] = [
+        |pli|::BlockArrivalRow {
+            block_id: 0u64,
+            place_id: 30u64,
+            structural_type: 300u64,
+            access: |sa|::ACCESS_SHARED_BORROW,
+            declares_block_param: true
+        },
+        |pli|::BlockArrivalRow {
+            block_id: 5u64,
+            place_id: 31u64,
+            structural_type: 301u64,
+            access: |sa|::ACCESS_MUTABLE_BORROW,
+            declares_block_param: true
+        }
+    ];
+    let op_results: [|pli|::OpResultRow; 1] = [|pli|::OpResultRow { place_id: 40u64, structural_type: 400u64, shape_kind: |pli|::SHAPE_ELEMENT_VIEW, ref_access: 0u64, ref_referent_type: 0u64 }];
+    assert_true(!|pli|::find_read_parameter(0u64, @sig_params[..], @arrivals[..], 30u64).found);
+    let rp31: |pli|::OptParam = |pli|::find_read_parameter(0u64, @sig_params[..], @arrivals[..], 31u64);
+    assert_true(rp31.found && rp31.structural_type == 301u64);
+
+    // Codec & fragment resolution.
+    let c_loc: |pli|::CodecResolution = |pli|::resolve_read_storage_codec(
+        0u64,
+        true,
+        true,
+        |pli|::READ_KIND_PRIMITIVE_SCALAR,
+        1u64,
+        @locals[..],
+        @sig_params[..],
+        @arrivals[..],
+        @op_results[..]
+    );
+    let c_proj: |pli|::CodecResolution = |pli|::resolve_read_storage_codec(
+        0u64,
+        true,
+        true,
+        |pli|::READ_KIND_PRIMITIVE_SCALAR,
+        20u64,
+        @locals[..],
+        @sig_params[..],
+        @arrivals[..],
+        @op_results[..]
+    );
+    let c_fld: |pli|::CodecResolution = |pli|::resolve_read_storage_codec(
+        0u64,
+        true,
+        true,
+        |pli|::READ_KIND_STRUCT_SCALAR_FIELD,
+        40u64,
+        @locals[..],
+        @sig_params[..],
+        @arrivals[..],
+        @op_results[..]
+    );
+    assert_true(c_loc.source_kind == |pli|::CODEC_FROM_SCALAR);
+    assert_true(c_proj.source_kind == |pli|::CODEC_PROJECTED_SCALAR && c_proj.root_type == 200u64);
+    assert_true(c_fld.source_kind == |pli|::CODEC_SCALAR_FIELD && c_fld.root_type == 400u64);
+
+    let f_fld: |pli|::FragmentsResolution = |pli|::resolve_read_storage_fragments(
+        0u64,
+        true,
+        |pli|::READ_KIND_STRUCT_SCALAR_FIELD,
+        40u64,
+        @sig_params[..],
+        @arrivals[..],
+        @op_results[..]
+    );
+    assert_true(f_fld.source_kind == |pli|::FRAGS_SCALAR_FIELD && f_fld.root_type == 400u64);
+
+    // read_geometry: ByteSequenceLength BorrowedView (+8), BoundedView (rejected), overflow (rejected).
+    mutable spec: |pli|::ReadGeometrySpec = |pli|::ReadGeometrySpec {
+        read_kind: |pli|::READ_KIND_BYTE_SEQ_LENGTH,
+        place_id: 20u64,
+        has_structural_signature: true,
+        has_scalar_result: true,
+        result_is_u64: true,
+        loaded_scalar_tag: 64u64,
+        loaded_is_callable: false,
+        storage_scalar_tag: 64u64,
+        storage_is_callable: false,
+        has_register_storage_shape: true,
+        is_wide_fixed_integer: false,
+        path_empty: true,
+        path_starts_with_referent: false,
+        indices_empty: true,
+        runtime_indices_match: true,
+        arg_access: |sa|::ACCESS_SHARED_BORROW,
+        has_ref_root_type: true,
+        storage_addr_geom_ok: true,
+        geom_byte_offset: 16u32,
+        geom_pointer_slot_count: 1u64,
+        descriptor_source_geom_ok: true,
+        geom_readable: true,
+        byte_carrier_kind: |pli|::CARRIER_BORROWED_VIEW,
+        length_byte_offset: 8u32,
+        elem_view_len_geom_ok: false,
+        expected_elem_len_offset: 0u32,
+        field_bytes_root_ok: false,
+        projected_byte_field_ok: false,
+        byte_field_length_offset: 0u32,
+        query_admits_result: false,
+        has_agg_home: false,
+        agg_home_type: 0u64,
+        primitive_read_geom_ok: true,
+        root_type_shape_kind: |pli|::SHAPE_OTHER,
+        root_ref_access: 0u64,
+        field_read_ok: true,
+        field_read_offset: 24u32
+    };
+    let g_bv: |pli|::ReadGeometryResult = |pli|::resolve_read_geometry(0u64, spec, @locals[..], @sig_params[..], @arrivals[..], @op_results[..]);
+    assert_true(g_bv.found && g_bv.byte_offset == 24u32 && g_bv.pointer_slot_count == 1u64);
+
+    spec.byte_carrier_kind = |pli|::CARRIER_BOUNDED_VIEW;
+    assert_true(!|pli|::resolve_read_geometry(0u64, spec, @locals[..], @sig_params[..], @arrivals[..], @op_results[..]).found);
+
+    spec.byte_carrier_kind = |pli|::CARRIER_BORROWED_VIEW;
+    spec.geom_byte_offset = 4294967290u32;
+    assert_true(!|pli|::resolve_read_geometry(0u64, spec, @locals[..], @sig_params[..], @arrivals[..], @op_results[..]).found);
+
+    // PrimitiveScalarRead: local place 1 returns offset 0; WriteOnlyBorrow param 21 fails closed.
+    spec.read_kind = |pli|::READ_KIND_PRIMITIVE_SCALAR;
+    spec.place_id = 1u64;
+    spec.geom_byte_offset = 16u32;
+    let g_loc: |pli|::ReadGeometryResult = |pli|::resolve_read_geometry(0u64, spec, @locals[..], @sig_params[..], @arrivals[..], @op_results[..]);
+    assert_true(g_loc.found && g_loc.byte_offset == 0u32 && g_loc.pointer_slot_count == 0u64);
+
+    spec.place_id = 21u64;
+    assert_true(!|pli|::resolve_read_geometry(0u64, spec, @locals[..], @sig_params[..], @arrivals[..], @op_results[..]).found);
+
+    // StructuralScalarFieldRead on ElementView op_result 40: SharedBorrow passes, Owned fails closed.
+    spec.read_kind = |pli|::READ_KIND_STRUCT_SCALAR_FIELD;
+    spec.place_id = 40u64;
+    spec.arg_access = |sa|::ACCESS_SHARED_BORROW;
+    let g_evf: |pli|::ReadGeometryResult = |pli|::resolve_read_geometry(0u64, spec, @locals[..], @sig_params[..], @arrivals[..], @op_results[..]);
+    assert_true(g_evf.found && g_evf.byte_offset == 24u32);
+
+    spec.arg_access = |sa|::ACCESS_OWNED;
+    assert_true(!|pli|::resolve_read_geometry(0u64, spec, @locals[..], @sig_params[..], @arrivals[..], @op_results[..]).found);
 }
