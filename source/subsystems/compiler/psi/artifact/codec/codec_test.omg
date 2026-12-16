@@ -8962,3 +8962,278 @@ public machine test_bounded_nonconstant_shift_left_seals(
         }
     }
 }
+
+public machine test_bitwise_mask_and_narrow_cast_guarantees(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies CanonicalPublishSealTests::run
+    crashes? Trap
+{
+    let u64_ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+    let u8_ty: |scalar|::ScalarType = |scalar|::unsigned_type(8);
+
+    // Positive 1: `val & 255u64` proves `ensures result <= 255u64`.
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let fn_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "mask_byte");
+    require_ok(fn_name < |canon|::CANONICAL_MAX_NAMES);
+    bufs.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        is_mutable: false
+    };
+    bufs.input.param_count = 1u64;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 255u64,
+        ..
+    };
+    bufs.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2u64,
+        result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+        kind: |scalar|::INTEGER_BITWISE_AND,
+        left: 1u64,
+        right: 3u64,
+        ..
+    };
+    bufs.input.op_count = 2u64;
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 2u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 4u64 },
+        ..
+    };
+    bufs.input.blocks.count = 1u64;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(31u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: fn_name,
+        name_len: 9u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.input.machine_count = 1u64;
+    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, false, true, 255u64);
+    let mask_ok: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(mask_ok.ok && mask_ok.written > 35u64);
+
+    // Negative twin 1: strict `< 255` cannot be proved from `& 255`.
+    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, true, true, 255u64);
+    let mask_strict_bad: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!mask_strict_bad.ok && mask_strict_bad.written == 0u64);
+
+    // Negative twin 2: `<= 254` cannot be proved from `& 255`.
+    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, false, true, 254u64);
+    let mask_too_small: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!mask_too_small.ok && mask_too_small.written == 0u64);
+
+    // Negative twin 3: lower bound `>= 1` cannot be proved from `& 255`.
+    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, false, false, 1u64);
+    let mask_lower_bad: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!mask_lower_bad.ok && mask_lower_bad.written == 0u64);
+
+    // Positive 2: `(val & 31u64) as u8 as u64` proves `ensures result <= 31u64`.
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let trunc_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "trunc_byte");
+    require_ok(trunc_name < |canon|::CANONICAL_MAX_NAMES);
+    bufs.input.params[0] = |canon|::PublishedParameter {
+        value: |scalar|::ScalarValue { id: 1u64, scalar_type: u64_ty },
+        is_mutable: false
+    };
+    bufs.input.param_count = 1u64;
+    bufs.input.ops[0] = |scalar|::ScalarOperation {
+        id: 1u64,
+        result: |scalar|::ScalarValue { id: 3u64, scalar_type: u64_ty },
+        kind: |scalar|::INTEGER_CONSTANT,
+        constant: 31u64,
+        ..
+    };
+    bufs.input.ops[1] = |scalar|::ScalarOperation {
+        id: 2u64,
+        result: |scalar|::ScalarValue { id: 4u64, scalar_type: u64_ty },
+        kind: |scalar|::INTEGER_BITWISE_AND,
+        left: 1u64,
+        right: 3u64,
+        ..
+    };
+    let cast_fact: |evidence|::OperandFact = |evidence|::OperandFact { has_bounds: true, lo_mag: 0u64, hi_mag: 31u64, .. };
+    require_ok(|canon|::canonical_push_exact_cast_seal(@mutable bufs.input, 1u64, 1u64, 4u64, u64_ty, u8_ty, cast_fact));
+    bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
+        op_tag: |sop_enc|::OP_INTEGER_EXACT_CAST,
+        result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+        id_a: 4u64,
+        id_b: 1u64,
+        ..
+    };
+    bufs.input.struct_op_count = 1u64;
+    bufs.input.ops[2] = |scalar|::ScalarOperation {
+        id: 3u64,
+        result: |scalar|::ScalarValue { id: 5u64, scalar_type: u8_ty },
+        kind: |canon|::OP_STRUCTURAL_DISPATCH,
+        constant: 0u64,
+        ..
+    };
+    bufs.input.ops[3] = |scalar|::ScalarOperation {
+        id: 4u64,
+        result: |scalar|::ScalarValue { id: 6u64, scalar_type: u64_ty },
+        kind: |scalar|::INTEGER_WIDEN,
+        left: 5u64,
+        ..
+    };
+    bufs.input.op_count = 4u64;
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 4u64,
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 6u64 },
+        ..
+    };
+    bufs.input.blocks.count = 1u64;
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(32u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: trunc_name,
+        name_len: 10u64,
+        first_param: 0u64,
+        param_count: 1u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 2u64, scalar_type: u64_ty },
+        ..
+    };
+    bufs.input.machine_count = 1u64;
+    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, false, true, 31u64);
+    let trunc_ok: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(trunc_ok.ok && trunc_ok.written > 35u64);
+
+    // Negative twin 4: `<= 30` cannot be proved from `(val & 31u64) as u8 as u64`.
+    |canon|::record_guarantee(@mutable bufs.input, 0u64, 2u64, 64u16, false, true, 30u64);
+    let trunc_bad: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!trunc_bad.ok && trunc_bad.written == 0u64);
+}
+
+public machine test_write_only_reference_return_and_access_isolation(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies CanonicalPublishSealTests::run
+    crashes? Trap
+{
+    |canon|::reset_publish_input(@mutable bufs.input);
+    let i32_cell: u64 = |canon|::scalar_storage_type(@mutable bufs.input, |scalar|::signed_type(32), false, 0u64);
+    require_ok(i32_cell != 0u64);
+    let write_ref_ty: u64 = |canon|::write_only_reference_type(@mutable bufs.input, i32_cell);
+    require_ok(write_ref_ty != 0u64);
+    let shared_ref_ty: u64 = |canon|::shared_scalar_reference_type(@mutable bufs.input, i32_cell);
+    require_ok(shared_ref_ty != 0u64);
+
+    // Negative twins: mismatched access between write-only and shared/mutable references must be refused.
+    require_ok(|canon|::establish_reference(
+        @mutable bufs.input,
+        1u64,
+        shared_ref_ty,
+        |canon|::PublishedStructArg {
+            place_id: 1u64,
+            access: |decl_tags|::ACCESS_WRITE_ONLY_BORROW,
+            ..
+        }
+    ) == 0u64);
+    require_ok(|canon|::establish_reference(
+        @mutable bufs.input,
+        1u64,
+        write_ref_ty,
+        |canon|::PublishedStructArg { place_id: 1u64, access: |decl_tags|::ACCESS_SHARED_BORROW, .. }
+    ) == 0u64);
+    require_ok(|canon|::establish_reference(
+        @mutable bufs.input,
+        1u64,
+        write_ref_ty,
+        |canon|::PublishedStructArg {
+            place_id: 1u64,
+            access: |decl_tags|::ACCESS_MUTABLE_BORROW,
+            ..
+        }
+    ) == 0u64);
+
+    // Positive: machine `lend_write(dest: @write i32) -> @write i32 { dest }` round-trips cleanly.
+    let fn_name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "lend_write");
+    require_ok(fn_name < |canon|::CANONICAL_MAX_NAMES);
+    let dest_param: u64 = |canon|::push_parameter_place(@mutable bufs.input, 0u64, i32_cell, |decl_tags|::ACCESS_WRITE_ONLY_BORROW, false);
+    require_ok(dest_param != 0u64);
+    require_ok(|canon|::push_parameter_order(@mutable bufs.input, true));
+    let res_place: u64 = |canon|::push_result_place(@mutable bufs.input);
+    require_ok(res_place != 0u64);
+    let ret_ref: u64 = |canon|::establish_reference(
+        @mutable bufs.input,
+        1u64,
+        write_ref_ty,
+        |canon|::PublishedStructArg {
+            place_id: dest_param,
+            access: |decl_tags|::ACCESS_WRITE_ONLY_BORROW,
+            ..
+        }
+    );
+    require_ok(ret_ref != 0u64);
+    bufs.input.blocks.rows[0] = |scalar|::ScalarBlock {
+        id: 1u64,
+        first_op: 0u64,
+        op_count: 1u64,
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
+    };
+    bufs.input.blocks.count = 1u64;
+    require_ok(|canon|::push_structural_return(@mutable bufs.input, 0u64, 1u64, ret_ref));
+    bufs.input.machines[0] = |canon|::PublishedMachineSpec {
+        package_key: sample_digest(33u8),
+        promises: |canon|::ScalarPromises { termination: true, .. },
+        id: 1u64,
+        name_start: fn_name,
+        name_len: 10u64,
+        first_block: 0u64,
+        block_count: 1u64,
+        entry_block: 1u64,
+        result: |scalar|::ScalarValue { id: 0u64, scalar_type: |scalar|::unit_result_type() },
+        result_kind: |contract|::MACHINE_RESULT_STRUCTURAL,
+        result_place_id: res_place,
+        result_structural_type: write_ref_ty,
+        result_multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+        first_structural_param: 0u32,
+        structural_param_count: 1u32,
+        first_param_order: 0u32,
+        param_order_count: 1u32,
+        first_structural_place: 0u32,
+        structural_place_count: 3u32,
+        first_block_ext: 0u32,
+        block_ext_count: 1u32,
+        ..
+    };
+    bufs.input.machine_count = 1u64;
+    let pub_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    let art_len: u64 = pub_res.written;
+    require_ok(pub_res.ok && art_len > 35u64 && art_len <= bufs.artifact.length);
+    let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
+    require_ok(decoded_env.status == |env|::ENV_OK && decoded_env.slices.marker == 4u16 && decoded_env.slices.has_publication);
+    let sem_start: u64 = decoded_env.slices.semantic_start;
+    let sem_len: u64 = decoded_env.slices.semantic_len;
+    require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[sem_start..sem_start + sem_len],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable tables
+    );
+    require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
+
+    // Negative twin: changing the parameter access to `@shared` while returning `@write` must be refused.
+    bufs.input.structural_params[0].access = |decl_tags|::ACCESS_SHARED_BORROW;
+    let mismatch_res: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(!mismatch_res.ok && mismatch_res.written == 0u64);
+}

@@ -3590,6 +3590,72 @@ public machine shared_reference_type(
     }
 }
 
+public machine write_only_reference_type(
+    input: @mutable CanonicalPublishInput,
+    target: u64
+) -> u64 {
+    let slot: u64 = input.structural_type_count;
+    transition {
+        target == 0 || target > slot || slot >= input.structural_types.length -> 0,
+        _ -> {
+            let row: PublishedStructuralTypeSpec = input.structural_types[target -1];
+            let start: u64 = row.name_start;
+            let size: u64 = row.name_len;
+            let valid_target: bool = row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR || row.shape_tag == |stype|::TAG_RECORD_PACKED || row.shape_tag == |stype|::TAG_SUM
+                || row.shape_tag == |stype|::TAG_FIXED_ARRAY;
+            transition {
+                row.id != target || !valid_target -> 0,
+                row.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && scalar_cell_width(input, target) == 0 -> 0,
+                size == 0 || start > input.name_pool.length || size > input.name_pool.length - start -> 0,
+                _ -> {
+                    mutable text: [u8; CANONICAL_MAX_NAMES];
+                    mutable writer: |identity|::Writer = |identity|::start();
+                    let wrap_named: bool = !row.has_type_coordinate && row.shape_tag != |stype|::TAG_FIXED_ARRAY && row.shape_tag != |stype|::TAG_PRIMITIVE_SCALAR;
+                    let prefix: @[u8] = match wrap_named {
+                        false -> "ref-write(",
+                        true -> "ref-write(named(name("
+                    };
+                    let suffix: @[u8] = match wrap_named {
+                        false -> ")",
+                        true -> ")))"
+                    };
+                    |identity|::append(@mutable text[..], @mutable writer, prefix);
+                    |identity|::append(@mutable text[..], @mutable writer, @input.name_pool[start..start + size]);
+                    |identity|::append(@mutable text[..], @mutable writer, suffix);
+                    let used: u64 = writer.length;
+                    transition writer.ok && used <= text.length {
+                        false -> 0,
+                        true -> {
+                            let name: u64 = push_name_bytes(input, @text[..used]);
+                            transition name < CANONICAL_MAX_NAMES {
+                                false -> 0,
+                                true -> {
+                                    input.structural_types[slot] = PublishedStructuralTypeSpec {
+                                        id: slot + 1,
+                                        name_start: name,
+                                        name_len: used,
+                                        multiplicity: |decl_tags|::MULTIPLICITY_AFFINE,
+                                        shape_tag: |stype|::TAG_REFERENCE,
+                                        has_type_coordinate: true,
+                                        no_code_affine_cleanup: true,
+                                        descriptor_cleanup: true,
+                                        target_type: target,
+                                        target_access: |decl_tags|::ACCESS_WRITE_ONLY_BORROW,
+                                        has_target_access: true,
+                                        ..
+                                    };
+                                    input.structural_type_count = slot + 1;
+                                    slot + 1
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A shared scalar view names the original cell type separately from the
 // referent. The offset is a ValueId, even for a view of the whole cell.
 public machine push_primitive_local(
@@ -3766,7 +3832,7 @@ public machine establish_reference(
     let first: u64 = input.struct_arg_count;
     transition {
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> 0,
-        source.place_id == 0 || source.seg_count != 0 || (source.access != |decl_tags|::ACCESS_MUTABLE_BORROW && source.access != |decl_tags|::ACCESS_SHARED_BORROW) || first >= input.struct_args.length ->
+        source.place_id == 0 || source.seg_count != 0 || (source.access != |decl_tags|::ACCESS_MUTABLE_BORROW && source.access != |decl_tags|::ACCESS_SHARED_BORROW && source.access != |decl_tags|::ACCESS_WRITE_ONLY_BORROW) || first >= input.struct_args.length ->
             0,
         input.structural_types[storage - 1].shape_tag != |stype|::TAG_REFERENCE || input.structural_types[storage - 1].target_access != source.access -> 0,
         _ -> {
@@ -8465,7 +8531,8 @@ machine validate_machine_effects_and_ranks(
                                 false -> 0
                             }
                         },
-                        literal(input, bound, row, value, row.op_count) -> incoming(input, spec, bound, target, targets, count, index + 1, true),
+                        literal(input, bound, row, value, row.op_count) || (!bound.literal_first && proved_unsigned_upper(input, bound.literal, bound.strict, row, value, row.op_count, bound.width)) ->
+                            incoming(input, spec, bound, target, targets, count, index + 1, true),
                         _ -> 0
                     }
                 }
@@ -8494,6 +8561,88 @@ machine validate_machine_effects_and_ranks(
                         op.constant == bound.literal -> !bound.strict,
                         bound.literal_first -> bound.literal < op.constant,
                         _ -> op.constant < bound.literal
+                    }
+                }
+            }
+        }
+
+        machine upper_fits(
+            candidate: u64,
+            limit: u64,
+            strict: bool
+        ) -> bool {
+            match candidate == limit {
+                true -> !strict,
+                false -> candidate < limit
+            }
+        }
+
+        machine const_upper_fits(
+            input: @CanonicalPublishInput,
+            limit: u64,
+            strict: bool,
+            row: |scalar|::ScalarBlock,
+            value: u64,
+            remaining: u64,
+            width: u16
+        ) -> bool
+            terminates by remaining
+        {
+            let slot: u64 = row.first_op +| (remaining -| 1);
+            transition {
+                remaining == 0 || slot >= input.op_count || slot >= input.ops.length -> false,
+                _ -> {
+                    let op: |scalar|::ScalarOperation = input.ops[slot];
+                    transition {
+                        op.result.id != value -> const_upper_fits(input, limit, strict, row, value, remaining - 1, width),
+                        op.kind != |scalar|::INTEGER_CONSTANT || op.constant_high != 0 || op.obligation != 0 -> false,
+                        !|scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(width)) -> false,
+                        width < 64 && (op.constant >>((width as u64) & 63u64)) != 0 -> false,
+                        _ -> upper_fits(op.constant, limit, strict)
+                    }
+                }
+            }
+        }
+
+        // Proves an unconditional unsigned upper bound (result <= limit or result < limit)
+        // from bitwise-AND against a literal mask, unsigned widening, or a sealed exact cast.
+        machine proved_unsigned_upper(
+            input: @CanonicalPublishInput,
+            limit: u64,
+            strict: bool,
+            row: |scalar|::ScalarBlock,
+            value: u64,
+            remaining: u64,
+            expected_width: u16
+        ) -> bool
+            terminates by remaining
+        {
+            let slot: u64 = row.first_op +| (remaining -| 1);
+            transition {
+                remaining == 0 || slot >= input.op_count || slot >= input.ops.length -> false,
+                _ -> {
+                    let op: |scalar|::ScalarOperation = input.ops[slot];
+                    transition {
+                        op.result.id != value -> proved_unsigned_upper(input, limit, strict, row, value, remaining - 1, expected_width),
+                        op.result.scalar_type.signed || op.result.scalar_type.width == 0 || op.result.scalar_type.width > 64 -> false,
+                        expected_width != 0 && !|scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(expected_width)) -> false,
+                        !|scalar|::same_type(op.result.scalar_type, |scalar|::unsigned_type(op.result.scalar_type.width)) -> false,
+                        op.kind == |scalar|::INTEGER_CONSTANT ->
+                            op.constant_high == 0 && op.obligation == 0 && (op.result.scalar_type.width == 64 || (op.constant >>((op.result.scalar_type.width as u64) & 63u64)) == 0)
+                                && upper_fits(op.constant, limit, strict),
+                        op.kind == |scalar|::INTEGER_BITWISE_AND ->
+                            op.obligation == 0 && (const_upper_fits(input, limit, strict, row, op.left, remaining - 1, op.result.scalar_type.width)
+                                || const_upper_fits(input, limit, strict, row, op.right, remaining - 1, op.result.scalar_type.width)),
+                        op.kind == |scalar|::INTEGER_WIDEN && op.obligation == 0 && op.left != 0 ->
+                            proved_unsigned_upper(input, limit, strict, row, op.left, remaining - 1, 0),
+                        op.kind == OP_STRUCTURAL_DISPATCH && op.constant < input.struct_op_count && op.constant < input.struct_ops.length -> {
+                            let sop: PublishedStructOp = input.struct_ops[op.constant];
+                            transition sop.op_tag == |sop_enc|::OP_INTEGER_EXACT_CAST && sop.id_a != 0 && sop.id_b != 0 {
+                                true -> proved_unsigned_upper(input, limit, strict, row, sop.id_a, remaining - 1, 0),
+                                false -> false
+                            }
+                        },
+                        _ -> false
                     }
                 }
             }
@@ -12968,7 +13117,7 @@ machine encode_semantic_module(
                 transition source.place_id == arg.place_id {
                     true ->
                         ty.target_type == source.structural_type && ty.target_access == source.access && arg.access == source.access && arg.seg_count == 0
-                            && (source.access == |decl_tags|::ACCESS_MUTABLE_BORROW || source.access == |decl_tags|::ACCESS_SHARED_BORROW),
+                            && (source.access == |decl_tags|::ACCESS_MUTABLE_BORROW || source.access == |decl_tags|::ACCESS_SHARED_BORROW || source.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW),
                     false -> matches_borrowed_param(input, ty, arg, param_slot + 1, remaining - 1)
                 }
             }
