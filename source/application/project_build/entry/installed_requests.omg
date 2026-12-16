@@ -50,7 +50,9 @@ public machine install(
     let count: u64 = companion.count;
     let last: u64 = session.last_activation;
     transition {
-        companion.refused || entry == 0 || companion.entry_id != entry -> false,
+        // A paired root binding needs its own activation ticket and
+        // resolved Product paths. A dependency site cannot answer it.
+        companion.refused || companion.roots.count != 0 || entry == 0 || companion.entry_id != entry -> false,
         !same_fingerprint(@companion.fingerprint, fingerprint, 0) -> false,
         count > companion.calls.length || count > session.calls.length || count > session.host.sites.length -> false,
         count == 0 -> true,
@@ -88,7 +90,8 @@ machine collect(
                 |source|::Request::RegisterPath -> |dependencies|::Source::Path,
                 |source|::Request::RegisterBundled -> |dependencies|::Source::Bundled,
                 |source|::Request::RegisterGit -> |dependencies|::Source::Git,
-                |source|::Request::Unsupported -> |dependencies|::Source::Unknown
+                // Only registration calls have a dependency descriptor.
+                _ -> |dependencies|::Source::Unknown
             };
             transition {
                 row.machine_id == 0 || row.operation_id == 0 || row.boundary_id == 0 || kind in |dependencies|::Source::Unknown -> false,
