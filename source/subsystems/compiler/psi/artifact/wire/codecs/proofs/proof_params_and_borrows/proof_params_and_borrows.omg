@@ -97,14 +97,14 @@ public data ReadU64 [copy] {
 }
 
 public machine write_u8(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
     v: u8
 ) -> WireCursor
-    requires offset <= MAX_BUF
-    ensures result.offset <= MAX_BUF
+    requires offset <= buf.length
+    ensures result.offset <= buf.length
 {
-    match offset >= MAX_BUF {
+    match offset >= buf.length {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
             buf[offset] = v;
@@ -114,54 +114,62 @@ public machine write_u8(
 }
 
 public machine write_u32_le(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
     v: u32
 ) -> WireCursor
-    requires offset <= MAX_BUF
-    ensures result.offset <= MAX_BUF
+    requires offset <= buf.length
+    ensures result.offset <= buf.length
 {
-    match offset + 4u64 > MAX_BUF {
+    match buf.length < 4u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-        _ -> {
-            buf[offset] = (v & 255u32) as u8;
-            buf[offset + 1u64] = ((v >> 8u32) & 255u32) as u8;
-            buf[offset + 2u64] = ((v >> 16u32) & 255u32) as u8;
-            buf[offset + 3u64] = ((v >> 24u32) & 255u32) as u8;
-            WireCursor { code: OK, offset: offset + 4u64 }
-        }
+        _ ->
+            match offset > buf.length - 4u64 {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                _ -> {
+                    buf[offset] = (v & 255u32) as u8;
+                    buf[offset + 1u64] = ((v >> 8u32) & 255u32) as u8;
+                    buf[offset + 2u64] = ((v >> 16u32) & 255u32) as u8;
+                    buf[offset + 3u64] = ((v >> 24u32) & 255u32) as u8;
+                    WireCursor { code: OK, offset: offset + 4u64 }
+                }
+            }
     }
 }
 
 public machine write_u64_le(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
     v: u64
 ) -> WireCursor
-    requires offset <= MAX_BUF
-    ensures result.offset <= MAX_BUF
+    requires offset <= buf.length
+    ensures result.offset <= buf.length
 {
-    match MAX_BUF - offset < 8u64 {
+    match buf.length < 8u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
-        _ -> {
-            let lo: u32 = (v & 4294967295u64) as u32;
-            let hi: u32 = ((v >> 32u64) & 4294967295u64) as u32;
-            let c1: WireCursor = write_u32_le(buf, offset, lo);
-            match c1.code != OK {
-                true -> c1,
-                _ -> write_u32_le(buf, c1.offset, hi)
+        _ ->
+            match offset > buf.length - 8u64 {
+                true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
+                _ -> {
+                    let lo: u32 = (v & 4294967295u64) as u32;
+                    let hi: u32 = ((v >> 32u64) & 4294967295u64) as u32;
+                    let c1: WireCursor = write_u32_le(buf, offset, lo);
+                    match c1.code != OK {
+                        true -> c1,
+                        _ -> write_u32_le(buf, c1.offset, hi)
+                    }
+                }
             }
-        }
     }
 }
 
 public machine write_id(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
     id: u64
 ) -> WireCursor
-    requires offset <= MAX_BUF
-    ensures result.offset <= MAX_BUF
+    requires offset <= buf.length
+    ensures result.offset <= buf.length
 {
     match id == 0u64 {
         true -> WireCursor { code: ERR_ZERO_ID, offset: offset },
@@ -170,11 +178,11 @@ public machine write_id(
 }
 
 public machine read_u8(
-    buf: @[u8; 256],
+    buf: @[u8],
     len: u64,
     offset: u64
 ) -> ReadU8
-    requires len <= MAX_BUF
+    requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len
 {
@@ -185,32 +193,36 @@ public machine read_u8(
 }
 
 public machine read_u32_le(
-    buf: @[u8; 256],
+    buf: @[u8],
     len: u64,
     offset: u64
 ) -> ReadU32
-    requires len <= MAX_BUF
+    requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len
 {
-    match offset + 4u64 > len {
+    match len < 4u64 {
         true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
-        _ -> {
-            let b0: u32 = buf[offset] as u32;
-            let b1: u32 = (buf[offset + 1u64] as u32) << 8u32;
-            let b2: u32 = (buf[offset + 2u64] as u32) << 16u32;
-            let b3: u32 = (buf[offset + 3u64] as u32) << 24u32;
-            ReadU32 { code: OK, offset: offset + 4u64, value: b0 | b1 | b2 | b3 }
-        }
+        _ ->
+            match offset > len - 4u64 {
+                true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
+                _ -> {
+                    let b0: u32 = buf[offset] as u32;
+                    let b1: u32 = (buf[offset + 1u64] as u32) << 8u32;
+                    let b2: u32 = (buf[offset + 2u64] as u32) << 16u32;
+                    let b3: u32 = (buf[offset + 3u64] as u32) << 24u32;
+                    ReadU32 { code: OK, offset: offset + 4u64, value: b0 | b1 | b2 | b3 }
+                }
+            }
     }
 }
 
 public machine read_u64_le(
-    buf: @[u8; 256],
+    buf: @[u8],
     len: u64,
     offset: u64
 ) -> ReadU64
-    requires len <= MAX_BUF
+    requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len
 {
@@ -232,11 +244,11 @@ public machine read_u64_le(
 }
 
 public machine read_id(
-    buf: @[u8; 256],
+    buf: @[u8],
     len: u64,
     offset: u64
 ) -> ReadU64
-    requires len <= MAX_BUF
+    requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len
 {
@@ -267,12 +279,12 @@ public data ReadTheoremSource [copy] {
 }
 
 public machine write_theorem_source(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
     src: TheoremSourceRow
 ) -> WireCursor
-    requires offset <= MAX_BUF
-    ensures result.offset <= MAX_BUF
+    requires offset <= buf.length
+    ensures result.offset <= buf.length
 {
     match src.tag {
         1u8 -> {
@@ -298,11 +310,11 @@ public machine write_theorem_source(
 }
 
 public machine read_theorem_source(
-    buf: @[u8; 256],
+    buf: @[u8],
     len: u64,
     offset: u64
 ) -> ReadTheoremSource
-    requires len <= MAX_BUF
+    requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len
 {
@@ -348,30 +360,30 @@ public data HypothesisHeader [copy] {
 }
 
 machine write_subjects_loop(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
-    subjects: @[DataSubjectRow; 8],
+    subjects: @[DataSubjectRow],
     idx: u64,
-    remaining: u64
+    end: u64
 ) -> WireCursor
-    requires offset <= MAX_BUF
-    requires idx <= MAX_LIST
-    requires remaining <= MAX_LIST
-    requires idx + remaining <= MAX_LIST
-    ensures result.offset <= MAX_BUF
-    terminates by remaining
+    requires offset <= buf.length
+    requires idx <= end
+    requires end <= subjects.length
+    ensures result.offset <= buf.length
+    terminates by end - idx
 {
-    match remaining == 0u64 {
+    match idx == end {
         true -> WireCursor { code: OK, offset: offset },
         _ -> {
-            let c1: WireCursor = write_id(buf, offset, subjects[idx].place);
+            let subject: DataSubjectRow = subjects[idx];
+            let c1: WireCursor = write_id(buf, offset, subject.place);
             match c1.code != OK {
                 true -> c1,
                 _ -> {
-                    let c2: WireCursor = write_id(buf, c1.offset, subjects[idx].structural_type);
+                    let c2: WireCursor = write_id(buf, c1.offset, subject.structural_type);
                     match c2.code != OK {
                         true -> c2,
-                        _ -> write_subjects_loop(buf, c2.offset, subjects, idx + 1u64, remaining - 1u64)
+                        _ -> write_subjects_loop(buf, c2.offset, subjects, idx + 1u64, end)
                     }
                 }
             }
@@ -380,13 +392,13 @@ machine write_subjects_loop(
 }
 
 public machine write_hypothesis_header(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
     h: @HypothesisHeader
 ) -> WireCursor
-    requires offset <= MAX_BUF
+    requires offset <= buf.length
     requires h.subject_count <= MAX_LIST
-    ensures result.offset <= MAX_BUF
+    ensures result.offset <= buf.length
 {
     // A hypothesis (proof parameter) cannot carry nested proof parameters.
     match h.proof_param_count != 0u32 {
@@ -400,7 +412,7 @@ public machine write_hypothesis_header(
                     match c1.code != OK {
                         true -> c1,
                         _ -> {
-                            let c2: WireCursor = write_subjects_loop(buf, c1.offset, @h.subjects, 0u64, h.subject_count);
+                            let c2: WireCursor = write_subjects_loop(buf, c1.offset, @h.subjects[..], 0u64, h.subject_count);
                             match c2.code != OK {
                                 true -> c2,
                                 _ -> {
@@ -435,12 +447,12 @@ public data ReadClosedCallableResult [copy] {
 }
 
 public machine write_closed_callable_result(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
     res: ClosedCallableResult
 ) -> WireCursor
-    requires offset <= MAX_BUF
-    ensures result.offset <= MAX_BUF
+    requires offset <= buf.length
+    ensures result.offset <= buf.length
 {
     match res.tag {
         1u8 -> write_u8(buf, offset, CC_RES_UNIT),
@@ -467,11 +479,11 @@ public machine write_closed_callable_result(
 }
 
 public machine read_closed_callable_result(
-    buf: @[u8; 256],
+    buf: @[u8],
     len: u64,
     offset: u64
 ) -> ReadClosedCallableResult
-    requires len <= MAX_BUF
+    requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len
 {
@@ -547,12 +559,12 @@ public data ReadProofCallableTarget [copy] {
 }
 
 public machine write_proof_callable_target(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
     t: ProofCallableTarget
 ) -> WireCursor
-    requires offset <= MAX_BUF
-    ensures result.offset <= MAX_BUF
+    requires offset <= buf.length
+    ensures result.offset <= buf.length
 {
     match t.tag {
         1u8 -> {
@@ -580,11 +592,11 @@ public machine write_proof_callable_target(
 }
 
 public machine read_proof_callable_target(
-    buf: @[u8; 256],
+    buf: @[u8],
     len: u64,
     offset: u64
 ) -> ReadProofCallableTarget
-    requires len <= MAX_BUF
+    requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len
 {
@@ -637,12 +649,12 @@ public data ReadProofRuntimeResult [copy] {
 }
 
 public machine write_proof_runtime_result(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
     res: ProofRuntimeResult
 ) -> WireCursor
-    requires offset <= MAX_BUF
-    ensures result.offset <= MAX_BUF
+    requires offset <= buf.length
+    ensures result.offset <= buf.length
 {
     match res.tag {
         0u8 -> write_u8(buf, offset, PO_RES_UNIT),
@@ -670,11 +682,11 @@ public machine write_proof_runtime_result(
 }
 
 public machine read_proof_runtime_result(
-    buf: @[u8; 256],
+    buf: @[u8],
     len: u64,
     offset: u64
 ) -> ReadProofRuntimeResult
-    requires len <= MAX_BUF
+    requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len
 {
@@ -733,12 +745,12 @@ public data ReadBorrowBoundary [copy] {
 }
 
 public machine write_borrow_boundary(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
     b: BorrowBoundary
 ) -> WireCursor
-    requires offset <= MAX_BUF
-    ensures result.offset <= MAX_BUF
+    requires offset <= buf.length
+    ensures result.offset <= buf.length
 {
     match b.tag {
         1u8 -> {
@@ -772,11 +784,11 @@ public machine write_borrow_boundary(
 }
 
 public machine read_borrow_boundary(
-    buf: @[u8; 256],
+    buf: @[u8],
     len: u64,
     offset: u64
 ) -> ReadBorrowBoundary
-    requires len <= MAX_BUF
+    requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len
 {
@@ -847,12 +859,12 @@ public data ReadBorrowPlaceSegment [copy] {
 }
 
 public machine write_borrow_place_segment(
-    buf: @mutable [u8; 256],
+    buf: @mutable [u8],
     offset: u64,
     seg: BorrowPlaceSegment
 ) -> WireCursor
-    requires offset <= MAX_BUF
-    ensures result.offset <= MAX_BUF
+    requires offset <= buf.length
+    ensures result.offset <= buf.length
 {
     match seg.tag {
         1u8 ->
@@ -913,11 +925,11 @@ public machine write_borrow_place_segment(
 }
 
 public machine read_borrow_place_segment(
-    buf: @[u8; 256],
+    buf: @[u8],
     len: u64,
     offset: u64
 ) -> ReadBorrowPlaceSegment
-    requires len <= MAX_BUF
+    requires len <= buf.length
     requires offset <= len
     ensures result.offset <= len
 {
