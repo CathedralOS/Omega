@@ -192,6 +192,62 @@ machine identity(
     }
 }
 
+public machine test_shared_slice_length_belongs_to_the_checked_parameter()
+    satisfies ParameterBoundsTests::run
+    crashes? Trap
+{
+    mutable workspace: |pipeline|::Stage06Workspace;
+    let ok: u8 = |verdict|::CHECK_REFUSAL_NONE;
+    let call: u8 = |verdict|::CHECK_REFUSAL_PRECONDITION;
+    let index: u8 = |verdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS;
+    expect(
+        "data Row [copy] { key: u64; } machine read(items: @[Row]) -> u64 requires items.length < 3 && items.length > 1 { items[1].key } machine main() crashes? Trap { let a: [Row; 2] = [Row { key: 5 }, Row { key: 9 }]; transition read(@a[..]) == 9 { true -> {}, false -> { crash Trap; } } }",
+        ok,
+        @mutable workspace
+    );
+    check(
+        match workspace.lowered.locals[0].entry_range {
+            |ir|::EntryRange::Bounded { minimum, maximum } -> minimum == 2 && maximum == 2,
+            _ -> false
+        }
+    );
+    expect(
+        "data Row [copy] { key: u64; } machine read(items: @[Row]) -> u64 requires items.length >= 2 { items[1].key } machine main() crashes? Trap { let a: [Row; 1] = [Row { key: 5 }]; transition read(@a[..]) == 9 { true -> {}, false -> { crash Trap; } } }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { key: u64; } machine read(items: @[Row]) -> u64 requires items.length == 2 { items[1].key } machine main() crashes? Trap { let a: [Row; 2] = [Row { key: 5 }, Row { key: 9 }]; transition read(@a[..]) == 9 { true -> {}, false -> { crash Trap; } } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { key: u64; } machine read(items: @[Row]) -> u64 requires items.length >= 0 { items[0].key } machine main() crashes? Trap { let a: [Row; 2] = [Row { key: 5 }, Row { key: 9 }]; transition read(@a[..]) == 5 { true -> {}, false -> { crash Trap; } } }",
+        index,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { key: u64; } machine read(items: @[Row], other: @[Row]) -> u64 requires other.length > 0 { items[0].key } machine main() {}",
+        index,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { length: u64; } machine read(item: Row) -> u64 requires item.length >= 2 { item.length } machine main() { let a: u64 = read(Row { length: 1 }); }",
+        call,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { key: u64; } machine read(items: @[Row]) -> u64 requires items.length != 0 { items[0].key } machine main() crashes? Trap { let a: [Row; 2] = [Row { key: 5 }, Row { key: 9 }]; transition read(@a[..]) == 5 { true -> {}, false -> { crash Trap; } } }",
+        ok,
+        @mutable workspace
+    );
+    expect(
+        "data Row [copy] { key: u64; } machine read(items: @[Row]) -> u64 requires items.length > 0 { items[0].key } machine main() crashes? Trap { let a: [Row; 0] = []; transition read(@a[..]) == 5 { true -> {}, false -> { crash Trap; } } }",
+        call,
+        @mutable workspace
+    );
+}
+
 public machine test_field_bounds_retain_their_owners()
     satisfies ParameterBoundsTests::run
     crashes? Trap

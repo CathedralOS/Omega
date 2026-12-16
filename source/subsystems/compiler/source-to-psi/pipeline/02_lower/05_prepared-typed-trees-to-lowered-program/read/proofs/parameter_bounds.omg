@@ -491,12 +491,13 @@ machine collect(
                         _ -> {
                             let lhs: u64 = a - 1;
                             let rhs: u64 = b - 1;
-                            compare(tables, resolved, typed, prepared, target, expression.operator, lhs, rhs, false, program) || compare(
+                            compare(tables, resolved, typed, prepared, target, id, expression.operator, lhs, rhs, false, program) || compare(
                                 tables,
                                 resolved,
                                 typed,
                                 prepared,
                                 target,
+                                id,
                                 expression.operator,
                                 rhs,
                                 lhs,
@@ -596,22 +597,69 @@ machine result_field_identity(
     }
 }
 
+// The builtin length is the only unbound u64 member of a slice.
+// A record field called length has a declaration and supplies no extent.
+machine length_receiver(
+    tables: @|trees|::SyntaxTreeTables,
+    typed: @|tside|::TypedSyntaxSideTable,
+    member: u64
+) -> u64 {
+    transition {
+        member >= tables.expressions.count || member >= tables.expressions.nodes.length || member >= typed.member_fields.length || member >= typed.expr_types.length ->
+            0,
+        typed.member_fields[member] != 0 || typed.expr_types[member] != |tside|::TYPE_U64 -> 0,
+        _ ->
+            match tables.expressions.nodes[member] {
+                |exprs|::ExpressionNode::Member { value } -> {
+                    let id: u64 = value.receiver.arena_index as u64;
+                    transition {
+                        value.receiver.generation != tables.text.sources[0].generation || id == 0 || id > member || id > typed.expr_types.length -> 0,
+                        _ -> {
+                            let ty: u32 = typed.expr_types[id - 1];
+                            let inner: u32 = |tside|::reference_carrier(@typed.pool, ty);
+                            transition {
+                                |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, ty) != |tside|::REF_ACCESS_SHARED ->
+                                    0,
+                                |tside|::type_kind(@typed.pool, inner) != |tside|::TY_KIND_SLICE -> 0,
+                                _ ->
+                                    match tables.expressions.nodes[id - 1] {
+                                        |exprs|::ExpressionNode::Name { members, application,.. } ->
+                                            match members.count == 1 && application.member.arena_index == 0 && !|exprs|::has_application(application) {
+                                                true -> id,
+                                                false -> 0
+                                            },
+                                        _ -> 0
+                                    }
+                            }
+                        }
+                    }
+                },
+                _ -> 0
+            }
+    }
+}
+
 machine compare(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     typed: @|tside|::TypedSyntaxSideTable,
     prepared: @|pside|::PreparedSyntaxSideTable,
     target: Target,
+    comparison: u64,
     operator: |exprs|::BinaryOperator,
     variable: u64,
     constant: u64,
     reversed: bool,
     program: @mutable |ir|::LoweredProgram
 ) -> bool {
+    let receiver: u64 = match target in Target::Machine && comparison > 0 && comparison <= typed.call_targets.length && typed.call_targets[comparison - 1] == 0 {
+        true -> length_receiver(tables, typed, variable),
+        false -> 0
+    };
     transition {
         variable >= resolved.expr_syms.length || variable >= resolved.result_owner.length || variable >= tables.expressions.nodes.length || constant >= prepared.expr_const.length ->
             false,
-        operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member ->
+        receiver == 0 && operator in |exprs|::BinaryOperator::Equal && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member ->
             result_field_identity(tables, resolved, typed, prepared, target, variable, constant, program),
         prepared.expr_const[constant].kind != |pside|::CONST_UINT && prepared.expr_const[constant].kind != |pside|::CONST_INT -> false,
         _ -> {
@@ -622,10 +670,13 @@ machine compare(
             let equal: bool = operator in |exprs|::BinaryOperator::Equal;
             let less: bool = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::LessOrEqual);
             let greater: bool = (operator in |exprs|::BinaryOperator::Greater) || (operator in |exprs|::BinaryOperator::GreaterOrEqual);
-            let strict: bool = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::Greater);
-            let lower: bool = equal || greater != reversed;
-            let upper: bool = equal || less != reversed;
-            transition !(less || greater || equal) {
+            // On the unsigned length carrier, excluding zero is
+            // exactly the interval above zero in either operand order.
+            let nonempty: bool = receiver != 0 && endpoint == 0 && operator in |exprs|::BinaryOperator::NotEqual;
+            let strict: bool = nonempty || (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::Greater);
+            let lower: bool = nonempty || equal || greater != reversed;
+            let upper: bool = !nonempty && (equal || less != reversed);
+            transition !(less || greater || equal || nonempty) {
                 true -> false,
                 false -> {
                     transition target {
@@ -655,7 +706,13 @@ machine compare(
                             }
                         },
                         Target::Machine { machine_index, postcondition } -> {
-                            transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Name {
+                            let subject: u64 = match receiver > 0 {
+                                true -> receiver - 1,
+                                false -> variable
+                            };
+                            transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && subject < resolved.expr_syms.length
+                                    && subject < resolved.result_owner.length && subject < tables.expressions.nodes.length && (receiver == 0 || (!postcondition
+                                    && prepared.expr_const[constant].kind == |pside|::CONST_UINT)) && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Name {
                                 true -> {
                                     let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
                                     let narrowed: bool = narrow(
@@ -664,7 +721,8 @@ machine compare(
                                         machine_row,
                                         machine_index,
                                         postcondition,
-                                        variable,
+                                        subject,
+                                        receiver != 0,
                                         lower,
                                         upper,
                                         strict,
@@ -709,6 +767,7 @@ machine narrow(
     owner: u64,
     returned: bool,
     variable: u64,
+    length: bool,
     lower: bool,
     upper: bool,
     strict: bool,
@@ -730,9 +789,11 @@ machine narrow(
                 true -> program.locals[id - 1],
                 false -> |ir|::LoweredLocal { .. }
             };
-            let ty: u32 = match returned {
-                true -> target.return_type,
-                false -> parameter.type_id
+            let ty: u32 = match {
+                returned -> target.return_type,
+                !length -> parameter.type_id,
+                parameter.is_mutable || variable >= typed.expr_types.length || parameter.type_id != typed.expr_types[variable] -> |tside|::TYPE_NONE,
+                _ -> |tside|::TYPE_U64
             };
             let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
             transition {
