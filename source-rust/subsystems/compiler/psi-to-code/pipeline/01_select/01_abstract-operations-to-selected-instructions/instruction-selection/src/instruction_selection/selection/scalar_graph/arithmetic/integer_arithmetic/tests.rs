@@ -2432,6 +2432,237 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
     reread.blocks[0].instructions[2] = length_at(6, 1, 4);
     assert_eq!(proof(&reread), None);
 
+    // A shared observation of another slice has no effect on the first
+    // descriptor. Its length cannot replace the sealed length, even if a
+    // later read of the original descriptor is in scope.
+    let ClosedScalarType::Integer(source_type) = u8_type() else {
+        unreachable!()
+    };
+    let mut widen = inst(
+        13,
+        Some(def(13, u64_type())),
+        LegalizedScalarInstructionKind::IntegerWiden {
+            operand: value(5),
+            source_type,
+        },
+    );
+    widen.effect = EffectLink {
+        input: 3,
+        output: 4,
+    };
+    let mut distinct = reread.clone();
+    let rows = &mut distinct.blocks[0].instructions;
+    rows.truncate(2);
+    rows.extend([
+        widen,
+        length_at(14, 2, 4),
+        length_at(15, 1, 5),
+        compare(9, LessThan, index, value(15)),
+        compare(10, LessThan, index, value(14)),
+        compare(11, LessThan, index, value(12)),
+    ]);
+    let checked = analyze(&distinct, vec![sealed]);
+    let proved_less = Some((true, accepted_fact));
+    assert_eq!(checked.sealed_index_decision(value(9)), proved_less);
+    assert_eq!(checked.sealed_index_decision(value(10)), None);
+    assert_eq!(checked.sealed_index_decision(value(11)), proved_less);
+    assert_eq!(
+        analyze(&distinct, vec![order]).sealed_index_decision(value(9)),
+        None
+    );
+    let mut broken = distinct.clone();
+    broken.blocks[0].instructions[3].effect.input = 99;
+    assert_eq!(
+        analyze(&broken, vec![sealed]).sealed_index_decision(value(9)),
+        None
+    );
+    let LegalizedScalarInstructionKind::ByteSequenceLength {
+        length_byte_offset, ..
+    } = &mut distinct.blocks[0].instructions[4].kind
+    else {
+        unreachable!()
+    };
+    *length_byte_offset = 0;
+    assert_eq!(
+        analyze(&distinct, vec![sealed]).sealed_index_decision(value(9)),
+        None
+    );
+
+    // A checked store changes one byte. Its bound relates to the exact
+    // destination, even though the length is observed by a shared borrow.
+    let mut store = reread.clone();
+    let rows = &mut store.blocks[0].instructions;
+    let mut byte = inst(
+        13,
+        Some(def(13, u8_type())),
+        LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(7)),
+    );
+    byte.effect = EffectLink {
+        input: 0,
+        output: 1,
+    };
+    rows[1].kind = LegalizedScalarInstructionKind::ByteSequenceWrite {
+        destination: StructuralArgument::whole(
+            PlaceId::new(1).unwrap(),
+            StructuralAccess::MutableBorrow,
+        ),
+        indices: Vec::new(),
+        index,
+        value: value(13),
+        length: value(12),
+        obligation,
+        accepted_fact,
+    };
+    rows[1].result = None;
+    rows[2] = length_at(6, 1, 3);
+    rows.insert(0, byte);
+    assert_eq!(proof(&store), proved_less);
+    store.blocks[0].instructions[3] = length_at(6, 2, 3);
+    assert_eq!(proof(&store), None);
+    store.blocks[0].instructions[1] = length_at(12, 2, 1);
+    assert_eq!(proof(&store), None);
+
+    // Each read establishes a different order. Only the matching proof may
+    // justify a later comparison, including when both reads use one index.
+    let second_site = OperationId::new(14).unwrap();
+    let second_obligation = ObligationId::new(2).unwrap();
+    let second_fact = AcceptedObligationFact::new(
+        target_lowering::test_support::psi(),
+        [73; 32],
+        function.machine,
+        second_site,
+        second_obligation,
+        Vec::new(),
+    )
+    .identity;
+    let paired = |second_index, second_place| {
+        let mut program = reread.clone();
+        let mut other_load = inst(
+            14,
+            Some(def(14, u8_type())),
+            LegalizedScalarInstructionKind::ByteSequenceRead {
+                source: StructuralArgument::whole(
+                    PlaceId::new(second_place).unwrap(),
+                    StructuralAccess::SharedBorrow,
+                ),
+                indices: Vec::new(),
+                index: second_index,
+                length: value(13),
+                obligation: second_obligation,
+                accepted_fact: second_fact,
+            },
+        );
+        other_load.effect = EffectLink {
+            input: 4,
+            output: 5,
+        };
+        let rows = &mut program.blocks[0].instructions;
+        rows.truncate(2);
+        rows[0] = length_at(12, 1, 1);
+        rows.extend([
+            length_at(13, second_place, 3),
+            other_load,
+            length_at(15, 1, 5),
+            compare(9, LessThan, index, value(15)),
+            length_at(16, second_place, 7),
+            compare(11, LessThan, value(16), second_index),
+            compare(17, LessThan, index, value(16)),
+            compare(18, LessThan, index, value(12)),
+        ]);
+        rows[8].effect = EffectLink {
+            input: 9,
+            output: 10,
+        };
+        rows[9].effect = EffectLink {
+            input: 10,
+            output: 11,
+        };
+        let second = SealedIndexOrder {
+            machine: function.machine,
+            operation: second_site,
+            obligation: second_obligation,
+            accepted_fact: second_fact.bytes(),
+            index: second_index,
+            length: value(13),
+        };
+        (program, second)
+    };
+    let (pair, second) = paired(other, 2);
+    let decisions = analyze(&pair, vec![sealed, second]);
+    assert_eq!(decisions.sealed_index_decision(value(9)), proved_less);
+    assert_eq!(
+        decisions.sealed_index_decision(value(11)),
+        Some((false, second_fact))
+    );
+    assert_eq!(decisions.sealed_index_decision(value(17)), None);
+    assert_eq!(decisions.sealed_index_decision(value(18)), proved_less);
+    for (next_index, next_place) in [(index, 2), (other, 1)] {
+        let (pair, second) = paired(next_index, next_place);
+        let decisions = analyze(&pair, vec![sealed, second]);
+        assert_eq!(decisions.sealed_index_decision(value(9)), proved_less);
+        assert_eq!(
+            decisions.sealed_index_decision(value(11)),
+            Some((false, second_fact))
+        );
+    }
+    for orders in [
+        vec![sealed],
+        vec![second],
+        vec![
+            sealed,
+            SealedIndexOrder {
+                obligation,
+                ..second
+            },
+        ],
+        vec![
+            sealed,
+            SealedIndexOrder {
+                operation: sealed.operation,
+                ..second
+            },
+        ],
+        vec![
+            sealed,
+            SealedIndexOrder {
+                accepted_fact: accepted_fact.bytes(),
+                ..second
+            },
+        ],
+    ] {
+        assert_eq!(analyze(&pair, orders).sealed_index_decision(value(9)), None);
+    }
+    let mut discontinuous = pair.clone();
+    discontinuous.blocks[0].instructions[3].effect.input = 99;
+    assert_eq!(
+        analyze(&discontinuous, vec![sealed, second]).sealed_index_decision(value(9)),
+        None
+    );
+    let mut changed = pair.clone();
+    changed.blocks[0].instructions[2] = length_at(13, 1, 3);
+    assert_eq!(
+        analyze(&changed, vec![sealed, second]).sealed_index_decision(value(9)),
+        None
+    );
+    let mut write = pair;
+    write.blocks[0].instructions[3].kind = LegalizedScalarInstructionKind::ByteSequenceWrite {
+        destination: StructuralArgument::whole(
+            PlaceId::new(2).unwrap(),
+            StructuralAccess::MutableBorrow,
+        ),
+        indices: Vec::new(),
+        index: other,
+        value: value(5),
+        length: value(13),
+        obligation: second_obligation,
+        accepted_fact: second_fact,
+    };
+    write.blocks[0].instructions[3].result = None;
+    assert_eq!(
+        analyze(&write, vec![sealed, second]).sealed_index_decision(value(9)),
+        None
+    );
+
     let mut interrupted = function;
     interrupted.blocks[0]
         .instructions
@@ -2442,7 +2673,7 @@ fn a_sealed_index_order_applies_only_after_its_exact_access() {
         stopped.decided_comparison(&interrupted.blocks[0].instructions[6]),
         None
     );
-    // A different read ends the window even when its token is contiguous.
+    // An unsealed read ends the window even when its token is contiguous.
     let mut other_read = interrupted.blocks[0].instructions[1].clone();
     other_read.operation = OperationId::new(9).unwrap();
     other_read.result = Some(def(9, u8_type()));

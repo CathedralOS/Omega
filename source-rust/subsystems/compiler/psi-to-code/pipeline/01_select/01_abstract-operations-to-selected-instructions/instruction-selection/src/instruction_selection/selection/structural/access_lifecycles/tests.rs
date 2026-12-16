@@ -40,6 +40,7 @@ pub(crate) fn with_builder(
         profile: None,
         entry: MachineId::new(1).unwrap(),
         scalar_functions: vec![],
+        invariant_scalar_parameters: Default::default(),
         installation_operations: Vec::new(),
         function_abis: std::sync::Arc::from([]),
     };

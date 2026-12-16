@@ -1,0 +1,130 @@
+// The guarded word and the slice length are independent. Move the
+// value past the salt too, so a scalar slot mix-up changes the answer.
+machine mix(
+    bytes: @[u8],
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition word <= 255 {
+        true -> byte_merge(bytes, word, salt),
+        false -> byte_merge(bytes, 7, salt)
+    }
+    machine byte_merge(
+        bytes: @[u8],
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt ^ bytes.length
+        }
+    }
+}
+
+machine control(
+    bytes: @[u8],
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition word <= 256 {
+        true -> wide_merge(bytes, word, salt),
+        false -> wide_merge(bytes, 7, salt)
+    }
+    machine wide_merge(
+        bytes: @[u8],
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt ^ bytes.length
+        }
+    }
+}
+
+machine swapped(
+    bytes: @[u8],
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition word <= 255 {
+        true -> byte_last(salt, bytes, word),
+        false -> byte_last(salt, bytes, 7)
+    }
+    machine byte_last(
+        salt: u64,
+        bytes: @[u8],
+        value: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt ^ bytes.length
+        }
+    }
+}
+
+machine swapped_control(
+    bytes: @[u8],
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition word <= 256 {
+        true -> wide_last(salt, bytes, word),
+        false -> wide_last(salt, bytes, 7)
+    }
+    machine wide_last(
+        salt: u64,
+        bytes: @[u8],
+        value: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt ^ bytes.length
+        }
+    }
+}
+
+public trait MixedArgumentTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies MixedArgumentTests::run
+    crashes? Trap
+{
+    let bytes: [u8; 2] = [7, 9];
+    let first: bool = mix(@bytes[..], 0, 1) == 3 && mix(@bytes[..], 255, 23) == 21 && mix(@bytes[..], 256, 1) == 3;
+    let wider: bool = control(@bytes[..], 0, 1) == 3 && control(@bytes[..], 255, 23) == 21 && control(@bytes[..], 256, 1) == 259;
+    let last: bool = swapped(@bytes[..], 0, 1) == 3 && swapped(@bytes[..], 255, 23) == 21 && swapped(@bytes[..], 256, 1) == 3;
+    let last_wider: bool = swapped_control(@bytes[..], 0, 1) == 3 && swapped_control(@bytes[..], 255, 23) == 21 && swapped_control(@bytes[..], 256, 1) == 259;
+    transition first && wider && last && last_wider {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+}

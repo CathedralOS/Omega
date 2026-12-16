@@ -15,10 +15,10 @@ use crate::target_lowering::dense_id_map::{DenseIdMap, DenseIdSet};
 use abstract_operations::{StructuralCopyPath, StructuralScalarStoreDestination};
 use calling_conventions::ValuePlacement;
 use legalized_operations::{
-    LegalizedDescriptorOrigin, LegalizedRuntimeIndexOperand, LegalizedScalarArgument,
-    LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarFunction, LegalizedScalarInstruction,
-    LegalizedScalarInstructionKind as Kind, LegalizedScalarReturnValue, LegalizedScalarSuccessor,
-    LegalizedScalarTerminator as Terminator, LegalizedStructuralBinding,
+    InvariantScalarParameter, LegalizedDescriptorOrigin, LegalizedRuntimeIndexOperand,
+    LegalizedScalarArgument, LegalizedScalarBlock, LegalizedScalarCall, LegalizedScalarFunction,
+    LegalizedScalarInstruction, LegalizedScalarInstructionKind as Kind, LegalizedScalarReturnValue,
+    LegalizedScalarSuccessor, LegalizedScalarTerminator as Terminator, LegalizedStructuralBinding,
     LegalizedStructuralCaseSource, LegalizedStructuralContract,
 };
 use operation_evidence::provenance::ValueDefinitionSite;
@@ -31,9 +31,9 @@ use terminal_psi::{
     StructuralParameterDeclaration, StructuralPathSegment,
 };
 
-pub(crate) fn eliminate(function: &mut LegalizedScalarFunction) {
+pub(crate) fn eliminate(function: &mut LegalizedScalarFunction) -> Vec<InvariantScalarParameter> {
     if function.blocks.len() <= 1 {
-        return;
+        return Vec::new();
     }
     let mut has_non_entry_structural = false;
     let mut has_non_entry_scalar = false;
@@ -48,17 +48,19 @@ pub(crate) fn eliminate(function: &mut LegalizedScalarFunction) {
         }
     }
     if !has_non_entry_structural && !has_non_entry_scalar {
-        return;
+        return Vec::new();
     }
     let Some(cfg) = CfgDominance::compute(function) else {
-        return;
+        return Vec::new();
     };
     if has_non_entry_structural {
         eliminate_structural(function, &cfg);
     }
+    let mut eliminated = Vec::new();
     if has_non_entry_scalar {
-        eliminate_scalar(function, &cfg);
+        eliminate_scalar(function, &cfg, &mut eliminated);
     }
+    eliminated
 }
 
 struct CfgDominance {
@@ -1817,7 +1819,11 @@ fn rewrite_terminator_places(
 // Part 2: Invariant Scalar Block Parameters
 // ============================================================================
 
-fn eliminate_scalar(function: &mut LegalizedScalarFunction, cfg: &CfgDominance) {
+fn eliminate_scalar(
+    function: &mut LegalizedScalarFunction,
+    cfg: &CfgDominance,
+    eliminated: &mut Vec<InvariantScalarParameter>,
+) {
     // Exclude any scalar block parameter bound by a StructuralCase payload.
     let mut case_payload_params = DenseIdSet::new();
     let mut has_case_predecessor = vec![false; function.blocks.len()];
@@ -2123,6 +2129,18 @@ fn eliminate_scalar(function: &mut LegalizedScalarFunction, cfg: &CfgDominance) 
             };
         }
     }
+
+    // Publish exactly the final substitutions used below, after rejecting
+    // unsupported uses and roots that would themselves be removed.
+    eliminated.extend(
+        resolved
+            .iter()
+            .map(|(parameter, &root)| InvariantScalarParameter {
+                machine: function.machine,
+                parameter,
+                root,
+            }),
+    );
 
     // Rewrite every scalar operand and remaining edge binding.
     for block in &mut function.blocks {

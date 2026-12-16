@@ -1,0 +1,109 @@
+machine first_bound(
+    left: @[u8],
+    right: @[u8],
+    first: u64,
+    second: u64
+) -> u64
+    requires first < left.length
+    requires second < right.length
+{
+    let head: u64 = left[first] as u64;
+    let tail: u64 = right[second] as u64;
+    transition first < left.length {
+        true -> head ^ tail,
+        false -> 0
+    }
+}
+
+machine second_bound(
+    left: @[u8],
+    right: @[u8],
+    first: u64,
+    second: u64
+) -> u64
+    requires first < left.length
+    requires second < right.length
+{
+    let head: u64 = left[first] as u64;
+    let tail: u64 = right[second] as u64;
+    transition second < right.length {
+        true -> head ^ tail,
+        false -> 0
+    }
+}
+
+machine crossed(
+    left: @[u8],
+    right: @[u8],
+    first: u64,
+    second: u64
+) -> u64
+    requires first < left.length
+    requires second < right.length
+{
+    let head: u64 = left[first] as u64;
+    let tail: u64 = right[second] as u64;
+    transition first < right.length {
+        true -> head ^ tail,
+        false -> 0
+    }
+}
+
+machine same_index(
+    left: @[u8],
+    right: @[u8],
+    first: u64
+) -> u64
+    requires first < left.length
+    requires first < right.length
+{
+    let head: u64 = left[first] as u64;
+    let tail: u64 = right[first] as u64;
+    transition first < left.length {
+        true -> head ^ tail,
+        false -> 0
+    }
+}
+
+public trait PairedReadTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies PairedReadTests::run
+    crashes? Trap
+{
+    let bytes: [u8; 3] = [5, 6, 8];
+    let other: [u8; 2] = [2, 3];
+    let inside: bool = first_bound(@bytes[..], @bytes[..2], 0, 1) == 3 && second_bound(@bytes[..], @bytes[..2], 0, 1) == 3 && crossed(
+        @bytes[..],
+        @bytes[..2],
+        0,
+        1
+    ) == 3;
+    let outside: bool = first_bound(@bytes[..], @bytes[..2], 2, 1) == 14 && second_bound(@bytes[..], @bytes[..2], 2, 1) == 14 && crossed(
+        @bytes[..],
+        @bytes[..2],
+        2,
+        1
+    ) == 0;
+    let shared: bool = same_index(@bytes[..], @other[..], 1) == 5;
+    transition inside && outside && shared {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+}

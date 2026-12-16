@@ -1,0 +1,52 @@
+machine fill(
+    bytes: @mutable [u8],
+    position: u64
+) -> u64
+    requires position <= bytes.length
+    terminates by bytes.length - position
+{
+    transition position < bytes.length {
+        true -> {
+            bytes[position] = 7;
+            transition {
+                _ -> fill(bytes, position + 1)
+            }
+        },
+        false -> finish(position)
+    }
+
+    machine finish(count: u64) -> u64 {
+        count
+    }
+}
+
+public trait ViewExtentTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies ViewExtentTests::run
+    crashes? Trap
+{
+    mutable bytes: [u8; 3] = [5, 6, 8];
+    let skipped: u64 = fill(@mutable bytes[..], 3);
+    let count: u64 = fill(@mutable bytes[..], 1);
+    transition skipped == 3 && count == 3 && bytes[0] == 5 && bytes[1] == 7 && bytes[2] == 7 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+}

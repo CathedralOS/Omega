@@ -1,0 +1,115 @@
+// The caller supplies value in slot one. The intersection uses slot zero.
+// Only the byte path stays below 256 through every call.
+machine byte_route(
+    salt: u64,
+    value: u64
+) -> u64
+    requires salt <= 255
+{
+    transition {
+        _ -> forward(value, salt)
+    }
+    machine forward(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> byte_merge(value, salt)
+        }
+    }
+    machine byte_merge(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt
+        }
+    }
+}
+
+machine wide_route(
+    salt: u64,
+    value: u64
+) -> u64
+    requires salt <= 255
+{
+    transition {
+        _ -> wide_forward(value, salt)
+    }
+    machine wide_forward(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> wide_merge(value, salt)
+        }
+    }
+    machine wide_merge(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt
+        }
+    }
+}
+
+// A second caller of extra_merge passes 256 directly.
+machine extra_route(
+    salt: u64,
+    value: u64
+) -> u64
+    requires salt <= 255
+{
+    transition {
+        _ -> extra_merge(value, salt)
+    }
+}
+
+machine extra_merge(
+    value: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition {
+        _ -> (value & (salt << 8)) ^ salt
+    }
+}
+
+public trait ForwardedRangeTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies ForwardedRangeTests::run
+    crashes? Trap
+{
+    transition byte_route(1, 0) == 1 && byte_route(23, 255) == 23 && byte_route(1, 255) == 1 && wide_route(1, 0) == 1 && wide_route(23, 255) == 23
+            && wide_route(1, 256) == 257 && extra_route(1, 0) == 1 && extra_route(23, 255) == 23 && extra_merge(256, 1) == 257 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+}

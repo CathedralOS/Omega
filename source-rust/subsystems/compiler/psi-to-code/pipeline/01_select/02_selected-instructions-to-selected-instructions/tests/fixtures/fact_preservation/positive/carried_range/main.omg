@@ -1,0 +1,102 @@
+machine relay(
+    value: u64,
+    salt: u64,
+    left: u64
+) -> u64
+    requires salt <= 255
+    terminates by left
+{
+    transition left > 0 {
+        true -> relay(value, salt, left - 1),
+        false -> byte_merge(value, salt)
+    }
+    machine byte_merge(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt
+        }
+    }
+}
+
+machine wide(
+    value: u64,
+    salt: u64,
+    left: u64
+) -> u64
+    requires salt <= 255
+    terminates by left
+{
+    transition left > 0 {
+        true -> wide(value, salt, left - 1),
+        false -> wide_merge(value, salt)
+    }
+    machine wide_merge(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt
+        }
+    }
+}
+
+machine changed(
+    value: u64,
+    salt: u64,
+    left: u64
+) -> u64
+    requires salt <= 255
+    terminates by left
+{
+    transition left > 0 {
+        true -> changed(256, salt, left - 1),
+        false -> extra_merge(value, salt)
+    }
+    machine extra_merge(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt
+        }
+    }
+}
+
+public trait CarriedRangeTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies CarriedRangeTests::run
+    crashes? Trap
+{
+    let narrow: bool = relay(0, 1, 0) == 1 && relay(255, 23, 1) == 23 && relay(255, 1, 3) == 1;
+    let wider: bool = wide(0, 1, 0) == 1 && wide(255, 23, 1) == 23 && wide(256, 1, 3) == 257;
+    let replaced: bool = changed(0, 1, 0) == 1 && changed(255, 23, 1) == 279 && changed(255, 1, 3) == 257;
+    transition narrow && wider && replaced {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+}

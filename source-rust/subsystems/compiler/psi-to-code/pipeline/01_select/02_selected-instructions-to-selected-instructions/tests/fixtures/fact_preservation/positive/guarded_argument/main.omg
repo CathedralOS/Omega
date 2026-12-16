@@ -1,0 +1,96 @@
+// Every route receives 256. Only the call in the first true arm can
+// rely on the argument being a byte. The last route uses the other arm.
+machine mix(
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition word <= 255 {
+        true -> byte_merge(word, salt),
+        false -> byte_merge(7, salt)
+    }
+    machine byte_merge(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt
+        }
+    }
+}
+
+machine control(
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition word <= 256 {
+        true -> wide_merge(word, salt),
+        false -> wide_merge(7, salt)
+    }
+    machine wide_merge(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt
+        }
+    }
+}
+
+machine opposite(
+    word: u64,
+    salt: u64
+) -> u64
+    requires salt <= 255
+{
+    transition word <= 255 {
+        true -> extra_merge(0, salt),
+        false -> extra_merge(word, salt)
+    }
+    machine extra_merge(
+        value: u64,
+        salt: u64
+    ) -> u64
+        requires salt <= 255
+    {
+        transition {
+            _ -> (value & (salt << 8)) ^ salt
+        }
+    }
+}
+
+public trait GuardedArgumentTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies GuardedArgumentTests::run
+    crashes? Trap
+{
+    transition mix(0, 1) == 1 && mix(255, 23) == 23 && mix(256, 1) == 1 && control(0, 1) == 1 && control(255, 23) == 23 && control(256, 1) == 257
+            && opposite(0, 1) == 1 && opposite(255, 23) == 23 && opposite(256, 1) == 257 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+}

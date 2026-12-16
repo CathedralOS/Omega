@@ -113,12 +113,7 @@ pub(crate) fn build_plan(
             .collect::<Result<Vec<_>, _>>()?
     };
     bundles.sort_unstable_by_key(|bundle| bundle.function.machine);
-    caller_ranges::refine(
-        &mut bundles,
-        &base_contracts,
-        legalized.callable_invocations(),
-        environment,
-    );
+    caller_ranges::refine(&mut bundles, &base_contracts, legalized, environment);
     let mut selected_value_ranges = Vec::new();
     let mut functions = Vec::with_capacity(bundles.len());
     for bundle in bundles {

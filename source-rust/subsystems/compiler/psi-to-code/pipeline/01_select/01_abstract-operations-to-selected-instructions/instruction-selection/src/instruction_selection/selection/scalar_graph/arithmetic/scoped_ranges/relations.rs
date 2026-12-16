@@ -9,69 +9,135 @@ use operation_evidence::value_ranges::{ProvedValueRanges, SealedIndexOrder, Valu
 use optimization_core::AcceptedObligationFactIdentity;
 use semantic_vocabulary::{MachineId, ValueId};
 
-/// Exactly one most recent checked access can justify a subsequent comparison.
-/// A new block starts empty. An effect, an unknown operation, or a distinct
-/// access ends the window even when its operands have the same types.
-#[derive(Default)]
-pub(super) struct CheckedAccess {
-    active: Option<(ValueId, ValueId, u64, AcceptedObligationFactIdentity)>,
-    maximum: Option<ValueId>,
+/// An order is tied to one checked operation. Its original length is
+/// usable directly. Only a later shared observation of its descriptor
+/// can supply another name for the length.
+#[derive(Clone, Copy)]
+struct CheckedBound<'a> {
+    index: ValueId,
+    length: ValueId,
+    identity: AcceptedObligationFactIdentity,
+    position: usize,
+    descriptor: Option<&'a LegalizedScalarInstructionKind>,
+    shared_read: bool,
 }
 
-/// A fresh SSA length can stand for the sealed length only in an
-/// uninterrupted length / shared read / identical length sequence. Equality
-/// of the length instructions covers the full descriptor path and offset.
-fn repeated_length(
-    preceding: &[LegalizedScalarInstruction],
-    current: &LegalizedScalarInstruction,
-    length: ValueId,
-) -> Option<ValueId> {
-    use LegalizedScalarInstructionKind as Kind;
+/// Keep one access inline. Overlapping shared reads share an effect chain,
+/// but never each other's index, descriptor or proof. Store each observation
+/// once, even when several reads used the same descriptor.
+#[derive(Default)]
+pub(super) struct CheckedAccess<'a> {
+    active: Option<CheckedBound<'a>>,
+    earlier: Vec<CheckedBound<'a>>,
+    lengths: Vec<(ValueId, usize, &'a LegalizedScalarInstructionKind)>,
+    maximum: Option<(usize, ValueId)>,
+    effect: u64,
+}
+
+fn shared_length(instruction: &LegalizedScalarInstruction) -> Option<ValueId> {
     use semantic_vocabulary::{ClosedScalarType, IntegerSign};
-    let [.., first, read] = preceding else {
-        return None;
-    };
-    let Kind::ByteSequenceLength {
-        source, indices, ..
-    } = &current.kind
+    let LegalizedScalarInstructionKind::ByteSequenceLength { source, .. } = &instruction.kind
     else {
         return None;
     };
-    let Kind::ByteSequenceRead {
-        source: read_source,
-        indices: read_indices,
-        ..
-    } = &read.kind
-    else {
-        return None;
-    };
-    let result = current.result?;
+    let result = instruction.result?;
     let ClosedScalarType::Integer(word) = result.scalar_type else {
         return None;
     };
-    (first.result?.value == length
-        && first.result?.scalar_type == result.scalar_type
-        && word.sign() == IntegerSign::Unsigned
+    (word.sign() == IntegerSign::Unsigned
         && word.bits() == 64
-        && first.kind == current.kind
         && source.access == terminal_psi::StructuralAccess::SharedBorrow
-        && source == read_source
-        && indices == read_indices
-        && first.effect.output == read.effect.input
-        && read.effect.output == current.effect.input
-        && first.ownership.is_empty()
-        && read.ownership.is_empty()
-        && current.ownership.is_empty())
+        && instruction.ownership.is_empty())
     .then_some(result.value)
 }
 
-impl CheckedAccess {
+/// Bind the descriptor to the sealed SSA length at the checked access. Later
+/// observations must match its complete path, index operands and offset.
+fn checked_descriptor<'a>(
+    preceding: &'a [LegalizedScalarInstruction],
+    access: &LegalizedScalarInstruction,
+    length: ValueId,
+) -> Option<&'a LegalizedScalarInstructionKind> {
+    use LegalizedScalarInstructionKind as Kind;
+    use terminal_psi::StructuralAccess::{MutableBorrow, SharedBorrow};
+    let first = preceding.last()?;
+    let Kind::ByteSequenceLength {
+        source, indices, ..
+    } = &first.kind
+    else {
+        return None;
+    };
+    let (view, mode, operands) = match &access.kind {
+        Kind::ByteSequenceRead {
+            source, indices, ..
+        } => (source, SharedBorrow, indices),
+        // A byte write changes the selected byte, never the extent.
+        Kind::ByteSequenceWrite {
+            destination,
+            indices,
+            ..
+        } => (destination, MutableBorrow, indices),
+        _ => return None,
+    };
+    (shared_length(first)? == length
+        && view.access == mode
+        && source.place == view.place
+        && source.path == view.path
+        && indices == operands
+        && first.effect.output == access.effect.input
+        && access.ownership.is_empty())
+    .then_some(&first.kind)
+}
+
+impl<'a> CheckedAccess<'a> {
+    fn close(&mut self) {
+        if self.active.take().is_some() {
+            self.earlier.clear();
+            self.lengths.clear();
+            self.maximum = None;
+        }
+    }
+
+    fn witness(&self, index: ValueId, upper: ValueId) -> Option<AcceptedObligationFactIdentity> {
+        let end = self.earlier.partition_point(|row| row.index <= index);
+        let mut reads = self
+            .active
+            .iter()
+            .filter(|bound| bound.index == index)
+            .chain(
+                self.earlier[..end]
+                    .iter()
+                    .rev()
+                    .take_while(|row| row.index == index),
+            );
+        // Prefer the exact SSA pair when the same length is also a fresh
+        // observation for another read. Otherwise use the newest match.
+        if let Some(exact) = reads.clone().find(|bound| bound.length == upper) {
+            return Some(exact.identity);
+        }
+        if let Some((position, maximum)) = self.maximum
+            && maximum == upper
+        {
+            return reads
+                .find(|bound| bound.position < position)
+                .map(|bound| bound.identity);
+        }
+        let at = self
+            .lengths
+            .binary_search_by_key(&upper, |row| row.0)
+            .ok()?;
+        let (_, position, descriptor) = self.lengths[at];
+        reads
+            .find(|bound| bound.position < position && bound.descriptor == Some(descriptor))
+            .map(|bound| bound.identity)
+    }
+
     pub(super) fn observe(
         &mut self,
         machine: MachineId,
         orders: &[SealedIndexOrder],
-        preceding: &[LegalizedScalarInstruction],
-        instruction: &LegalizedScalarInstruction,
+        preceding: &'a [LegalizedScalarInstruction],
+        instruction: &'a LegalizedScalarInstruction,
     ) -> Option<(ValueId, bool, AcceptedObligationFactIdentity)> {
         use LegalizedScalarInstructionKind as Kind;
         let (index, length, obligation, accepted_fact) = match instruction.kind {
@@ -103,29 +169,33 @@ impl CheckedAccess {
                 accepted_fact,
                 ..
             } => (index, length, obligation, accepted_fact),
-            Kind::ByteSequenceLength { .. } => {
-                let (index, length, _, identity) = self.active.take()?;
-                let fresh = repeated_length(preceding, instruction, length)?;
-                self.active = Some((index, fresh, instruction.effect.output, identity));
-                return None;
-            }
-            Kind::Compare { .. }
+            Kind::ByteSequenceLength { .. }
+            | Kind::Compare { .. }
             | Kind::Constant(_)
             | Kind::BooleanNot { .. }
             | Kind::IntegerWiden { .. } => {
-                let (index, length, effect, identity) = self.active?;
-                // Pure scalar instructions can settle work and advance the
-                // effect token. Only the uninterrupted chain carries the fact.
-                if instruction.effect.input != effect || !instruction.ownership.is_empty() {
-                    self.active = None;
+                self.active?;
+                if instruction.effect.input != self.effect || !instruction.ownership.is_empty() {
+                    self.close();
                     return None;
                 }
-                self.active = Some((index, length, instruction.effect.output, identity));
+                self.effect = instruction.effect.output;
+                if matches!(instruction.kind, Kind::ByteSequenceLength { .. }) {
+                    let Some(fresh) = shared_length(instruction) else {
+                        self.close();
+                        return None;
+                    };
+                    if let Err(at) = self.lengths.binary_search_by_key(&fresh, |row| row.0) {
+                        self.lengths
+                            .insert(at, (fresh, preceding.len(), &instruction.kind));
+                    }
+                    return None;
+                }
                 if let Kind::Constant(semantic_vocabulary::IntegerValue::Unsigned(literal)) =
                     instruction.kind
                     && literal == u128::from(u64::MAX)
                 {
-                    self.maximum = Some(instruction.result?.value);
+                    self.maximum = Some((preceding.len(), instruction.result?.value));
                     return None;
                 }
                 let Kind::Compare {
@@ -147,15 +217,10 @@ impl CheckedAccess {
                 {
                     return None;
                 }
-                // A strict bound by a u64 also proves the index is below
-                // that type's maximum. Match only the active SSA length.
-                let above_index = |value| value == length || Some(value) == self.maximum;
-                let possible = if left == index && above_index(right) {
-                    ValueOrder::LESS
-                } else if right == index && above_index(left) {
-                    ValueOrder::LESS.reversed()
+                let (possible, identity) = if let Some(proof) = self.witness(left, right) {
+                    (ValueOrder::LESS, proof)
                 } else {
-                    return None;
+                    (ValueOrder::LESS.reversed(), self.witness(right, left)?)
                 };
                 return Some((
                     instruction.result?.value,
@@ -164,23 +229,46 @@ impl CheckedAccess {
                 ));
             }
             _ => {
-                self.active = None;
+                self.close();
                 return None;
             }
         };
-        self.maximum = None;
-        self.active = (!orders.is_empty()
-            && orders
-                .binary_search(&SealedIndexOrder {
-                    machine,
-                    operation: instruction.operation,
-                    obligation,
-                    accepted_fact: accepted_fact.bytes(),
-                    index,
-                    length,
-                })
-                .is_ok())
-        .then_some((index, length, instruction.effect.output, accepted_fact));
+        let order = SealedIndexOrder {
+            machine,
+            operation: instruction.operation,
+            obligation,
+            accepted_fact: accepted_fact.bytes(),
+            index,
+            length,
+        };
+        if orders.binary_search(&order).is_err() {
+            self.close();
+            return None;
+        }
+        let descriptor = checked_descriptor(preceding, instruction, length);
+        let shared_read =
+            descriptor.is_some() && matches!(instruction.kind, Kind::ByteSequenceRead { .. });
+        if let Some(previous) = self.active
+            && previous.shared_read
+            && shared_read
+            && self.effect == instruction.effect.input
+        {
+            let at = self
+                .earlier
+                .partition_point(|row| row.index <= previous.index);
+            self.earlier.insert(at, previous);
+        } else {
+            self.close();
+        }
+        self.active = Some(CheckedBound {
+            index,
+            length,
+            identity: accepted_fact,
+            position: preceding.len(),
+            descriptor,
+            shared_read,
+        });
+        self.effect = instruction.effect.output;
         None
     }
 }

@@ -294,33 +294,492 @@ fn tier4_native_fact_transport_closure_gate_range_sweep() {
 
 #[test]
 fn tier4_native_fact_transport_returned_range() {
-    check_range_program("returned_range", ("mix", None), &[("control", None)]);
+    check_range_program(
+        "returned_range",
+        &[RangeProbe {
+            bounded: "mix",
+            controls: &["control"],
+            parameter: None,
+        }],
+    );
 }
 
 #[test]
 fn tier4_native_fact_transport_private_range() {
+    check_private_ranges("private_range");
+}
+
+#[test]
+fn tier4_native_fact_transport_forwarded_range() {
+    check_private_ranges("forwarded_range");
+}
+
+#[test]
+fn tier4_native_fact_transport_guarded_argument() {
+    check_private_ranges("guarded_argument");
+}
+
+#[test]
+fn tier4_native_fact_transport_carried_range() {
+    check_private_ranges("carried_range");
+}
+
+#[test]
+fn tier4_native_fact_transport_rotating_range() {
+    check_private_probes(
+        "rotating_range",
+        &[RangeProbe {
+            bounded: "byte_merge",
+            controls: &["wide_merge"],
+            parameter: Some((0, 9)),
+        }],
+    );
+}
+
+#[test]
+fn tier4_native_fact_transport_view_extent() {
+    // A mutable byte view permits byte writes. The descriptor's length
+    // remains fixed. Inspect the real selected body and change only the
+    // correspondence between the formal parameter and the target place.
+    let (bundle, retained) =
+        verify_live_workload("view_extent", &fact_probe_manifest("view_extent"));
+    let root = retained.archive.root().expect("retained view body");
+    let current = root.target_operations.target_for_correspondence();
+    let execution = current.execution_plan().plan();
+    let audit = |plan| {
+        published_object_verification::fact_transport::audit_fact_transport_snapshot(
+            current.lowering_facts().module(),
+            current.optimized().plan(),
+            plan,
+            &root.selection.selected,
+            true,
+        )
+    };
+    let original = audit(execution);
+    assert_eq!(original.silent_substitution_count(), 0, "{original:?}");
+    assert!(original.exact_tokens_equivalent_inputs > 0);
+    let mut changed = execution.clone();
+    let module = bundle.psi.semantic_module();
+    let fill = module
+        .machines
+        .iter()
+        .find(|m| machine_has_name(module, m, "fill"))
+        .expect("fill");
+    let function = changed
+        .scalar_functions
+        .iter_mut()
+        .find(|f| f.machine == fill.id)
+        .unwrap();
+    let descriptor = &mut function.structural.as_mut().unwrap().parameters[0];
+    descriptor.target.place =
+        semantic_vocabulary::PlaceId::new(descriptor.semantic.place.get() + 1).unwrap();
+    let rejected = audit(&changed);
+    assert!(rejected.silent_substitution_count() > 0, "{rejected:?}");
+    assert!(rejected.denominators_conserved());
+}
+
+#[test]
+fn tier4_native_fact_transport_distinct_views() {
+    let (bundle, retained) =
+        verify_live_workload("distinct_views", &fact_probe_manifest("distinct_views"));
+    let module = bundle.psi.semantic_module();
+    let machine = |name: &str| {
+        module
+            .machines
+            .iter()
+            .find(|m| machine_has_name(module, m, name))
+            .unwrap_or_else(|| panic!("missing {name}"))
+            .id
+    };
+    let root = retained.archive.root().expect("retained views");
+    let current = root.target_operations.target_for_correspondence();
+    let audit = |plan| {
+        published_object_verification::fact_transport::audit_fact_transport_snapshot(
+            current.lowering_facts().module(),
+            current.optimized().plan(),
+            current.execution_plan().plan(),
+            plan,
+            true,
+        )
+    };
+    // The two exact subtractions share a position, but read different
+    // descriptor lengths. Replace only one input, leaving both proofs intact.
+    let original = audit(root.selection.selected.as_ref());
+    assert_eq!(original.silent_substitution_count(), 0, "{original:?}");
+    let mut selected = (*root.selection.selected).clone();
+    {
+        let remaining = selected
+            .functions
+            .iter_mut()
+            .find(|f| f.machine == machine("remaining"))
+            .unwrap();
+        let mut differences = remaining
+            .blocks
+            .iter_mut()
+            .flat_map(|b| &mut b.instructions)
+            .filter(|i| !i.provenance.obligations.is_empty() && i.vreg_uses().count() == 2);
+        let first = differences.next().expect("first subtraction");
+        let second = differences.next().expect("second subtraction");
+        assert!(differences.next().is_none());
+        let prefix = first.vreg_uses().next().unwrap();
+        let whole = second.vreg_uses().next().unwrap();
+        assert_ne!(prefix, whole);
+        assert_eq!(first.vreg_uses().nth(1), second.vreg_uses().nth(1));
+        second
+            .operands
+            .iter_mut()
+            .find(|op| op.access.reads())
+            .unwrap()
+            .virtual_register = prefix;
+    }
+    let rejected = audit(&selected);
+    assert!(rejected.silent_substitution_count() > 0, "{rejected:?}");
+    assert!(rejected.denominators_conserved());
+
+    check_byte_comparisons(
+        &bundle,
+        &retained,
+        &[
+            ("full_check", "prefix_check"),
+            ("write_here", "write_other"),
+        ],
+    );
+}
+
+#[test]
+fn tier4_native_fact_transport_paired_reads() {
+    let (bundle, retained) =
+        verify_live_workload("paired_reads", &fact_probe_manifest("paired_reads"));
+    let root = retained.archive.root().expect("retained reads");
+    let current = root.target_operations.target_for_correspondence();
+    let module = current.lowering_facts().module();
+    let audit = |plan| {
+        published_object_verification::fact_transport::audit_fact_transport_snapshot(
+            module,
+            current.optimized().plan(),
+            current.execution_plan().plan(),
+            plan,
+            true,
+        )
+    };
+    let mut selected = (*root.selection.selected).clone();
+    let mut ranges = selected.contracts.proved_value_ranges().clone();
+    let mut orders = Vec::new();
+    for machine in &module.machines {
+        let proofs = ranges.sealed_index_orders(machine.id);
+        orders.extend_from_slice(proofs);
+        if machine_has_name(module, machine, "first_bound")
+            || machine_has_name(module, machine, "same_index")
+        {
+            let [first, second] = proofs else {
+                panic!("expected the two live reads, got {proofs:?}");
+            };
+            assert_ne!(first.operation, second.operation);
+            assert_ne!(first.obligation, second.obligation);
+            assert_ne!(first.length, second.length);
+            assert_ne!(first.accepted_fact, second.accepted_fact);
+            assert_eq!(
+                first.index == second.index,
+                machine_has_name(module, machine, "same_index")
+            );
+        }
+    }
+    // Two real seals, one index. Swap only the accepted identities. Counts,
+    // operands, obligations, operation IDs and both load instructions remain.
+    let same = module
+        .machines
+        .iter()
+        .find(|machine| machine_has_name(module, machine, "same_index"))
+        .unwrap()
+        .id;
+    let mut shared = orders.iter_mut().filter(|order| order.machine == same);
+    let first = shared.next().unwrap();
+    let second = shared.next().unwrap();
+    std::mem::swap(&mut first.accepted_fact, &mut second.accepted_fact);
+    let original = audit(root.selection.selected.as_ref());
+    assert_eq!(original.silent_substitution_count(), 0, "{original:?}");
+    ranges.set_sealed_index_orders(orders);
+    selected.contracts = std::sync::Arc::new(
+        (*selected.contracts)
+            .clone()
+            .with_proved_value_ranges(ranges),
+    );
+    let swapped = audit(&selected);
+    assert_eq!(
+        swapped.sealed_index_orders_in,
+        original.sealed_index_orders_in
+    );
+    assert_eq!(swapped.sealed_index_orders_substituted, 2, "{swapped:?}");
+    assert!(swapped.denominators_conserved());
+    check_byte_comparisons(
+        &bundle,
+        &retained,
+        &[
+            ("first_bound", "crossed"),
+            ("second_bound", "crossed"),
+            ("same_index", "crossed"),
+        ],
+    );
+}
+
+fn check_byte_comparisons(
+    bundle: &ProjectBuildBundle,
+    retained: &RetainedNativeAuditBody,
+    cases: &[(&str, &str)],
+) {
+    let module = bundle.psi.semantic_module();
+    let machine = |name: &str| {
+        module
+            .machines
+            .iter()
+            .find(|m| machine_has_name(module, m, name))
+            .unwrap_or_else(|| panic!("missing {name}"))
+            .id
+    };
+    let arm = emit_retained_native_body_for_audit(
+        bundle.psi.clone(),
+        TargetProfile::LinuxArm64,
+        &OptimizationSelections::default(),
+    );
+    for body in [retained, &arm] {
+        let selection = &body.archive.root().unwrap().selection;
+        for plan in [
+            &selection.after_addressing,
+            &selection.after_structural,
+            &selection.optimized,
+        ] {
+            let work = |name| {
+                plan.function(machine(name))
+                    .unwrap()
+                    .blocks
+                    .iter()
+                    .map(|block| block.instructions.len() + 1)
+                    .sum::<usize>()
+            };
+            for &(same, other) in cases {
+                let bounded = work(same);
+                let control = work(other);
+                assert!(
+                    bounded < control,
+                    "{:?}: {same}={bounded}, {other}={control}",
+                    plan.target
+                );
+            }
+        }
+    }
+    let result = run_psi_artifact(&bundle.psi, false).expect("run byte comparisons");
+    assert_eq!(result.0, 0);
+    assert!(result.1.is_empty() && result.2.is_empty());
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert_eq!(
+        crate::harness::run_native_executable(&bundle.native_bytes),
+        result
+    );
+}
+
+#[test]
+fn tier4_native_fact_transport_hoisted_lengths() {
+    let manifest = repo_root().join("samples/programs/collections/masked_pattern_search/build.omg");
+    let (bundle, retained) = verify_live_workload("masked_pattern_search", &manifest);
+    let root = retained.archive.root().expect("retained search body");
+    let current = root.target_operations.target_for_correspondence();
+    let audit = |plan| {
+        published_object_verification::fact_transport::audit_fact_transport_snapshot(
+            current.lowering_facts().module(),
+            current.optimized().plan(),
+            current.execution_plan().plan(),
+            plan,
+            true,
+        )
+    };
+    let mut selected = (*root.selection.selected).clone();
+    let original = audit(root.selection.selected.as_ref());
+    assert_eq!(original.silent_substitution_count(), 0, "{original:?}");
+
+    // Byte and pattern lengths occupy the same word in different descriptors.
+    // Keep the recorded access and its type but load from the other base.
+    let mut changed = 0;
+    for function in selected.functions.iter_mut() {
+        let entry = function.block(function.entry_block).unwrap();
+        let mut lengths = Vec::new();
+        for access in &function.memory_accesses {
+            if access.byte_offset == 8
+                && access.byte_count == 8
+                && let Some(load) = entry.instruction(access.instruction)
+                && load.vreg_uses().count() == 1
+                && load.vreg_defs().count() == 1
+                && load.provenance.operations.is_empty()
+            {
+                lengths.push((load.id, access.place, load.vreg_uses().next().unwrap()));
+            }
+        }
+        let [(first, first_place, base), (_, second_place, other)] = lengths.as_slice() else {
+            continue;
+        };
+        if first_place == second_place || base == other {
+            continue;
+        }
+        let entry_id = function.entry_block;
+        let load = function
+            .blocks
+            .iter_mut()
+            .find(|block| block.id == entry_id)
+            .unwrap()
+            .instructions
+            .iter_mut()
+            .find(|row| row.id == *first)
+            .unwrap();
+        load.operands
+            .iter_mut()
+            .find(|op| op.access.reads())
+            .unwrap()
+            .virtual_register = *other;
+        changed += 1;
+    }
+    assert!(changed > 0, "expected two hoisted descriptor lengths");
+    let rejected = audit(&selected);
+    assert!(rejected.silent_substitution_count() > 0, "{rejected:?}");
+    assert!(rejected.denominators_conserved());
+    let result = run_psi_artifact(&bundle.psi, false).expect("run pattern search");
+    assert_eq!(result.0, 0);
+    assert!(result.1.is_empty() && result.2.is_empty());
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert_eq!(
+        crate::harness::run_native_executable(&bundle.native_bytes),
+        result
+    );
+}
+
+#[test]
+fn tier4_native_fact_transport_widened_sum() {
+    use operation_evidence::provenance::ValueDefinitionSite;
+
+    let (bundle, retained) =
+        verify_live_workload("widened_sum", &fact_probe_manifest("widened_sum"));
+    let module = bundle.psi.semantic_module();
+    let sum = module
+        .machines
+        .iter()
+        .find(|owner| machine_has_name(module, owner, "sum_words"))
+        .unwrap()
+        .id;
+    let arm = emit_retained_native_body_for_audit(
+        bundle.psi.clone(),
+        TargetProfile::LinuxArm64,
+        &OptimizationSelections::default(),
+    );
+    for body in [&retained, &arm] {
+        let root = body.archive.root().expect("widened sum");
+        let current = root.target_operations.target_for_correspondence();
+        let audit = |plan| {
+            published_object_verification::fact_transport::audit_fact_transport_snapshot(
+                current.lowering_facts().module(),
+                current.optimized().plan(),
+                current.execution_plan().plan(),
+                plan,
+                true,
+            )
+        };
+        let mut selected = (*root.selection.selected).clone();
+        let original = audit(root.selection.selected.as_ref());
+        assert_eq!(original.silent_substitution_count(), 0, "{original:?}");
+        assert!(original.exact_tokens_equivalent_inputs > 0, "{original:?}");
+        // Exchange only the first input. The third word has the right type
+        // and is also live. It does not define either of the two addends.
+        let function = selected
+            .functions
+            .iter_mut()
+            .find(|f| f.machine == sum)
+            .unwrap();
+        let spare = function
+            .virtual_registers
+            .iter()
+            .find(|register| {
+                register.origin.is_entry_defined()
+                    && register.definition_site == Some(ValueDefinitionSite::FunctionParameter(2))
+            })
+            .unwrap()
+            .id;
+        let add = function
+            .blocks
+            .iter_mut()
+            .flat_map(|block| &mut block.instructions)
+            .find(|instruction| {
+                !instruction.provenance.obligations.is_empty()
+                    && instruction.vreg_uses().count() == 2
+            })
+            .expect("exact addition");
+        assert!(add.vreg_uses().all(|id| id != spare));
+        add.operands
+            .iter_mut()
+            .find(|operand| operand.access.reads())
+            .unwrap()
+            .virtual_register = spare;
+        let changed = audit(&selected);
+        assert_eq!(changed.exact_tokens_substituted, 1, "{changed:?}");
+        assert!(changed.denominators_conserved());
+    }
+    let result = run_psi_artifact(&bundle.psi, false).expect("run widened sum");
+    assert_eq!(result.0, 0);
+    assert!(result.1.is_empty() && result.2.is_empty());
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    assert_eq!(
+        crate::harness::run_native_executable(&bundle.native_bytes),
+        result
+    );
+}
+
+#[test]
+fn tier4_native_fact_transport_mixed_argument() {
+    check_private_probes(
+        "mixed_argument",
+        &[
+            RangeProbe {
+                bounded: "byte_merge",
+                controls: &["wide_merge"],
+                parameter: Some((0, 0)),
+            },
+            RangeProbe {
+                bounded: "byte_last",
+                controls: &["wide_last"],
+                parameter: Some((1, 0)),
+            },
+        ],
+    );
+}
+
+fn check_private_ranges(name: &'static str) {
+    check_private_probes(
+        name,
+        &[RangeProbe {
+            bounded: "byte_merge",
+            controls: &["wide_merge", "extra_merge"],
+            parameter: Some((0, 0)),
+        }],
+    );
+}
+
+fn check_private_probes(name: &'static str, probes: &'static [RangeProbe]) {
     // Like the packet checksum, this multi-machine program needs the
     // compiler worker's stack while building debug representations.
     std::thread::Builder::new()
         .stack_size(8 * 1024 * 1024)
-        .spawn(|| {
-            check_range_program(
-                "private_range",
-                ("byte_merge", Some(255)),
-                &[("wide_merge", Some(256)), ("extra_merge", Some(256))],
-            )
-        })
+        .spawn(move || check_range_program(name, probes))
         .expect("spawn private range compiler worker")
         .join()
         .expect("private range compiler worker failed");
 }
 
-// For private callees check parameter zero at selection independently
-// of the optimized instruction count. The return-only probe has no
-// corresponding entry bound.
-type RangeProbe<'a> = (&'a str, Option<i128>);
+// For private callees, check the logical scalar slot independently of
+// the optimized instruction count. The return probe has no entry bound.
+struct RangeProbe {
+    bounded: &'static str,
+    controls: &'static [&'static str],
+    // The slot and the lower bound shared by both routes.
+    parameter: Option<(u32, i128)>,
+}
 
-fn check_range_program(name: &str, bounded: RangeProbe<'_>, controls: &[RangeProbe<'_>]) {
+fn check_range_program(name: &str, probes: &[RangeProbe]) {
     let (bundle, retained) = verify_live_workload(name, &fact_probe_manifest(name));
     let arm = emit_retained_native_body_for_audit(
         bundle.psi.clone(),
@@ -330,7 +789,9 @@ fn check_range_program(name: &str, bounded: RangeProbe<'_>, controls: &[RangePro
     // On Arm64 the shift is already part of the AND. An x64-only
     // comparison would miss loss of the range on that combined operation.
     for body in [&retained, &arm] {
-        assert_range_reduces_work(&bundle, body, bounded, controls);
+        for probe in probes {
+            assert_range_reduces_work(&bundle, body, probe);
+        }
     }
 
     let (exit, stdout, stderr) =
@@ -347,61 +808,98 @@ fn check_range_program(name: &str, bounded: RangeProbe<'_>, controls: &[RangePro
 fn assert_range_reduces_work(
     bundle: &ProjectBuildBundle,
     retained: &RetainedNativeAuditBody,
-    bounded_probe: RangeProbe<'_>,
-    controls: &[RangeProbe<'_>],
+    probe: &RangeProbe,
 ) {
     let module = bundle.psi.semantic_module();
     let root = retained.archive.root().expect("retained return-range body");
-    let work = |(name, entry_max): RangeProbe<'_>| {
+    let checked_machine = |name: &str, max: i128| {
         let machine = module
             .machines
             .iter()
             .find(|candidate| machine_has_name(module, candidate, name))
             .unwrap_or_else(|| panic!("missing machine {name}"));
-        if let Some(max) = entry_max {
+        if let Some((parameter, min)) = probe.parameter {
             use operation_evidence::provenance::ValueDefinitionSite;
-            let plan = &root.selection.selected;
-            let selected = plan.function(machine.id).expect("selected range probe");
-            let entry = selected
-                .virtual_registers
-                .iter()
-                .find(|register| {
-                    register.origin.is_entry_defined()
-                        && register.definition_site
-                            == Some(ValueDefinitionSite::FunctionParameter(0))
-                })
-                .expect("first incoming range parameter");
-            let range = plan
-                .contracts
-                .selected_value_ranges(machine.id)
-                .and_then(|ranges| ranges.register_range(entry.id))
-                .unwrap_or_else(|| panic!("no entry range for {name}"));
-            assert_eq!(
-                (range.min, range.max),
-                (0, max),
-                "{name} on {:?}",
-                plan.target
+            // These bounds arise at selection. Check the actual plans up to
+            // the graph consumer, which can eliminate the value entirely.
+            let selection = &root.selection;
+            for (stage, plan) in [
+                ("selection", &selection.selected),
+                ("SIMD normalization", &selection.after_simd),
+            ] {
+                let selected = plan
+                    .function(machine.id)
+                    .unwrap_or_else(|| panic!("missing {name} at {stage}"));
+                let entry = selected
+                    .virtual_registers
+                    .iter()
+                    .find(|register| {
+                        register.origin.is_entry_defined()
+                            && register.definition_site
+                                == Some(ValueDefinitionSite::FunctionParameter(parameter))
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("missing scalar parameter {parameter} in {name} at {stage}")
+                    });
+                let ranges = plan
+                    .contracts
+                    .selected_value_ranges(machine.id)
+                    .unwrap_or_else(|| panic!("no selected ranges for {name} at {stage}"));
+                let range = ranges
+                    .register_range(entry.id)
+                    .unwrap_or_else(|| panic!("no entry range for {name} at {stage}"));
+                assert_eq!(
+                    (range.min, range.max),
+                    (min, max),
+                    "{name} at {stage} on {:?}",
+                    plan.target
+                );
+                // A later call can read a canonical copy even when the entry
+                // register itself has no other uses. Check every projected copy.
+                for register in &selected.virtual_registers {
+                    if register.id != entry.id
+                        && register.definition_site == entry.definition_site
+                        && register.scalar_type == entry.scalar_type
+                        && let Some(copy) = ranges.register_range(register.id)
+                    {
+                        assert!(
+                            copy.min >= range.min && copy.max <= range.max,
+                            "stale parameter copy in {name} at {stage} on {:?}: {copy:?}",
+                            plan.target
+                        );
+                    }
+                }
+            }
+        }
+        machine.id
+    };
+    let bounded = checked_machine(probe.bounded, 255);
+    for &control in probe.controls {
+        let wider = checked_machine(control, 256);
+        // Baseline addressing runs the graph and can renumber registers.
+        // From this point compare the actual work at each output. The old
+        // register IDs can no longer establish a bound on the new plan.
+        for (stage, plan) in [
+            ("address normalization", &root.selection.after_addressing),
+            ("structural rewrites", &root.selection.after_structural),
+            ("optimization", &root.selection.optimized),
+        ] {
+            let work = |machine| {
+                plan.function(machine)
+                    .unwrap_or_else(|| panic!("missing {machine:?} at {stage}"))
+                    .blocks
+                    .iter()
+                    .map(|block| block.instructions.len())
+                    .sum::<usize>()
+            };
+            let (short, long) = (work(bounded), work(wider));
+            assert!(
+                short < long,
+                "expected less work at {stage} on {:?}, {}={short}, {control}={long}",
+                plan.target,
+                probe.bounded,
             );
         }
-        root.selection
-            .optimized
-            .function(machine.id)
-            .unwrap_or_else(|| panic!("missing optimized machine {name}"))
-            .blocks
-            .iter()
-            .map(|block| block.instructions.len())
-            .sum::<usize>()
-    };
-    let bounded = work(bounded_probe);
-    for &probe in controls {
-        let wider = work(probe);
-        assert!(
-            bounded < wider,
-            "expected less work on {:?}, {}={bounded}, {}={wider}",
-            root.selection.optimized.target,
-            bounded_probe.0,
-            probe.0
-        );
     }
 }
 

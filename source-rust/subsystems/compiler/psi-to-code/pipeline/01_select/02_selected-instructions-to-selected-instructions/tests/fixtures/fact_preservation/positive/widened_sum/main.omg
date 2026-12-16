@@ -1,0 +1,81 @@
+machine sum_words(
+    left: u32,
+    right: u32,
+    spare: u32
+) -> u64 {
+    let first: u64 = left as u64;
+    let second: u64 = right as u64;
+    let last: u64 = spare as u64;
+    let sum: u64 = first + second;
+    transition {
+        _ -> sum ^ last
+    }
+}
+
+public trait WideTests {
+    machine run()
+        crashes? Trap;
+}
+
+public machine check()
+    satisfies WideTests::run
+    crashes? Trap
+{
+    transition sum_words(4294967295u32, 1u32, 7u32) == 4294967303 && sum_words(4u32, 5u32, 2u32) == 11 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine main()
+    crashes? Trap
+{
+    check();
+    transition {
+        _ -> visit(257)
+    }
+    machine visit(
+        trial: u64
+    )
+        crashes? Trap
+        requires trial <= 65535
+        terminates by trial
+    {
+        let distance: u64 = trial >> 8;
+        let delta: u64 = trial & 255;
+        let left: u32 = 4294967295u32 ^ (distance as u32);
+        let right: u32 = delta as u32;
+        let salt: u32 = trial as u32;
+        let expected: u64 = ((4294967295 + delta) - distance) ^ trial;
+        let small: u64 = (distance + delta) ^ trial;
+        let ok: bool = sum_words(left, right, salt) == expected && sum_words(right, left, salt) == expected && sum_words(distance as u32, right, salt) == small;
+        transition ok && trial > 0 {
+            true -> visit(trial - 1),
+            false -> finish(ok)
+        }
+    }
+    machine finish(
+        ok: bool
+    )
+        crashes? Trap
+    {
+        transition ok {
+            true -> done(),
+            false -> wrong()
+        }
+    }
+    machine done() {
+    }
+    machine wrong()
+        crashes Trap
+    {
+        crash Trap;
+    }
+}

@@ -70,10 +70,13 @@ impl<'a> Prover<'a> {
         {
             return weaken_arc(self.facts[fact].proof_arc(&self.facts));
         }
-        if let (ScalarTerm::Value { .. }, ScalarTerm::Value { .. }) = (left, right)
-            && let Some(proof) = self
-                .relation(left, right, strict)
-                .or_else(|| (!strict).then(|| self.successor(left, right)).flatten())
+        if matches!(right, ScalarTerm::Value { .. })
+            && !matches!(left, semantic_vocabulary::scalar_integer_literal!())
+            && let Some(proof) = self.relation(left, right, strict).or_else(|| {
+                (!strict && matches!(left, ScalarTerm::Value { .. }))
+                    .then(|| self.successor(left, right))
+                    .flatten()
+            })
         {
             return Ok(proof);
         }
@@ -535,8 +538,20 @@ impl<'a> Prover<'a> {
         visited: Option<&ValueRows<[bool; 2]>>,
     ) -> Vec<(ScalarTerm, RelationStep, bool)> {
         let mut steps = Vec::new();
-        let ScalarTerm::Value { id, .. } = at else {
-            return steps;
+        // A guard can name the unfolded expression instead of its result ID.
+        // Any operand selects candidate facts. Only an exact endpoint match
+        // can start the chain, and intermediate nodes remain value IDs.
+        let value = match at {
+            ScalarTerm::Value { id, .. } => *id,
+            _ => {
+                let mut operand = None;
+                at.visit_value_ids(|id| {
+                    operand = Some(id);
+                    false
+                });
+                let Some(id) = operand else { return steps };
+                id
+            }
         };
         let is_seen = |candidate: &ScalarTerm, edge_strict: bool| -> bool {
             let Some(visited) = visited else {
@@ -553,7 +568,7 @@ impl<'a> Prover<'a> {
         // compound term. Reuse the prepared ordinal index, including its
         // opaque-term fallback, without changing which fact is tried first.
         let mut cursor = BoundFactCursor::default();
-        while let Some(index) = self.bound_facts.next(*id, &mut cursor) {
+        while let Some(index) = self.bound_facts.next(value, &mut cursor) {
             let axiom = self.facts[index].axiom;
             // Classify while borrowing `self.facts[index].proposition()` so
             // non-matching facts and direct/equality steps never clone the
@@ -582,6 +597,7 @@ impl<'a> Prover<'a> {
                 {
                     MatchKind::DirectEquality { flip: left != at }
                 }
+                _ if !matches!(at, ScalarTerm::Value { .. }) => MatchKind::Skip,
                 Proposition::Equal(output, ScalarTerm::ExactIntegerAdd { left, .. })
                     if (matches!(output, ScalarTerm::Value { .. }) && left.as_ref() == at)
                         || (!self.floor_only() && output == at) =>

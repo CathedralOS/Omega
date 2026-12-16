@@ -952,3 +952,25 @@ fn strict_order_gives_the_difference_a_positive_lower_bound() {
         }
     }
 }
+
+#[test]
+fn masked_index_keeps_the_strict_guard_at_a_call() {
+    let guarded = include_str!("../fixtures/required_floor/pass/masked_index/main.omg");
+    let inclusive = include_str!("../fixtures/required_floor/fail/masked_index/main.omg");
+    assert_eq!(guarded.replace("index < size", "index <= size"), inclusive);
+    Program::of(guarded).judged_floor_only().accepted();
+    Program::of(guarded).judged(|_| {}).accepted();
+    // At trial 256 and size 1 the guard holds but the wider mask yields 256.
+    let wider = guarded.replace("fetch(bytes, index)", "fetch(bytes, trial & 511)");
+    let mismatch = Program::of(&wider).judged(|_| {}).rejected();
+    assert!(
+        mismatch.unproved.len() == 1
+            && mismatch.unproved[0].contains("call fetch from observe: trial & 511 < bytes.length"),
+        "{mismatch:?}"
+    );
+    let rejection = Program::of(inclusive).judged_floor_only().rejected();
+    assert!(
+        rejection.unproved.len() == 1 && rejection.unproved[0].starts_with("CallRequirement"),
+        "{rejection:?}"
+    );
+}

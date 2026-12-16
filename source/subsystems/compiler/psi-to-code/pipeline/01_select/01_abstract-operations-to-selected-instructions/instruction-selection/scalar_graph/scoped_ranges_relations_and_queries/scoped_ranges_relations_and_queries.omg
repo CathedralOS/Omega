@@ -1,6 +1,6 @@
 /*
 scoped_ranges_relations_and_queries.omg:
-1:1 Omega port of:
+Omega implementations of
 - `scalar_graph/arithmetic/scoped_ranges/relations.rs`:
   - `ValueOrder` 3-bit relational lattice (`LESS`, `EQUAL`, `GREATER`, `reversed`, `negated`, `intersect`, `union`, `decides`)
   - `CheckedAccess` uninterrupted effect-chain window for sealed index-bound comparisons
@@ -107,8 +107,28 @@ public machine value_order_decides(
     }
 }
 
+// Place, path and runtime index list are exact identities local to this
+// machine. Two views starting at the same address can have different places.
+public data CheckedByteView [copy] {
+    place: u32;
+    path: u32;
+    indices: u32;
+}
+
+machine same_byte_view(
+    first: CheckedByteView,
+    second: CheckedByteView
+) -> bool {
+    first.place == second.place && first.path == second.path && first.indices == second.indices
+}
+
 public data CheckedAccessKind [copy] {
     case SealedIndexAccess;
+    // These variants carry the access mode. The length variant represents
+    // an unsigned 64-bit shared observation of the descriptor word.
+    case ByteRead(source: CheckedByteView);
+    case ByteWrite(destination: CheckedByteView);
+    case SharedByteLength(view: CheckedByteView, offset: u32);
     case UnsignedMaxConstant;
     case Unsigned64Compare;
     case PureEffectChainCarrier;
@@ -181,24 +201,36 @@ public machine observe_checked_access_instruction(
     observation: CheckedAccessObservation
 ) -> CheckedAccessResult {
     match observation.kind {
-        CheckedAccessKind::SealedIndexAccess ->
-            match observation.is_sealed_order {
-                false -> no_checked_access_decision(checked_access_empty()),
-                true ->
-                    no_checked_access_decision(CheckedAccessState {
-                        has_active: true,
-                        index_value_id: observation.index_value_id,
-                        length_value_id: observation.length_value_id,
-                        effect_token: observation.effect_output,
-                        fact_identity: observation.fact_identity,
-                        has_maximum_witness: false,
-                        maximum_witness_value_id: 0u32
-                    })
+        CheckedAccessKind::SealedIndexAccess -> activate(observation),
+        CheckedAccessKind::ByteRead { source } -> activate(observation),
+        CheckedAccessKind::ByteWrite { destination } -> activate(observation),
+        CheckedAccessKind::SharedByteLength { view, offset } ->
+            match observation.has_result && !observation.result_is_boolean {
+                true -> advance_chain_only(state, observation),
+                false -> no_checked_access_decision(checked_access_empty())
             },
         CheckedAccessKind::BarrierOrOther -> no_checked_access_decision(checked_access_empty()),
         CheckedAccessKind::PureEffectChainCarrier -> advance_chain_only(state, observation),
         CheckedAccessKind::UnsignedMaxConstant -> advance_with_maximum_witness(state, observation),
         CheckedAccessKind::Unsigned64Compare -> advance_and_evaluate_compare(state, observation)
+    }
+
+    machine activate(
+        observation: CheckedAccessObservation
+    ) -> CheckedAccessResult {
+        match observation.is_sealed_order {
+            false -> no_checked_access_decision(checked_access_empty()),
+            true ->
+                no_checked_access_decision(CheckedAccessState {
+                    has_active: true,
+                    index_value_id: observation.index_value_id,
+                    length_value_id: observation.length_value_id,
+                    effect_token: observation.effect_output,
+                    fact_identity: observation.fact_identity,
+                    has_maximum_witness: false,
+                    maximum_witness_value_id: 0u32
+                })
+        }
     }
 
     machine advance_chain_only(
@@ -308,6 +340,110 @@ public machine observe_checked_access_instruction(
                     answer: true,
                     fact_identity: updated.fact_identity
                 }
+        }
+    }
+}
+
+// Query one comparison from a block starting at the observation that
+// supplied the access length. Only its two operands need normalization.
+// Keep the original length and the accepted fact in the returned state.
+public machine checked_byte_comparison(
+    window: @[CheckedAccessObservation],
+    comparison: CheckedAccessObservation
+) -> CheckedAccessResult {
+    transition window.length >= 2 {
+        false -> no_checked_access_decision(checked_access_empty()),
+        true -> {
+            let first: CheckedAccessObservation = window[0];
+            let access: CheckedAccessObservation = window[1];
+            match first.kind {
+                CheckedAccessKind::SharedByteLength { view, offset } -> {
+                    let matches_access: bool = match access.kind {
+                        CheckedAccessKind::ByteRead { source } -> same_byte_view(view, source),
+                        CheckedAccessKind::ByteWrite { destination } -> same_byte_view(view, destination),
+                        _ -> false
+                    };
+                    let initial: CheckedAccessResult = observe_checked_access_instruction(checked_access_empty(), access);
+                    transition matches_access && initial.next_state.has_active && first.has_result && !first.result_is_boolean && !first.has_ownership
+                            && first.result_value_id == access.length_value_id && first.effect_output == access.effect_input && !access.has_ownership {
+                        true -> visit(window, 2, initial.next_state, view, offset, comparison),
+                        false -> no_checked_access_decision(checked_access_empty())
+                    }
+                },
+                _ -> no_checked_access_decision(checked_access_empty())
+            }
+        }
+    }
+
+    // When another read intervenes, it must have its own matching length
+    // observation and seal. Advance the caller's proof through that read.
+    // Do not substitute the later read's fact identity.
+    machine can_cross_read(
+        previous: CheckedAccessObservation,
+        read: CheckedAccessObservation,
+        source: CheckedByteView
+    ) -> bool {
+        match previous.kind {
+            CheckedAccessKind::SharedByteLength { view, offset } ->
+                same_byte_view(view, source) && previous.has_result && !previous.result_is_boolean && !previous.has_ownership && previous.result_value_id == read.length_value_id
+                    && previous.effect_output == read.effect_input && read.is_sealed_order && !read.has_ownership,
+            _ -> false
+        }
+    }
+
+    machine visit(
+        window: @[CheckedAccessObservation],
+        cursor: u64,
+        state: CheckedAccessState,
+        original: CheckedByteView,
+        word_offset: u32,
+        query: CheckedAccessObservation
+    ) -> CheckedAccessResult
+        requires 2 <= cursor && cursor <= window.length
+        terminates by window.length - cursor
+    {
+        transition cursor < window.length {
+            false ->
+                match query.kind {
+                    CheckedAccessKind::Unsigned64Compare -> observe_checked_access_instruction(state, query),
+                    _ -> no_checked_access_decision(checked_access_empty())
+                },
+            true -> {
+                let row: CheckedAccessObservation = window[cursor];
+                mutable carrier: CheckedAccessObservation = row;
+                carrier.kind = match row.kind {
+                    CheckedAccessKind::ByteRead { source } ->
+                        match window[1].kind in CheckedAccessKind::ByteRead && can_cross_read(window[cursor - 1], row, source) {
+                            true -> CheckedAccessKind::PureEffectChainCarrier,
+                            false -> CheckedAccessKind::BarrierOrOther
+                        },
+                    CheckedAccessKind::ByteWrite { destination } -> CheckedAccessKind::BarrierOrOther,
+                    CheckedAccessKind::SealedIndexAccess -> CheckedAccessKind::BarrierOrOther,
+                    _ -> row.kind
+                };
+                let step: CheckedAccessResult = observe_checked_access_instruction(state, carrier);
+                let same_length: bool = match row.kind {
+                    CheckedAccessKind::SharedByteLength { view, offset } -> same_byte_view(original, view) && word_offset == offset,
+                    _ -> false
+                };
+                mutable next: CheckedAccessObservation = query;
+                transition step.next_state.has_active {
+                    false -> no_checked_access_decision(checked_access_empty()),
+                    true -> {
+                        next.compare_left_value_id = match same_length && query.compare_left_value_id == row.result_value_id {
+                            true -> state.length_value_id,
+                            false -> query.compare_left_value_id
+                        };
+                        next.compare_right_value_id = match same_length && query.compare_right_value_id == row.result_value_id {
+                            true -> state.length_value_id,
+                            false -> query.compare_right_value_id
+                        };
+                        transition {
+                            _ -> visit(window, cursor + 1, step.next_state, original, word_offset, next)
+                        }
+                    }
+                }
+            }
         }
     }
 }
