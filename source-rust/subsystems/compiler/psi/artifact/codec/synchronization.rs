@@ -439,9 +439,9 @@ pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
 /// The only admissible transfers are internal block edges and direct calls.
 pub(crate) fn package_policies(
     module: &TerminalModule,
-) -> Result<std::collections::BTreeSet<semantic_vocabulary::MachineId>, String> {
+) -> Result<Vec<semantic_vocabulary::MachineId>, String> {
     review_inventory(module)?;
-    let mut roots = std::collections::BTreeSet::new();
+    let mut roots = Vec::new();
     if module.interfaces.callback_applications.is_empty() {
         return Ok(roots);
     }
@@ -450,17 +450,24 @@ pub(crate) fn package_policies(
             if let Ok(TargetMachineCallable::Machine(id)) = instance.policy
                 && instance.policy_declaration.is_ok()
             {
-                roots.insert(id);
+                roots.push(id);
             }
         }
     }
-    let mut seen = std::collections::BTreeSet::new();
-    let mut pending: Vec<_> = roots.iter().copied().collect();
+    roots.sort_unstable();
+    roots.dedup();
+    let mut seen = vec![false; module.machines.len()];
+    let mut pending = roots.clone();
     while let Some(id) = pending.pop() {
-        if !seen.insert(id) {
+        // Index the actual roster, even when machine IDs are sparse.
+        let index = module
+            .machines
+            .binary_search_by_key(&id, |m| m.id)
+            .map_err(|_| "missing policy callee")?;
+        if std::mem::replace(&mut seen[index], true) {
             continue;
         }
-        let machine = module.machine(id).ok_or("missing policy callee")?;
+        let machine = &module.machines[index];
         if machine.blocks.is_empty()
             || machine.published_may_block
             || machine.published_may_suspend
@@ -1191,7 +1198,7 @@ mod tests {
                 signatures: Ok(vec![]),
             }]),
         }];
-        assert_eq!(package_policies(&module).unwrap(), [root].into());
+        assert_eq!(package_policies(&module).unwrap(), vec![root]);
         assert_eq!(
             first_unreviewed_row(&module, Some(TargetMachineCallable::Machine(root))),
             Some((0, 152))

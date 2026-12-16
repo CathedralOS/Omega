@@ -26,7 +26,7 @@ pub struct ClosedTerminalModule {
     synchronization: crate::SynchronizationReport,
     // A local package review can authorize only its closed, effect-free
     // policy entries. This evidence is never encoded or loaded from bytes.
-    package_policies: Option<Arc<std::collections::BTreeSet<semantic_vocabulary::MachineId>>>,
+    package_policies: Option<Arc<[semantic_vocabulary::MachineId]>>,
     /// The load account of a module decoded from bytes; `None` for a module
     /// this process produced.
     received: Option<terminal_wire::LoadAccount>,
@@ -161,7 +161,7 @@ impl ClosedTerminalModule {
             return Err("package review requires a locally checked module".into());
         }
         let policies = crate::synchronization::package_policies(self.module())?;
-        self.package_policies = Some(Arc::new(policies));
+        self.package_policies = Some(policies.into());
         Ok(())
     }
 
@@ -169,7 +169,7 @@ impl ClosedTerminalModule {
     pub fn admits_package_policy(&self, entry: semantic_vocabulary::MachineId) -> bool {
         self.package_policies
             .as_ref()
-            .is_some_and(|roots| roots.contains(&entry))
+            .is_some_and(|roots| roots.binary_search(&entry).is_ok())
     }
 
     /// Compatibility data only. This cannot authorize interpretation or lowering.
