@@ -53,6 +53,9 @@ machine admitted(
                 file.source.start > bytes.length || file.source.len > bytes.length - file.source.start -> false,
                 file.path.len == 0 || file.path.start > bytes.length || file.path.len > bytes.length - file.path.start -> false,
                 index == 0 -> admitted(requests, files, bytes, index + 1),
+                // Entry zero already owns this logical name. It cannot
+                // acquire a second declaration scope by importing itself.
+                |custody|::text_span_eq(file.path, bytes, files[0].path, bytes) -> false,
                 index > requests.local_paths.length || requests.used > requests.paths.length -> false,
                 !|custody|::text_span_eq(file.path, bytes, requests.local_paths[index - 1], @requests.paths[..requests.used]) -> false,
                 _ -> admitted(requests, files, bytes, index + 1)

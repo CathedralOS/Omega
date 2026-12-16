@@ -98,6 +98,9 @@ public machine test_only_current_product_pages_can_satisfy_an_import()
     files[1].has_package_identity = true;
     check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
     files[1].has_package_identity = false;
+    files[0].path = files[1].path;
+    check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
+    files[0] = file(0, 8);
     check(|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
     check(request("a", 0, 1, 0, @mutable input));
     check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
