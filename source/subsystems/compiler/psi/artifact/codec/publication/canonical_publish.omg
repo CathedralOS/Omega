@@ -3252,8 +3252,8 @@ public machine push_residual(
     }
 }
 
-// An owned argument with a path transfers exactly that subtree.
-// The call receives the fresh result, never a reference to the parent.
+// An empty path transfers the entire owned value. A nonempty path
+// transfers exactly that subtree to a fresh result.
 public machine push_projected_move(
     input: @mutable CanonicalPublishInput,
     producer: u64,
@@ -3265,7 +3265,7 @@ public machine push_projected_move(
     let key: u64 = storage -| 1;
     transition {
         producer == 0 || source == 0 || storage == 0 || key >= input.structural_type_count || key >= input.structural_types.length -> 0,
-        at >= input.struct_args.length || first >= input.path_seg_count || input.path_seg_count > CANONICAL_MAX_PATH_SEGS -> 0,
+        at >= input.struct_args.length || first > input.path_seg_count || input.path_seg_count > CANONICAL_MAX_PATH_SEGS -> 0,
         input.path_seg_count -| first > 16 -> 0,
         _ -> {
             let row: PublishedStructuralTypeSpec = input.structural_types[key];
