@@ -10,7 +10,6 @@ use application_image.omg as application;
 use {psi_verify}/verify.omg;
 use {psi_verify}/refusals.omg;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {psi_artifact_codec}/envelope.omg;
 use {psi_artifact_codec}/inspection/inspection_records.omg as records;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
@@ -530,29 +529,34 @@ public machine test_saved_identity_workspace(
     satisfies SavedIdentityTests::run
     crashes? Trap
 {
-    require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.workspace.frontend) in |frontend|::ParseThroughCheckResult::Complete);
+    require_ok(|frontend|::parse_through_check_text("machine main() {}", @mutable buffers.frontend) in |frontend|::ParseThroughCheckResult::Complete);
     let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
         "main",
         |target_profile_mod|::PROFILE_LINUX_X64,
-        @buffers.workspace.frontend,
+        @buffers.frontend,
         @mutable buffers.application_workspace.publication,
         @mutable buffers.retained.bytes[..]
     );
     require_ok(published.ok && published.written > 0 && published.written <= buffers.retained.bytes.length);
     let bytes: @[u8] = @buffers.retained.bytes[..published.written];
-    let expected: |envelope|::TerminalArtifactManifest = |verify|::compute_artifact_manifest(
-        bytes,
-        |closed|::default_load_limits(),
-        @mutable buffers.application_workspace.verification
-    );
+    let expected: [u8; 32] = match |verify|::inspect_artifact_manifest(
+            bytes,
+            |closed|::default_load_limits(),
+            @mutable buffers.application_workspace.verification
+        ) {
+        |verify|::ManifestInspection::Inspected { value } -> value.identity,
+        |verify|::ManifestInspection::Failed { reason as _ } -> {
+            crash Trap;
+        }
+    };
     let slots: u64 = |records|::identity_slots(bytes, |closed|::default_load_limits());
     mutable supplied: [|prefix|::IdentitySlot; 16385];
     require_ok(slots > 0 && slots < supplied.length);
-    require_ok(|application|::inspect_saved_with_slots(bytes, expected.identity, @mutable supplied[..0], @mutable buffers.application_workspace) in |application|::SavedInspection::Malformed);
-    require_ok(|application|::inspect_saved_with_slots(bytes, expected.identity, @mutable supplied[..slots], @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
-    require_ok(|application|::inspect_saved_with_slots(bytes, expected.identity, @mutable supplied[..], @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
+    require_ok(|application|::inspect_saved_with_slots(bytes, expected, @mutable supplied[..0], @mutable buffers.application_workspace) in |application|::SavedInspection::Malformed);
+    require_ok(|application|::inspect_saved_with_slots(bytes, expected, @mutable supplied[..slots], @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
+    require_ok(|application|::inspect_saved_with_slots(bytes, expected, @mutable supplied[..], @mutable buffers.application_workspace) in |application|::SavedInspection::Matched);
     // Reopening with an independently sized index still requires producer custody.
-    mutable wrong: [u8; 32] = expected.identity;
+    mutable wrong: [u8; 32] = expected;
     wrong[0] = wrong[0] ^ 1u8;
     require_ok(|application|::inspect_saved_with_slots(bytes, wrong, @mutable supplied[..slots], @mutable buffers.application_workspace) in |application|::SavedInspection::ManifestMismatch);
 }
