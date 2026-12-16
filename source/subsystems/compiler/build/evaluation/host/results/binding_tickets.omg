@@ -62,6 +62,15 @@ public data Provider [copy] {
     mode: u8;
 }
 
+// The publication owns the selected declaration. Each execution supplies
+// a fresh locator in the invocation's decoded storage, in commit order.
+public data Native [copy] {
+    index: u64;
+    target: u8;
+    kind: u8;
+    locator_id: u64;
+}
+
 // The adapter resolves the tests field and the mutable settings result in
 // the checked artifact. A field identity is distinct from its local field ID.
 public data GroupLayout [copy] {
@@ -77,6 +86,7 @@ public data Group [copy] {
 }
 
 public data Selection [copy] {
+    case Native(index: u64, kind: u8);
     case Group(index: u64);
     case Provider(index: u64, form: ProviderForm);
     case Root(index: u64);
@@ -122,6 +132,9 @@ public data Activation {
     provider_sites: u64;
     providers: [Provider; 512];
     provider_count: u64;
+    native_sites: u64;
+    native_rows: [Native; 512];
+    native_count: u64;
     group_layout: GroupLayout;
     group_sites: u64;
     groups: [Group; 512];
@@ -137,6 +150,7 @@ public data Arguments [copy] {
     case Target(ticket: u64, code: u64);
     case Mode(ticket: u64, mode: u8);
     case TargetedMode(ticket: u64, code: u64, mode: u8);
+    case Native(ticket: u64, code: u64, kind: u8, locator_id: u64);
     case Describe(ticket: u64, structural_type: u64);
     case Invalid;
 }
@@ -168,6 +182,8 @@ public machine begin(
     host.option_count = 0;
     host.provider_count = 0;
     host.provider_sites = 0;
+    host.native_count = 0;
+    host.native_sites = 0;
     host.group_sites = 0;
     host.group_count = 0;
     host.root_count = 0;
@@ -339,6 +355,24 @@ public machine install_provider(
     }
 }
 
+public machine install_native(
+    host: @mutable Activation,
+    prepare: Site,
+    commit_site: Site,
+    index: u64,
+    kind: u8
+) -> bool {
+    transition {
+        index != host.native_sites || index >= host.pairs.length || prepare.operation_id >= commit_site.operation_id -> false,
+        kind != |vocabulary|::EXT_BIND_FOREIGN && kind != |vocabulary|::EXT_BIND_FUNCTION_FIELD && kind != |vocabulary|::EXT_BIND_FOREIGN_EXPORT -> false,
+        !register(host, Pair { prepare: prepare, commit: commit_site, selection: Selection::Native { index: index, kind: kind } }) -> false,
+        _ -> {
+            host.native_sites = index + 1;
+            true
+        }
+    }
+}
+
 public machine install_group(
     host: @mutable Activation,
     prepare: Site,
@@ -440,6 +474,7 @@ public machine dispatch(
                     Arguments::Target { ticket,.. } -> ticket,
                     Arguments::Mode { ticket,.. } -> ticket,
                     Arguments::TargetedMode { ticket,.. } -> ticket,
+                    Arguments::Native { ticket,.. } -> ticket,
                     _ -> host.issued
                 };
                 consume(host, selection, presented, arguments)
@@ -481,6 +516,15 @@ machine commit(
     arguments: Arguments
 ) -> Result {
     transition selection {
+        Selection::Native { index, kind } ->
+            match pending {
+                Selection::Native { index as prepared, kind as expected } ->
+                    match {
+                        index != prepared || kind != expected || index >= host.native_sites -> Result::Refused,
+                        _ -> record_native(host, index, kind, arguments)
+                    },
+                _ -> Result::Refused
+            },
         Selection::Group { index } -> {
             let at: u64 = host.group_count;
             let reference: u64 = match arguments {
@@ -603,6 +647,38 @@ machine commit(
     }
 }
 
+// native_bindings.rs records a selection only after decoding the owned
+// argument. The caller supplies the next one-based snapshot ID. Failed
+// dispatch leaves that slot available and the ticket outstanding.
+machine record_native(
+    host: @mutable Activation,
+    index: u64,
+    kind: u8,
+    arguments: Arguments
+) -> Result {
+    transition arguments {
+        Arguments::Native { code, kind as actual, locator_id,.. } -> {
+            let target: u8 = |catalog|::product_target_from_code(code);
+            let at: u64 = host.native_count;
+            transition {
+                actual != kind || target == |catalog|::TARGET_NONE -> Result::Refused,
+                at >= host.native_rows.length || locator_id != at + 1 -> Result::Refused,
+                _ -> {
+                    host.native_rows[at] = Native {
+                        index: index,
+                        target: target,
+                        kind: kind,
+                        locator_id: locator_id
+                    };
+                    host.native_count = at + 1;
+                    Result::Unit
+                }
+            }
+        },
+        _ -> Result::Refused
+    }
+}
+
 // The caller has decoded the option from its own checked declaration.
 // Never truncate a target code to a byte before consulting the catalog.
 machine select_provider(
@@ -663,6 +739,7 @@ public machine finish(
             host.enabled_unsafe_atoms = |vocabulary|::unsafe_atom_set_empty();
             host.option_count = 0;
             host.provider_count = 0;
+            host.native_count = 0;
             host.group_count = 0;
             Completion::Refused
         }
@@ -674,7 +751,8 @@ public machine returned_to(
     owner: Owner
 ) -> bool {
     host.returned && !host.active && host.issued == host.consumed && host.committed <= host.consumed && host.provider_count <= host.consumed -| host.committed
-        && host.group_count <= host.consumed -| host.committed -| host.provider_count && matches_owner(host, owner)
+        && host.group_count <= host.consumed -| host.committed -| host.provider_count && host.native_count <= host.consumed -| host.committed -| host.provider_count -| host.group_count
+        && matches_owner(host, owner)
 }
 
 public machine returned_unsafe_atoms(
