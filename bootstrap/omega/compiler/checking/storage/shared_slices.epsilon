@@ -1607,6 +1607,9 @@ machine OmegaScalarCompiler::prove_actual_scalar_order(
             (self.checked_place_order(state_index, before, a, b, guard, truth, need_strict) == 1) ||
             ((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValueOrder(state_index, a, b, need_strict), guard, truth) == 1)) ||
             (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValueOrder(state_index, a, b, need_strict)) == 1) ||
+            (((a != left) || (b != right)) &&
+                (((guard >= 0) && (self.guard_implies(OmegaGuardGoal::ValueOrder(state_index, left, right, strict), guard, truth) == 1)) ||
+                 (self.statement_arm_stable_goal(state_index, before, OmegaGuardGoal::ValueOrder(state_index, left, right, strict)) == 1))) ||
             (self.sum_implies_scalar_order(state_index, before, left, right, strict, guard, truth) == 1) ||
             (self.derived_scalar_order(source, state_index, before, left, right, guard, truth, strict) == 1) ||
             (((a != left) || (b != right)) &&
@@ -3151,7 +3154,8 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (((self.place_fields[origin] >= 0) && (self.place_types[origin] == 64)) ||
                 ((origin != index) && (self.place_offsets[origin] == 0) &&
                  (omega_unsigned_width(self.place_types[origin]) > 0))) &&
-            (self.place_indirect[origin] == 0) &&
+            ((self.place_indirect[origin] == 0) ||
+             ((self.place_indirect[origin] == 1) && (self.place_fields[origin] >= 0))) &&
             (self.immutable_integer_place(state_index, origin) == 1) &&
             (self.parameter_order(source, state_index, before, self.place_roots[origin], self.place_offsets[origin],
                 slot, 8, guard, truth, strict) == 1) {
@@ -3234,7 +3238,37 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition (strict == 0) && (value != index) &&
             (self.prove_index_at_length(source, state_index, before, value, slot, guard, truth, 1) == 1) {
             true -> return 1
+            _ -> succ_strict_mid(value)
+        }
+    }
+    // When `index == value + 1` and `strict == 1`, any preserved u64 parameter `mid`
+    // satisfying `value < mid` and `mid < slot.length` implies `value + 1 < slot.length`.
+    machine succ_strict_mid(value: i32) {
+        transition (strict == 1) && (value != index) {
+            true -> succ_strict_cell(self.ordered_scalar_cell(source, state_index, before, value, 1, 1))
             _ -> guarded()
+        }
+    }
+    machine succ_strict_cell(vcell: i32) {
+        transition vcell >= 0 {
+            true -> succ_strict_scan(vcell, self.state_first_parameter(state_index),
+                self.state_first_parameter(state_index) + self.state_parameter_count(state_index))
+            _ -> guarded()
+        }
+    }
+    machine succ_strict_scan(vcell: i32, mid: i32, limit: i32) {
+        transition mid < limit {
+            true -> succ_strict_try(vcell, mid, limit)
+            _ -> guarded()
+        }
+    }
+    machine succ_strict_try(vcell: i32, mid: i32, limit: i32) {
+        transition (mid != vcell) && (self.parameter_types[mid] == 64) &&
+            (self.preserve_entry_place(state_index, before, mid, 0) == 1) &&
+            (self.parameter_order(source, state_index, before, mid, 0, slot, 8, guard, truth, 1) == 1) &&
+            (self.parameter_order(source, state_index, before, vcell, 0, mid, 0, guard, truth, 1) == 1) {
+            true -> return 1
+            _ -> succ_strict_scan(vcell, mid + 1, limit)
         }
     }
     machine guarded() {

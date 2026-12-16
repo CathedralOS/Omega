@@ -17138,6 +17138,281 @@ machine bad(rem: u64, p: u64, d: u64) -> u64
     )
 
 
+def shifted_guard_succ_slice_index_and_shared_record_extent_cases():
+    from compiler_cases import application_packet
+
+    pos_src = b"""
+data SliceSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+machine part(edges: @[u64], first: u64, end: u64) -> u64
+    requires first <= end && end <= edges.length
+{
+    first + (end - first)
+}
+
+machine shifted_last(edges: @[u64], len: u64, start: u64) -> u64
+    requires len <= edges.length && len > 0u64 && start <= len - 1u64
+{
+    let last: u64 = len - 1u64;
+    transition {
+        start + 1u64 < last -> {
+            let after_pair: u64 = start + 2u64;
+            part(edges, after_pair, last)
+        },
+        _ -> 0u64
+    }
+}
+
+machine succ_mid_index(starts: @[u64], value: u64, count: u64) -> u64
+    requires value <= count && count < starts.length
+{
+    match value == count {
+        true -> 0u64,
+        false -> {
+            let s: u64 = starts[value];
+            let e: u64 = starts[value + 1u64];
+            match s <= e { true -> e - s, false -> 0u64 }
+        }
+    }
+}
+
+machine succ_mid_guarded(starts: @[u64], value: u64, count: u64) -> u64
+    requires value <= count
+{
+    match count < starts.length && value != count {
+        true -> starts[value + 1u64],
+        false -> 0u64
+    }
+}
+
+machine span_edge(pool: @[u8], start: u64, len: u64) -> u8
+    requires start <= pool.length
+    requires len <= pool.length - start
+{
+    match len > 0u64 && start < pool.length {
+        true -> pool[start],
+        false -> 0u8
+    }
+}
+
+machine shared_span_inner(span: @SliceSpan, pool: @[u8]) -> u8
+    requires span.start <= pool.length
+    requires span.len <= pool.length - span.start
+{
+    span_edge(pool, span.start, span.len)
+}
+
+machine shared_span_forward(span: @SliceSpan, pool: @[u8]) -> u8
+    requires span.start <= pool.length
+    requires span.len <= pool.length - span.start
+{
+    let first: u8 = match span.start < pool.length {
+        true -> pool[span.start],
+        false -> 0u8
+    };
+    let second: u8 = shared_span_inner(span, pool);
+    match first == second { true -> first, false -> 0u8 }
+}
+
+machine shared_span_from_local(pool: @[u8], s: u64, n: u64) -> u8 {
+    let rec: SliceSpan = SliceSpan { start: s, len: n };
+    match rec.start <= pool.length && rec.len <= pool.length - rec.start {
+        true -> shared_span_forward(@rec, pool),
+        false -> 0u8
+    }
+}
+
+machine main() -> u8 {
+    let edges: [u64; 6] = [10u64, 20u64, 30u64, 40u64, 50u64, 60u64];
+    let starts: [u64; 4] = [2u64, 5u64, 9u64, 14u64];
+    let pool: [u8; 4] = [7u8, 11u8, 13u8, 17u8];
+    let a: u64 = shifted_last(@edges[0..6], 6u64, 1u64);
+    let b: u64 = succ_mid_index(@starts[0..4], 1u64, 3u64);
+    let c: u64 = succ_mid_guarded(@starts[0..4], 0u64, 2u64);
+    let d: u8 = shared_span_from_local(@pool[0..4], 2u64, 2u64);
+    let e: u8 = shared_span_from_local(@pool[0..4], 1u64, 2u64);
+    match a == 5u64 && b == 4u64 && c == 5u64 && d == 13u8 && e == 11u8 {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+"""
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "shifted-guard-order-non-strict-guard-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine part(edges: @[u64], first: u64, end: u64) -> u64
+    requires first <= end && end <= edges.length { first }
+machine bad(edges: @[u64], len: u64, start: u64) -> u64
+    requires len <= edges.length && len > 0u64 && start <= len - 1u64 && start <= 100u64
+{
+    let last: u64 = len - 1u64;
+    transition {
+        start + 1u64 <= last -> {
+            let after_pair: u64 = start + 2u64;
+            part(edges, after_pair, last)
+        },
+        _ -> 0u64
+    }
+}
+""",
+            2,
+            b"part(edges, after_pair, last)",
+        ),
+        neg_case(
+            "shifted-guard-order-plus-three-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine part(edges: @[u64], first: u64, end: u64) -> u64
+    requires first <= end && end <= edges.length { first }
+machine bad(edges: @[u64], len: u64, start: u64) -> u64
+    requires len <= edges.length && len > 0u64 && start <= len - 1u64 && start <= 100u64
+{
+    let last: u64 = len - 1u64;
+    transition {
+        start + 1u64 < last -> {
+            let too_far: u64 = start + 3u64;
+            part(edges, too_far, last)
+        },
+        _ -> 0u64
+    }
+}
+""",
+            2,
+            b"part(edges, too_far, last)",
+        ),
+        neg_case(
+            "shifted-guard-order-strict-needed-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine part(edges: @[u64], first: u64, end: u64) -> u64
+    requires first < end && end <= edges.length { first }
+machine bad(edges: @[u64], len: u64, start: u64) -> u64
+    requires len <= edges.length && len > 0u64 && start <= len - 1u64
+{
+    let last: u64 = len - 1u64;
+    transition {
+        start + 1u64 < last -> {
+            let after_pair: u64 = start + 2u64;
+            part(edges, after_pair, last)
+        },
+        _ -> 0u64
+    }
+}
+""",
+            2,
+            b"part(edges, after_pair, last)",
+        ),
+        neg_case(
+            "succ-slice-index-mid-not-strict-len-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(starts: @[u64], value: u64, count: u64) -> u64
+    requires value <= count && count <= starts.length
+{
+    match value == count {
+        true -> 0u64,
+        false -> starts[value + 1u64]
+    }
+}
+""",
+            2,
+            b"starts[value + 1u64]",
+        ),
+        neg_case(
+            "succ-slice-index-value-not-strict-mid-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(starts: @[u64], value: u64, count: u64) -> u64
+    requires value <= count && count < starts.length && count <= 100u64
+{
+    starts[value + 1u64]
+}
+""",
+            2,
+            b"starts[value + 1u64]",
+        ),
+        neg_case(
+            "succ-slice-index-plus-two-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine bad(starts: @[u64], value: u64, count: u64) -> u64
+    requires value <= count && count < starts.length && count <= 100u64
+{
+    match value == count {
+        true -> 0u64,
+        false -> starts[value + 2u64]
+    }
+}
+""",
+            2,
+            b"starts[value + 2u64]",
+        ),
+        neg_case(
+            "shared-record-extent-missing-guard-refused",
+            b"""machine main() -> u8 { 42u8 }
+data SliceSpan [copy] { start: u64; len: u64; }
+machine inner(span: @SliceSpan, pool: @[u8]) -> u8
+    requires span.start <= pool.length
+    requires span.len <= pool.length - span.start
+{ 0u8 }
+machine bad(span: @SliceSpan, pool: @[u8]) -> u8
+    requires span.start <= pool.length
+{
+    inner(span, pool)
+}
+""",
+            2,
+            b"inner(span, pool)",
+        ),
+        neg_case(
+            "shared-record-extent-mutable-borrow-refused",
+            b"""machine main() -> u8 { 42u8 }
+data SliceSpan [copy] { start: u64; len: u64; }
+machine bad(span: @mutable SliceSpan, pool: @[u8]) -> u8
+    requires span.start <= pool.length
+    requires span.len <= pool.length - span.start
+{ 0u8 }
+""",
+            2,
+            b"requires span.start <= pool.length",
+        ),
+        neg_case(
+            "shared-record-extent-mut-local-borrow-refused",
+            b"""machine main() -> u8 { 42u8 }
+data SliceSpan [copy] { start: u64; len: u64; }
+machine inner(span: @SliceSpan, pool: @[u8]) -> u8
+    requires span.start <= pool.length
+    requires span.len <= pool.length - span.start
+{ 0u8 }
+machine bad(pool: @[u8], s: u64, n: u64) -> u8 {
+    mutable rec: SliceSpan = SliceSpan { start: s, len: n };
+    match rec.start <= pool.length && rec.len <= pool.length - rec.start {
+        true -> inner(@rec, pool),
+        false -> 0u8
+    }
+}
+""",
+            2,
+            b"inner(@rec, pool)",
+        ),
+    ]
+
+    return (
+        [
+            ("shifted-guard-succ-slice-index-and-shared-record-extent",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -17438,6 +17713,9 @@ if __name__ == "__main__":
     rd_pr99_pos, rd_pr99_neg = result_field_diff_and_weighted_triple_rank_cases()
     programs.extend(rd_pr99_pos)
     refusals.extend(rd_pr99_neg)
+    sg_pr100_pos, sg_pr100_neg = shifted_guard_succ_slice_index_and_shared_record_extent_cases()
+    programs.extend(sg_pr100_pos)
+    refusals.extend(sg_pr100_neg)
     run_cases(__doc__, programs, refusals)
 
 
