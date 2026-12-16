@@ -342,6 +342,8 @@ public data ScalarBodyResult [copy] {
     block_count: u64;
     site_count: u64;
     result: ScalarValue;
+    // The normal clause is an obligation even when no operation needs a seal.
+    result_bound: ResultBound;
 }
 
 machine byte_is(
@@ -2084,6 +2086,142 @@ machine termination_promise(
     tag.ok && (tag.value == |contract|::TERMINATION_TERMINATES || tag.value == |contract|::TERMINATION_NO_GUARANTEE)
 }
 
+// MachineContract::ensures in callable-encoding/src/contracts.rs. Retain
+// only a single result comparison. The caller checks its actual witness.
+public data ResultBound [copy] {
+    present: bool;
+    upper: bool;
+    strict: bool;
+    limit: u64;
+}
+
+machine bound_term(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    result: ScalarValue,
+    first: bool,
+    bound: @mutable ResultBound
+) -> bool {
+    let single: bool = count_is(bytes, pos, 1);
+    let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    let literal: bool = tag.value == 3;
+    transition {
+        !single || !tag.ok || (tag.value != 1 && !literal) -> false,
+        !first && literal != bound.upper -> false,
+        !literal -> {
+            match first {
+                true -> {
+                    bound.upper = true;
+                },
+                false -> {}
+            };
+            let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
+            pos.offset = reader.offset;
+            id.ok && id.value == result.id && ty.status == |err|::CODEC_OK && same_type(admitted_type(ty.value), result.scalar_type)
+        },
+        _ -> {
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
+            let ty: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(@mutable reader, bytes);
+            mutable value: |integers|::IntegerValue;
+            transition {
+                ty.status != |err|::CODEC_OK || !same_type(admitted_type(ty.value), result.scalar_type) -> false,
+                |integers|::read_value(@mutable reader, bytes, @mutable value) != |err|::CODEC_OK || !|integers|::admits(ty.value, value) -> false,
+                _ -> {
+                    pos.offset = reader.offset;
+                    bound.limit = value.low;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine normal_clauses(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    body: @mutable ScalarBodyResult
+) -> bool {
+    let clauses: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+    let result: ScalarValue = body.result;
+    transition {
+        !clauses.ok -> false,
+        clauses.value == 0 -> true,
+        clauses.value != 1 || result.id == 0 || !fixed_integer(result.scalar_type) || result.scalar_type.signed || result.scalar_type.width > 64 -> false,
+        _ -> {
+            let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            transition {
+                !obligation.ok || obligation.value != 1 || !count_is(bytes, pos, 1) -> false,
+                _ -> {
+                    let op: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+                    // LessThan or LessOrEqual. The first scalar term tag
+                    // selects the order and both terms must match it.
+                    transition {
+                        !op.ok || (op.value != 5 && op.value != 6) -> false,
+                        _ -> {
+                            body.result_bound = ResultBound { present: true, upper: false, strict: op.value == 5, limit: 0 };
+                            bound_term(bytes, pos, result, true, @mutable body.result_bound) && bound_term(
+                                bytes,
+                                pos,
+                                result,
+                                false,
+                                @mutable body.result_bound
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine proves_normal_bound(
+    body: @ScalarBodyResult,
+    table: @ScalarBlocks,
+    params: @[ScalarValue],
+    ops: @[ScalarOperation]
+) -> bool {
+    let bound: ResultBound = body.result_bound;
+    transition {
+        !bound.present -> true,
+        body.block_count != 1 || body.first_block >= table.rows.length || body.crash_mask != 0 || body.result.id != body.parameter_count +| 1 -> false,
+        parameter_type(params, body.parameter_count, body.result.id).tag != 0 -> false,
+        _ -> {
+            let row: ScalarBlock = table.rows[body.first_block];
+            let returned: u64 = match row.exit {
+                ScalarExit::Return { value,.. } -> value,
+                _ -> 0
+            };
+            let ty: ScalarType = body.result.scalar_type;
+            transition {
+                row.id != body.entry_block || row.param_count != 0 || returned == 0 || returned == body.result.id -> false,
+                row.op_count == 0 -> {
+                    let endpoint: u64 = match bound.upper {
+                        true -> 18446744073709551615u64 >>((64u64 -| (ty.width as u64)) & 63u64),
+                        false -> 0
+                    };
+                    !bound.strict && bound.limit == endpoint && returned <= body.parameter_count && same_type(
+                        parameter_type(params, body.parameter_count, returned),
+                        ty
+                    )
+                },
+                row.op_count != 1 || row.first_op != 0 || ops.length == 0 -> false,
+                _ -> {
+                    let op: ScalarOperation = ops[0];
+                    transition {
+                        op.kind != INTEGER_CONSTANT || op.obligation != 0 || op.constant_high != 0 || op.result.id != returned || !same_type(op.result.scalar_type, ty) ->
+                            false,
+                        op.constant == bound.limit -> !bound.strict,
+                        bound.upper -> op.constant < bound.limit,
+                        _ -> bound.limit < op.constant
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine contract_tail(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
@@ -2107,12 +2245,13 @@ machine contract_tail(
                 // Empty service ceiling and synchronous entries, then optional writes.
                 !empty_lists(bytes, pos, 2) || !published_writes(bytes, pos, body) -> false,
                 !termination_promise(bytes, pos, body) -> false,
-                // Content claims (empty), then published crash_routes, then 9 empty lists.
+                // Content claims (empty), then published crash_routes, then seven empty lists, normal and outcome-specific clauses.
                 !empty_lists(bytes, pos, 1) -> false,
                 _ -> {
                     let published_mask: u8 = read_crash_routes_mask(bytes, pos);
                     body.crash_mask = published_mask;
-                    published_mask != 255u8 && published_mask == declared_mask && empty_lists(bytes, pos, 9)
+                    published_mask != 255u8 && published_mask == declared_mask && empty_lists(bytes, pos, 7) && normal_clauses(bytes, pos, body)
+                        && count_is(bytes, pos, 0)
                 }
             }
         }
@@ -3490,7 +3629,8 @@ public machine read_with_records(
         first_block: 0,
         block_count: 0,
         site_count: 0,
-        result: ScalarValue { id: 0, scalar_type: unknown_type() }
+        result: ScalarValue { id: 0, scalar_type: unknown_type() },
+        result_bound: ResultBound { .. }
     };
     mutable tails: TailSites;
     mutable array_blocks: [u64; 64];
@@ -3514,6 +3654,7 @@ public machine read_with_records(
         locals.count != 0 && !check_array_reads(table, @body, @mutable operations[..body.operation_count], @mutable array_blocks[..], 0) -> body,
         !check_values(bytes, @locals, table, @body, parameters, operations, arguments, native_admission, 0) -> body,
         tails.count != 0 && body.layout.parameter.place != 0 -> body,
+        body.result_bound.present && (locals.count != 0 || !proves_normal_bound(@body, table, parameters, operations)) -> body,
         !validate_tails(table, @body, parameters, @tails, machine_id, heads) -> body,
         _ -> {
             body.tail_count = tails.count;

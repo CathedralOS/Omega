@@ -381,8 +381,9 @@ machine bodies(
                         // Rust mints Trap coverage obligations at trapping operations
                         // as well as explicit exits. A declaration alone is insufficient.
                         // Older scalar writers omitted owners for crash sites.
-                        (body.tail_count != 0 || crashing_call) && !machine_row.owns_obligations -> false,
-                        machine_row.owns_obligations && !body.has_safety_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_integer && !crashing_call && !|scalar|::proves_dispatch_arrival(bytes, invariant_offsets, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
+                        (body.tail_count != 0 || crashing_call || body.result_bound.present) && !machine_row.owns_obligations -> false,
+                        body.result_bound.present && invariant_offsets[owner - 1] != 0 -> false,
+                        machine_row.owns_obligations && !body.result_bound.present && !body.has_safety_obligations && body.tail_count == 0 && !body.has_crash_exit && !body.has_trapping_integer && !crashing_call && !|scalar|::proves_dispatch_arrival(bytes, invariant_offsets, owner, @summary.blocks, @body, @operations[first_operation..oc], arguments) ->
                             false,
                         _ -> {
                             summary.machines[machine_index] = MachineSummary {
