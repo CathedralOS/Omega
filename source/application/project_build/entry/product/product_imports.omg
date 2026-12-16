@@ -67,16 +67,44 @@ public machine select_query(
     output: @mutable |authored|::EntryImports
 ) -> Selection {
     reset(output);
-    let start: u64 = operand.subject.written.start;
-    let end: u64 = operand.subject.written.end;
     let call: |syntax|::SyntaxSourceSpan = operand.source_span;
     transition {
-        call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= start -> Selection::Refused,
-        operand.subject.applied || operand.provider.name != 0 || start >= end || end > source.length -> Selection::Refused,
-        !|symbols|::name_equals(names, operand.subject.name, @source[start..end]) -> Selection::Refused,
+        call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> Selection::Refused,
+        operand.provider.name != 0 -> Selection::Refused,
+        _ -> select_operand(source, source_id, generation, items, members, spelling(source, operand.subject, names), output)
+    }
+}
+
+machine spelling<'page>(
+    source: @'page[u8],
+    operand: |types|::ProductOperand,
+    names: @|symbols|::NamePool
+) -> @'page[u8] {
+    let start: u64 = operand.written.start;
+    let end: u64 = operand.written.end;
+    transition {
+        operand.applied || start >= end || end > source.length -> @source[..0],
+        !|symbols|::name_equals(names, operand.name, @source[start..end]) -> @source[..0],
+        _ -> @source[start..end]
+    }
+}
+
+// Query and group callers check their own occurrence and clear output
+// before looking up an individual operand in the issuing page.
+machine select_operand(
+    source: @[u8],
+    source_id: u64,
+    generation: u32,
+    items: @[|imports|::UseItem],
+    members: @[|ids|::Identifier],
+    path: @[u8],
+    output: @mutable |authored|::EntryImports
+) -> Selection {
+    transition {
+        path.length == 0 -> Selection::Refused,
         !valid_imports(source, source_id, generation, items, members) -> Selection::Refused,
         _ -> {
-            let ordinal: u64 = find(source, items, @source[start..end], 0);
+            let ordinal: u64 = find(source, items, path, 0);
             transition ordinal < items.length {
                 false -> Selection::Refused,
                 true -> request(source, source_id, generation, items[ordinal], members, ordinal, output)
