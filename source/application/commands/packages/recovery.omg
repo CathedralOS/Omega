@@ -1,5 +1,5 @@
-// Explicit install/update --resume after commit intent. A review that has
-// not reached publication must still go through the resolver and reviewer.
+// Resume completes a recorded publication. Discard also completes any
+// recorded publication before it can clear an uncommitted review.
 use {omega_package_manager}/driver/publication_recovery.omg as recovery;
 use {platform_custody}/host_capability.omg as custody;
 use {platform_custody}/capability_and_custody.omg as cap;
@@ -32,6 +32,8 @@ domain Workspace::Pages;
 
 public data Outcome [copy] {
     case Recovered;
+    case NoReview;
+    case Discarded;
     case InvalidIntent;
     case DifferentCommand;
     case Conflict;
@@ -46,7 +48,7 @@ data Lease [copy] {
     state: |custody|::HostStatOutcome;
     owner: |custody|::HostStatOutcome;
     pending: |custody|::HostStatOutcome;
-    update: bool;
+    request: |recovery|::Request;
 }
 
 machine same(
@@ -130,7 +132,7 @@ machine inspect(
         !proposal.ok || proposal.length > FILE_LIMIT -> |recovery|::Action::ChangedProposal,
         _ ->
             |recovery|::next_action(
-                lease.update,
+                lease.request,
                 @workspace.intent[..lease.pending.size_bytes],
                 @workspace.current[..pending.length],
                 proposal.present,
@@ -453,8 +455,8 @@ machine advance(
     }
 }
 
-// A project with no package state stays read-only. If a transaction has
-// ever opened it, readers and writers use the same persistent OS lock.
+// Readers leave projects without package state untouched. Existing state
+// always uses the same persistent OS lock as a writer.
 data Access [copy] {
     case ReadOnly(lease: Lease);
     case Locked(lease: Lease, file: |fs|::File);
@@ -474,20 +476,65 @@ machine directory_ok(
     info.status == |custody|::HOST_OK && info.file_type == |cap|::FILE_TYPE_DIRECTORY && info.has_identity
 }
 
+data AccessMode [copy] {
+    case Audit;
+    case Resume;
+    case Discard;
+}
+
+// Mutation owns creation of the transaction directories. Verify each
+// concrete parent before creating its direct child and sync that parent
+// before acquiring the persistent project lock.
+machine transaction_directory(
+    root: @|custody|::CapabilityRoot,
+    parent: @[u8],
+    expected: |custody|::HostStatOutcome,
+    name: @[u8],
+    mode: AccessMode
+) -> |custody|::HostStatOutcome
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    transition directory_ok(expected) {
+        false -> expected,
+        true -> {
+            let found: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, name, false);
+            transition mode in AccessMode::Discard && missing(found) {
+                false -> found,
+                true -> {
+                    let current: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, parent, false);
+                    transition same(expected, current) {
+                        false -> found,
+                        true -> {
+                            let made: |custody|::HostUnitOutcome = blocks? |custody|::create_directory(root, name);
+                            transition made.status == |custody|::HOST_OK && blocks? sync_directory(root, parent, expected) {
+                                false -> found,
+                                true -> blocks? |custody|::stat_path(root, name, false)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine acquire(
     root: @|custody|::CapabilityRoot,
-    audit: bool
+    mode: AccessMode
 ) -> Access
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
     let directory: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, ".", false);
-    let build_dir: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "build", false);
-    let state: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "build/package-manager", false);
+    let build_dir: |custody|::HostStatOutcome = blocks? transaction_directory(root, ".", directory, "build", mode);
+    let state: |custody|::HostStatOutcome = blocks? transaction_directory(root, "build", build_dir, "build/package-manager", mode);
     transition {
         !root.valid || !directory_ok(directory) || (!directory_ok(build_dir) && !missing(build_dir)) -> Access::Unavailable,
-        audit && missing(state) -> Access::ReadOnly {
+        mode in AccessMode::Audit && missing(state) ->
+            Access::ReadOnly {
                 lease: Lease {
                     root: $root,
                     directory: directory,
@@ -499,7 +546,7 @@ machine acquire(
         !directory_ok(build_dir) || !directory_ok(state) -> Access::Unavailable,
         _ -> {
             let owner: |custody|::HostStatOutcome = blocks? |custody|::stat_path(root, "build/package-manager/transaction.lock", false);
-            let create: bool = audit && missing(owner);
+            let create: bool = !(mode in AccessMode::Resume) && missing(owner);
             transition !create && (!regular(owner) || owner.nlink != 1) {
                 true -> Access::Unavailable,
                 false -> {
@@ -541,26 +588,64 @@ machine acquire(
     }
 }
 
+// With no commit intent, only the proposal belongs to the disposable
+// review. Recheck its identity and exact bytes under the same lock. Never
+// delete diagnostic review documents, the declaration, or an accepted lock.
+machine discard_proposal(
+    lease: @Lease,
+    work: @mutable Workspace
+) -> Outcome
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
+{
+    let before: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable work.proposal[..]);
+    let now: Observation = blocks? observe(@lease.root, "build/package-manager/proposal", @mutable work.check[..]);
+    let journal: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/pending", false);
+    transition {
+        !before.ok || !now.ok || !missing(journal) || !blocks? still_held(lease) -> Outcome::Unavailable,
+        !before.present && !now.present -> Outcome::NoReview,
+        !before.present || !now.present || !same(before.info, now.info) || now.info.nlink != 1 -> Outcome::Conflict,
+        before.length > FILE_LIMIT || now.length > FILE_LIMIT -> Outcome::Unavailable,
+        |record|::verify_exact_replay_bytes(@work.proposal[..before.length], @work.check[..now.length], |record|::RecordFileLimits { maximum_bytes: FILE_LIMIT }) != |record|::REC_FILE_OK ->
+            Outcome::Conflict,
+        _ -> {
+            let removed: bool = blocks? remove_record(lease, "build/package-manager/proposal");
+            let current: |custody|::HostStatOutcome = blocks? |custody|::stat_path(@lease.root, "build/package-manager/proposal", false);
+            transition removed && missing(current) && blocks? still_held(lease) {
+                true -> Outcome::Discarded,
+                false -> Outcome::Unavailable
+            }
+        }
+    }
+}
+
 machine under_lock(
     root: @|custody|::CapabilityRoot,
-    update: bool,
+    request: |recovery|::Request,
     workspace: @mutable Workspace
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates?
 {
-    transition blocks? acquire(root, false) {
+    let mode: AccessMode = match request {
+        |recovery|::Request::Discard -> AccessMode::Discard,
+        _ -> AccessMode::Resume
+    };
+    transition blocks? acquire(root, mode) {
         Access::Busy -> Outcome::Busy,
         Access::Locked { lease as held, file } -> {
             let frozen: Observation = blocks? observe(root, "build/package-manager/pending", @mutable workspace.intent[..]);
             mutable lease: Lease = held;
-            lease.update = update;
+            lease.request = request;
             lease.pending = frozen.info;
             let valid: bool = blocks? still_held(@lease);
-            let result: Outcome = match valid && frozen.ok && frozen.present && frozen.info.nlink == 1 {
-                false -> Outcome::Unavailable,
-                true -> {
+            let result: Outcome = match {
+                !valid || !frozen.ok -> Outcome::Unavailable,
+                !frozen.present && request in |recovery|::Request::Discard -> blocks? discard_proposal(@lease, workspace),
+                !frozen.present || frozen.info.nlink != 1 -> Outcome::Unavailable,
+                _ -> {
                     let project_sync: bool = blocks? sync_directory(root, ".", lease.directory);
                     let state_sync: bool = blocks? sync_directory(root, "build/package-manager", lease.state);
                     match project_sync && state_sync {
@@ -581,7 +666,7 @@ machine under_lock(
 
 machine in_slots(
     root: @|custody|::CapabilityRoot,
-    update: bool,
+    request: |recovery|::Request,
     slots: @mutable [Workspace]
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
@@ -590,13 +675,13 @@ machine in_slots(
 {
     transition slots.length > 0 {
         false -> Outcome::Unavailable,
-        true -> blocks? under_lock(root, update, @mutable slots[0])
+        true -> blocks? under_lock(root, request, @mutable slots[0])
     }
 }
 
-public machine resume(
+public machine complete(
     path: @[u8],
-    update: bool
+    request: |recovery|::Request
 ) -> Outcome
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -616,7 +701,7 @@ public machine resume(
                     mutable storage: |run|::Run<Workspace in Workspace::Pages, Workspace> in |run|::Run::Live<Workspace in Workspace::Pages, Workspace> = |run|::Run::initialize_zeroed::<Workspace in Workspace::Pages, Workspace>(move extent);
                     let result: Outcome = blocks? in_slots(
                         @root,
-                        update,
+                        request,
                         |run|::Run::as_mut_slice::<Workspace in Workspace::Pages, Workspace>(@mutable storage)
                     );
                     let retired: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = |run|::Run::retire_plain::<Workspace in Workspace::Pages, Workspace>(move storage);
@@ -701,7 +786,7 @@ public machine audit_snapshot(
     terminates?
 {
     let root: |custody|::CapabilityRoot = blocks? |custody|::capability_root_open(path);
-    transition blocks? acquire(@root, true) {
+    transition blocks? acquire(@root, AccessMode::Audit) {
         Access::ReadOnly { lease } -> blocks? audit_pair(@lease, buffer),
         Access::Locked { lease, file } -> {
             let snapshot: AuditSnapshot = blocks? audit_pair(@lease, buffer);

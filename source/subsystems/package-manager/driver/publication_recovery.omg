@@ -5,6 +5,15 @@ use {pm_publication_transaction}/publication_transaction.omg as transaction;
 use {wire}/record_views.omg as views;
 use {wire}/hashes/blake3.omg;
 
+// Resume must match the requested command. Discard cancels an uncommitted
+// review only after completing any already recorded publication, regardless
+// of which command created that intent.
+public data Request [copy] {
+    case ResumeInstall;
+    case ResumeUpdate;
+    case Discard;
+}
+
 public data Action [copy] {
     case InvalidJournal;
     case ChangedJournal;
@@ -57,7 +66,7 @@ machine proposal_matches(
 // The build file always exists in a journaled pair. A missing lock can be
 // intentional, and must be distinguished from an existing zero-byte lock.
 public machine next_action(
-    update: bool,
+    request: Request,
     intent: @[u8],
     pending: @[u8],
     has_proposal: bool,
@@ -69,10 +78,15 @@ public machine next_action(
     journal_limit: u64
 ) -> Action {
     let view: |journal|::RecoveredJournalView = |journal|::recover_publication_journal(intent, file_limit, journal_limit);
+    let matching: bool = match request {
+        Request::ResumeInstall -> view.command_kind == |journal|::COMMAND_INSTALL,
+        Request::ResumeUpdate -> view.command_kind == |journal|::COMMAND_UPDATE,
+        Request::Discard -> view.command_kind == |journal|::COMMAND_INSTALL || view.command_kind == |journal|::COMMAND_UPDATE
+    };
     transition {
         view.status != |journal|::JOURNAL_OK -> Action::InvalidJournal,
         !|views|::view_bytes_equal(intent, |views|::FieldSpan { offset: 0, length: intent.length }, pending) -> Action::ChangedJournal,
-        update != (view.command_kind == |journal|::COMMAND_UPDATE) -> Action::DifferentCommand,
+        !matching -> Action::DifferentCommand,
         proposal.length > file_limit || (!has_proposal && proposal.length != 0) || (has_proposal && !proposal_matches(intent, view.digest_offset, proposal)) ->
             Action::ChangedProposal,
         _ -> {
