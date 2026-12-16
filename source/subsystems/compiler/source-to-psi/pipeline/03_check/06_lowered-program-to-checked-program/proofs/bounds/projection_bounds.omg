@@ -1,7 +1,6 @@
 // Repeated projections get fresh SSA IDs. A dominating comparison
 // constrains a read only when both reads follow the same path through
-// unchanged storage. The checker visits the acyclic graph in reverse
-// postorder, so intervening effects include every path to the use.
+// unchanged storage. Only predecessors can contribute intervening effects.
 use proofs/bounds/branch_bounds.omg as bounds;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
@@ -9,6 +8,22 @@ use {checked_program}/checked_program_verdict.omg as checks;
 public data History {
     latest: u32;
     previous: [u32; |ir|::MAX_LOWERED_INSTS];
+}
+
+// Different incoming histories invalidate earlier observations. A unique
+// block marker outside the instruction range ends the backward walk, but
+// a new observation after the join can still be reused.
+public machine join(
+    left: u32,
+    right: u32,
+    destination: u64
+) -> u32
+    requires destination > 0 && destination <= |ir|::MAX_LOWERED_BLOCKS
+{
+    match left == right {
+        true -> left,
+        false -> (|ir|::MAX_LOWERED_INSTS + destination) as u32
+    }
 }
 
 // Unknown effects break reuse. Record the link after checking the current

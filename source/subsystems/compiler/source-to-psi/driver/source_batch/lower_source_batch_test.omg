@@ -1746,7 +1746,7 @@ public machine test_nested_index_guard()
     crashes? Trap
 {
     expect_projected_length(
-        "data Signature [copy] { parameters: [u64; 32]; shapes: [u64; 256]; count: u64; } machine shape(s: Signature) -> u64 { transition s.parameters[0] < s.count && s.parameters[0] < 256 { true -> s.shapes[s.parameters[0]], false -> 0u64 } }",
+        "data Signature [copy] { parameters: [u64; 32]; shapes: [u64; 256]; count: u64; } machine reject() -> u64 { 0u64 } machine shape(s: Signature) -> u64 { transition { s.parameters[0] < s.count && s.parameters[0] < 256 -> s.shapes[s.parameters[0]], _ -> reject() } }",
         true
     );
 }
@@ -1787,6 +1787,16 @@ public machine test_write_after_index_guard()
 {
     expect_projected_length(
         "data Row [copy] { first: u64; table: [u64; 4]; } machine read(r: @mutable Row) -> u64 { transition r.first < 4 { true -> { r.first = 5; r.table[r.first] }, false -> 0u64 } }",
+        false
+    );
+}
+
+public machine test_write_on_one_incoming_path_invalidates_the_guard()
+    satisfies ProjectedLengthTests::run
+    crashes? Trap
+{
+    expect_projected_length(
+        "data Row [copy] { first: u64; table: [u64; 4]; } machine read(r: @mutable Row, change: bool) -> u64 { transition r.first < 4 { true -> { match change { true -> { r.first = 5; }, false -> {} }; r.table[r.first] }, false -> 0u64 } }",
         false
     );
 }

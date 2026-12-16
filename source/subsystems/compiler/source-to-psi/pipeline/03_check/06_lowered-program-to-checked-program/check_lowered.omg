@@ -604,6 +604,7 @@ data Dominators [copy] {
     blocks: |branch_bounds|::BlockSet;
     positive: |branch_bounds|::BlockSet;
     negative: |branch_bounds|::BlockSet;
+    effect: u32;
 }
 
 machine compute_block_dominators(
@@ -622,7 +623,8 @@ machine compute_block_dominators(
     Dominators {
         blocks: |branch_bounds|::include(common.blocks, block_local_slot),
         positive: common.positive,
-        negative: common.negative
+        negative: common.negative,
+        effect: common.effect
     }
 
     machine intersect_predecessors(
@@ -634,6 +636,7 @@ machine compute_block_dominators(
         workspace: @MachineCheckWorkspace
     ) -> Dominators
         requires edge_index <= pred_end && pred_end <= MAX_MACHINE_EDGES
+        requires destination > 0 && destination <= MAX_MACHINE_BLOCKS
         terminates by pred_end - edge_index
     {
         transition edge_index < pred_end {
@@ -657,12 +660,14 @@ machine compute_block_dominators(
                                 Dominators {
                                     blocks: |branch_bounds|::intersect(intersection.blocks, parent.blocks),
                                     positive: |branch_bounds|::intersect(intersection.positive, positive),
-                                    negative: |branch_bounds|::intersect(intersection.negative, negative)
+                                    negative: |branch_bounds|::intersect(intersection.negative, negative),
+                                    effect: |projection_bounds|::join(intersection.effect, parent.effect, destination)
                                 },
                             false -> Dominators {
                                     blocks: parent.blocks,
                                     positive: positive,
-                                    negative: negative
+                                    negative: negative,
+                                    effect: parent.effect
                                 }
                         };
                         intersect_predecessors(edge_index + 1u64, pred_end, destination, true, common, workspace)
@@ -3448,6 +3453,7 @@ public machine check_lowered_program(
                             _ -> {
                                 workspace.normal_path = block_local_slot == entry_local_slot || workspace.normal_entry[block_local_slot];
                                 workspace.dominators[block_local_slot] = compute_block_dominators(block_local_slot, entry_local_slot, workspace);
+                                workspace.history.latest = workspace.dominators[block_local_slot].effect;
                                 check_block(
                                     program,
                                     typed,
@@ -3465,6 +3471,7 @@ public machine check_lowered_program(
                                     true -> {
                                         let block: |lpir|::LoweredBlock = program.blocks[block_start + block_local_slot];
                                         workspace.branches[block_local_slot] = |branch_bounds|::read(program, typed, verdict, block, block_start);
+                                        workspace.dominators[block_local_slot].effect = workspace.history.latest;
                                         snapshot_block_exit_states(local_start as u64, local_count as u64, row_base, states, workspace);
                                         workspace.block_checked[block_local_slot] = true;
                                         match verdict.checked_block_count < 4294967295u32 {
