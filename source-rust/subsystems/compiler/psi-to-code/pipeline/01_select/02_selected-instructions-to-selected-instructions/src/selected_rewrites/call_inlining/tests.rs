@@ -5794,3 +5794,44 @@ fn packed_literal_copy_discount_is_bounded_by_body_and_call_site_cost() {
     callee.blocks = vec![callee.blocks[0].clone(), extra].into();
     assert!(!fits(&callee, 1));
 }
+
+#[test]
+fn packed_literal_setup_credit_requires_copies_and_stays_bounded() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let mut callee = caller_and_callee(&environment).callee;
+    let address = callee.blocks[0].instructions[0].clone();
+    let mut body = callee.blocks[1].clone();
+    body.id = callee.entry_block;
+    body.instructions = vec![address; 127];
+    callee.blocks = vec![body].into();
+    let fits = |f: &SelectedFunction, sites| {
+        super::packed_literal_fits(f, super::total_instructions(f), sites)
+    };
+    assert!(!fits(&callee, 17));
+    for inst in &mut callee.blocks[0].instructions[..52] {
+        inst.kind = SelectedInstructionKind::CopyI64;
+    }
+    for inst in &mut callee.blocks[0].instructions[52..57] {
+        inst.kind = SelectedInstructionKind::PackedMaterializeZero;
+    }
+    for inst in &mut callee.blocks[0].instructions[73..] {
+        inst.kind = SelectedInstructionKind::PackedMulI16x8;
+    }
+    // 128 instructions minus 52 copies and at most 21 setup instructions.
+    assert!(fits(&callee, 37));
+    assert!(!fits(&callee, 38));
+    for inst in &mut callee.blocks[0].instructions[..64] {
+        inst.kind = SelectedInstructionKind::CopyI64;
+    }
+    for inst in &mut callee.blocks[0].instructions[73..] {
+        inst.kind = SelectedInstructionKind::PackedMaterializeZero;
+    }
+    // Even with every instruction discounted the minimum cost is 43.
+    assert!(fits(&callee, 47));
+    assert!(!fits(&callee, 48));
+    let extra = callee.blocks[0].instructions[0].clone();
+    callee.blocks[0].instructions.push(extra);
+    assert!(!fits(&callee, 32));
+}
