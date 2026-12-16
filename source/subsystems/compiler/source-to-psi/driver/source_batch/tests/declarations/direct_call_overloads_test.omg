@@ -878,6 +878,62 @@ public machine test_unproved_waiting_guarantees()
     check(!workspace.verdict.admitted && workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_SUSPEND && workspace.verdict.refusal.machine_index == 1);
 }
 
+public machine test_waiting_through_direct_calls()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let pure: @[u8] = "machine leaf() -> u64 { 42u64 } machine read() -> u64 blocks { leaf() }";
+    check(|envelope|::parse_through_check_text(pure, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK && workspace.verdict.refusal.machine_index == 2);
+    // The initially possible callee follows the caller, so a second pass must revisit read.
+    let indirect: @[u8] = "machine read() -> u64 suspends { suspends? relay() } machine relay() -> u64 suspends? { suspends? leaf() } machine leaf() -> u64 suspends? { 2u64 }";
+    check(|envelope|::parse_through_check_text(indirect, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_SUSPEND && workspace.verdict.refusal.machine_index == 1);
+    let branch: @[u8] = "machine plain() -> u64 { 2u64 } machine read(flag: bool) -> u64 blocks { match flag { true -> plain(), false -> 9u64 } }";
+    check(|envelope|::parse_through_check_text(branch, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK);
+    let cycle: @[u8] = "machine again() blocks terminates? { blocks? more(); } machine more() blocks terminates? { blocks? again(); }";
+    check(|envelope|::parse_through_check_text(cycle, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK);
+    let boundary_call: @[u8] = "boundary trait Device { machine read() -> u64 reaches none blocks; } machine relay() -> u64 reaches Device invokes Device blocks? { blocks Device::read() }";
+    check(|envelope|::parse_through_check_text(boundary_call, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+    check(|envelope|::parse_through_check_text("machine leaf() -> u64 { 42u64 } machine read() -> u64 blocks? { leaf() }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+}
+
+public machine test_suspension_positions()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    let initial: @[u8] = "machine pure(value: u32) -> u32 { value } machine build_entry(value: u32) -> u32 { let result: u32 = suspends? pure(value); result }";
+    check(|envelope|::parse_through_check_text(initial, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    reject("machine pure(value: u32) -> u32 { value } machine build_entry(value: u32) -> u32 { pure(suspends? pure(value)) }", @mutable workspace);
+    reject(
+        "machine pure(value: u32) -> u32 { value } machine read(value: u32) -> u32 { mutable result: u32 = value; result = suspends? pure(value); result }",
+        @mutable workspace
+    );
+    reject(
+        "machine flag(value: bool) -> bool { value } machine read(value: bool) -> bool { match suspends? flag(value) { true -> true, false -> false } }",
+        @mutable workspace
+    );
+    let subject: @[u8] = "machine flag(value: bool) -> bool { value } machine read(value: bool) -> bool { transition suspends? flag(value) { true -> suspends? flag(value), false -> false } }";
+    check(|envelope|::parse_through_check_text(subject, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let nested: @[u8] = "machine pure(value: u32) -> u32 { value } machine read(value: u32) -> u32 { pure(blocks? pure(value)) }";
+    check(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+
+    machine reject(
+        source: @[u8],
+        workspace: @mutable |envelope|::Stage06Workspace
+    )
+        crashes? Trap
+    {
+        check(|envelope|::parse_through_check_text(source, workspace) in |envelope|::ParseThroughCheckResult::LowerRefused);
+        check(workspace.lowered.refusal.kind == |lowered|::LOWER_REFUSAL_SUSPENSION_POSITION && !workspace.verdict.admitted);
+        check(workspace.lowered.refusal.span_end > workspace.lowered.refusal.span_start);
+    }
+}
+
 public machine test_direct_waiting_contracts()
     satisfies DirectCallOverloadTests::run
     crashes? Trap

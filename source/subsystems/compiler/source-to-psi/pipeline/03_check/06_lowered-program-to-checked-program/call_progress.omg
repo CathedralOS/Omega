@@ -21,6 +21,11 @@ public data CallGraph {
     stores_indexed: bool;
     // One-based instruction ID, zero for no store, u32::MAX for many.
     stores: [u32; |ir|::MAX_LOWERED_LOCALS];
+    // The CSR coalesces calls. Retain the direct target at each instruction
+    // and the caller of a tail site for the operational return-path check.
+    callees: [u16; |ir|::MAX_LOWERED_INSTS];
+    tail_callers: [u16; |ir|::MAX_LOWERED_BLOCKS];
+    component: [u64; |ir|::MAX_LOWERED_MACHINES];
     has_edges: bool;
     has_preserving_edges: bool;
     has_unproved_edges: bool;
@@ -311,6 +316,26 @@ machine add_csr_edge(
     }
 }
 
+machine record_site(
+    graph: @mutable CallGraph,
+    caller: u64,
+    callee: u64,
+    block: u64,
+    instruction: u64,
+    tail: bool
+)
+    requires caller < |ir|::MAX_LOWERED_MACHINES && callee < |ir|::MAX_LOWERED_MACHINES
+    requires block < |ir|::MAX_LOWERED_BLOCKS && instruction < |ir|::MAX_LOWERED_INSTS
+{
+    graph.callees[instruction] = (callee + 1) as u16;
+    match tail {
+        true -> {
+            graph.tail_callers[block] = (caller + 1) as u16;
+        },
+        false -> {}
+    }
+}
+
 public machine record(
     graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
@@ -337,6 +362,7 @@ public machine record(
             let body: |ir|::LoweredBlock = program.blocks[owner - 1];
             let tail: bool = body.terminator_kind == |ir|::TERM_RETURN && value == (body.inst_start as u64) + (body.inst_count as u64) && (body.term_val_a == instruction
                 || (body.term_val_a == 0 && program.machines[caller_slot].return_type == |types|::TYPE_UNIT));
+            record_site(graph, caller_slot, callee_slot, owner - 1, value - 1, tail);
             let kind: u8 = match tail && program.progress[caller_slot].may_diverge {
                 true -> EDGE_STRICT,
                 false -> {
@@ -811,6 +837,7 @@ public machine tarjan_scc_csr(
 public machine check(
     graph: @mutable CallGraph,
     count: u64,
+    need_components: bool,
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     requires count <= |ir|::MAX_LOWERED_MACHINES
@@ -819,7 +846,7 @@ public machine check(
         !|checked|::is_ok(verdict) -> {},
         graph.overflowed -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         // O(1) dirty-gated skip: no call edges or all edges strictly decreasing.
-        !graph.has_edges || (!graph.has_unproved_edges && !graph.has_preserving_edges) -> {},
+        !graph.has_edges || (!need_components && !graph.has_unproved_edges && !graph.has_preserving_edges) -> {},
         _ -> {
             let edge_count: u64 = match graph.edge_count <= MAX_CALL_EDGES {
                 true -> graph.edge_count,
@@ -841,7 +868,7 @@ public machine check(
             mutable scc_size: [u64; |ir|::MAX_LOWERED_MACHINES + 1u64];
             mutable cyclic_fail: [bool; |ir|::MAX_LOWERED_MACHINES];
 
-            match graph.has_unproved_edges {
+            match graph.has_unproved_edges || need_components {
                 true -> {
                     _ = tarjan_scc_csr(
                         count,
@@ -857,10 +884,13 @@ public machine check(
                         @mutable t_stack[..],
                         @mutable dfs_node[..],
                         @mutable dfs_edge[..],
-                        @mutable scc_id[..],
+                        @mutable graph.component[..],
                         @mutable scc_size[..]
                     );
-                    mark_unproved_cycles(graph, 0u64, edge_count, count, @scc_id[..], @mutable cyclic_fail[..]);
+                    match graph.has_unproved_edges {
+                        true -> mark_unproved_cycles(graph, 0u64, edge_count, count, @graph.component[..], @mutable cyclic_fail[..]),
+                        false -> {}
+                    };
                 },
                 false -> {}
             };

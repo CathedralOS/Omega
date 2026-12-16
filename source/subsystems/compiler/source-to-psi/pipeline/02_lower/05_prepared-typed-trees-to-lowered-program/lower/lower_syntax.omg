@@ -63,6 +63,30 @@ const WORK_MATCH_ROW: u8 = 17u8;
 const WORK_CONDITION: u8 = 18u8;
 const WORK_BOOLEAN_RESULT: u8 = 19u8;
 const WORK_NESTED_DISPATCH: u8 = 20u8;
+// lower/operational.rs::boundary marks the authored root. Children
+// scheduled during expansion do not inherit a suspension position.
+const WORK_SUSPENSION_ROOT: u8 = 21u8;
+const WORK_TRANSITION_SUBJECT: u8 = 22u8;
+
+machine nested_suspend(
+    kind: u8,
+    node: |exprs|::ExpressionNode
+) -> bool {
+    match node {
+        |exprs|::ExpressionNode::Call { value } ->
+            kind != WORK_SUSPENSION_ROOT && value.operational_acknowledgement.origin == |semantics|::ACK_ORIGIN_SOURCE && value.operational_acknowledgement.suspend_modality != |semantics|::MODALITY_NEVER,
+        _ -> false
+    }
+}
+
+machine expression_work(
+    suspension_position: bool
+) -> u8 {
+    match suspension_position {
+        true -> WORK_SUSPENSION_ROOT,
+        false -> WORK_EXPR_EXPAND
+    }
+}
 
 data LowerWorkItem [copy] {
     initializer: u32;
@@ -1615,7 +1639,7 @@ machine expand_condition(
             match !split {
                 true -> {
                     push_work_ext(stack, WORK_BRANCH, work.handle, empty, work.local_id, work.aux_u32, program);
-                    push_work(stack, WORK_EXPR_EXPAND, work.handle, 0, program);
+                    push_work(stack, expression_work(work.kind == WORK_TRANSITION_SUBJECT), work.handle, 0, program);
                 },
                 false -> {}
             };
@@ -1678,7 +1702,7 @@ machine expand_row(
     program: @mutable |lpir|::LoweredProgram
 ) {
     let terminal: bool = expression.terminal;
-    let offset: u32 = match work.kind == WORK_EXPR_EXPAND {
+    let offset: u32 = match work.kind == WORK_EXPR_EXPAND || work.kind == WORK_SUSPENSION_ROOT {
         true -> 0,
         false -> work.aux_u32
     };
@@ -1754,7 +1778,7 @@ machine expand_row(
                         false -> WORK_MATCH_END_ARM
                     };
                     push_work_ext(stack, finish, row.value, empty, join, result, program);
-                    push_work(stack, WORK_EXPR_EXPAND, row.value, 0, program);
+                    push_work(stack, expression_work(terminal), row.value, 0, program);
                 }
             };
             // A two-way Boolean decision already owns the subject. Route
@@ -1765,7 +1789,7 @@ machine expand_row(
                     push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, selected, 0, program);
                     let base: u32 = program.block_count;
                     reserve_tests(program, row.count);
-                    schedule_tests(@row, row.count, base, selected, missed, direct, stack, program);
+                    schedule_tests(@row, row.count, base, selected, missed, direct, terminal, stack, program);
                 },
                 false -> {}
             };
@@ -1831,7 +1855,7 @@ machine schedule_captures(
             transition subject.arena_index == 0 {
                 true -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
                 false -> {
-                    push_work(stack, WORK_EXPR_EXPAND, subject, 0, program);
+                    push_work(stack, expression_work(dispatch.terminal), subject, 0, program);
                     schedule_captures(tables, dispatch, remaining - 1, stack, program)
                 }
             }
@@ -1863,6 +1887,7 @@ machine schedule_tests(
     selected: u32,
     missed: u32,
     direct: bool,
+    terminal: bool,
     stack: @mutable LowerWorkStack,
     program: @mutable |lpir|::LoweredProgram
 )
@@ -1878,9 +1903,10 @@ machine schedule_tests(
                 |rows|::Selector::Predicate { condition } -> push_work_ext(stack, WORK_CONDITION, condition, empty, selected, missed, program),
                 |rows|::Selector::Boolean { subject, tag,.. } -> {
                     let edges: |s5_cond|::DecisionArms = |s5_cond|::decision_arms(tag == 2, selected, missed);
-                    let action: u8 = match direct {
-                        true -> WORK_CONDITION,
-                        false -> WORK_BRANCH
+                    let action: u8 = match {
+                        direct && terminal -> WORK_TRANSITION_SUBJECT,
+                        direct -> WORK_CONDITION,
+                        _ -> WORK_BRANCH
                     };
                     push_work_ext(stack, action, subject, empty, edges.on_true, edges.on_false, program);
                 },
@@ -1895,7 +1921,7 @@ machine schedule_tests(
                 true -> {
                     let entry: u32 = ((base as u64) + (remaining - 1)) as u32;
                     push_work_ext(stack, WORK_SWITCH_BLOCK, empty, empty, entry, 0, program);
-                    schedule_tests(row, remaining - 1, base, entry, missed, false, stack, program)
+                    schedule_tests(row, remaining - 1, base, entry, missed, false, terminal, stack, program)
                 }
             }
         }
@@ -2318,7 +2344,7 @@ machine drain_lower_worklist(
                     let work: LowerWorkItem = stack.items[top_idx];
                     stack.initializer = work.initializer;
                     match {
-                        work.kind == WORK_EXPR_EXPAND || work.kind == WORK_MATCH_ROW -> {
+                        work.kind == WORK_EXPR_EXPAND || work.kind == WORK_SUSPENSION_ROOT || work.kind == WORK_MATCH_ROW -> {
                             match work.handle.arena_index > 0u32 {
                                 false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                                 true -> {
@@ -2326,6 +2352,14 @@ machine drain_lower_worklist(
                                     match {
                                         slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= |pside|::MAX_PREPARED_EXPRS || slot >= tables.expressions.spans.length || slot >= typed.expr_types.length ->
                                             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
+                                        nested_suspend(work.kind, tables.expressions.nodes[slot]) ->
+                                            |lpir|::record_refusal(
+                                                program,
+                                                |lpir|::LOWER_REFUSAL_SUSPENSION_POSITION,
+                                                tables.expressions.spans[slot].span.start,
+                                                tables.expressions.spans[slot].span.end,
+                                                0
+                                            ),
                                         |tside|::type_kind(@typed.pool, typed.expr_types[slot]) == |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
                                             |lpir|::record_refusal(
                                                 program,
@@ -2539,7 +2573,7 @@ machine drain_lower_worklist(
                                                             // Only the initializer subtree belongs to this binding.
                                                             // The store and pending siblings keep the enclosing owner.
                                                             stack.initializer = local_id;
-                                                            push_work(stack, WORK_EXPR_EXPAND, value.initial_value, 0u32, program);
+                                                            push_work(stack, WORK_SUSPENSION_ROOT, value.initial_value, 0u32, program);
                                                         },
                                                         false ->
                                                             initialize_local(tables, resolved, typed, work.handle, value, block_id, local_id, local_ty, program)
@@ -2550,9 +2584,9 @@ machine drain_lower_worklist(
                                                     push_work(stack, WORK_EXPR_EXPAND, value.value, 0u32, program);
                                                     expand_assign_target(tables, value.target, stack, program);
                                                 },
-                                                |flow|::StatementNode::Call { value } -> push_work(stack, WORK_EXPR_EXPAND, value.expression, 0u32, program),
+                                                |flow|::StatementNode::Call { value } -> push_work(stack, WORK_SUSPENSION_ROOT, value.expression, 0u32, program),
                                                 |flow|::StatementNode::Expression { expression } ->
-                                                    push_work(stack, WORK_EXPR_EXPAND, expression, 0u32, program),
+                                                    push_work(stack, WORK_SUSPENSION_ROOT, expression, 0u32, program),
                                                 |flow|::StatementNode::Dispatch { handle } -> {
                                                     let id: u64 = handle.arena_index as u64;
                                                     let open: bool = block_id > 0 && block_id as u64 <= program.blocks.length && program.blocks[(block_id - 1) as u64].terminator_kind == |lpir|::TERM_NONE;
@@ -2672,7 +2706,7 @@ machine drain_lower_worklist(
                             |lpir|::begin_block_insts(program, work.local_id);
                             work.local_id
                         },
-                        work.kind == WORK_CONDITION -> {
+                        work.kind == WORK_CONDITION || work.kind == WORK_TRANSITION_SUBJECT -> {
                             expand_condition(@tables.expressions, work, stack, program);
                             block_id
                         },
@@ -2816,7 +2850,7 @@ machine drain_lower_worklist(
                                                                                 false -> {
                                                                                     let expression: |rel|::PageHandle = |flow|::target_expression(tnode);
                                                                                     push_work(stack, WORK_RETURN_EXPR, expression, 0u32, program);
-                                                                                    push_work(stack, WORK_EXPR_EXPAND, expression, 0u32, program);
+                                                                                    push_work(stack, WORK_SUSPENSION_ROOT, expression, 0u32, program);
                                                                                 }
                                                                             };
                                                                         },
