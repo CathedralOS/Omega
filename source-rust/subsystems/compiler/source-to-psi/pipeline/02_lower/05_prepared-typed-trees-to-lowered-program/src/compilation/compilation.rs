@@ -598,12 +598,16 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
         demanded: demanded.clone(),
         reading: ClosureReading::Unformed(program),
     };
-    let formation_defect = match crate::check_bound_callable_shapes(typed, compilation.bindings) {
+    use crate::callables::formations::FormationError;
+    let source_error = match crate::check_bound_callable_shapes(typed, compilation.bindings) {
         Ok(failures) if !failures.is_empty() => {
             return Ok(unformed(TerminalCompilation::FormationFailures(failures)));
         }
         Ok(_) => None,
-        Err(defect) => Some(defect),
+        Err(FormationError::Defect(defect)) => {
+            return Ok(unformed(TerminalCompilation::FormationDefect(defect)));
+        }
+        Err(FormationError::UndeclaredType(row)) => Some(row),
     };
     let captures = crate::shared::shared_reading_with_cpu_policies(typed, cpu_feature_policies);
     let build_arrivals = || {
@@ -668,21 +672,16 @@ pub(crate) fn prepare_closure_with_address_type_and_demand<'source>(
             deferred_subject_machines,
         )
     };
-    let (arrivals, elaborated_primary) = if let Some(defect) = formation_defect {
-        // A source violation can leave an unresolved type in the entry
-        // signature. Let the ordinary reader report it at the declaration.
-        // Never construct arrival witnesses for an unformed binding.
-        match elaborate_primary() {
-            Err(refusals)
-                if refusals.first().is_some_and(|refusal| {
-                    refusal.reason == terminal_check_tables::RefusalReason::Violation
-                        && refusal.source_span.is_some()
-                }) =>
-            {
-                (Vec::new(), Err(refusals))
-            }
-            _ => return Ok(unformed(TerminalCompilation::FormationDefect(defect))),
-        }
+    let (arrivals, elaborated_primary) = if let Some(row) = source_error {
+        // The binding did not form. Report the typing violation through
+        // the usual closure verdict without inventing a machine or arrival.
+        let refusal = terminal_check_tables::Refusal::at(
+            terminal_check_tables::RefusalReason::Violation,
+            terminal_check_tables::RefusalSite::Program,
+            format!("{}: {}", row.request.construct(), row.detail),
+        )
+        .with_source_span(Some(row.source_span));
+        (Vec::new(), Err(vec![refusal]))
     } else if worker_budget::current_workers() > 1 && !compilation.bindings.is_empty() {
         worker_budget::join(build_arrivals, elaborate_primary)
     } else {

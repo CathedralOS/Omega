@@ -8,6 +8,7 @@ use crate::source_state::callable_signature_shapes::{
     BoundCallableShape, CallableShapeMismatch, CallableSignatureShape,
     compare_callable_signature_shapes,
 };
+use crate::source_state::deferred_refusals::{DeferredRefusal, DeferredRequest};
 use crate::source_state::product_operand::ProductEntryDeclaration;
 use crate::source_state::references::{TypedReferences, visit_type_reference};
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
@@ -17,10 +18,15 @@ use terminal_check_tables::compilation::{
     CallableFormationCause, CallableFormationDefect, CallableFormationFailure,
 };
 
-pub fn check_bound_callable_shapes(
-    typed: &TypedTrees,
+pub(crate) enum FormationError<'a> {
+    Defect(CallableFormationDefect),
+    UndeclaredType(&'a DeferredRefusal),
+}
+
+pub(crate) fn check_bound_callable_shapes<'a>(
+    typed: &'a TypedTrees,
     bindings: &[BoundCallableShape],
-) -> Result<Vec<CallableFormationFailure>, CallableFormationDefect> {
+) -> Result<Vec<CallableFormationFailure>, FormationError<'a>> {
     if bindings.is_empty() {
         return Ok(Vec::new());
     }
@@ -29,9 +35,11 @@ pub fn check_bound_callable_shapes(
     let mut projected = Vec::new();
     let mut visible = Vec::new();
     for binding in bindings {
-        let defect = |detail: &str| CallableFormationDefect {
-            slot: binding.slot.clone(),
-            detail: detail.to_owned(),
+        let defect = |detail: &str| {
+            FormationError::Defect(CallableFormationDefect {
+                slot: binding.slot.clone(),
+                detail: detail.to_owned(),
+            })
         };
         let schema = crate::source_symbols::rejoin_declaration(
             &binding.semantic_schema,
@@ -116,8 +124,19 @@ pub fn check_bound_callable_shapes(
                 })
                 .cloned(),
         );
-        for parameter in projected.iter().chain(&visible) {
-            types.resolve(parameter.type_reference).map_err(defect)?;
+        for (parameters, owner) in [
+            (&projected, requirement),
+            (&visible, binding.implementation),
+        ] {
+            for parameter in parameters {
+                let reference = parameter.type_reference;
+                if let Err(detail) = types.resolve(reference) {
+                    if let Some(row) = types.undeclared_type(reference, owner) {
+                        return Err(FormationError::UndeclaredType(row));
+                    }
+                    return Err(defect(detail));
+                }
+            }
         }
         let mismatches = compare_callable_signature_shapes(
             CallableSignatureShape {
@@ -220,6 +239,7 @@ struct TypeResolution<'a> {
     typed: &'a TypedTrees,
     visited: VisitedBitset,
     error: Option<&'static str>,
+    unresolved: Option<TypeReferenceHandle>,
 }
 impl Extend<SymbolHandle> for TypeResolution<'_> {
     fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, symbols: T) {
@@ -319,6 +339,9 @@ impl TypedReferences for TypeResolution<'_> {
                         )
                         .is_none())
                 {
+                    if *symbol == SymbolHandle::invalid() {
+                        self.unresolved = Some(reference);
+                    }
                     self.extend([*symbol]);
                 }
             }
@@ -327,6 +350,9 @@ impl TypedReferences for TypeResolution<'_> {
                 arguments,
                 ..
             } => {
+                if *base_symbol == SymbolHandle::invalid() {
+                    self.unresolved = Some(reference);
+                }
                 self.extend([*base_symbol]);
                 self.arguments(
                     self.typed
@@ -392,7 +418,31 @@ impl<'a> TypeResolution<'a> {
             typed,
             visited: Default::default(),
             error: None,
+            unresolved: None,
         }
+    }
+
+    // Typing records the error where the name was written. An expanded
+    // alias can own the name even when it is nested inside a parameter.
+    // A stale handle or a missing name without a typing violation remains
+    // a formation defect.
+    fn undeclared_type(
+        &self,
+        parameter: TypeReferenceHandle,
+        owner: SymbolHandle,
+    ) -> Option<&'a DeferredRefusal> {
+        let unresolved = self.unresolved?;
+        [unresolved, parameter]
+            .into_iter()
+            .flat_map(|reference| {
+                self.typed
+                    .type_reference_table
+                    .type_alias_applications(reference)
+            })
+            .map(|application| application.declaration)
+            .chain([owner])
+            .flat_map(|symbol| self.typed.deferred_refusals_of(symbol))
+            .find(|row| row.request == DeferredRequest::UndeclaredTypeName)
     }
 
     fn resolve(&mut self, reference: TypeReferenceHandle) -> Result<(), &'static str> {

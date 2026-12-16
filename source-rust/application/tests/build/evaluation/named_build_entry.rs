@@ -106,6 +106,10 @@ fn undeclared_entry_types_keep_their_source_diagnostic() {
             "public data Item = Missing;\nmachine main(x: Item) {}",
             "main.omg:1:20",
         ),
+        (
+            "public data Item = [Missing; 4];\npublic data Items = Item;\nmachine main(x: Items) {}",
+            "main.omg:1:21",
+        ),
     ] {
         std::fs::write(root.join("main.omg"), source).unwrap();
         for command in ["--check", "build"] {
