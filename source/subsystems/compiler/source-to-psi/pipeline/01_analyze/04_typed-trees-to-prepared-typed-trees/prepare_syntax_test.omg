@@ -709,6 +709,47 @@ public machine test_prepared_symbols_reset_and_refuse_past_the_resolved_page()
     require_ok(|pside|::get_sym_generic_param_count(@prepared, last) == 0 && |pside|::get_sym_lifetime_param_count(@prepared, last) == 0);
 }
 
+public machine test_only_runtime_signatures_receive_closed_specializations()
+    satisfies PrepareSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |prep|::init_prepared_side_table(@mutable prepared);
+    let name: u32 = |rside|::intern_name(@mutable resolved.names, "compute");
+    let owner: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, name, true, 0, 0, 0);
+    let signed: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 0, 0, 0);
+    let unsigned: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MATHEMATICAL_INTEGER, 1, 0, 0);
+    typed.pool.args[0] = |tside|::TYPE_U64;
+    typed.pool.args[1] = unsigned;
+    typed.pool.args_count = 2;
+    let input: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 2, |tside|::TYPE_U64);
+    let output: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 1, signed);
+    let fixed: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0, 1, |tside|::TYPE_U64);
+    let one: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 1), .. };
+    let two: |machines|::Machine = |machines|::Machine { parameters: make_span(0, 2), .. };
+    let slot: u64 = (owner -| 1u32) as u64;
+    match owner != 0 && slot < typed.sym_types.length {
+        true -> {
+            typed.sym_types[slot] = input;
+            |prep|::prepare_machine_spec(@tables, @resolved, @typed, two, owner, 0, @mutable prepared);
+            require_ok(|pside|::get_sym_param_count(@prepared, owner) == 2 && |pside|::find_monomorphic_spec(@prepared.specs, owner) == |pside|::SPEC_NONE);
+            typed.sym_types[slot] = output;
+            |prep|::prepare_machine_spec(@tables, @resolved, @typed, one, owner, 0, @mutable prepared);
+            require_ok(|pside|::is_ok(@prepared) && |pside|::find_monomorphic_spec(@prepared.specs, owner) == |pside|::SPEC_NONE);
+            typed.sym_types[slot] = fixed;
+            |prep|::prepare_machine_spec(@tables, @resolved, @typed, one, owner, 0, @mutable prepared);
+            require_ok(|pside|::is_ok(@prepared) && |pside|::find_monomorphic_spec(@prepared.specs, owner) != |pside|::SPEC_NONE);
+        },
+        false -> { crash Trap; }
+    };
+}
+
 public machine test_call_site_binding_arity_and_runtime_merge()
     satisfies PrepareSyntaxTests::run
     crashes? Trap

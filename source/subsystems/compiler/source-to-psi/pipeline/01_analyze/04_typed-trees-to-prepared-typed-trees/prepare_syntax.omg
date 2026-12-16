@@ -691,6 +691,46 @@ machine closed_ranking_header(
         && declaration.ranking_view.count == 0 && declaration.ranking_view_arguments.count == 0 && declaration.ranking_range.arena_index == 0
 }
 
+// Int and UInt have no runtime storage. Keep the declaration and its
+// arity available to proofs without requesting a body from Stage 05.
+machine register_closed_machine(
+    typed: @|tside|::TypedSyntaxSideTable,
+    symbol: u32,
+    declaration: u32,
+    nested: bool,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable
+) {
+    let signature: u32 = match symbol > 0 && symbol as u64 <= typed.sym_types.length {
+        true -> typed.sym_types[(symbol - 1u32) as u64],
+        false -> |tside|::TYPE_NONE
+    };
+    let proof_only: bool = |tside|::type_kind(@typed.pool, signature) == |tside|::TY_KIND_MACHINE &&
+        (mathematical(typed, |tside|::type_data_c(@typed.pool, signature)) ||
+            mathematical_input(typed, |tside|::type_data_a(@typed.pool, signature) as u64, |tside|::type_data_b(@typed.pool, signature) as u64));
+    match !proof_only {
+        true -> {
+            let spec: u32 = |pside|::register_monomorphic_spec(prepared, symbol, declaration, nested);
+            let empty: [u32; 0] = [];
+            |pside|::set_spec_hash(prepared, spec, compute_specialization_key_hash(symbol, @empty[..]));
+        },
+        false -> {}
+    };
+
+    machine mathematical(typed: @|tside|::TypedSyntaxSideTable, ty: u32) -> bool {
+        |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_MATHEMATICAL_INTEGER
+    }
+
+    machine mathematical_input(typed: @|tside|::TypedSyntaxSideTable, index: u64, remaining: u64) -> bool
+        terminates by remaining
+    {
+        transition {
+            remaining == 0 || index >= typed.pool.args_count as u64 || index >= typed.pool.args.length -> false,
+            mathematical(typed, typed.pool.args[index]) -> true,
+            _ -> mathematical_input(typed, index + 1, remaining - 1)
+        }
+    }
+}
+
 // Registers concrete specializations for a machine and all its nested machines,
 // indexing symbol flags, canonical FNV-1a hashes, parameter arities, and
 // generic template validity via `specialization_index` and `template_copy_validation`.
@@ -761,12 +801,7 @@ public machine prepare_machine_spec(
                         _ -> {
                             let has_callable_params: bool = |spec_app|::machine_has_callable_parameters(declaration.generics.type_parameters.count as u64, 0u64);
                             match has_callable_params {
-                                false -> {
-                                    let spec_id: u32 = |pside|::register_monomorphic_spec(prepared, machine_sym, decl_index, false);
-                                    let empty_type_args: [u32; 0] = [];
-                                    let key_hash: u64 = compute_specialization_key_hash(machine_sym, @empty_type_args[..]);
-                                    |pside|::set_spec_hash(prepared, spec_id, key_hash);
-                                },
+                                false -> register_closed_machine(typed, machine_sym, decl_index, false, prepared),
                                 true -> validate_generic_machine_template(resolved, typed, declaration, machine_sym, prepared)
                             };
                             mutable stack: MachinePrepStack;
@@ -854,12 +889,7 @@ public machine prepare_machine_spec(
                                             0u64
                                         );
                                         match nested_has_params {
-                                            false -> {
-                                                let spec_id: u32 = |pside|::register_monomorphic_spec(prepared, item.machine_sym, item.machine_slot, true);
-                                                let empty_type_args: [u32; 0] = [];
-                                                let key_hash: u64 = compute_specialization_key_hash(item.machine_sym, @empty_type_args[..]);
-                                                |pside|::set_spec_hash(prepared, spec_id, key_hash);
-                                            },
+                                            false -> register_closed_machine(typed, item.machine_sym, item.machine_slot, true, prepared),
                                             true -> validate_generic_machine_template(resolved, typed, nested_decl, item.machine_sym, prepared)
                                         };
                                         enqueue_nested_specs(
