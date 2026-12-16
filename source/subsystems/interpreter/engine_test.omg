@@ -4082,28 +4082,34 @@ machine check_copy(
     summary.counts.structural_type_count = 4;
     mutable input: |eng|::EntryInput = |eng|::EntryInput { record_type: 31, .. };
     input.contents.sequence_field_id = 4;
-    require_ok(length <= bufs.semantic.length);
-    let semantic: @[u8] = @bufs.semantic[..length];
-    require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, 100, @mutable input, spans, backing, @mutable bufs.vm) == |eng|::INIT_OK);
-    require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-    match capture_list {
-        true -> require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0),
-        false -> {}
-    };
-    require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-    let copied: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
-    match valid {
-        false -> require_ok(is_malformed(copied.event)),
+    transition length <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
         true -> {
-            require_ok(copied.kind == 0);
-            let item: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 10);
-            require_ok(item.found && item.binding.offset == 5 && item.binding.len == 3 && item.binding.access == |tags|::ACCESS_SHARED_BORROW);
+            let semantic: @[u8] = @bufs.semantic[..length];
+            require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, 100, @mutable input, spans, backing, @mutable bufs.vm) == |eng|::INIT_OK);
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            match capture_list {
+                true -> require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0),
+                false -> {}
+            };
             require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(bufs.vm.scalar_vals[1].lo == 2 && bufs.vm.scalar_vals[2].lo == 3 && bufs.vm.scalar_vals[3].lo == 113);
-            require_ok(is_complete_unit(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm).event));
+            let copied: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            match valid {
+                false -> require_ok(is_malformed(copied.event)),
+                true -> {
+                    require_ok(copied.kind == 0);
+                    let item: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 10);
+                    require_ok(item.found && item.binding.offset == 5 && item.binding.len == 3 && item.binding.access == |tags|::ACCESS_SHARED_BORROW);
+                    require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+                    require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+                    require_ok(bufs.vm.scalar_vals[1].lo == 2 && bufs.vm.scalar_vals[2].lo == 3 && bufs.vm.scalar_vals[3].lo == 113);
+                    require_ok(is_complete_unit(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm).event));
+                }
+            };
         }
-    };
+    }
 }
 
 public machine test_mutable_receiver_cannot_lend_its_shared_arguments_mutably(
