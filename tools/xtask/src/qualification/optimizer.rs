@@ -207,8 +207,15 @@ const REQUIRED: &[&str] = &[
     "aegraph::byte_site_replay::tests::excess_regions_for_one_visit_are_rejected - should panic",
     "aegraph::byte_site_replay::tests::omission_of_a_barrier_is_visible_even_without_any_regions - should panic",
     "aegraph::byte_site_replay::tests::omitting_a_whole_invocation_breaks_the_sequence - should panic",
+    "aegraph::byte_site_replay::visits::tests::a_bypass_has_no_operand_credit_and_still_needs_site_operations",
     "aegraph::byte_site_replay::visits::tests::an_absent_contract_cannot_be_inferred_from_a_call - should panic",
+    "aegraph::byte_site_replay::visits::tests::binding_counts_follow_the_visit_architecture",
+    "aegraph::byte_site_replay::visits::tests::direct_arguments_use_the_recorded_arm64_destinations",
+    "aegraph::byte_site_replay::visits::tests::indirect_contract_projects_only_the_selected_target",
+    "aegraph::byte_site_replay::visits::tests::mixed_arguments_use_distinct_lanes_in_register_order",
     "aegraph::byte_site_replay::visits::tests::require_visit_summary - should panic",
+    "aegraph::byte_site_replay::visits::tests::verify_visit_occurrence_before_binding_arguments",
+    "aegraph::byte_site_replay::visits::tests::x86_stack_positions_are_accounted_separately_after_the_six_registers",
     "aegraph::byte_cost::catalog::hosted_catalog",
     "aegraph::byte_cost::catalog::shifted::reject_omissions_same_length_mutations_and_wrong_prices",
     "aegraph::byte_oracle::tests::a_partial_incumbent_is_not_a_certificate",
@@ -316,6 +323,23 @@ fn complete_visits(row: &str) -> Result<(usize, usize), String> {
 // The sealed dot-product captures have different instruction counts. Check the
 // complete inventory so duplicate evidence cannot cover a missing architecture.
 fn check_inventory(log: &str) -> Result<(), String> {
+    // Direct inputs have different counters for stack and vector arguments.
+    // Binding totals alone cannot establish which register views were checked.
+    for (prefix, expected) in [
+        (
+            "DAG ARM64 direct inputs ",
+            "calls=35 integer_views=44 vector_lanes=0 private_views=0 scalar_registers=29",
+        ),
+        (
+            "DAG x86 direct inputs ",
+            "calls=35 integer_views=44 scalar_registers=29 stack_scalars=0 stack_structural=0",
+        ),
+    ] {
+        let observed = single_report(log, prefix)?;
+        if observed != expected {
+            return Err(format!("unexpected {prefix}evidence: {observed}"));
+        }
+    }
     macro_rules! both {
         ($row:literal) => {
             [concat!("Aarch64 ", $row), concat!("X86_64 ", $row)]
@@ -746,6 +770,8 @@ mod tests {
         log.push_str("DAG functions X86_64 input=32 unvisited=0 revisited=0\n");
         log.push_str("DAG provenance X86_64 unvisited_sites=0 input_operations=130 admitted_operations=57 surviving_operations=130\n");
         log.push_str("DAG inventory X86_64 input=416 output=364 visits=32 admitted=161 barriers=163 settlements=1 unavailable=0 no_registers=0 terminators=63\n");
+        log.push_str("DAG ARM64 direct inputs calls=35 integer_views=44 vector_lanes=0 private_views=0 scalar_registers=29\n");
+        log.push_str("DAG x86 direct inputs calls=35 integer_views=44 scalar_registers=29 stack_scalars=0 stack_structural=0\n");
         for target in ["Aarch64", "X86_64"] {
             log.push_str(&format!("DAG inline arguments {target} stage=0 scalar=33 forwarded=4 observed_slots=0 copies=0 without_inline_copy=33 unresolved_copies=0 unresolved_differences=0 disagreements=0\n"));
             log.push_str(&format!(
@@ -802,6 +828,22 @@ mod tests {
             log.replacen("Aarch64", "X86_64", 1),
             log.replace("Aarch64", "X86_64"),
             log.replace("bindings Aarch64", "bindings X86_64"),
+            log.replace("DAG x86 direct inputs ", "missing "),
+            log.replace("DAG ARM64 direct inputs ", "missing "),
+            log.replace("x86 direct inputs", "ARM64 direct inputs"),
+            log.replacen("integer_views=44", "integer_views=43", 1),
+            log.replace("stack_scalars=0", "stack_scalars=1"),
+            log.replace("stack_structural=0", "stack_structural=1"),
+            log.replace("vector_lanes=0", "vector_lanes=1"),
+            log.replace("private_views=0", "private_views=1"),
+            log.replace("direct inputs calls=35", "direct inputs calls=34"),
+            log.replace(
+                "private_views=0 scalar_registers=29",
+                "private_views=0 scalar_registers=28",
+            ),
+            format!(
+                "{log}DAG x86 direct inputs calls=35 integer_views=44 scalar_registers=29 stack_scalars=0 stack_structural=0\n"
+            ),
             log.replace("call origins X86_64", "call origins Aarch64"),
             log.replace("inline arguments Aarch64", "inline arguments X86_64"),
             log.replace("sealed invocations X86_64", "sealed invocations Aarch64"),
