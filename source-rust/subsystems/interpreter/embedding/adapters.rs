@@ -52,6 +52,16 @@ impl From<&BoundaryMachineDeclaration> for TerminalImportSignature {
 pub trait TerminalImportAdapter: TerminalEffectHandler {
     fn implemented_signature(&self) -> TerminalImportSignature;
 
+    /// A matching signature does not establish the Build coordinator's
+    /// readiness protocol. Only the owner of this issued call can serve it.
+    fn serves_build_wait(
+        &self,
+        _program: &terminal_codec::TerminalExecutionIdentity,
+        _site: &semantic_vocabulary::source_selections::BuildCallSite,
+    ) -> bool {
+        false
+    }
+
     /// Whether this adapter may serve a guest the host admitted without
     /// producer trust. Only an adapter that enforces every permission,
     /// limit, custody and value condition it relies on dynamically may

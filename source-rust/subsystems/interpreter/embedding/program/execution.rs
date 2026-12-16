@@ -647,9 +647,9 @@ impl<'artifact> TerminalProgram<'artifact> {
         }
     }
 
-    // All paths account for the full immutable module. A package can
-    // additionally certify its closed calling-policy graph at review time.
-    // No callback or other dormant code receives this decision.
+    // Compile-time review can admit a package policy or a local Build
+    // with its installed dependency waits. Neither decision transfers to
+    // runtime execution or a different entry.
     pub(in crate::embedding) fn check_synchronization_rows(
         &self,
         entry: MachineId,
@@ -657,6 +657,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         self.check_synchronization_rows_with(
             entry,
             crate::float_result_policy::FloatEvaluation::Runtime,
+            |_| false,
         )
     }
 
@@ -664,14 +665,15 @@ impl<'artifact> TerminalProgram<'artifact> {
         &self,
         entry: MachineId,
         float_evaluation: crate::float_result_policy::FloatEvaluation,
+        installed_wait: impl Fn(&semantic_vocabulary::source_selections::BuildCallSite) -> bool,
     ) -> Result<(), TerminalInterpretError> {
         let root = Some(terminal_psi::TargetMachineCallable::Machine(entry));
         let unreviewed = match float_evaluation {
             crate::float_result_policy::FloatEvaluation::CompileTime => {
-                if self
-                    .closed_module()
-                    .is_ok_and(|closed| closed.admits_package_policy(entry))
-                {
+                if self.closed_module().is_ok_and(|closed| {
+                    closed.admits_package_policy(entry)
+                        || closed.admits_build_waits(entry, installed_wait)
+                }) {
                     None
                 } else {
                     terminal_codec::first_unreviewed_publication_row(self.module(), root)
@@ -695,6 +697,7 @@ impl<'artifact> TerminalProgram<'artifact> {
         entry: semantic_vocabulary::MachineId,
         scope: psi_provider_selections::ProgressScope,
         components: impl IntoIterator<Item = &'a psi_provider_selections::AdmittedComponentProvider>,
+        serves_wait: impl Fn(&semantic_vocabulary::source_selections::BuildCallSite) -> bool,
     ) -> Result<Option<psi_provider_selections::PrivateWaitFailure>, crate::TerminalInterpretError>
     {
         use crate::engine::execution::SuspendedCallResult;
@@ -788,7 +791,11 @@ impl<'artifact> TerminalProgram<'artifact> {
             },
         );
         if failure.is_none() {
-            self.check_synchronization_rows_with(entry, execution.float_evaluation)?;
+            self.check_synchronization_rows_with(entry, execution.float_evaluation, |site| {
+                execution.boundary_supplies.get(&site.boundary)
+                    == Some(&AdmittedBoundarySupply::HostImport)
+                    && serves_wait(site)
+            })?;
         }
         Ok(failure)
     }
@@ -821,6 +828,7 @@ impl<'artifact> TerminalProgram<'artifact> {
                 execution.current_machine,
                 psi_provider_selections::ProgressScope::Executable,
                 [],
+                |_| false,
             )
             .map_err(TerminalArtifactInterpretError::Execution)?
         {

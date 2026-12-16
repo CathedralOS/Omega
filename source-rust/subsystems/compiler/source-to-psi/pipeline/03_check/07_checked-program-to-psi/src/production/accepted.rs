@@ -819,6 +819,37 @@ impl AcceptedTerminalSource {
         timings: &mut artifacts::compile_timings::CompileTimings,
     ) -> Result<PreparedTerminalPublication, Vec<Diagnostic>> {
         use artifacts::compile_timings::StageMeta;
+        let elaboration = self.closure.elaboration();
+        let capture =
+            |module: &terminal_psi::TerminalModule,
+             timings: &mut artifacts::compile_timings::CompileTimings| {
+                timings
+                    .record_result(
+                        StageMeta::new(
+                            "publication / capture Build inputs",
+                            "CheckedProgram",
+                            "BuildCompanions",
+                        ),
+                        || crate::build::companions::produce(self, module),
+                    )
+                    .map_err(|diagnostic| vec![diagnostic])
+            };
+        // Only a local Build needs the source-issued request sites before
+        // closing the module. Publication checks the same records against
+        // the final emitted calls before transferring them to the host.
+        let build = if purpose == checked_program::PublicationPurpose::Program
+            && self.publication == terminal_codec::TerminalPublication::Invocation
+            && self.source().build_invocation_entry.is_some()
+            && !elaboration
+                .module
+                .execution
+                .suspension_call_sites
+                .is_empty()
+        {
+            Some(capture(&elaboration.module, timings)?)
+        } else {
+            None
+        };
         let module = timings
             .record_result(
                 StageMeta::new(
@@ -826,7 +857,19 @@ impl AcceptedTerminalSource {
                     "CheckedProgram",
                     "ClosedModule",
                 ),
-                || self.closure.prepare_for(purpose),
+                || {
+                    let Some(inputs) = &build else {
+                        return self.closure.prepare_for(purpose);
+                    };
+                    use crate::TerminalBuildRequestOperation::PrepareDependency;
+                    let waits: Vec<_> = inputs
+                        .requests
+                        .iter()
+                        .filter(|call| call.action == PrepareDependency)
+                        .map(|call| call.site)
+                        .collect();
+                    self.closure.prepare_build_invocation(&waits)
+                },
             )
             .map_err(|error| {
                 vec![
@@ -838,7 +881,6 @@ impl AcceptedTerminalSource {
                     ),
                 ]
             })?;
-        let elaboration = self.closure.elaboration();
         let selections = timings
             .record_result(
                 StageMeta::new(
@@ -856,16 +898,10 @@ impl AcceptedTerminalSource {
             )
             .map_err(|diagnostic| vec![diagnostic])?;
         let provenance = build_machine_provenance(elaboration, self.entry())?;
-        let companions = timings
-            .record_result(
-                StageMeta::new(
-                    "publication / capture Build inputs",
-                    "CheckedProgram",
-                    "BuildCompanions",
-                ),
-                || crate::build::companions::produce(self, module.module()),
-            )
-            .map_err(|diagnostic| vec![diagnostic])?;
+        let companions = match build {
+            Some(inputs) => inputs,
+            None => capture(module.module(), timings)?,
+        };
         let mut calling_locations =
             Vec::with_capacity(elaboration.calling_relationship_spans.len());
         for &(declaration, span) in &elaboration.calling_relationship_spans {
