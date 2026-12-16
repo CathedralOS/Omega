@@ -3117,7 +3117,16 @@ public machine test_recursive_calls_need_progress_across_machine_boundaries()
     refuse_cycle(nested, @mutable workspace);
     refuse_cycle(mutual, @mutable workspace);
     require_ok(|envelope|::parse_through_check_text(permitted, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    require_ok(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    match |envelope|::parse_through_check_text(missing, @mutable workspace) {
+        |envelope|::ParseThroughCheckResult::CheckRefused { refusal } -> {
+            require_ok(refusal.kind == |checked|::CHECK_REFUSAL_TERMINATION_CEILING && !workspace.verdict.admitted);
+            require_ok(refusal.machine_index != 0 && refusal.related_id != 0 && refusal.machine_index != refusal.related_id);
+            require_ok(refusal.block_index != 0 && refusal.inst_index != 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
     // Reusing the same machine slots must not retain an earlier opt-out.
     refuse_cycle(direct, @mutable workspace);
 }
