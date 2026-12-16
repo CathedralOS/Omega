@@ -571,7 +571,7 @@ public machine tarjan_scc_csr(
             false -> {
                 let next_top: u64 = t_top - 1u64;
                 let member: u64 = t_stack[next_top];
-                match member < node_count {
+                match member < node_count && member < on_stack.length && member < scc_id.length {
                     true -> {
                         on_stack[member] = 0u8;
                         scc_id[member] = comp_id;

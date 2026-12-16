@@ -474,7 +474,7 @@ public machine check_deadlock_csr(
                             false -> {
                                 stack_edge[top] = edge_idx + 1u64;
                                 let next_node: u64 = targets[edge_idx];
-                                transition next_node >= lock_count {
+                                transition next_node >= lock_count || next_node >= color.length || next_node >= offsets.length {
                                     true -> csr_dfs_step(lock_count, offsets, targets, depth, budget - 1u64, color, stack_node, stack_edge),
                                     false -> {
                                         transition {
