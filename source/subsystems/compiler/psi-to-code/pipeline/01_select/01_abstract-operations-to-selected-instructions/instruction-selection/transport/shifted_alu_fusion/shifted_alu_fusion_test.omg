@@ -307,3 +307,83 @@ public machine test_negative_guards_and_barriers()
     ];
     assert_true(|saf|::block_has_shift_before_alu(@shift_then_alu[..], 2u64));
 }
+
+public machine test_skips_entry_defined_and_spill_address_shift_destinations()
+    satisfies ShiftedAluFusionTests::run
+    crashes? Trap
+{
+    mutable defs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable uses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pinned: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable sh_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable last_wr: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable deleted: [bool; 4] = [false, false, false, false];
+    mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let no_extra: [u64; 0] = [];
+
+    // Positive twin: non-entry, non-spill shift destination v2 fuses cleanly.
+    let plain_vregs: [|saf|::VregMeta; 1] = [|saf|::VregMeta { id: 2u64, is_entry_defined: false, has_entry_fixed_view: false, has_spill_target: false, spill_target: 0u64 }];
+    mutable plain_insts: [|saf|::SelectedInstRow; 2] = [
+        make_shift(|saf|::INST_SHIFT_RIGHT_U64_IMM, 29u64, 1u64, 2u64, false),
+        make_alu(|saf|::INST_BITWISE_XOR_I64, 0u64, 2u64, 3u64)
+    ];
+    let ok: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block_with_vregs(
+        true,
+        @mutable plain_insts[..],
+        2u64,
+        @plain_vregs[..],
+        @no_extra[..],
+        @mutable defs[..],
+        @mutable uses[..],
+        @mutable pinned[..],
+        @mutable sh_pos[..],
+        @mutable last_wr[..],
+        @mutable deleted[..],
+        @mutable prefix[..]
+    );
+    assert_true(ok.fused_count == 1u64 && ok.new_len == 1u64);
+
+    // Negative twin 1: entry-defined shift destination v2 has 2 defs (entry + shift) -> must NOT fuse.
+    let entry_vregs: [|saf|::VregMeta; 1] = [|saf|::VregMeta { id: 2u64, is_entry_defined: true, has_entry_fixed_view: false, has_spill_target: false, spill_target: 0u64 }];
+    mutable entry_insts: [|saf|::SelectedInstRow; 2] = [
+        make_shift(|saf|::INST_SHIFT_RIGHT_U64_IMM, 29u64, 1u64, 2u64, false),
+        make_alu(|saf|::INST_BITWISE_XOR_I64, 0u64, 2u64, 3u64)
+    ];
+    let r_entry: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block_with_vregs(
+        true,
+        @mutable entry_insts[..],
+        2u64,
+        @entry_vregs[..],
+        @no_extra[..],
+        @mutable defs[..],
+        @mutable uses[..],
+        @mutable pinned[..],
+        @mutable sh_pos[..],
+        @mutable last_wr[..],
+        @mutable deleted[..],
+        @mutable prefix[..]
+    );
+    assert_true(r_entry.fused_count == 0u64 && r_entry.new_len == 2u64);
+
+    // Negative twin 2: shift destination v2 referenced by SpillAddress v4 -> must NOT fuse.
+    let spill_vregs: [|saf|::VregMeta; 1] = [|saf|::VregMeta { id: 4u64, is_entry_defined: false, has_entry_fixed_view: false, has_spill_target: true, spill_target: 2u64 }];
+    mutable spill_insts: [|saf|::SelectedInstRow; 2] = [
+        make_shift(|saf|::INST_SHIFT_RIGHT_U64_IMM, 29u64, 1u64, 2u64, false),
+        make_alu(|saf|::INST_BITWISE_XOR_I64, 0u64, 2u64, 3u64)
+    ];
+    let r_spill: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block_with_vregs(
+        true,
+        @mutable spill_insts[..],
+        2u64,
+        @spill_vregs[..],
+        @no_extra[..],
+        @mutable defs[..],
+        @mutable uses[..],
+        @mutable pinned[..],
+        @mutable sh_pos[..],
+        @mutable last_wr[..],
+        @mutable deleted[..],
+        @mutable prefix[..]
+    );
+    assert_true(r_spill.fused_count == 0u64 && r_spill.new_len == 2u64);
+}
