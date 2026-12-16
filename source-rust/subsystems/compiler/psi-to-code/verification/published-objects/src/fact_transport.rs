@@ -2629,12 +2629,19 @@ fn lookup_integer_constant(
     machine: MachineId,
     value_id: ValueId,
 ) -> Option<i128> {
-    let position = integer_constants
-        .binary_search_by_key(&(machine, value_id), |&(entry_machine, entry_value, _)| {
-            (entry_machine, entry_value)
-        })
-        .ok()?;
-    Some(integer_constants[position].2)
+    // Collection sorts and deduplicates complete triples. Two rows for the
+    // same source value therefore disagree, so neither can justify a literal.
+    let key = (machine, value_id);
+    let first = integer_constants.partition_point(|row| (row.0, row.1) < key);
+    let row = integer_constants.get(first)?;
+    if (row.0, row.1) != key
+        || integer_constants
+            .get(first + 1)
+            .is_some_and(|next| (next.0, next.1) == key)
+    {
+        return None;
+    }
+    Some(row.2)
 }
 
 /// Account for both operands of every selected exact operation. A register
@@ -4310,6 +4317,62 @@ mod tests {
             },
         ] {
             assert_eq!(verify(forged).silent_substitution_count(), 1);
+        }
+    }
+
+    #[test]
+    fn division_and_remainder_require_unambiguous_constant_operands() {
+        let machine = MachineId::new(1).unwrap();
+        let other_machine = MachineId::new(2).unwrap();
+        let dividend = ValueId::new(1).unwrap();
+        let divisor = ValueId::new(2).unwrap();
+        for operator in [ExactArithmeticKind::Divide, ExactArithmeticKind::Remainder] {
+            let original = ExactOperationTokenRecord {
+                machine,
+                operator,
+                obligation: ObligationId::new(7).unwrap(),
+                accepted_fact: AcceptedObligationFactIdentity::from_bytes([37; 32]),
+                left_value: Some(dividend),
+                right_value: Some(divisor),
+            };
+            let audit = |constants: &[(MachineId, ValueId, i128)], literal| {
+                let selected = SelectedExactTokenRecord {
+                    record: ExactOperationTokenRecord {
+                        right_value: None,
+                        ..original
+                    },
+                    literals: [None, Some(literal)],
+                };
+                let report = reconcile_selected_exact_tokens(
+                    &[original],
+                    &[],
+                    constants,
+                    vec![selected],
+                    true,
+                );
+                assert!(report.denominators_conserved());
+                report
+            };
+            let valid = [
+                (machine, dividend, 0),
+                (machine, divisor, 1),
+                (other_machine, divisor, 0),
+            ];
+            assert!(audit(&valid, 1).is_clean(true));
+            // Neither another operand nor another machine can justify a zero divisor.
+            assert!(!audit(&valid, 0).is_clean(true));
+            assert!(!audit(&valid[2..], 0).is_clean(true));
+            // Identical triples are deduplicated during collection. A remaining
+            // collision means two distinct constants name the same source value.
+            let conflicting = [(machine, divisor, 0), (machine, divisor, 1)];
+            for literal in [0, 1] {
+                let report = audit(&conflicting, literal);
+                assert!(
+                    !report.is_clean(true),
+                    "{operator:?} accepted ambiguous {literal}"
+                );
+                assert_eq!(report.exact_tokens_substituted, 1);
+            }
         }
     }
 
