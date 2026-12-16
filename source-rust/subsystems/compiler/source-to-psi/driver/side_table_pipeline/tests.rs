@@ -1988,3 +1988,129 @@ fn full_samples_side_table_vs_legacy_execution_parity_sweep() {
         divergences.join("\n")
     );
 }
+
+#[test]
+fn side_table_vs_legacy_negative_verdict_parity() {
+    if std::env::var_os("OMEGA_NEGATIVE_VERDICT_PARITY_SWEEP").is_none() {
+        return;
+    }
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    let product_inputs = standalone_product_inputs();
+    let mut all_sample_dirs = Vec::new();
+    collect_main_sample_directories(&root.join("samples/programs"), &root, &mut all_sample_dirs);
+    collect_main_sample_directories(
+        &root.join("samples/spec/language"),
+        &root,
+        &mut all_sample_dirs,
+    );
+    all_sample_dirs.sort_by(|left, right| left.0.cmp(&right.0));
+
+    let mut negative_total = 0usize;
+    let mut side_table_refused = 0usize;
+    let mut both_accepted = Vec::new();
+    let mut both_accepted_exec_divergences = Vec::new();
+    let mut soundness_discrepancies = Vec::new();
+
+    for (main_rel_path, files) in &all_sample_dirs {
+        if !sample_is_negative_path(main_rel_path) {
+            continue;
+        }
+        negative_total += 1;
+        let is_multi_file = files.len() > 1;
+        let has_use = files.iter().any(|rel| {
+            std::fs::read_to_string(root.join(rel))
+                .map(|text| sample_has_use_import(&text))
+                .unwrap_or(false)
+        });
+
+        let side_table_result = if has_use || is_multi_file {
+            publish_sample_entry_with_imports(&root, main_rel_path, &library_root)
+        } else {
+            publish_sample_files_via_side_tables(&root, files, &product_inputs).and_then(
+                |(psi, _)| {
+                    CanonicalTerminalArtifact::from_bytes(&psi.to_bytes()).map_err(|error| {
+                        vec![diagnostics::Diagnostic::error(format!(
+                            "decode PublishedPsi container: {error:?}"
+                        ))]
+                    })
+                },
+            )
+        };
+
+        let Ok(side_table_artifact) = side_table_result else {
+            side_table_refused += 1;
+            continue;
+        };
+
+        // Side-table accepted a negative-path sample: check legacy's verdict!
+        match publish_legacy_sample_entry(
+            &root,
+            main_rel_path,
+            &library_root,
+            has_use || is_multi_file,
+        ) {
+            Ok((legacy_artifact, entry_name)) => {
+                // Re-publish side-table with the exact same entry_name for execution comparison.
+                let side_table_entry_artifact = publish_additive_sample_entry_for_parity(
+                    &root,
+                    main_rel_path,
+                    &library_root,
+                    has_use || is_multi_file,
+                    entry_name,
+                )
+                .unwrap_or(side_table_artifact);
+                let legacy_outcome = execute_sealed_psi_artifact(&legacy_artifact);
+                let side_table_outcome = execute_sealed_psi_artifact(&side_table_entry_artifact);
+                both_accepted.push(format!(
+                    "{main_rel_path}: legacy_exec={legacy_outcome:?} side_table_exec={side_table_outcome:?}"
+                ));
+                if legacy_outcome != side_table_outcome {
+                    both_accepted_exec_divergences.push(format!(
+                        "{main_rel_path}: legacy={legacy_outcome:?} != side_table={side_table_outcome:?}"
+                    ));
+                }
+            }
+            Err(legacy_errors) => {
+                let first_reason = legacy_errors
+                    .first()
+                    .map(|diag| diag.message.clone())
+                    .unwrap_or_else(|| "unknown legacy refusal".to_owned());
+                soundness_discrepancies.push(format!(
+                    "{main_rel_path}: legacy=Err({first_reason}) vs side_table=Ok"
+                ));
+            }
+        }
+    }
+
+    eprintln!("=== NEGATIVE SAMPLES SIDE-TABLE VS LEGACY VERDICT PARITY SWEEP ===");
+    eprintln!("NEGATIVE_TOTAL: {negative_total}");
+    eprintln!("SIDE_TABLE_REFUSED: {side_table_refused}");
+    eprintln!(
+        "BOTH_ACCEPTED_RUNTIME_TRAP_OR_VALID: {}",
+        both_accepted.len()
+    );
+    for item in &both_accepted {
+        eprintln!("  BOTH_OK: {item}");
+    }
+    eprintln!(
+        "BOTH_ACCEPTED_EXEC_DIVERGENCES: {}",
+        both_accepted_exec_divergences.len()
+    );
+    for item in &both_accepted_exec_divergences {
+        eprintln!("  BOTH_OK_DIVERGED: {item}");
+    }
+    eprintln!(
+        "SOUNDNESS_DISCREPANCIES_LEGACY_ERR_SIDE_TABLE_OK: {}",
+        soundness_discrepancies.len()
+    );
+    for item in &soundness_discrepancies {
+        eprintln!("  SOUNDNESS_BUG: {item}");
+    }
+    assert!(
+        soundness_discrepancies.is_empty(),
+        "found {} negative-verdict soundness discrepancies (legacy=Err, side_table=Ok):\n{}",
+        soundness_discrepancies.len(),
+        soundness_discrepancies.join("\n")
+    );
+}
