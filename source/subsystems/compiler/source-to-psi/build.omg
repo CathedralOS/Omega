@@ -13,6 +13,7 @@ use driver/source_batch/query_headers_test.omg;
 use driver/source_batch/implementation_values_test.omg;
 use driver/source_batch/tests/contracts/parameter_bounds_test.omg;
 use driver/source_batch/entry/root_bindings_test.omg;
+use driver/source_batch/inline_members_test.omg;
 use driver/source_batch/type_source_batch_test.omg;
 use driver/source_batch/prepare_source_batch_test.omg;
 use driver/source_batch/entry/build_receiver_test.omg;
@@ -219,6 +220,7 @@ machine build(
     _ = builder.tests.group::<|implementation_values_test|::ImplementationValueTests::run>();
     _ = builder.tests.group::<|parameter_bounds_test|::ParameterBoundsTests::run>();
     _ = builder.tests.group::<|root_bindings_test|::RootBindingTests::run>();
+    _ = builder.tests.group::<|inline_members_test|::InlineMemberTests::run>();
     _ = builder.tests.group::<|type_source_batch_test|::TypeSourceBatchTests::run>();
     _ = builder.tests.group::<|type_source_batch_test|::StoredApplicationTests::run>();
     _ = builder.tests.group::<|prepare_source_batch_test|::PrepareSourceBatchTests::run>();
