@@ -7,6 +7,10 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {build_entry}/host/staged_children.omg as children;
 use {build_entry}/host/successor_plan.omg as joined;
 use {build_entry}/host/successor_return.omg as predecessor;
+use {build_entry}/host/successor_imports.omg as supplied;
+use {build_entry}/host/successor_batch.omg as pages;
+use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
+use project_build/successor_bundles.omg as bundles;
 use commands/packages/toolchain.omg;
 use {source_admission}/custody.omg;
 use arguments/build_inputs.omg as capture;
@@ -885,34 +889,48 @@ machine evaluate_stage(
         |batch|::BatchResult::PageCapacity -> BuildInputResult::Capacity,
         |batch|::BatchResult::Refused { source_id, error } -> BuildInputResult::ParseFailed { source_id: source_id, error: error },
         |batch|::BatchResult::Complete { .. } -> {
-            let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(
+            transition analyze_stage(plan, inputs, frontend_workspace) {
+                Analysis::Resolution { result } -> BuildInputResult::Resolution { result: result },
+                Analysis::Typing { result } -> BuildInputResult::Typing { result: result },
+                Analysis::Selection { entry } -> prepare_selected(entry, arguments, inputs, frontend_workspace, publication, artifact, runtime)
+            }
+        }
+    }
+}
+
+data Analysis [copy] {
+    case Resolution(result: |resolver|::ModuleResult);
+    case Typing(result: |typing|::ModuleResult);
+    case Selection(entry: |execution|::BuildMachineSelectResult);
+}
+
+machine analyze_stage(
+    plan: @|planner|::SelectedStage,
+    inputs: @mutable |build_sources|::Workspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> Analysis {
+    let resolved: |resolver|::ModuleResult = |build_sources|::resolve_entry(@frontend_workspace.parsed.roots, inputs, @mutable frontend_workspace.resolved);
+    transition resolved in |resolver|::ModuleResult::Complete {
+        false -> Analysis::Resolution { result: resolved },
+        true -> {
+            let typed: |typing|::ModuleResult = |build_sources|::type_entry(
                 @frontend_workspace.parsed.roots,
                 inputs,
-                @mutable frontend_workspace.resolved
+                @mutable frontend_workspace.resolved,
+                @mutable frontend_workspace.typed
             );
-            transition resolved in |resolver|::ModuleResult::Complete {
-                false -> BuildInputResult::Resolution { result: resolved },
-                true -> {
-                    let typed: |typing|::ModuleResult = |build_sources|::type_entry(
-                        @frontend_workspace.parsed.roots,
-                        inputs,
-                        @mutable frontend_workspace.resolved,
-                        @mutable frontend_workspace.typed
-                    );
-                    transition typed in |typing|::ModuleResult::Complete {
-                        false -> BuildInputResult::Typing { result: typed },
-                        true -> {
-                            prepare_selected(plan, arguments, inputs, frontend_workspace, publication, artifact, runtime)
-                        }
+            transition typed in |typing|::ModuleResult::Complete {
+                false -> Analysis::Typing { result: typed },
+                true -> Analysis::Selection {
+                        entry: |build_sources|::select_entry(plan, inputs, @frontend_workspace.resolved, @frontend_workspace.typed)
                     }
-                }
             }
         }
     }
 }
 
 machine prepare_selected(
-    plan: @|planner|::SelectedStage,
+    entry: |execution|::BuildMachineSelectResult,
     arguments: @|capture|::BuildArguments,
     inputs: @mutable |build_sources|::Workspace,
     frontend_workspace: @mutable |frontend|::Stage06Workspace,
@@ -923,7 +941,6 @@ machine prepare_selected(
     terminates?
     crashes? Trap
 {
-    let entry: |execution|::BuildMachineSelectResult = |build_sources|::select_entry(plan, inputs, @frontend_workspace.resolved, @frontend_workspace.typed);
     transition entry.status != |execution|::ADMIT_OK {
         true -> BuildInputResult::Selection { entry: entry },
         false -> {
@@ -1496,8 +1513,12 @@ machine plan_children<'stage>(
     parsed: @|syntax|::ParsedText,
     text: @[u8],
     host: @|requests|::Host,
+    library: @|bundled|::Workspace,
     child: @mutable ChildWorkspace
-) -> @'stage[u8] {
+) -> @'stage[u8]
+    terminates?
+    crashes? Trap
+{
     let stage: |custody|::TextSpan = inputs.files[0].path;
     let size: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
@@ -1539,13 +1560,178 @@ machine plan_children<'stage>(
                     transition {
                         entry.length == 0 || limit > child.plan.normalized_pool.length || entry.offset > limit || entry.length > limit - entry.offset ->
                             "invalid planned successor path",
-                        !|build_sources|::captured_entry(@child.plan.normalized_pool[entry.offset..entry.offset + entry.length], inputs) ->
-                            "successor Build entry is absent from the captured package",
-                        _ -> "successor Build requires checked package libraries and providers"
+                        _ -> {
+                            let selection: |successor|::Selection = |build_sources|::captured_entry(
+                                @child.plan.normalized_pool[entry.offset..entry.offset + entry.length],
+                                inputs
+                            );
+                            transition selection {
+                                |successor|::Selection::Selected { source } -> {
+                                    let parsed_next: |batch|::BatchResult = |build_sources|::retain_planned(
+                                        source,
+                                        inputs,
+                                        @mutable child.frontend_workspace.parsed,
+                                        @mutable child.inputs
+                                    );
+                                    transition parsed_next {
+                                        |batch|::BatchResult::Complete { .. } ->
+                                            match check_libraries(
+                                                    @child.plan,
+                                                    @child.plan.normalized_pool[entry.offset..entry.offset + entry.length],
+                                                    target,
+                                                    @child.candidates,
+                                                    library,
+                                                    host,
+                                                    @mutable child.inputs,
+                                                    @mutable child.frontend_workspace
+                                                ) {
+                                                Libraries::Invalid -> "invalid successor Build package import",
+                                                Libraries::Missing -> "successor Build import has no matching dependency alias",
+                                                Libraries::MissingFile -> "successor Build import is absent from the captured dependency",
+                                                Libraries::NeedsLocal -> "successor Build requires a checked local dependency library",
+                                                Libraries::Capacity -> "successor Build imports exceed hosted storage",
+                                                Libraries::InvalidEntry -> "invalid successor Build entry or prelude",
+                                                Libraries::InvalidMember -> "cannot prepare the supplied Build module or its imports",
+                                                Libraries::Resolution -> "cannot resolve successor Build with supplied packages",
+                                                Libraries::Typing -> "cannot type successor Build with supplied packages",
+                                                Libraries::Selected -> "successor Build requires checked package libraries and providers",
+                                                Libraries::Checked -> "successor Build requires checked package services and providers"
+                                            },
+                                        |batch|::BatchResult::PageCapacity -> "successor Build imports exceed hosted storage",
+                                        |batch|::BatchResult::Refused { .. } -> "cannot parse the captured successor Build",
+                                        _ -> "invalid successor Build source or local import"
+                                    }
+                                },
+                                |successor|::Selection::Missing -> "successor Build entry is absent from the captured package",
+                                _ -> "invalid captured successor Build entry"
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+data Libraries [copy] {
+    case Missing;
+    case MissingFile;
+    case Invalid;
+    case NeedsLocal;
+    case Capacity;
+    case InvalidEntry;
+    case InvalidMember;
+    case Resolution;
+    case Typing;
+    case Selected;
+    case Checked;
+}
+
+// The completed parent owns the aliases. The successor owns its entry,
+// prelude, pages and resolver bindings. Do not run its Build until service
+// and provider admission also succeed.
+machine check_libraries(
+    plan: @|planner|::ValidatedBuildPlan,
+    path: @[u8],
+    target: u8,
+    candidates: @|children|::Workspace,
+    library: @|bundled|::Workspace,
+    host: @|requests|::Host,
+    inputs: @mutable |build_sources|::Workspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> Libraries
+    crashes? Trap
+{
+    let size: u64 = inputs.source_length;
+    let count: u64 = inputs.requests.package_count;
+    transition {
+        size == 0 || size > inputs.pool.length || count > inputs.requests.packages.length -> Libraries::Invalid,
+        count == 0 -> Libraries::Selected,
+        _ -> {
+            let roots: |planner|::EntryDeclarations = read_entries(@inputs.pool[..size], @frontend_workspace.parsed);
+            mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
+            request.is_successor = true;
+            let stage: |planner|::SelectedStage = |planner|::select_stage(roots, path, |targets|::profile_target_name(target), request);
+            transition |build_sources|::prepare(@stage, path, inputs) {
+                |batch|::BatchResult::PageCapacity -> Libraries::Capacity,
+                |batch|::BatchResult::Complete { .. } -> {
+                    let aliases: Libraries = check_aliases(plan, @inputs.requests, 0);
+                    let checked: Libraries = match aliases {
+                        Libraries::Selected -> {
+                            let selected: |pages|::Result = |bundles|::bind(plan, candidates, library, host, @frontend_workspace.parsed, inputs);
+                            match selected {
+                                |pages|::Result::Absent { .. } -> Libraries::MissingFile,
+                                |pages|::Result::Capacity -> Libraries::Capacity,
+                                |pages|::Result::Refused -> Libraries::InvalidMember,
+                                |pages|::Result::Bound { count as installed } -> {
+                                    match installed == count {
+                                        true -> check_supplied(@stage, inputs, frontend_workspace),
+                                        false -> Libraries::Invalid
+                                    }
+                                }
+                            }
+                        },
+                        _ -> aliases
+                    };
+                    match checked {
+                        Libraries::Checked -> {},
+                        _ -> {
+                            inputs.prepared.import_count = 0;
+                            inputs.prepared.file_count = 0;
+                            inputs.prepared.byte_count = 0;
+                            inputs.selection.flag_len = 0;
+                        }
+                    };
+                    checked
+                },
+                _ -> Libraries::InvalidEntry
+            }
+        }
+    }
+}
+
+machine check_supplied(
+    stage: @|planner|::SelectedStage,
+    inputs: @mutable |build_sources|::Workspace,
+    frontend_workspace: @mutable |frontend|::Stage06Workspace
+) -> Libraries
+    crashes? Trap
+{
+    transition analyze_stage(stage, inputs, frontend_workspace) {
+        Analysis::Resolution { .. } -> Libraries::Resolution,
+        Analysis::Typing { .. } -> Libraries::Typing,
+        Analysis::Selection { entry } -> {
+            match entry.status == |execution|::ADMIT_OK {
+                true -> Libraries::Checked,
+                false -> Libraries::InvalidEntry
+            }
+        }
+    }
+}
+
+// Diagnose an unregistered alias separately from a missing package member.
+// The bundle adapter checks the full supply, including unused children.
+machine check_aliases(
+    plan: @|planner|::ValidatedBuildPlan,
+    requests: @|authored|::EntryImports,
+    index: u64
+) -> Libraries
+    requires index <= requests.package_count
+    terminates by requests.package_count - index
+{
+    transition {
+        index >= requests.package_count -> Libraries::Selected,
+        _ ->
+            match |supplied|::select(plan, requests, index) {
+                |supplied|::Selection::Missing -> Libraries::Missing,
+                |supplied|::Selection::Invalid -> Libraries::Invalid,
+                |supplied|::Selection::Direct { dependency,.. } ->
+                    match {
+                        dependency >= plan.resolved_dependencies.length -> Libraries::Invalid,
+                        plan.resolved_dependencies[dependency].source_kind == |planner|::DEP_SOURCE_PATH -> Libraries::NeedsLocal,
+                        _ -> check_aliases(plan, requests, index + 1)
+                    }
+            }
     }
 }
 
@@ -1815,7 +2001,7 @@ public machine continue_build(
             match complete {
                 false -> {},
                 true -> {
-                    let reason: @[u8] = plan_children(outcome, target, inputs, parsed, @runtime.product_text[..], host, child);
+                    let reason: @[u8] = plan_children(outcome, target, inputs, parsed, @runtime.product_text[..], host, children, child);
                     source_error(command, "", path, "", ": ", reason);
                 }
             };

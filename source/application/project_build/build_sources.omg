@@ -286,20 +286,28 @@ public machine restart_root(
     }
 }
 
-// A prepared alias list does not grant execution. Check that the requested
-// source was reserved as an entry before attempting library admission.
+// Reservations include helpers. Only a path reserved as a stage entry
+// may start the selected Build. Both paths use the same captured reader.
 public machine captured_entry(
     path: @[u8],
     workspace: @Workspace
-) -> bool {
-    let slot: u64 = |authored|::local_slot(@workspace.successors.reservations.requests, path);
-    let count: u64 = workspace.successors.reservations.requests.local_count;
-    let used: u64 = workspace.successors.captured.used;
+) -> |successor|::Selection {
+    captured(path, true, @workspace.successors)
+}
+
+machine captured(
+    path: @[u8],
+    entry: bool,
+    frozen: @Successors
+) -> |successor|::Selection {
+    let slot: u64 = |authored|::local_slot(@frozen.reservations.requests, path);
+    let count: u64 = frozen.reservations.requests.local_count;
+    let used: u64 = frozen.captured.used;
     transition {
-        slot >= count || count > workspace.successors.captured.files.length || used > workspace.successors.pool.length -> false,
-        slot >= workspace.successors.reservations.entries.length || !workspace.successors.reservations.entries[slot] -> false,
-        _ ->
-            |successor|::captured(path, slot, @workspace.successors.captured.files[..count], @workspace.successors.pool[..used]) in |successor|::Selection::Selected
+        count > frozen.captured.files.length || used > frozen.pool.length -> |successor|::Selection::InvalidCapture,
+        slot >= count || slot >= frozen.reservations.entries.length -> |successor|::Selection::Missing,
+        entry && !frozen.reservations.entries[slot] -> |successor|::Selection::Missing,
+        _ -> |successor|::captured(path, slot, @frozen.captured.files[..count], @frozen.pool[..used])
     }
 }
 
@@ -374,8 +382,7 @@ public machine retain_successor(
         body.len > workspace.pool.length -> |batch|::BatchResult::PageCapacity,
         _ -> {
             copy_into(@mutable workspace.pool[..], @workspace.successors.pool[body.start..body.start + body.len], 0);
-            let none: [|member|::Entry; 0] = [];
-            parse_retained(body.len, "", @none[..], parsed, workspace)
+            parse_retained(body.len, Retained::Local, parsed, workspace)
         }
     }
 }
@@ -409,7 +416,7 @@ public machine retain_child(
                 file.limit - file.body > workspace.pool.length -> |batch|::BatchResult::PageCapacity,
                 _ -> {
                     copy_into(@mutable workspace.pool[..], @bytes[file.body..file.limit], 0);
-                    parse_retained(file.limit - file.body, bytes, entries, parsed, workspace)
+                    parse_retained(file.limit - file.body, Retained::Bundled { bytes: bytes, entries: entries }, parsed, workspace)
                 }
             }
         },
@@ -417,10 +424,61 @@ public machine retain_child(
     }
 }
 
-machine parse_retained(
+// A local successor reads its own reservations. A planned successor
+// reads the preparing stage's reservations in a separate workspace.
+data Retained<'source, 'catalog> [copy] {
+    case Local;
+    case Planned(frozen: @'source Successors);
+    case Bundled(bytes: @'source[u8], entries: @'catalog[|member|::Entry]);
+}
+
+public machine retain_planned(
+    body: |custody|::TextSpan,
+    parent: @Workspace,
+    parsed: @mutable |syntax|::ParsedText,
+    workspace: @mutable Workspace
+) -> |batch|::BatchResult
+    terminates?
+    crashes? Trap
+{
+    let used: u64 = parent.successors.captured.used;
+    workspace.child = true;
+    workspace.source_length = 0;
+    workspace.retained = 0;
+    transition {
+        used > parent.successors.pool.length || body.start > used || body.len > used - body.start -> |batch|::BatchResult::InvalidSource,
+        body.len > workspace.pool.length -> |batch|::BatchResult::PageCapacity,
+        _ -> {
+            copy_into(@mutable workspace.pool[..], @parent.successors.pool[body.start..body.start + body.len], 0);
+            parse_retained(body.len, Retained::Planned { frozen: @parent.successors }, parsed, workspace)
+        }
+    }
+}
+
+machine store_captured(
+    frozen: @Successors,
+    path: @[u8],
+    pool: @mutable [u8],
+    output: @mutable |local|::Captured,
+    slot: u64
+) -> bool {
+    let used: u64 = frozen.captured.used;
+    transition captured(path, false, frozen) {
+        |successor|::Selection::Selected { source } ->
+            used <= frozen.pool.length && source.start <= used && source.len <= used - source.start && |local|::store(
+                path,
+                @frozen.pool[source.start..source.start + source.len],
+                pool,
+                output,
+                slot
+            ) in |local|::Stored::Present,
+        _ -> false
+    }
+}
+
+machine parse_retained<'source, 'catalog>(
     length: u64,
-    bytes: @[u8],
-    entries: @[|member|::Entry],
+    origin: Retained<'source, 'catalog>,
     parsed: @mutable |syntax|::ParsedText,
     workspace: @mutable Workspace
 ) -> |batch|::BatchResult
@@ -445,17 +503,16 @@ machine parse_retained(
                         true -> length,
                         false -> |prelude|::seed_prelude(@mutable workspace.files[..], @mutable workspace.pool[..], length)
                     };
-                    discover_retained(workspace, bytes, entries, 0)
+                    discover_retained(workspace, origin, 0)
                 }
             }
         }
     }
 }
 
-machine discover_retained(
+machine discover_retained<'source, 'catalog>(
     workspace: @mutable Workspace,
-    bytes: @[u8],
-    entries: @[|member|::Entry],
+    origin: Retained<'source, 'catalog>,
     cursor: u64
 ) -> |batch|::BatchResult
     terminates?
@@ -474,23 +531,22 @@ machine discover_retained(
             |batch|::BatchResult::Complete { count: first }
         },
         end > workspace.files.length || limit > workspace.captured.files.length -> |batch|::BatchResult::PageCapacity,
-        !load_retained(@workspace.requests, @workspace.successors, bytes, entries, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
+        !load_retained(@workspace.requests, @workspace.successors, origin, @mutable workspace.pool[..], @mutable workspace.captured, cursor) ->
             |batch|::BatchResult::InvalidSource,
         _ -> {
             let parsed: |batch|::BatchResult = admit_pages(workspace, cursor, limit, first, end);
             transition parsed {
-                |batch|::BatchResult::Complete { .. } -> discover_retained(workspace, bytes, entries, limit),
+                |batch|::BatchResult::Complete { .. } -> discover_retained(workspace, origin, limit),
                 _ -> parsed
             }
         }
     }
 }
 
-machine load_retained(
+machine load_retained<'source, 'catalog>(
     requests: @|authored|::EntryImports,
     frozen: @Successors,
-    bytes: @[u8],
-    entries: @[|member|::Entry],
+    origin: Retained<'source, 'catalog>,
     pool: @mutable [u8],
     captured: @mutable |local|::Captured,
     slot: u64
@@ -498,19 +554,19 @@ machine load_retained(
     requires slot <= requests.local_count
     terminates by requests.local_count - slot
 {
-    let count: u64 = frozen.reservations.requests.local_count;
-    let used: u64 = frozen.captured.used;
     transition {
         slot == requests.local_count -> true,
-        slot >= requests.local_paths.length || count > frozen.captured.files.length || used > frozen.pool.length -> false,
+        slot >= requests.local_paths.length -> false,
         _ -> {
             let span: |custody|::TextSpan = requests.local_paths[slot];
             transition {
                 requests.used > requests.paths.length || span.start > requests.used || span.len > requests.used - span.start -> false,
                 _ -> {
                     let path: @[u8] = @requests.paths[span.start..span.start + span.len];
-                    let stored: bool = match entries.length != 0 {
-                        true ->
+                    let stored: bool = match origin {
+                        Retained::Local -> store_captured(frozen, path, pool, captured, slot),
+                        Retained::Planned { frozen as parent } -> store_captured(parent, path, pool, captured, slot),
+                        Retained::Bundled { bytes, entries } ->
                             match |member|::file(bytes, entries, path) {
                                 |member|::FileLookup::Found { file } ->
                                     file.body <= file.limit && file.limit <= bytes.length && |local|::store(
@@ -521,25 +577,11 @@ machine load_retained(
                                         slot
                                     ) in |local|::Stored::Present,
                                 _ -> false
-                            },
-                        false -> {
-                            let index: u64 = |authored|::local_slot(@frozen.reservations.requests, path);
-                            match |successor|::captured(path, index, @frozen.captured.files[..count], @frozen.pool[..used]) {
-                                |successor|::Selection::Selected { source } ->
-                                    source.start <= used && source.len <= used - source.start && |local|::store(
-                                        path,
-                                        @frozen.pool[source.start..source.start + source.len],
-                                        pool,
-                                        captured,
-                                        slot
-                                    ) in |local|::Stored::Present,
-                                _ -> false
                             }
-                        }
                     };
                     transition stored {
                         false -> false,
-                        true -> load_retained(requests, frozen, bytes, entries, pool, captured, slot + 1)
+                        true -> load_retained(requests, frozen, origin, pool, captured, slot + 1)
                     }
                 }
             }
@@ -877,7 +919,7 @@ public machine parse_supplied(
 }
 
 // Generation n + 1 belongs to source n, regardless of which pass found it.
-machine parse_range(
+public machine parse_range(
     workspace: @mutable Workspace,
     first: u64,
     end: u64,
