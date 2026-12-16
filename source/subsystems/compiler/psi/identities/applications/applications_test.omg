@@ -229,15 +229,31 @@ machine check_coordinates(
     mutable e: |encoding|::Writer = |encoding|::start();
     |encoding|::nominal(@mutable name[..], @mutable a, @owner, path);
     |encoding|::nominal(@mutable entry[..], @mutable b, @owner, entry_path);
-    require_true(a.ok && a.length <= name.length && b.ok && b.length <= entry.length);
-    |encoding|::named_callable(@mutable declaration[..], @mutable c, @name[..a.length], formals, "");
-    require_true(c.ok && c.length <= declaration.length);
+    let machine_name: @[u8] = prefix(@name[..], a);
+    let entry_name: @[u8] = prefix(@entry[..], b);
+    |encoding|::named_callable(@mutable declaration[..], @mutable c, machine_name, formals, "");
     |closed|::contract(@mutable callable[..], @mutable d, parameters, result);
-    require_true(d.ok && d.length == contract_size && d.length <= callable.length);
-    check_digest(|sha256|::sha256_digest(@mutable sha, @callable[..d.length]), contract_hash);
-    |closed|::selection(@mutable value[..], @mutable e, @name[..a.length], @entry[..b.length], @declaration[..c.length], @callable[..d.length]);
-    require_true(e.ok && e.length == selection_size && e.length <= value.length);
-    check_digest(|sha256|::sha256_digest(@mutable sha, @value[..e.length]), selection_hash);
+    let encoded: @[u8] = prefix(@callable[..], d);
+    require_true(encoded.length == contract_size);
+    check_digest(|sha256|::sha256_digest(@mutable sha, encoded), contract_hash);
+    |closed|::selection(@mutable value[..], @mutable e, machine_name, entry_name, prefix(@declaration[..], c), encoded);
+    let selected: @[u8] = prefix(@value[..], e);
+    require_true(selected.length == selection_size);
+    check_digest(|sha256|::sha256_digest(@mutable sha, selected), selection_hash);
+
+    machine prefix<'a>(
+        data_bytes: @'a[u8],
+        writer: |encoding|::Writer
+    ) -> @'a[u8]
+        crashes? Trap
+    {
+        transition writer.ok && writer.length <= data_bytes.length {
+            true -> @data_bytes[..writer.length],
+            false -> {
+                crash Trap;
+            }
+        }
+    }
 
     machine check_digest(
         actual: [u8; 32],
