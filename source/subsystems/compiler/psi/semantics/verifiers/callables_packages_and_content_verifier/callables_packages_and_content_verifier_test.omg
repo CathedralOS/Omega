@@ -397,6 +397,7 @@ machine valid_callable_bundle(
     bundle.invocation_plain_read_only_ok = true;
     bundle.invocation_allow_checked_provider = false;
     bundle.invocation_has_checked_provider = false;
+    bundle.invocation_closed_provider = false;
     bundle.invocation_completion_arg_count = 0u64;
     bundle.invocation_provider_choices[0u64] = |boundary_invocations|::ProviderChoiceRow { provider_id: 1u32, provider_decl: 10u32 };
     bundle.invocation_provider_choice_count = 1u64;

@@ -53,7 +53,8 @@ public machine classify_boundary_write_effect(
     accessor_write_plain_ok: bool,
     plain_read_only_ok: bool,
     allow_checked_provider: bool,
-    has_checked_provider: bool
+    has_checked_provider: bool,
+    closed_provider: bool
 ) -> u8 {
     transition !ref_outputs_empty || !arity_matches || accessor_kind > ACCESSOR_WRITE_MUT {
         true -> EFFECT_OPAQUE,
@@ -64,8 +65,15 @@ public machine classify_boundary_write_effect(
                     transition is_planned_access_lifecycle && service_ceiling_empty && all_owned_or_shared {
                         true -> EFFECT_NONE,
                         false -> {
+                            // A receipt transfers custody. Use the selected body to
+                            // compute its writes only on a closed, owned call.
                             transition has_completion_receipts || has_native_write_reach {
-                                true -> EFFECT_OPAQUE,
+                                true ->
+                                    match has_completion_receipts && !has_native_write_reach && service_ceiling_empty && closed_provider && all_owned
+                                            && allow_checked_provider && has_checked_provider {
+                                        true -> EFFECT_CHECKED_PROVIDER,
+                                        false -> EFFECT_OPAQUE
+                                    },
                                 false -> {
                                     transition is_lease_get {
                                         true -> EFFECT_NONE,
