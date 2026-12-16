@@ -135,7 +135,8 @@ machine bind(
                         importer: source_id,
                         name: name,
                         scope: scope,
-                        same_instance: true
+                        same_instance: true,
+                        ..
                     };
                     table.file_alias_count = 1;
                     table.has_file_selection = true;
@@ -709,13 +710,15 @@ machine bind_imports(
                         importer: importer,
                         name: name,
                         scope: scope,
-                        same_instance: true
+                        same_instance: true,
+                        ..
                     };
                     table.file_aliases[2] = |symbols|::FileAlias {
                         importer: id as u64,
                         name: abi,
                         scope: calling_scope,
-                        same_instance: true
+                        same_instance: true,
+                        ..
                     };
                     table.file_alias_count = 3;
                     page.binding.module_scope = scope;

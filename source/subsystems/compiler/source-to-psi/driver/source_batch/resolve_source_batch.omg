@@ -1107,6 +1107,11 @@ public machine resolve_imported_with_entry(
                                     false -> {
                                         resolved.file_aliases[i] = |rside|::FileAlias {
                                             importer: row.importer_source_id,
+                                            import_ordinal: row.import_ordinal,
+                                            generation: match at < pages.length {
+                                                true -> pages[at].parsed.roots.tables.text.sources[0].generation,
+                                                false -> roots.tables.text.sources[0].generation
+                                            },
                                             name: name,
                                             scope: match {
                                                 !access.visible -> |rside|::SYMBOL_NONE,
