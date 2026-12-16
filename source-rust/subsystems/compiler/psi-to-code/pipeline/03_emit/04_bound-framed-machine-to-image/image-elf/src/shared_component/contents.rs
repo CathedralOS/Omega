@@ -750,15 +750,15 @@ fn emit_procedure(
             bytes[2..6].copy_from_slice(&displacement.to_le_bytes());
         }
         Architecture::Aarch64 => {
+            if address & 3 != 0 || got & 7 != 0 {
+                return Err(invalid("component procedure or GOT slot is unaligned"));
+            }
             let pages = i64::try_from(got >> 12)
                 .ok()
                 .zip(i64::try_from(address >> 12).ok())
                 .and_then(|(got, address)| got.checked_sub(address))
                 .filter(|value| (-(1 << 20)..(1 << 20)).contains(value))
                 .ok_or_else(|| invalid("component procedure/GOT page displacement exceeds ADRP"))?;
-            if got & 7 != 0 {
-                return Err(invalid("component GOT slot is unaligned"));
-            }
             let immediate = (pages as u32) & 0x1f_ffff;
             let adrp = 0x9000_0010 | ((immediate & 3) << 29) | ((immediate >> 2) << 5);
             let load = 0xf940_0211 | (((got as u32 & 0xfff) >> 3) << 10);
@@ -781,11 +781,28 @@ fn validate_header(
     page_size: u64,
     section_offset: usize,
 ) -> Result<(), Diagnostic> {
+    if bytes.len() < HEADER
+        || !page_size.is_power_of_two()
+        || section_offset
+            .checked_add(SECTION_COUNT * 64)
+            .is_none_or(|end| end > bytes.len())
+    {
+        return Err(invalid(
+            "shared ELF header or section table exceeds image bounds",
+        ));
+    }
     let read16 = |offset| {
         u16::from_le_bytes(
             bytes[offset..offset + 2]
                 .try_into()
                 .expect("bounded ELF16 field"),
+        )
+    };
+    let read32 = |offset| {
+        u32::from_le_bytes(
+            bytes[offset..offset + 4]
+                .try_into()
+                .expect("bounded ELF32 field"),
         )
     };
     let read64 = |offset| {
@@ -798,10 +815,14 @@ fn validate_header(
     if bytes.get(..7) != Some(&[0x7f, b'E', b'L', b'F', 2, 1, 1])
         || read16(16) != 3
         || read16(18) != machine
+        || read32(20) != 1
         || read64(24) != 0
         || read64(32) != 64
         || read64(40) != section_offset as u64
+        || read16(52) != 64
+        || read16(54) != 56
         || read16(56) != 5
+        || read16(58) != 64
         || read16(60) != SECTION_COUNT as u16
         || read16(62) != 13
     {
@@ -812,25 +833,20 @@ fn validate_header(
     let mut last_load_end = 0;
     for index in 0..5 {
         let offset = 64 + index * 56;
-        let kind = u32::from_le_bytes(
-            bytes[offset..offset + 4]
-                .try_into()
-                .expect("bounded program kind"),
-        );
-        let flags = u32::from_le_bytes(
-            bytes[offset + 4..offset + 8]
-                .try_into()
-                .expect("bounded program flags"),
-        );
+        let kind = read32(offset);
+        let flags = read32(offset + 4);
         let file_offset = read64(offset + 8);
         let address = read64(offset + 16);
+        let physical_address = read64(offset + 24);
         let file_size = read64(offset + 32);
         let memory_size = read64(offset + 40);
         let alignment = read64(offset + 48);
         if kind == 3
             || file_offset != address
+            || physical_address != address
             || file_size > memory_size
             || flags & 3 == 3
+            || (kind == 0x6474_e551 && flags & 1 != 0)
             || file_offset
                 .checked_add(file_size)
                 .is_none_or(|end| end > bytes.len() as u64)
@@ -838,7 +854,7 @@ fn validate_header(
             return Err(invalid("component load permissions or extent are invalid"));
         }
         if kind == 1 {
-            if alignment != page_size || address < last_load_end {
+            if flags & 4 == 0 || alignment != page_size || address < last_load_end {
                 return Err(invalid("component load geometry overlaps"));
             }
             last_load_end = address
@@ -847,4 +863,70 @@ fn validate_header(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        HEADER, SECTION_COUNT, emit_procedure, encode_header, encode_program, put16, put32, put64,
+        validate_header,
+    };
+    use target::Architecture;
+
+    fn valid_shared_image() -> (Vec<u8>, usize) {
+        let section_offset = 0x3000usize;
+        let mut bytes = vec![0u8; section_offset + SECTION_COUNT * 64];
+        encode_header(&mut bytes, 62, section_offset as u64);
+        encode_program(&mut bytes[64..120], 1, 4, 0, 0x1000, 0x1000, 0x1000);
+        encode_program(&mut bytes[120..176], 1, 5, 0x1000, 0x1000, 0x1000, 0x1000);
+        encode_program(&mut bytes[176..232], 1, 6, 0x2000, 0x1000, 0x1000, 0x1000);
+        encode_program(&mut bytes[232..288], 2, 6, 0x2000, 0x80, 0x80, 8);
+        encode_program(&mut bytes[288..344], 0x6474_e551, 6, 0, 0, 0, 16);
+        (bytes, section_offset)
+    }
+
+    #[test]
+    fn emit_procedure_checks_aarch64_procedure_and_got_alignment() {
+        let mut out = [0u8; 16];
+        assert!(emit_procedure(&mut out, Architecture::Aarch64, 0x1000, 0x2008).is_ok());
+        assert!(emit_procedure(&mut out, Architecture::Aarch64, 0x1002, 0x2008).is_err());
+        assert!(emit_procedure(&mut out, Architecture::Aarch64, 0x1000, 0x2004).is_err());
+    }
+
+    #[test]
+    fn validate_header_rejects_malformed_bounds_fields_and_phdrs() {
+        let (base, section_offset) = valid_shared_image();
+        assert!(validate_header(&base, 62, 0x1000, section_offset).is_ok());
+
+        // Truncated below HEADER and out-of-bounds section table.
+        assert!(validate_header(&base[..HEADER - 1], 62, 0x1000, section_offset).is_err());
+        assert!(validate_header(&base, 62, 0x1000, base.len() - 8).is_err());
+        assert!(validate_header(&base, 62, 0x1001, section_offset).is_err());
+
+        // Mutated e_version, e_ehsize, e_phentsize, e_shentsize.
+        let mut bad = base.clone();
+        put32(&mut bad, 20, 2);
+        assert!(validate_header(&bad, 62, 0x1000, section_offset).is_err());
+
+        for (offset, value) in [(52usize, 60u16), (54, 52), (58, 60)] {
+            let mut bad = base.clone();
+            put16(&mut bad, offset, value);
+            assert!(validate_header(&bad, 62, 0x1000, section_offset).is_err());
+        }
+
+        // Mismatched p_paddr != p_vaddr on first PT_LOAD.
+        let mut bad = base.clone();
+        put64(&mut bad, 64 + 24, 0x1000);
+        assert!(validate_header(&bad, 62, 0x1000, section_offset).is_err());
+
+        // Executable PT_GNU_STACK (PF_R | PF_W | PF_X or PF_X).
+        let mut bad = base.clone();
+        put32(&mut bad, 288 + 4, 5);
+        assert!(validate_header(&bad, 62, 0x1000, section_offset).is_err());
+
+        // Unreadable PT_LOAD (missing PF_R).
+        let mut bad = base.clone();
+        put32(&mut bad, 64 + 4, 0);
+        assert!(validate_header(&bad, 62, 0x1000, section_offset).is_err());
+    }
 }
