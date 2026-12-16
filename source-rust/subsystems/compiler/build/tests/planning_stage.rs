@@ -1685,13 +1685,19 @@ fn cross_target_named_build_omg_publishes_via_side_table_checked_source() {
         let published = pstage
             .publish(&mut pub_adv, &mut pub_usage, &mut pub_timings)
             .unwrap_or_else(|diags| panic!("target {target:?} should publish: {diags:?}"));
+        let program = published
+            .program(target, Vec::new())
+            .unwrap_or_else(|diags| panic!("target {target:?} should build program: {diags:?}"));
         assert!(
-            matches!(
-                published.program(target, Vec::new()),
-                Ok(compiler::Program::SideTableCheckedSource { .. })
-            ),
+            matches!(program, compiler::Program::SideTableCheckedSource { .. }),
             "target {target:?} should publish live Program::SideTableCheckedSource"
         );
+        let mut target_timings = source_compiler::CompileTimings::default();
+        program
+            .check_target(None, &mut target_timings)
+            .unwrap_or_else(|diags| {
+                panic!("target {target:?} should pass Program::check_target: {diags:?}")
+            });
     }
 }
 

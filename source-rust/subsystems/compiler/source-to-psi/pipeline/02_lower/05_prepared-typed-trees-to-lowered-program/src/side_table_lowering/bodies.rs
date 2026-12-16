@@ -1542,10 +1542,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return Ok(Target::Unit);
                 }
                 let expr = self.lower_expression(expr_handle)?;
-                if expr.result.is_some() {
-                    Ok(Target::Value(self.wrap_returned_reference(expr)))
-                } else {
+                if expr.result.is_none()
+                    && matches!(
+                        &expr.kind,
+                        ExpressionKind::Block {
+                            statements,
+                            value: None,
+                        } if statements.is_empty()
+                    )
+                {
                     Ok(Target::Unit)
+                } else {
+                    Ok(Target::Value(self.wrap_returned_reference(expr)))
                 }
             }
             TransitionTargetNode::Named(expr_handle) => {
@@ -1597,10 +1605,18 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                 }
                 let expr = self.lower_expression(expr_handle)?;
-                if expr.result.is_some() || matches!(expr.kind, ExpressionKind::Call { .. }) {
-                    Ok(Target::Value(expr))
-                } else {
+                if expr.result.is_none()
+                    && matches!(
+                        &expr.kind,
+                        ExpressionKind::Block {
+                            statements,
+                            value: None,
+                        } if statements.is_empty()
+                    )
+                {
                     Ok(Target::Unit)
+                } else {
+                    Ok(Target::Value(expr))
                 }
             }
         }
