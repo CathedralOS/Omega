@@ -149,13 +149,142 @@ pub struct ResolveRefusal {
     pub related_symbol: Option<SymbolId>,
 }
 
+#[derive(Debug, Clone, Default)]
+struct SparseKeyIndex {
+    buckets: Vec<u32>,
+    indexed_len: usize,
+}
+
+#[inline]
+fn mix_u64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+#[inline]
+fn hash_u32_key(key: u32) -> usize {
+    mix_u64(u64::from(key)) as usize
+}
+
+#[inline]
+fn hash_file_alias_key(key: (usize, u32)) -> usize {
+    mix_u64(mix_u64(key.0 as u64) ^ u64::from(key.1)) as usize
+}
+
+impl SparseKeyIndex {
+    fn rebuild<T, K: Copy + Eq>(
+        &mut self,
+        entries: &[T],
+        min_capacity: usize,
+        key_of: impl Fn(&T) -> K,
+        hash_key: impl Fn(K) -> usize,
+    ) {
+        let capacity = min_capacity
+            .max(entries.len().saturating_mul(2))
+            .next_power_of_two()
+            .max(32);
+        let mask = capacity - 1;
+        let mut buckets = vec![0u32; capacity];
+        for (slot_index, entry) in entries.iter().enumerate() {
+            let mut bucket = hash_key(key_of(entry)) & mask;
+            while buckets[bucket] != 0 {
+                bucket = (bucket + 1) & mask;
+            }
+            buckets[bucket] = u32::try_from(slot_index)
+                .ok()
+                .and_then(|value| value.checked_add(1))
+                .expect("sparse resolved side-table entry count exceeds u32");
+        }
+        self.buckets = buckets;
+        self.indexed_len = entries.len();
+    }
+
+    #[inline]
+    fn find<T, K: Copy + Eq>(
+        &self,
+        entries: &[T],
+        key: K,
+        key_of: impl Fn(&T) -> K,
+        hash_key: impl Fn(K) -> usize,
+    ) -> Option<usize> {
+        if entries.is_empty() {
+            return None;
+        }
+        if self.indexed_len == entries.len() && !self.buckets.is_empty() {
+            let mask = self.buckets.len() - 1;
+            let mut bucket = hash_key(key) & mask;
+            loop {
+                let raw = self.buckets[bucket];
+                if raw == 0 {
+                    return None;
+                }
+                let slot_index = (raw - 1) as usize;
+                if let Some(entry) = entries.get(slot_index)
+                    && key_of(entry) == key
+                {
+                    return Some(slot_index);
+                }
+                bucket = (bucket + 1) & mask;
+            }
+        }
+        entries.iter().position(|entry| key_of(entry) == key)
+    }
+
+    fn upsert<T, K: Copy + Eq>(
+        &mut self,
+        entries: &mut Vec<T>,
+        entry: T,
+        key_of: impl Fn(&T) -> K,
+        hash_key: impl Fn(K) -> usize,
+    ) {
+        let key = key_of(&entry);
+        if self.indexed_len != entries.len()
+            || self.buckets.is_empty()
+            || (entries.len() + 1) * 10 >= self.buckets.len() * 7
+        {
+            let target_cap = self
+                .buckets
+                .len()
+                .saturating_mul(2)
+                .max(entries.len().saturating_mul(2))
+                .max(32);
+            self.rebuild(entries, target_cap, &key_of, &hash_key);
+        }
+        let mask = self.buckets.len() - 1;
+        let mut bucket = hash_key(key) & mask;
+        loop {
+            let raw = self.buckets[bucket];
+            if raw == 0 {
+                let slot_index = entries.len();
+                let encoded = u32::try_from(slot_index)
+                    .ok()
+                    .and_then(|value| value.checked_add(1))
+                    .expect("sparse resolved side-table entry count exceeds u32");
+                entries.push(entry);
+                self.buckets[bucket] = encoded;
+                self.indexed_len = entries.len();
+                return;
+            }
+            let slot_index = (raw - 1) as usize;
+            if key_of(&entries[slot_index]) == key {
+                entries[slot_index] = entry;
+                return;
+            }
+            bucket = (bucket + 1) & mask;
+        }
+    }
+}
+
 /// Additive Stage 02 symbol side-table over a frozen [`SyntaxTrees`].
 ///
 /// Dense per-node symbol bindings (`expr_syms`, `type_syms`, `item_syms`, `local_syms`)
 /// use [`DenseSentinelTable`] (`0 = NONE`) sized directly from [`SyntaxTableCounts`].
 /// Sparse resolution records (`call_routes`, `file_aliases`, `machine_overloads`) are
-/// maintained in flat sorted vectors for O(log K) binary-search lookup without hash maps.
-#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
+/// stored in flat vectors indexed by open-addressed `u32` bucket tables for O(1) lookup
+/// and insertion with zero `HashMap`/`BTreeMap` overhead.
+#[derive(Debug, Clone, Default, record_storage::Record)]
 pub struct ResolvedSideTable {
     pub expr_syms: DenseSentinelTable,
     pub type_syms: DenseSentinelTable,
@@ -165,7 +294,28 @@ pub struct ResolvedSideTable {
     pub file_aliases: Vec<FileAliasEntry>,
     pub machine_overloads: Vec<MachineOverloadEntry>,
     pub resolve_refusals: Vec<ResolveRefusal>,
+    #[record(skip)]
+    call_route_index: SparseKeyIndex,
+    #[record(skip)]
+    file_alias_index: SparseKeyIndex,
+    #[record(skip)]
+    machine_overload_index: SparseKeyIndex,
 }
+
+impl PartialEq for ResolvedSideTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.expr_syms == other.expr_syms
+            && self.type_syms == other.type_syms
+            && self.item_syms == other.item_syms
+            && self.local_syms == other.local_syms
+            && self.call_routes == other.call_routes
+            && self.file_aliases == other.file_aliases
+            && self.machine_overloads == other.machine_overloads
+            && self.resolve_refusals == other.resolve_refusals
+    }
+}
+
+impl Eq for ResolvedSideTable {}
 
 impl ResolvedSideTable {
     /// Pre-sizes all dense sentinel tables in O(1) from frozen syntax arena counts.
@@ -179,6 +329,9 @@ impl ResolvedSideTable {
             file_aliases: Vec::new(),
             machine_overloads: Vec::new(),
             resolve_refusals: Vec::new(),
+            call_route_index: SparseKeyIndex::default(),
+            file_alias_index: SparseKeyIndex::default(),
+            machine_overload_index: SparseKeyIndex::default(),
         }
     }
 
@@ -290,8 +443,7 @@ impl ResolvedSideTable {
             .and_then(SymbolId::new)
     }
 
-    /// Records or updates the sparse [`CallRoute`] for `expression`, keeping `call_routes`
-    /// sorted by dense expression slot for O(log K) lookup.
+    /// Records or updates the sparse [`CallRoute`] for `expression` in O(1) amortized time.
     pub fn record_call_route(
         &mut self,
         dense_index: &DenseSyntaxIndex,
@@ -305,25 +457,16 @@ impl ResolvedSideTable {
             expression_slot,
             route,
         };
-        if self
-            .call_routes
-            .last()
-            .is_none_or(|last| last.expression_slot < expression_slot)
-        {
-            self.call_routes.push(entry);
-            return true;
-        }
-        match self
-            .call_routes
-            .binary_search_by_key(&expression_slot, |existing| existing.expression_slot)
-        {
-            Ok(position) => self.call_routes[position] = entry,
-            Err(position) => self.call_routes.insert(position, entry),
-        }
+        self.call_route_index.upsert(
+            &mut self.call_routes,
+            entry,
+            |row| row.expression_slot,
+            hash_u32_key,
+        );
         true
     }
 
-    /// Looks up the [`CallRoute`] for `expression` via binary search in O(log K).
+    /// Looks up the [`CallRoute`] for `expression` in O(1).
     #[inline]
     pub fn call_route_for_expression(
         &self,
@@ -331,71 +474,58 @@ impl ResolvedSideTable {
         expression: ExpressionHandle,
     ) -> Option<CallRoute> {
         let expression_slot = dense_index.expression_slot(expression)?;
-        let position = self
-            .call_routes
-            .binary_search_by_key(&expression_slot, |entry| entry.expression_slot)
-            .ok()?;
+        let position = self.call_route_index.find(
+            &self.call_routes,
+            expression_slot,
+            |row| row.expression_slot,
+            hash_u32_key,
+        )?;
         Some(self.call_routes[position].route)
     }
 
-    /// Records or updates a file-import alias entry, keeping `file_aliases` sorted by
-    /// `(importer_source, alias_name)`.
+    /// Records or updates a file-import alias entry keyed by `(importer_source, alias_name)`
+    /// in O(1) amortized time.
     pub fn record_file_alias(&mut self, entry: FileAliasEntry) {
-        let key = (entry.importer_source.0, entry.alias_name);
-        if self
-            .file_aliases
-            .last()
-            .is_none_or(|last| (last.importer_source.0, last.alias_name) < key)
-        {
-            self.file_aliases.push(entry);
-            return;
-        }
-        match self.file_aliases.binary_search_by_key(&key, |existing| {
-            (existing.importer_source.0, existing.alias_name)
-        }) {
-            Ok(position) => self.file_aliases[position] = entry,
-            Err(position) => self.file_aliases.insert(position, entry),
-        }
+        self.file_alias_index.upsert(
+            &mut self.file_aliases,
+            entry,
+            |row| (row.importer_source.0, row.alias_name),
+            hash_file_alias_key,
+        );
     }
 
-    /// Looks up a file alias scoped to `importer_source` via binary search in O(log K).
+    /// Looks up a file alias scoped to `importer_source` in O(1).
     #[inline]
     pub fn file_alias(&self, importer_source: SourceId, alias_name: u32) -> Option<FileAliasEntry> {
         let key = (importer_source.0, alias_name);
-        let position = self
-            .file_aliases
-            .binary_search_by_key(&key, |entry| (entry.importer_source.0, entry.alias_name))
-            .ok()?;
+        let position = self.file_alias_index.find(
+            &self.file_aliases,
+            key,
+            |row| (row.importer_source.0, row.alias_name),
+            hash_file_alias_key,
+        )?;
         Some(self.file_aliases[position])
     }
 
-    /// Records or updates a machine overload entry, keeping `machine_overloads` sorted
-    /// by `machine_symbol`.
+    /// Records or updates a machine overload entry keyed by `machine_symbol` in O(1) amortized time.
     pub fn record_machine_overload(&mut self, entry: MachineOverloadEntry) {
-        if self
-            .machine_overloads
-            .last()
-            .is_none_or(|last| last.machine_symbol < entry.machine_symbol)
-        {
-            self.machine_overloads.push(entry);
-            return;
-        }
-        match self
-            .machine_overloads
-            .binary_search_by_key(&entry.machine_symbol, |existing| existing.machine_symbol)
-        {
-            Ok(position) => self.machine_overloads[position] = entry,
-            Err(position) => self.machine_overloads.insert(position, entry),
-        }
+        self.machine_overload_index.upsert(
+            &mut self.machine_overloads,
+            entry,
+            |row| row.machine_symbol.raw(),
+            hash_u32_key,
+        );
     }
 
-    /// Looks up overload metadata for `machine_symbol` via binary search in O(log K).
+    /// Looks up overload metadata for `machine_symbol` in O(1).
     #[inline]
     pub fn machine_overload(&self, machine_symbol: SymbolId) -> Option<MachineOverloadEntry> {
-        let position = self
-            .machine_overloads
-            .binary_search_by_key(&machine_symbol, |entry| entry.machine_symbol)
-            .ok()?;
+        let position = self.machine_overload_index.find(
+            &self.machine_overloads,
+            machine_symbol.raw(),
+            |row| row.machine_symbol.raw(),
+            hash_u32_key,
+        )?;
         Some(self.machine_overloads[position])
     }
 
