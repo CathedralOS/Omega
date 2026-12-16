@@ -253,13 +253,19 @@ machine begin_pair(
 {
     let summary: |mi|::ModuleSummary = prepare(bufs, calls, |tags|::ACCESS_SHARED_BORROW);
     let length: u64 = summary.sections.semantic_len;
-    |fixtures|::require_ok(length <= bufs.semantic.length);
-    let semantic: @[u8] = @bufs.semantic[..length];
-    mutable pending: |requests|::Pending;
-    let event: |eng|::RunEvent = |eng|::step_until_event(semantic, @summary, @bufs.tables, @mutable bufs.vm, calls, @mutable pending);
-    |fixtures|::require_ok(pending.available);
-    bufs.vm.waiting.summary = summary;
-    require_request(|eng|::finish_record(@bufs.semantic[..], calls, 41, pending, event, @mutable bufs.vm))
+    transition length <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            mutable pending: |requests|::Pending;
+            let event: |eng|::RunEvent = |eng|::step_until_event(semantic, @summary, @bufs.tables, @mutable bufs.vm, calls, @mutable pending);
+            |fixtures|::require_ok(pending.available);
+            bufs.vm.waiting.summary = summary;
+            require_request(|eng|::finish_record(@bufs.semantic[..], calls, 41, pending, event, @mutable bufs.vm))
+        }
+    }
 }
 
 machine answer(
