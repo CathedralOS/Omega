@@ -413,6 +413,97 @@ machine native_arguments(
     }
 }
 
+// The installed system Build alone contains more than 512 native
+// selections. Drive the host through the last valid pair and ticket.
+public machine test_native_batch_reaches_the_last_ticket()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 19, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    let count: u64 = |tickets|::MAX_BINDING_PAIRS;
+    check(count >= 991);
+    |tickets|::begin(@mutable host, owner, original);
+    install_batch(@mutable host, 0, count);
+    check(!|tickets|::install_native(@mutable host, site(5001, 1), site(5002, 2), count, |vocabulary|::EXT_BIND_FOREIGN));
+    check(host.count == count && host.native_sites == count);
+    run_batch(@mutable host, owner, receiver, count);
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Refused);
+    check(host.issued == count && host.consumed == count && host.native_count == count);
+    check(host.native_rows[0].index == count - 1 && host.native_rows[count - 1].index == 0);
+    check(host.native_rows[count - 1].locator_id == count);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    check(|tickets|::returned_to(@host, owner));
+
+    machine install_batch(
+        host: @mutable |tickets|::Activation,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit
+        crashes? Trap
+        terminates by limit - index
+    {
+        transition index < limit {
+            true -> {
+                let op: u64 = index *| 2;
+                check(|tickets|::install_native(host, site(op +| 1, 1), site(op +| 2, 2), index, |vocabulary|::EXT_BIND_FOREIGN));
+                install_batch(host, index + 1, limit)
+            },
+            false -> {}
+        }
+    }
+
+    machine run_batch(
+        host: @mutable |tickets|::Activation,
+        owner: |tickets|::Owner,
+        receiver: |tickets|::Arguments,
+        remaining: u64
+    )
+        requires remaining <= |tickets|::MAX_BINDING_PAIRS
+        crashes? Trap
+        terminates by remaining
+    {
+        transition remaining != 0 {
+            true -> {
+                let op: u64 = (remaining - 1) *| 2;
+                let ticket: u64 = |tickets|::MAX_BINDING_PAIRS - remaining;
+                check(|tickets|::dispatch(host, owner, site(op +| 1, 1), receiver) in |tickets|::Result::Ticket);
+                let args: |tickets|::Arguments = native_arguments(ticket, 0, |vocabulary|::EXT_BIND_FOREIGN, ticket +| 1);
+                check(|tickets|::dispatch(host, owner, site(op +| 2, 2), args) in |tickets|::Result::Unit);
+                run_batch(host, owner, receiver, remaining - 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine test_colliding_operations_keep_their_exact_site_and_boundary()
+    satisfies BindingTests::run
+    crashes? Trap
+{
+    mutable host: |tickets|::Activation;
+    let owner: |tickets|::Owner = |tickets|::Owner { invocation: 20, .. };
+    let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
+    let receiver: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: original };
+    let kind: u8 = |vocabulary|::EXT_BIND_FOREIGN;
+    |tickets|::begin(@mutable host, owner, original);
+    check(|tickets|::install_native(@mutable host, site(1, 1), site(4097, 2), 0, kind));
+    check(!|tickets|::install_native(@mutable host, site(2, 1), site(4097, 3), 1, kind));
+    check(|tickets|::install_native(@mutable host, site(2, 1), site(8193, 3), 1, kind));
+    check(|tickets|::dispatch(@mutable host, owner, site(1, 1), receiver) in |tickets|::Result::Ticket);
+    let args: |tickets|::Arguments = native_arguments(0, 0, kind, 1);
+    check(|tickets|::dispatch(@mutable host, owner, site(4097, 3), args) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(8193, 3), args) in |tickets|::Result::Refused);
+    check(|tickets|::dispatch(@mutable host, owner, site(4097, 2), args) in |tickets|::Result::Unit);
+    check(|tickets|::finish(@mutable host, owner, true) in |tickets|::Completion::Returned);
+    |tickets|::begin(@mutable host, owner, original);
+    check(|tickets|::install_native(@mutable host, site(1, 1), site(4097, 2), 0, kind));
+    check(|tickets|::dispatch(@mutable host, owner, site(2, 1), receiver) in |tickets|::Result::Refused);
+}
+
 public machine test_native_tickets_preserve_the_source_pair_and_decoded_locator_order()
     satisfies BindingTests::run
     crashes? Trap
