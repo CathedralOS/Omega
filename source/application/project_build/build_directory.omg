@@ -209,6 +209,21 @@ public machine publish(
     installed
 }
 
+// The console and the compile report describe this same installed file.
+public machine native_path(
+    directory: @[u8],
+    target: u8,
+    windows: bool,
+    destination: @mutable [u8]
+) -> |names|::WriteNameResult {
+    let leaf: @[u8] = match {
+        target == |profile|::PROFILE_ALPHA_BOOTSTRAP -> "omega-program.tape",
+        target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 -> "omega-program.exe",
+        _ -> "omega-program"
+    };
+    |output|::build_directory_path("", directory, leaf, windows, destination)
+}
+
 machine install(
     directory: @[u8],
     target: u8,
@@ -222,15 +237,10 @@ machine install(
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool = host == |profile|::PROFILE_WINDOWS_X64 || host == |profile|::PROFILE_WINDOWS_ARM64;
     let alpha: bool = target == |profile|::PROFILE_ALPHA_BOOTSTRAP;
-    let leaf: @[u8] = match {
-        alpha -> "omega-program.tape",
-        target == |profile|::PROFILE_WINDOWS_X64 || target == |profile|::PROFILE_WINDOWS_ARM64 -> "omega-program.exe",
-        _ -> "omega-program"
-    };
     mutable temporary: [u8; 16896];
     mutable destination: [u8; 16896];
     let staging: |names|::WriteNameResult = |output|::build_directory_path("", directory, ".omega-program.pending", windows, @mutable temporary[..]);
-    let final_name: |names|::WriteNameResult = |output|::build_directory_path("", directory, leaf, windows, @mutable destination[..]);
+    let final_name: |names|::WriteNameResult = native_path(directory, target, windows, @mutable destination[..]);
     transition staging.ok && staging.len <= temporary.length && final_name.ok && final_name.len <= destination.length {
         false -> false,
         true -> {
@@ -294,7 +304,7 @@ public machine publish_psi(
     }
 }
 
-machine ensure_parent(
+public machine ensure_parent(
     parent: @[u8]
 ) -> bool
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite

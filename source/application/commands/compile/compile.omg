@@ -1,3 +1,4 @@
+use commands/compile/report.omg;
 use saved_program/input.omg as snapshot;
 use read_file.omg as pages;
 use arguments/build_inputs.omg as capture;
@@ -252,7 +253,7 @@ machine execute_targets(
     request: |compile|::ProjectBuildRequest,
     inputs: @|capture|::Inventory
 ) -> bool
-    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -298,7 +299,7 @@ machine prepare_targets(
     inputs: @|capture|::Inventory,
     slots: @mutable [|build|::Project]
 ) -> bool
-    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -342,7 +343,7 @@ machine prepare_snapshot(
     inputs: @|capture|::Inventory,
     slots: @mutable [|build|::Project]
 ) -> bool
-    reaches |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    reaches |process|::ProcessArguments + |process|::StandardError + |process|::StandardOutput + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -372,8 +373,12 @@ machine prepare_snapshot(
                         true -> blocks? compile_batch(artifact, rows, dirs.batch, result, entry, @path[..], request, inputs, @mutable slots[0]),
                         false -> false
                     };
+                    let reported: bool = match ok && request.report_arg_index != 0 {
+                        true -> blocks? |report|::write(request.report_arg_index, rows, windows),
+                        false -> ok
+                    };
                     blocks? |output|::release(rows, 0);
-                    ok
+                    reported
                 }
             }
         },

@@ -132,6 +132,7 @@ machine build_arguments(
 
 data BuildValue [copy] {
     case Directory;
+    case Report;
     case Target;
     case Psi;
     case Quota;
@@ -174,6 +175,7 @@ machine missing_build_value(
                             true -> |compile|::BuildRefusal::InvalidQuota,
                             false -> |compile|::BuildRefusal::MissingQuota
                         },
+                    BuildValue::Report -> |compile|::BuildRefusal::MissingReport,
                     _ -> |compile|::BuildRefusal::MissingDirectory
                 }
             }
@@ -191,6 +193,7 @@ machine accept_build_value(
     let valid: bool = match kind {
         BuildValue::Input { .. } -> |policies|::option_value_admissible(value),
         BuildValue::Directory -> |policies|::option_value_admissible(value),
+        BuildValue::Report -> |policies|::option_value_admissible(value),
         _ -> |policies|::take_value_admissible(value)
     };
     transition {
@@ -244,6 +247,9 @@ machine accept_build_value(
             match kind {
                 BuildValue::Input { optional } -> |capture|::add(inputs, value, optional),
                 BuildValue::Target -> |compile|::add_target(names, value),
+                BuildValue::Report -> {
+                    options.report_arg_index = index;
+                },
                 BuildValue::Directory -> {
                     options.directory_arg_index = index;
                 },
@@ -312,6 +318,7 @@ machine build_option(
         |tokens|::bytes_equal(token, "--build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: false } },
         |tokens|::bytes_equal(token, "--optional-build-input") -> BuildStep::Value { kind: BuildValue::Input { optional: true } },
         |tokens|::bytes_equal(token, "--target") -> BuildStep::Value { kind: BuildValue::Target },
+        |tokens|::bytes_equal(token, "--report-file") -> build_value(BuildValue::Report, options.report_arg_index != 0, token.length),
         |tokens|::bytes_equal(token, "--build-dir") -> build_value(BuildValue::Directory, options.directory_arg_index != 0, token.length),
         |tokens|::bytes_equal(token, "--emit-psi") -> build_value(BuildValue::Psi, options.psi.path_index != 0, token.length),
         |tokens|::bytes_equal(token, "--trusted-artifact") -> build_value(BuildValue::Trust, options.input.trusted, token.length),

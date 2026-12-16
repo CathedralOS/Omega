@@ -1,0 +1,183 @@
+// Native publication evidence from the same successful target rows used by
+// compile_batch. Do not infer an executable from the working directory or
+// reopen an image after releasing its directory lease.
+use project_build/build_directory.omg as output;
+use project_build/build_lease.omg as files;
+use {backend_target}/target_profile.omg as profile;
+use {build_planning}/observations.omg;
+use {omega_package_manager}/driver/staged_entry.omg as paths_split;
+use {product_publication}/components_wasm.omg as names;
+use {omega}/language/core/authority/filesystem_authority.omg as auth;
+use {omega}/language/core/authority/process_authority.omg as process;
+use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {omega_source}/source.omg as src;
+use {system}/arguments.omg as argv;
+use {system}/filesystem.omg as fs;
+use {system}/filesystem_host.omg as paths;
+use {system}/stderr.omg as err;
+
+public machine write(
+    index: u64,
+    rows: @[|output|::Directory],
+    windows: bool
+) -> bool
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    mutable buffer: [u8; 4096];
+    transition |argv|::ProcessArgumentReader::read_argument(index, @mutable buffer[..]) {
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length > 0 && length <= buffer.length {
+                false -> refused(""),
+                true -> {
+                    let path: @[u8] = @buffer[..length];
+                    let parts: |paths_split|::StagedEntry = |paths_split|::staged_entry(path, windows);
+                    transition {
+                        !|bytes|::no_nul(path) || parts.parent_end > path.length -> refused(path),
+                        parts.parent_end != 0 && !(blocks? |output|::ensure_parent(@path[..parts.parent_end])) -> refused(path),
+                        _ -> blocks? publish(path, rows, windows)
+                    }
+                }
+            }
+        },
+        _ -> refused("")
+    }
+}
+
+machine refused(
+    path: @[u8]
+) -> bool
+    reaches |process|::StandardError
+{
+    |err|::ErrorConsole::write("cannot write compile report to `");
+    |err|::ErrorConsole::write(path);
+    |err|::ErrorConsole::write_line("`");
+    false
+}
+
+machine publish(
+    path: @[u8],
+    rows: @[|output|::Directory],
+    windows: bool
+) -> bool
+    reaches |process|::StandardError + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires |bytes|::no_nul(path)
+{
+    transition blocks? |fs|::Filesystem::create(path as + |paths|::Path) {
+        |fs|::OpenResult::Error { kind as _ } -> refused(path),
+        |fs|::OpenResult::Ok { file } -> {
+            let written: bool = blocks? write_rows(file, rows, windows, 0);
+            let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
+            match written && closed in |fs|::UnitResult::Ok {
+                true -> true,
+                false -> refused(path)
+            }
+        }
+    }
+}
+
+machine write_rows(
+    file: |fs|::File,
+    rows: @[|output|::Directory],
+    windows: bool,
+    index: u64
+) -> bool
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+    requires index <= rows.length
+{
+    transition index == rows.length {
+        true -> true,
+        false -> {
+            transition rows[index].destination {
+                |output|::Destination::Native { directory_end,.. } -> {
+                    transition directory_end > 0 && directory_end <= rows[index].storage.length {
+                        false -> false,
+                        true -> {
+                            let wrote: bool = blocks? write_native(file, @rows[index].storage[..directory_end], rows[index].target, windows);
+                            transition wrote {
+                                true -> blocks? write_rows(file, rows, windows, index + 1),
+                                false -> false
+                            }
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+machine write_native(
+    file: |fs|::File,
+    directory: @[u8],
+    target: u8,
+    windows: bool
+) -> bool
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates?
+{
+    mutable executable: [u8; 16896];
+    let name: |names|::WriteNameResult = |output|::native_path(directory, target, windows, @mutable executable[..]);
+    let target_name: @[u8] = |profile|::profile_target_name(target);
+    transition name.ok && name.len > 0 && name.len <= executable.length && target_name.length <= 128 {
+        false -> false,
+        true -> {
+            mutable text: [u8; 17408];
+            let start: u64 = |src|::append_bytes(@mutable text[..], 0, "product: native artifact\ntarget: ");
+            let label: u64 = |src|::append_bytes(@mutable text[..], start, target_name);
+            let prefix: @[u8] = match target == |profile|::PROFILE_ALPHA_BOOTSTRAP {
+                true -> "\npublished Alpha tape to ",
+                false -> "\npublished native output to "
+            };
+            let path: u64 = |src|::append_bytes(@mutable text[..], label, prefix);
+            let end: u64 = |src|::append_bytes(@mutable text[..], path, @executable[..name.len]);
+            // Native admission closes direct calls and requires zero service
+            // reach and invocations in each machine envelope. A ProcessExit
+            // boundary cannot occur in this admitted program.
+            let evidence: u64 = |src|::append_bytes(@mutable text[..], end, "\nprocess-exit-excluded\ntrap-presentation: ");
+            let trap: u64 = describe_trap(@mutable text[..], evidence, target);
+            let length: u64 = |src|::append_bytes(@mutable text[..], trap, "\n");
+            transition length < text.length {
+                true -> blocks? |files|::write_all(file, @text[..length], 0),
+                false -> false
+            }
+        }
+    }
+}
+
+machine describe_trap(
+    text: @mutable [u8],
+    start: u64,
+    target: u8
+) -> u64
+    requires start <= text.length
+    ensures result <= text.length
+{
+    let trap: |observations|::OptExitObservation = |observations|::trap_presentation(target);
+    transition {
+        !trap.some -> |src|::append_bytes(text, start, "unknown"),
+        trap.obs.kind == |observations|::EXIT_OBS_WASM_TRAP -> |src|::append_bytes(text, start, "wasm trap"),
+        trap.obs.kind == |observations|::EXIT_OBS_TERMINATED -> |src|::append_bytes(text, start, "terminated without an exit code"),
+        _ -> {
+            let prefix: @[u8] = match trap.obs.kind == |observations|::EXIT_OBS_SIGNALED {
+                true -> "signal ",
+                false -> "exit "
+            };
+            let pos: u64 = |src|::append_bytes(text, start, prefix);
+            let code: i64 = trap.obs.value as i64;
+            transition code < 0i64 {
+                true -> {
+                    let sign: u64 = |src|::append_bytes(text, pos, "-");
+                    |src|::append_u64_decimal(text, sign, (0i64 - code) as u64)
+                },
+                false -> |src|::append_u64_decimal(text, pos, code as u64)
+            }
+        }
+    }
+}
