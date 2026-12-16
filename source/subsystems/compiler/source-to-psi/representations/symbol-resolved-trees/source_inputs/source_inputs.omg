@@ -700,3 +700,401 @@ public machine filter_product_dependencies_two_pointer(
 {
     filter_dependencies_two_pointer_loop(dependencies, sorted_packages, package_count, 0u64, 0u64, out_rows, 0u64)
 }
+
+/*
+    Sorted `selected_ids` maintenance, O(selected) package collection, catalogue
+    watermark verification, and open-addressed `CheckedInstanceIndex` matching
+    `symbol-table/source_inputs.rs` (#19457).
+*/
+public data CatalogueWatermark [copy] {
+    valid: bool;
+    catalogue_id: u64;
+    prefix_len: u64;
+}
+
+public data CheckedInstanceKey [copy] {
+    dependency_scope: u8;
+    origin: u8;
+    resolution_stratum: u8;
+    has_package_identity: bool;
+    package_identity: u64;
+    path_hash: u64;
+    package_root_hash: u64;
+    source_len: u64;
+    source_digest_tag: u64;
+}
+
+public data CheckedInstanceLookup [copy] {
+    found: bool;
+    source_id: u64;
+    bucket: u64;
+}
+
+public machine catalogue_watermark_matches(
+    watermark: CatalogueWatermark,
+    catalogue_id: u64,
+    selection_file_count: u64
+) -> bool {
+    watermark.valid && watermark.catalogue_id == catalogue_id && watermark.prefix_len == selection_file_count
+}
+
+machine build_selected_ids_loop(
+    explicit_flags: @[bool],
+    idx: u64,
+    out_ids: @mutable [u64],
+    written: u64
+) -> u64
+    requires idx <= explicit_flags.length
+    requires written <= out_ids.length
+    ensures result <= out_ids.length
+    terminates by explicit_flags.length - idx
+{
+    match idx < explicit_flags.length {
+        false -> written,
+        true ->
+            match explicit_flags[idx] && written < out_ids.length {
+                true -> {
+                    out_ids[written] = idx;
+                    build_selected_ids_loop(explicit_flags, idx + 1u64, out_ids, written + 1u64)
+                },
+                false -> build_selected_ids_loop(explicit_flags, idx + 1u64, out_ids, written)
+            }
+    }
+}
+
+public machine build_selected_ids(
+    explicit_flags: @[bool],
+    out_ids: @mutable [u64]
+) -> u64
+    ensures result <= out_ids.length
+{
+    build_selected_ids_loop(explicit_flags, 0u64, out_ids, 0u64)
+}
+
+machine lower_bound_u64_step(
+    values: @[u64],
+    limit: u64,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    remaining: u64
+) -> u64
+    requires limit <= values.length
+    requires lo <= hi
+    requires hi <= limit
+    ensures result <= limit
+    terminates by remaining
+{
+    match remaining == 0u64 || lo >= hi {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid >= lo && mid < hi {
+                false -> lo,
+                true ->
+                    match values[mid] < target {
+                        true -> lower_bound_u64_step(values, limit, target, mid + 1u64, hi, remaining - 1u64),
+                        false -> lower_bound_u64_step(values, limit, target, lo, mid, remaining - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_u64_right(
+    values: @mutable [u64],
+    pos: u64,
+    cursor: u64
+)
+    requires pos <= cursor
+    requires cursor < values.length
+    terminates by cursor - pos
+{
+    match cursor > pos {
+        false -> {},
+        true -> {
+            values[cursor] = values[cursor - 1u64];
+            shift_u64_right(values, pos, cursor - 1u64)
+        }
+    }
+}
+
+public machine insert_selected_id_sorted(
+    ids: @mutable [u64],
+    len: u64,
+    id: u64
+) -> u64
+    requires len < ids.length
+    ensures result <= len + 1u64
+    ensures result <= ids.length
+{
+    let append_at_end: bool = match len == 0u64 {
+        true -> true,
+        false -> ids[len - 1u64] < id
+    };
+    match append_at_end {
+        true -> {
+            ids[len] = id;
+            len + 1u64
+        },
+        false -> {
+            let pos: u64 = lower_bound_u64_step(@ids[..], len, id, 0u64, len, len);
+            match pos < len && ids[pos] == id {
+                true -> len,
+                false -> {
+                    shift_u64_right(ids, pos, len);
+                    ids[pos] = id;
+                    len + 1u64
+                }
+            }
+        }
+    }
+}
+
+machine collect_kept_packages_selected_loop(
+    files: @[SourceFileMeta],
+    selected_ids: @[u64],
+    selected_count: u64,
+    sel_index: u64,
+    packages_out: @mutable [u64],
+    collected_count: u64
+) -> u64
+    requires selected_count <= selected_ids.length
+    requires sel_index <= selected_count
+    requires collected_count <= packages_out.length
+    ensures result <= packages_out.length
+    terminates by selected_count - sel_index
+{
+    match sel_index < selected_count {
+        false -> collected_count,
+        true -> {
+            let fid: u64 = selected_ids[sel_index];
+            match fid < files.length {
+                false -> collect_kept_packages_selected_loop(files, selected_ids, selected_count, sel_index + 1u64, packages_out, collected_count),
+                true -> {
+                    let file: SourceFileMeta = files[fid];
+                    match file.has_package_identity {
+                        false -> collect_kept_packages_selected_loop(files, selected_ids, selected_count, sel_index + 1u64, packages_out, collected_count),
+                        true -> {
+                            let adjacent_duplicate: bool = match collected_count > 0u64 {
+                                true -> packages_out[collected_count - 1u64] == file.package_identity,
+                                false -> false
+                            };
+                            match adjacent_duplicate || collected_count >= packages_out.length {
+                                true ->
+                                    collect_kept_packages_selected_loop(files, selected_ids, selected_count, sel_index + 1u64, packages_out, collected_count),
+                                false -> {
+                                    packages_out[collected_count] = file.package_identity;
+                                    collect_kept_packages_selected_loop(
+                                        files,
+                                        selected_ids,
+                                        selected_count,
+                                        sel_index + 1u64,
+                                        packages_out,
+                                        collected_count + 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine finalize_kept_packages_selected(
+    files: @[SourceFileMeta],
+    selected_ids: @[u64],
+    selected_count: u64,
+    packages_out: @mutable [u64]
+) -> u64
+    requires selected_count <= selected_ids.length
+    ensures result <= packages_out.length
+{
+    let raw_count: u64 = collect_kept_packages_selected_loop(files, selected_ids, selected_count, 0u64, packages_out, 0u64);
+    match is_strictly_ascending_u64_loop(@packages_out[..], raw_count, 0u64) {
+        true -> raw_count,
+        false -> {
+            match raw_count > 1u64 {
+                true -> {
+                    sort_u64_prefix_heapsort(packages_out, raw_count);
+                },
+                false -> {}
+            };
+            dedup_sorted_u64_loop(packages_out, raw_count, 0u64, 0u64)
+        }
+    }
+}
+
+public machine checked_instance_key_eq(
+    left: CheckedInstanceKey,
+    right: CheckedInstanceKey
+) -> bool {
+    left.dependency_scope == right.dependency_scope && left.origin == right.origin && left.resolution_stratum == right.resolution_stratum && left.has_package_identity == right.has_package_identity
+        && (!left.has_package_identity || left.package_identity == right.package_identity) && left.path_hash == right.path_hash && left.package_root_hash == right.package_root_hash
+        && left.source_len == right.source_len && left.source_digest_tag == right.source_digest_tag
+}
+
+machine mix_hash_u64(
+    acc: u64,
+    value: u64
+) -> u64 {
+    (acc ^ value) *% 1099511628211u64
+}
+
+// Hashes the lookup metadata of a checked instance (scope, origin, stratum,
+// package identity, path, root, and byte length), matching Rust `hash_checked_instance`.
+public machine hash_checked_instance_key(
+    key: CheckedInstanceKey
+) -> u64 {
+    let h0: u64 = 14695981039346656037u64;
+    let h1: u64 = mix_hash_u64(h0, key.dependency_scope as u64);
+    let h2: u64 = mix_hash_u64(h1, key.origin as u64);
+    let h3: u64 = mix_hash_u64(h2, key.resolution_stratum as u64);
+    let pkg_tag: u64 = match key.has_package_identity {
+        true -> 1u64,
+        false -> 0u64
+    };
+    let h4: u64 = mix_hash_u64(h3, pkg_tag);
+    let pkg_val: u64 = match key.has_package_identity {
+        true -> key.package_identity,
+        false -> 0u64
+    };
+    let h5: u64 = mix_hash_u64(h4, pkg_val);
+    let h6: u64 = mix_hash_u64(h5, key.path_hash);
+    let h7: u64 = mix_hash_u64(h6, key.package_root_hash);
+    mix_hash_u64(h7, key.source_len)
+}
+
+machine probe_checked_instance_loop(
+    files: @[CheckedInstanceKey],
+    hashes: @[u64],
+    buckets: @[u32],
+    query: CheckedInstanceKey,
+    query_hash: u64,
+    bucket: u64,
+    probes: u64
+) -> CheckedInstanceLookup
+    requires buckets.length > 0u64
+    requires bucket < buckets.length
+    requires probes <= buckets.length
+    terminates by buckets.length - probes
+{
+    match probes < buckets.length {
+        false -> CheckedInstanceLookup { found: false, source_id: 0u64, bucket: buckets.length },
+        true -> {
+            let handle: u32 = buckets[bucket];
+            match handle == 0u32 {
+                true -> CheckedInstanceLookup { found: false, source_id: 0u64, bucket: bucket },
+                false -> {
+                    let slot: u64 = (handle as u64) - 1u64;
+                    let matched: bool = match slot < files.length && slot < hashes.length {
+                        true -> hashes[slot] == query_hash && checked_instance_key_eq(files[slot], query),
+                        false -> false
+                    };
+                    match matched {
+                        true -> CheckedInstanceLookup { found: true, source_id: slot, bucket: bucket },
+                        false -> {
+                            let next_bucket: u64 = match bucket + 1u64 < buckets.length {
+                                true -> bucket + 1u64,
+                                false -> 0u64
+                            };
+                            probe_checked_instance_loop(files, hashes, buckets, query, query_hash, next_bucket, probes + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine checked_instance_find_latest(
+    files: @[CheckedInstanceKey],
+    hashes: @[u64],
+    buckets: @[u32],
+    query: CheckedInstanceKey
+) -> CheckedInstanceLookup {
+    match buckets.length == 0u64 {
+        true -> CheckedInstanceLookup { found: false, source_id: 0u64, bucket: 0u64 },
+        false -> {
+            let query_hash: u64 = hash_checked_instance_key(query);
+            let start_bucket: u64 = query_hash % buckets.length;
+            probe_checked_instance_loop(files, hashes, buckets, query, query_hash, start_bucket, 0u64)
+        }
+    }
+}
+
+public machine checked_instance_record(
+    files: @[CheckedInstanceKey],
+    hashes: @mutable [u64],
+    buckets: @mutable [u32],
+    source_id: u64
+) -> bool {
+    match buckets.length == 0u64 || source_id >= files.length || source_id >= hashes.length || source_id >= 4294967295u64 {
+        true -> false,
+        false -> {
+            let key: CheckedInstanceKey = files[source_id];
+            let hash: u64 = hash_checked_instance_key(key);
+            hashes[source_id] = hash;
+            let start_bucket: u64 = hash % buckets.length;
+            let res: CheckedInstanceLookup = probe_checked_instance_loop(files, @hashes[..], @buckets[..], key, hash, start_bucket, 0u64);
+            match res.bucket < buckets.length {
+                false -> false,
+                true -> {
+                    buckets[res.bucket] = (source_id + 1u64) as u32;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine zero_buckets_loop(
+    buckets: @mutable [u32],
+    idx: u64
+)
+    requires idx <= buckets.length
+    terminates by buckets.length - idx
+{
+    match idx < buckets.length {
+        false -> {},
+        true -> {
+            buckets[idx] = 0u32;
+            zero_buckets_loop(buckets, idx + 1u64)
+        }
+    }
+}
+
+machine rebuild_checked_index_loop(
+    files: @[CheckedInstanceKey],
+    count: u64,
+    hashes: @mutable [u64],
+    buckets: @mutable [u32],
+    idx: u64
+) -> bool
+    requires count <= files.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true ->
+            match checked_instance_record(files, hashes, buckets, idx) {
+                false -> false,
+                true -> rebuild_checked_index_loop(files, count, hashes, buckets, idx + 1u64)
+            }
+    }
+}
+
+public machine checked_instance_rebuild(
+    files: @[CheckedInstanceKey],
+    count: u64,
+    hashes: @mutable [u64],
+    buckets: @mutable [u32]
+) -> bool
+    requires count <= files.length
+{
+    zero_buckets_loop(buckets, 0u64);
+    rebuild_checked_index_loop(files, count, hashes, buckets, 0u64)
+}
