@@ -697,7 +697,9 @@ terminates?
 
     // Native publication must keep the checked interrupt selections intact.
     // The portable interpreter still cannot dispatch hardware arrivals.
-    terminal_codec::admit_psi_publication(&decoded).unwrap();
+    accepted
+        .publish()
+        .expect("static interrupt scope must publish");
     assert_eq!(
         terminal_codec::first_unreviewed_publication_row(&decoded, decoded.entry),
         None
@@ -707,16 +709,26 @@ terminates?
         Some((0, 152))
     );
 
-    let mut invalid = decoded.clone();
-    invalid.interfaces.callback_applications[0].entry_admitted = true;
-    assert!(terminal_codec::admit_psi_publication(&invalid).is_err());
-    let mut invalid = decoded.clone();
-    invalid.interfaces.installed_interrupt_registrations[0].callbacks[0].registrar_machine =
-        semantic_vocabulary::MachineId::new(u64::MAX).unwrap();
-    assert!(terminal_codec::admit_psi_publication(&invalid).is_err());
-    let mut invalid = decoded;
-    invalid.interfaces.installed_interrupt_registrations.clear();
-    assert!(terminal_codec::admit_psi_publication(&invalid).is_err());
+    let refuse = |change: fn(&mut terminal_psi::TerminalModule)| {
+        let mut invalid = decoded.clone();
+        change(&mut invalid);
+        assert!(terminal_codec::admit_psi_publication(&invalid).is_err());
+        assert!(
+            terminal_codec::first_unreviewed_publication_row(&invalid, invalid.entry).is_some()
+        );
+    };
+    refuse(|module| module.interfaces.callback_applications[0].entry_admitted = true);
+    refuse(|module| module.interfaces.callback_applications[0].static_machine_ordinal = 99);
+    refuse(|module| module.interfaces.callback_applications[0].body.contract[0] ^= 1);
+    refuse(|module| {
+        module.interfaces.installed_interrupt_registrations[0].callbacks[0].registrar_machine =
+            semantic_vocabulary::MachineId::new(999_999).unwrap();
+    });
+    refuse(|module| {
+        module.interfaces.installed_interrupt_registrations[0].callbacks[0].published_contract
+            [0] ^= 1;
+    });
+    refuse(|module| module.interfaces.installed_interrupt_registrations.clear());
 
     // Negative twin: GdtEntries = 1 violates `requires GdtEntries >= 2 && GdtEntries <= 8192`.
     let bad_gdt = source

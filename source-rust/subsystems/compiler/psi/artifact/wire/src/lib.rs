@@ -82,6 +82,7 @@ pub mod test_support {
 /// and its artifact envelope. The codec owns the sealed module type.
 #[doc(hidden)]
 pub mod sealing {
+    pub use crate::foundation_validation::calls::installed_interrupts::validate as validate_installed_interrupts;
     pub use crate::sections::artifact_manifest::manifest_for_semantic;
     pub use crate::semantic_module::{
         decode_closed_parts, decode_closed_parts_within, encode_closed_execution_module,

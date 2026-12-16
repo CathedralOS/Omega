@@ -2,6 +2,8 @@
 //! decode. No serialized flag or producer verdict is accepted as evidence.
 //! Tags use compiler Psi numbers, never saved PSITERM opcode numbers.
 
+mod interrupts;
+
 use semantic_vocabulary::{BoundaryMachineId, ExternalCompletionKind};
 use terminal_psi::{
     AtomicAccessEvent, OperationKind, TargetMachineCallable, TerminalModule, Terminator,
@@ -260,26 +262,27 @@ impl SynchronizationRow {
 
 // Boundary calls share the same wire tag. Classify the declaration as well
 // so activation, interrupts and reentry cannot hide behind an ordinary call.
-fn reviewed_boundary(module: &TerminalModule, id: BoundaryMachineId) -> bool {
+fn reviewed_boundary(module: &TerminalModule, id: BoundaryMachineId, interrupts: bool) -> bool {
     use terminal_psi::CheckedBoundaryExecution::*;
     let Some(decl) = module.boundary_machine(id) else {
         return false;
     };
-    if !decl.published_synchronous_entries.is_empty() {
-        return false;
-    }
+    let reentrant = !decl.published_synchronous_entries.is_empty();
     // A requirement without a checked callable cannot select a sealed operation.
     // Its actual supply still needs independent installation admission.
     let Some(callable) = &decl.declaration else {
-        return true;
+        return !reentrant;
     };
     match callable.execution {
-        OwnedActivation(_)
-        | StaticInterruptInstall
-        | StaticInterruptContext
+        // Installation selects local validation and work helpers. No other
+        // interrupt primitive may introduce synchronous entries.
+        StaticInterruptInstall => interrupts,
+        _ if reentrant => false,
+        OwnedActivation(_) => false,
+        StaticInterruptContext
         | StaticInterruptBeginCompletion
         | StaticInterruptFinishCompletion
-        | StaticInterruptArrivalFrame => false,
+        | StaticInterruptArrivalFrame => interrupts,
         Provider
         | NumericPrimitive
         | LayoutTargetFacts
@@ -359,28 +362,39 @@ fn local_provider_choice(module: &TerminalModule, id: BoundaryMachineId) -> bool
             })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    Execution,
+    Native,
+    Publication,
+}
+
 fn first_unreviewed_with(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
-    admit_row: impl Fn(SynchronizationRow) -> bool,
-    pending_provider: impl Fn(BoundaryMachineId) -> bool,
+    admission: Admission,
 ) -> Option<(u64, u8)> {
     let caller = std::cell::LazyCell::new(
         || matches!(root, Some(TargetMachineCallable::Machine(id)) if module.caller_owned_transfers(id)),
     );
+    let interrupts = std::cell::LazyCell::new(|| {
+        admission != Admission::Execution && interrupts::reviewed(module)
+    });
     let mut rejected = None;
     visit_at(module, root, |machine, row| {
         if rejected.is_some() {
             return;
         }
         let accepted = match row {
-            SynchronizationRow::BoundaryCall(id) | SynchronizationRow::ProcessExit(id) => {
-                reviewed_boundary(module, id)
-                    || (matches!(row, SynchronizationRow::BoundaryCall(_))
-                        && (pending_provider(id)
-                            || (module.activation_operation(id).is_some() && *caller)))
+            SynchronizationRow::ProcessExit(id) => reviewed_boundary(module, id, false),
+            SynchronizationRow::BoundaryCall(id) => {
+                reviewed_boundary(module, id, *interrupts)
+                    || (admission == Admission::Publication && local_provider_choice(module, id))
+                    || (module.activation_operation(id).is_some() && *caller)
             }
-            _ => admit_row(row),
+            SynchronizationRow::Other(152 | 153) => *interrupts,
+            _ if admission == Admission::Execution => reviewed(row),
+            _ => reviewed_for_publication(row),
         };
         if !accepted {
             rejected = Some((machine.map_or(0, |body| body.id.get()), row.tag()));
@@ -396,18 +410,17 @@ pub fn first_unreviewed_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
-    first_unreviewed_with(module, root, reviewed, |_| false)
+    first_unreviewed_with(module, root, Admission::Execution)
 }
 
-/// Check every body before Psi publication or native lowering. Checked hardware
-/// assembly (`141`, `142`) is verified against the target architecture in
-/// native Stage 01, while the Psi interpreter still refuses it via
-/// [`first_unreviewed_row`].
+/// Check every body before native lowering. Checked hardware assembly and
+/// static interrupt scopes still need target and provider admission. The
+/// interpreter refuses both through [`first_unreviewed_row`].
 pub fn first_unreviewed_publication_row(
     module: &TerminalModule,
     root: Option<TargetMachineCallable>,
 ) -> Option<(u64, u8)> {
-    first_unreviewed_with(module, root, reviewed_for_publication, |_| false)
+    first_unreviewed_with(module, root, Admission::Native)
 }
 
 /// Reject unsupported executable content before writing any Psi bytes.
@@ -421,11 +434,7 @@ pub fn admit_psi_publication(module: &TerminalModule) -> Result<(), String> {
             .first()
             .map(|body| TargetMachineCallable::Machine(body.id))
     });
-    if let Some((machine, tag)) =
-        first_unreviewed_with(module, root, reviewed_for_publication, |id| {
-            local_provider_choice(module, id)
-        })
-    {
+    if let Some((machine, tag)) = first_unreviewed_with(module, root, Admission::Publication) {
         return Err(format!(
             "Psi synchronization admission refused machine {machine}, tag {tag}"
         ));
