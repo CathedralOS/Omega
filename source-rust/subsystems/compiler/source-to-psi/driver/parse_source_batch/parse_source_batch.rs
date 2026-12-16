@@ -199,10 +199,9 @@ impl SourceInput {
         Ok(syntax.retain_batch(parsed))
     }
 
-    /// Append a batch while deferring `SourceOrigin::Toolchain` retained parses so
+    /// Append a batch while deferring retained parses whose bytes match so
     /// their `SyntaxTrees` are only relocated when `core_store` / `base_store` miss.
-    /// Non-toolchain retained `Arc`s relocate in place when uniquely owned; `None`
-    /// entries parse directly into shared pages.
+    /// Non-retained `None` entries parse directly into shared pages.
     pub fn append_reusing_arcs(
         self,
         syntax: &mut SourceSyntax,
@@ -210,13 +209,17 @@ impl SourceInput {
         units: Vec<Option<std::sync::Arc<RetainedSourceParse>>>,
     ) -> Result<ParsedSourceBatch, Vec<Diagnostic>> {
         let files = self.0.sources.span_or_empty(self.0.batch);
-        let has_deferrable = files.iter().zip(&units).any(|(file, unit)| {
-            file.origin
-                .is_some_and(source_files::SourceOrigin::is_toolchain)
-                && unit
-                    .as_ref()
-                    .is_some_and(|arc| same_source(arc.source(), &file.source))
-        });
+        let is_deferrable =
+            |file: &LoadedSource, unit: &Option<std::sync::Arc<RetainedSourceParse>>| {
+                unit.as_ref().is_some_and(|arc| {
+                    same_source(arc.source(), &file.source)
+                        && (arc.summary().is_some() || arc.parsed_unit().is_ok())
+                })
+            };
+        let has_deferrable = files
+            .iter()
+            .zip(&units)
+            .any(|(file, unit)| is_deferrable(file, unit));
         if !has_deferrable {
             let parsed = self.append_reusing_arcs_eager(
                 std::sync::Arc::make_mut(&mut syntax.trees),
@@ -231,13 +234,7 @@ impl SourceInput {
         let mut eager_files: Vec<LoadedSource> = Vec::new();
         let mut eager_units: Vec<Option<std::sync::Arc<RetainedSourceParse>>> = Vec::new();
         for (index, (file, unit)) in files.iter().zip(units).enumerate() {
-            if file
-                .origin
-                .is_some_and(source_files::SourceOrigin::is_toolchain)
-                && unit
-                    .as_ref()
-                    .is_some_and(|arc| same_source(arc.source(), &file.source))
-            {
+            if is_deferrable(file, &unit) {
                 let arc = unit.expect("checked is_some_and above");
                 ordered_summaries[index] = Some(syntax.retain_deferred(file, arc));
             } else {

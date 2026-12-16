@@ -213,7 +213,9 @@ pub(super) fn parse_admitted(
     crate::core_artifact_store::ensure_registered();
     let files = admitted.sources.span_or_empty(admitted.batch);
     let mut units = catalogue.toolchain_parsed_units(files, timings)?;
-    for (file, slot) in files.iter().zip(&mut units) {
+    let mut missing_positions = Vec::new();
+    let mut missing_files = Vec::new();
+    for (index, (file, slot)) in files.iter().zip(&mut units).enumerate() {
         if slot.is_some() {
             continue;
         }
@@ -226,8 +228,17 @@ pub(super) fn parse_admitted(
             && entry.path == file.path
         {
             *slot = Some(std::sync::Arc::clone(&entry.syntax));
+        } else if let Some(unit) = catalogue.lookup_cached_parse(file) {
+            *slot = Some(unit);
         } else {
-            *slot = catalogue.lookup_cached_parse(file);
+            missing_positions.push(index);
+            missing_files.push(file.clone());
+        }
+    }
+    if !missing_files.is_empty() {
+        let parsed_missing = catalogue.parsed_units(&missing_files, timings)?;
+        for (index, unit) in missing_positions.into_iter().zip(parsed_missing) {
+            units[index] = Some(unit);
         }
     }
     SourceInput(admitted).append_reusing_arcs(&mut storage.syntax_trees, timings, units)

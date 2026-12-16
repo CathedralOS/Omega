@@ -195,7 +195,7 @@ impl FileImportAdvisories {
             if !stage.files.source_is_selected(deferred.id) || file.dependency_scope != scope {
                 continue;
             }
-            if let Some(summary) = deferred.unit.summary() {
+            if let Some(summary) = deferred.unit.summary_or_compute() {
                 for import in &summary.imports {
                     let seen = import.qualifiers.iter().any(|usage| {
                         declaration_used(source_text::SourceSpan::new(
