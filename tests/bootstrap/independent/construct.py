@@ -991,6 +991,7 @@ CLI_DEPENDENCIES = {
         'lowered_program_names', 'prepared_source',
     ),
     'build_entry': (
+        'build_package_entries_and_bindings', 'compiler_build_inputs_source_consumption',
         'compiler_build_settings',
         'wire', 'omega_interpreter', 'build_evaluation_activation', 'build_host_requests',
         'build_evaluation_host_product_queries', 'build_host_native_bindings',
@@ -1060,7 +1061,7 @@ CLI_DEPENDENCIES = {
     'build_inputs_program_launch': (),
     'build_provider_identity_and_defaults': (),
     'provider_and_native_bindings': (),
-    'compiler_build_inputs_source_consumption': ('wire', 'build_package_entries_and_bindings'),
+    'compiler_build_inputs_source_consumption': ('wire', 'build_package_entries_and_bindings', 'compiler_foundation', 'source_admission'),
     'build_inputs_source_entry_and_canonical_fs': (),
     'build_inputs_source_frontier_and_file_read': ('wire',),
     'build_inputs_source_imports': (),

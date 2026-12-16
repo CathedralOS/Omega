@@ -18,6 +18,7 @@ use activation/receiver_inputs_test.omg as receiver;
 use activation/returned_product_test.omg as product;
 use host/path_requests_test.omg as paths;
 use host/staged_children_test.omg as staged;
+use host/child_commitment_test.omg as committed;
 use host/successor_plan_test.omg as successors;
 use host/provider_requests_test.omg as providers;
 use host/service_requests_test.omg as services;
@@ -41,6 +42,11 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/source-acquisition" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/package-manager/dependencies/declarations-edit" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/settings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/source/source-consumption" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/package/entries-and-bindings" })
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../subsystems/compiler/build/inputs/source/anonymous-owner" }));
     _ = Build::dependency(
         builder,
@@ -137,6 +143,7 @@ machine build(
     _ = builder.tests.group::<|product|::ReturnedProductTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|paths|::PathRequestTests::run>();
     _ = builder.tests.group::<|staged|::StagedChildrenTests::run, |staged|::with_buffers>();
+    _ = builder.tests.group::<|committed|::ChildCommitmentTests::run, |committed|::with_scratch>();
     _ = builder.tests.group::<|successors|::SuccessorPlanTests::run, |staged|::with_buffers>();
     _ = builder.tests.group::<|requests|::DependencyRequestTests::run, |receiver|::with_buffers>();
     _ = builder.tests.group::<|bindings|::BindingRequestTests::run, |receiver|::with_buffers>();
