@@ -685,3 +685,120 @@ machine test_neg_and_div_rem_executes_all_modes_and_traps()
         }
     }
 }
+
+machine test_shifts_execute_all_directions_and_counts()
+    satisfies AlphaFrameTests::run
+    crashes? Trap
+{
+    let u64_max: u64 = 18446744073709551615u64;
+    let i64_max: u64 = 9223372036854775807u64;
+    let i64_min: u64 = 9223372036854775808u64;
+    let neg_1: u64 = u64_max;
+    let neg_2: u64 = 0u64 -% 2u64;
+    let neg_3: u64 = 0u64 -% 3u64;
+
+    mutable func: |bound|::BoundFunctionEntry;
+    mutable op: |bound|::BoundInstructionEntry;
+    op.source_left_preg = 16;
+    op.source_right_preg = 17;
+    op.destination_preg = 17;
+
+    mutable code: [u8; 512];
+
+    // 1. Register SHL (`a <<% (b & 63)`): 0, 1, 63, 64 (wraps to 0), -1 (wraps to 63).
+    op.opcode = |selected|::SEL_OP_SHL_RR;
+    let len_shl: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_shl, 5u64, 0u64, 5u64);
+    check_ok(@code[..], len_shl, 5u64, 3u64, 40u64);
+    check_ok(@code[..], len_shl, 1u64, 63u64, i64_min);
+    check_ok(@code[..], len_shl, 5u64, 64u64, 5u64);
+    check_ok(@code[..], len_shl, 1u64, neg_1, i64_min);
+    check_ok(@code[..], len_shl, i64_min, 1u64, 0u64);
+
+    // 2. Register SHR_U (`a >>% (b & 63)` unsigned): high bit peel, 0, 1, 63, 64, -1.
+    op.opcode = |selected|::SEL_OP_SHR_U_RR;
+    let len_shru: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_shru, u64_max, 0u64, u64_max);
+    check_ok(@code[..], len_shru, u64_max, 1u64, i64_max);
+    check_ok(@code[..], len_shru, i64_min, 1u64, 4611686018427387904u64);
+    check_ok(@code[..], len_shru, i64_min, 63u64, 1u64);
+    check_ok(@code[..], len_shru, u64_max, 64u64, u64_max);
+    check_ok(@code[..], len_shru, i64_min, neg_1, 1u64);
+    check_ok(@code[..], len_shru, 40u64, 3u64, 5u64);
+
+    // 3. Register SHR_S (`a >>% (b & 63)` arithmetic): sign extension & floor rounding for negative values.
+    op.opcode = |selected|::SEL_OP_SHR_S_RR;
+    let len_shrs: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_shrs, neg_1, 0u64, neg_1);
+    check_ok(@code[..], len_shrs, neg_1, 1u64, neg_1);
+    check_ok(@code[..], len_shrs, neg_1, 63u64, neg_1);
+    check_ok(@code[..], len_shrs, neg_2, 1u64, neg_1);
+    check_ok(@code[..], len_shrs, neg_3, 1u64, neg_2);
+    check_ok(@code[..], len_shrs, i64_min, 1u64, 0u64 -% 4611686018427387904u64);
+    check_ok(@code[..], len_shrs, i64_min, 62u64, neg_2);
+    check_ok(@code[..], len_shrs, i64_min, 63u64, neg_1);
+    check_ok(@code[..], len_shrs, i64_max, 62u64, 1u64);
+    check_ok(@code[..], len_shrs, i64_max, 63u64, 0u64);
+
+    // 4. Immediate forms (`SHL_RI`, `SHR_U_RI`, `SHR_S_RI`) + fail-closed rejection on `shift_amount >= 64`.
+    op.opcode = |selected|::SEL_OP_SHL_RI;
+    op.shift_amount = 4u8;
+    let len_shli: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_shli, 3u64, 0u64, 48u64);
+
+    op.opcode = |selected|::SEL_OP_SHR_U_RI;
+    op.shift_amount = 63u8;
+    let len_shrui: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_shrui, i64_min, 0u64, 1u64);
+
+    op.opcode = |selected|::SEL_OP_SHR_S_RI;
+    op.shift_amount = 1u8;
+    let len_shrsi: u64 = emit_with_halt(@func, @op, @mutable code[..]);
+    check_ok(@code[..], len_shrsi, neg_3, 0u64, neg_2);
+
+    op.shift_amount = 64u8;
+    mutable t_bad: |tape|::Tape;
+    require_true(!|operations|::emit(@mutable t_bad, @mutable code[..], @func, @op));
+
+    machine emit_with_halt(
+        fn_entry: @|bound|::BoundFunctionEntry,
+        inst: @|bound|::BoundInstructionEntry,
+        out_buf: @mutable [u8]
+    ) -> u64
+        crashes? Trap
+    {
+        mutable t: |tape|::Tape;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, 17);
+        let total: u64 = t.length;
+        require_true(total <= out_buf.length);
+        t.length = 0;
+        t.writing = true;
+        require_true(|operations|::emit(@mutable t, out_buf, fn_entry, inst));
+        |tape|::byte(@mutable t, out_buf, |tape|::HALT);
+        |tape|::byte(@mutable t, out_buf, 17);
+        require_true(t.length == total);
+        total
+    }
+
+    machine check_ok(
+        buf: @[u8],
+        len: u64,
+        a: u64,
+        b: u64,
+        expected: u64
+    )
+        crashes? Trap
+    {
+        match len <= buf.length {
+            false -> {
+                crash Trap;
+            },
+            true -> {
+                let r: AlphaRunOutcome = eval_alpha_tape(buf, len, a, b, 17);
+                require_true(r.ok && r.value == expected);
+            }
+        }
+    }
+}

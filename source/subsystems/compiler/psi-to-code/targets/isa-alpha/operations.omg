@@ -526,6 +526,101 @@ machine div_rem(
     }
 }
 
+// 64-bit wrapping shifts from R5 (value, copied in R7) and R6 (count) into R7.
+// Kind: 0 = SHL, 1 = SHR_U, 2 = SHR_S. Reduces count modulo 64 into `[0, 63]`
+// using non-negative `MOD 64`; `SHR_U` peels bit 63 on step 1; `SHR_S` uses
+// `x >>_s c == (-1) -% (((-1) -% x) >>_u c)` for negative `x`.
+machine shift_64(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    kind: u8
+) {
+    |tape|::pair(t, out, |tape|::MOV, 8, 6);
+    |tape|::immediate(t, out, 3, 0);
+    |tape|::pair(t, out, |tape|::JLT, 8, 3);
+    let count_neg: u64 = |tape|::forward(t, out);
+    |tape|::byte(t, out, |tape|::JMP);
+    let count_mod: u64 = |tape|::forward(t, out);
+    |tape|::resolve(t, out, count_neg);
+    |tape|::immediate(t, out, 3, 9223372036854775808u64);
+    |tape|::pair(t, out, |tape|::ADD, 8, 3);
+    |tape|::resolve(t, out, count_mod);
+    |tape|::immediate(t, out, 4, 64);
+    |tape|::pair(t, out, |tape|::MOD, 8, 4);
+    |tape|::byte(t, out, |tape|::JZ);
+    |tape|::byte(t, out, 8);
+    let done_zero: u64 = |tape|::forward(t, out);
+    match kind {
+        0u8 -> {
+            |tape|::immediate(t, out, 3, 1);
+            let loop_shl: u64 = t.length;
+            |tape|::pair(t, out, |tape|::ADD, 7, 7);
+            |tape|::pair(t, out, |tape|::SUB, 8, 3);
+            |tape|::byte(t, out, |tape|::JNZ);
+            |tape|::byte(t, out, 8);
+            |tape|::word(t, out, loop_shl);
+        },
+        1u8 -> {
+            |tape|::immediate(t, out, 3, 0);
+            |tape|::immediate(t, out, 4, 2);
+            |tape|::pair(t, out, |tape|::JLT, 7, 3);
+            let shru_neg: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::DIV, 7, 4);
+            |tape|::byte(t, out, |tape|::JMP);
+            let shru_step1_done: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, shru_neg);
+            |tape|::immediate(t, out, 3, 9223372036854775808u64);
+            |tape|::pair(t, out, |tape|::ADD, 7, 3);
+            |tape|::pair(t, out, |tape|::DIV, 7, 4);
+            |tape|::immediate(t, out, 3, 4611686018427387904u64);
+            |tape|::pair(t, out, |tape|::ADD, 7, 3);
+            |tape|::resolve(t, out, shru_step1_done);
+            |tape|::immediate(t, out, 3, 1);
+            |tape|::pair(t, out, |tape|::SUB, 8, 3);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 8);
+            let shru_done: u64 = |tape|::forward(t, out);
+            let loop_shru: u64 = t.length;
+            |tape|::pair(t, out, |tape|::DIV, 7, 4);
+            |tape|::pair(t, out, |tape|::SUB, 8, 3);
+            |tape|::byte(t, out, |tape|::JNZ);
+            |tape|::byte(t, out, 8);
+            |tape|::word(t, out, loop_shru);
+            |tape|::resolve(t, out, shru_done);
+        },
+        _ -> {
+            |tape|::immediate(t, out, 9, 0);
+            |tape|::immediate(t, out, 3, 0);
+            |tape|::pair(t, out, |tape|::JLT, 7, 3);
+            let shrs_neg: u64 = |tape|::forward(t, out);
+            |tape|::byte(t, out, |tape|::JMP);
+            let shrs_loop_init: u64 = |tape|::forward(t, out);
+            |tape|::resolve(t, out, shrs_neg);
+            |tape|::immediate(t, out, 9, 1);
+            |tape|::immediate(t, out, 3, 18446744073709551615u64);
+            |tape|::pair(t, out, |tape|::SUB, 3, 7);
+            |tape|::pair(t, out, |tape|::MOV, 7, 3);
+            |tape|::resolve(t, out, shrs_loop_init);
+            |tape|::immediate(t, out, 3, 1);
+            |tape|::immediate(t, out, 4, 2);
+            let loop_shrs: u64 = t.length;
+            |tape|::pair(t, out, |tape|::DIV, 7, 4);
+            |tape|::pair(t, out, |tape|::SUB, 8, 3);
+            |tape|::byte(t, out, |tape|::JNZ);
+            |tape|::byte(t, out, 8);
+            |tape|::word(t, out, loop_shrs);
+            |tape|::byte(t, out, |tape|::JZ);
+            |tape|::byte(t, out, 9);
+            let shrs_done: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, 3, 18446744073709551615u64);
+            |tape|::pair(t, out, |tape|::SUB, 3, 7);
+            |tape|::pair(t, out, |tape|::MOV, 7, 3);
+            |tape|::resolve(t, out, shrs_done);
+        }
+    };
+    |tape|::resolve(t, out, done_zero);
+}
+
 machine calculate(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -558,14 +653,23 @@ machine calculate(
                     form.bits < 64 && reduce(t, out, 7, form.bits as u16, form.signed)
                 },
                 _ -> {
+                    let shift_imm: bool = code == |selected|::SEL_OP_SHL_RI || code == |selected|::SEL_OP_SHR_U_RI || code == |selected|::SEL_OP_SHR_S_RI;
                     let immediate: bool = code == |selected|::SEL_OP_ALPHA_COMPARE_RI || code == |selected|::SEL_OP_ADD_RI || code == |selected|::SEL_OP_SUB_RI
                         || code == |selected|::SEL_OP_MUL_RI;
-                    let ready: bool = match immediate {
-                        true -> {
+                    let ready: bool = match {
+                        shift_imm ->
+                            match op.shift_amount < 64 {
+                                false -> false,
+                                true -> {
+                                    |tape|::immediate(t, out, 6, op.shift_amount as u64);
+                                    true
+                                }
+                            },
+                        immediate -> {
                             |tape|::immediate(t, out, 6, op.immediate_value);
                             true
                         },
-                        false -> |frame|::read_home(t, out, func, op.source_right_preg, op.source_right_spill_slot, 6)
+                        _ -> |frame|::read_home(t, out, func, op.source_right_preg, op.source_right_spill_slot, 6)
                     };
                     transition {
                         !ready -> false,
@@ -574,6 +678,18 @@ machine calculate(
                         code == |selected|::SEL_OP_SATURATING_INTEGER -> saturating_integer(t, out, op.saturating),
                         code == |selected|::SEL_OP_DIV_RR || code == |selected|::SEL_OP_REM_RR ->
                             div_rem(t, out, code == |selected|::SEL_OP_REM_RR, op.auxiliary_kind),
+                        code == |selected|::SEL_OP_SHL_RR || code == |selected|::SEL_OP_SHL_RI -> {
+                            shift_64(t, out, 0u8);
+                            true
+                        },
+                        code == |selected|::SEL_OP_SHR_U_RR || code == |selected|::SEL_OP_SHR_U_RI -> {
+                            shift_64(t, out, 1u8);
+                            true
+                        },
+                        code == |selected|::SEL_OP_SHR_S_RR || code == |selected|::SEL_OP_SHR_S_RI -> {
+                            shift_64(t, out, 2u8);
+                            true
+                        },
                         op.auxiliary_kind != |selected|::SEL_ARITH_WRAPPING -> false,
                         _ -> {
                             let opcode: u8 = match {
