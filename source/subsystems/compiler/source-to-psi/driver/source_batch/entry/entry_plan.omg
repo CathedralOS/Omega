@@ -1,3 +1,5 @@
+use {checked_program}/checked_program_verdict.omg as checked;
+use {lowered_program_to_checked_program}/check_lowered.omg as checker;
 // Resolve and type the selected inline forwarding call against its helper.
 // After the shared module imports are bound, finish the target helper body
 // and nested declarations using the parameters from that first demand.
@@ -517,9 +519,11 @@ public data Shapes {
     parsed: |syntax|::ParsedText;
 }
 
-// The provider shares lowered bodies with its helpers. These rows still
-// need checking and ABI storage before they can enter a saved artifact.
+// An entry ID belongs to this checked program only. Publication assigns
+// its own machine and proof declaration IDs in the application module.
 public data PolicyBody {
+    entry_id: u32;
+    verdict: |checked|::CheckedProgramVerdict;
     source_id: u64;
     generation: u32;
     lowered: |lowering|::PolicyProgram;
@@ -528,6 +532,8 @@ public data PolicyBody {
 machine clear_policy(
     body: @mutable PolicyBody
 ) {
+    body.entry_id = 0;
+    |checked|::init_checked_verdict(@mutable body.verdict);
     body.source_id = 0;
     body.generation = 0;
     |lowering|::clear_policy(@mutable body.lowered);
@@ -993,6 +999,39 @@ machine predicates(
             };
             transition ready {
                 true -> predicates(source, roots, table, typed, symbols, source_id, index + 1),
+                false -> false
+            }
+        }
+    }
+}
+
+// The selected forwarding call identifies the entry but says nothing
+// about the rest of the helper bodies. Validate them before the projection
+// workspace can supply a policy to the saved application.
+public machine check_policy(
+    body: @mutable PolicyBody,
+    owner: |realized|::Realization,
+    helper: u32,
+    source_id: u64,
+    types: @|typed|::TypedSyntaxSideTable
+) -> bool {
+    body.entry_id = 0;
+    let entry: u32 = match source_id != 0 && body.source_id == source_id && body.generation != 0 && body.generation == owner.generation && |typed|::is_ok(types) {
+        true -> |lowering|::forwarding_machine(@body.lowered, owner.machine, helper),
+        false -> 0
+    };
+    transition entry == 0 {
+        true -> {
+            |checked|::init_checked_verdict(@mutable body.verdict);
+            false
+        },
+        false -> {
+            |checker|::check_lowered_program(@body.lowered.program, types, @mutable body.verdict);
+            transition |checker|::is_admitted(@body.verdict) && body.verdict.checked_machine_count == body.lowered.program.machine_count {
+                true -> {
+                    body.entry_id = entry;
+                    true
+                },
                 false -> false
             }
         }

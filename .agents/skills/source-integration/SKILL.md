@@ -20,7 +20,7 @@ timeout 120 "$root/build/omega-program" </dev/null
 
 Read selection, binding, machine count and checker verdict separately.
 The probe prints diagnostics and can exit successfully on a refusal.
-Require a bound entry, a nonempty program, admission and all machines
+Require a bound entry, a nonzero program entry, admission and all machines
 checked before continuing to publication. The probe runs on Linux x86-64 and checks all six hosted profiles. It does not execute target images.
 
 For a missing call target, compare the forwarded specialization with the

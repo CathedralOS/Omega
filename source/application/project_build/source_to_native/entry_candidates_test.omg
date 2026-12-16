@@ -1,5 +1,4 @@
 use {checked_program}/checked_program_verdict.omg as checked;
-use {compiler_source_to_psi}/source_to_psi_envelope.omg as envelope;
 use {compiler_source_to_psi}/driver/source_batch/lower_source_batch.omg as batch;
 use {prepared_source}/prepared_syntax_side_table.omg as prepared;
 use {lowered_program_names}/lowered_program_ir.omg as lowered;
@@ -98,9 +97,7 @@ public machine physical_slot_and_storage_parent(
     x64_policy(@storage.names.calling);
     verify_x64(storage);
     check_plan(storage, @surface.types, "linux_x86_64_entry_plan");
-    mutable verdict: |checked|::CheckedProgramVerdict;
-    require_true(|envelope|::check_lowered(@storage.shapes.policy.lowered.program, @surface.types, @mutable verdict));
-    require_true(verdict.admitted && verdict.checked_machine_count == storage.shapes.policy.lowered.program.machine_count && verdict.checked_machine_count > 1);
+    checked_helper(storage, @surface.types);
     // The shapes page has its own call numbers. It cannot supply the
     // provider declaration or lend its generation to a stale call.
     mutable wrong: |plans|::Plan = storage.names.plan;
@@ -172,6 +169,7 @@ public machine physical_slot_and_storage_parent(
             require_true(storage.shapes.policy.lowered.program.machine_count == 0);
             require_true(!|plans|::forwards_to(@storage.shapes.policy, storage.names.realization, storage.names.plan.helper, storage.names.source_id));
             require_true(storage.shapes.policy.lowered.program.field_bound_count == 0);
+            require_true(storage.shapes.policy.entry_id == 0 && !storage.shapes.policy.verdict.admitted);
             require_true(|plans|::prepare_policy(
                 @storage.names.records_page,
                 source,
@@ -1308,4 +1306,34 @@ machine has_register_limit(
             }
         }
     }
+}
+
+machine checked_helper(
+    storage: @mutable Storage,
+    types: @|typed|::TypedSyntaxSideTable
+)
+    crashes? Trap
+{
+    let owner: |realized|::Realization = storage.names.realization;
+    let helper: u32 = storage.names.plan.helper;
+    let source: u64 = storage.names.source_id;
+    require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types));
+    let entry: u64 = storage.shapes.policy.entry_id as u64;
+    require_true(entry > 0 && entry <= storage.shapes.policy.lowered.program.machines.length);
+    require_true(storage.shapes.policy.lowered.program.machines[entry - 1].sym_id == owner.machine);
+    require_true(storage.shapes.policy.verdict.admitted && storage.shapes.policy.verdict.checked_machine_count == storage.shapes.policy.lowered.program.machine_count);
+    let spec: u32 = |prepared|::find_monomorphic_spec(@storage.shapes.policy.lowered.facts.specs, helper);
+    let target: u64 = |lowered|::find_machine_by_spec(@storage.shapes.policy.lowered.program, spec) as u64;
+    require_true(target > 0 && target <= storage.shapes.policy.lowered.program.machines.length);
+    let block: u64 = storage.shapes.policy.lowered.program.machines[target -1].entry_block as u64;
+    require_true(block > 0 && block <= storage.shapes.policy.lowered.program.blocks.length);
+    let terminator: u8 = storage.shapes.policy.lowered.program.blocks[block - 1].terminator_kind;
+    storage.shapes.policy.lowered.program.blocks[block - 1].terminator_kind = |lowered|::TERM_NONE;
+    require_true(|plans|::forwards_to(@storage.shapes.policy, owner, helper, source));
+    require_true(!|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types));
+    require_true(storage.shapes.policy.entry_id == 0 && storage.shapes.policy.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MISSING_TERMINATOR);
+    storage.shapes.policy.lowered.program.blocks[block - 1].terminator_kind = terminator;
+    require_true(|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, source, types));
+    require_true(!|plans|::check_policy(@mutable storage.shapes.policy, owner, helper, storage.shapes.binding.source_id, types));
+    require_true(storage.shapes.policy.entry_id == 0 && !storage.shapes.policy.verdict.admitted);
 }
