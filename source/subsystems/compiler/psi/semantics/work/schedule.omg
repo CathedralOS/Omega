@@ -80,7 +80,7 @@ public machine schedule_terminator_units(
 public machine terminator_is_single_edge(
     term_kind: u8
 ) -> bool {
-    term_kind != TERM_CONDITIONAL && term_kind != TERM_STRUCTURAL_CASE
+    term_kind <= TERM_EXTERNAL_COMPLETION && term_kind != TERM_CONDITIONAL && term_kind != TERM_STRUCTURAL_CASE
 }
 
 public machine site_operation(

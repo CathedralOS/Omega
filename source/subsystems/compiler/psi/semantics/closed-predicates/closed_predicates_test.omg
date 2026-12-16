@@ -35,8 +35,7 @@ machine require_true(
     crashes? Trap
 {
     transition ok {
-        true -> {
-        },
+        true -> {},
         _ -> {
             let zero: u64 = 0u64;
             let _trap: u64 = 1u64 /! zero;
@@ -501,6 +500,62 @@ machine test_ieee_fma_meaning_and_raw_identity(
     require_true(|ieee|::raw_float_literal_identity(@scalars[..], 3u32, 4u32) == |ieee|::TRI_FALSE);
     require_true(|ieee|::raw_float_literal_identity(@scalars[..], 10u32, 11u32) == |ieee|::TRI_FALSE);
     require_true(|ieee|::raw_float_literal_identity(@scalars[..], 12u32, 12u32) == |ieee|::TRI_TRUE);
+
+    // Unknown comparison tag returns TRI_UNKNOWN rather than TRI_FALSE.
+    require_true(|ieee|::closed_ieee_relation(|ieee|::IEEE_CMP_EQUAL, |ieee|::IEEE_FMT_BINARY32, @scalars[..], 3u32, 3u32) == |ieee|::TRI_TRUE);
+    require_true(|ieee|::closed_ieee_relation(99u8, |ieee|::IEEE_FMT_BINARY32, @scalars[..], 3u32, 3u32) == |ieee|::TRI_UNKNOWN);
+
+    // Unknown float-meaning row kind, op, format, or mismatched arity returns TRI_UNKNOWN instead of NaN == NaN.
+    mutable bad_rows: [|ieee|::FloatMeaningRow; 2];
+    bad_rows[0u64] = |ieee|::FloatMeaningRow {
+        kind: |ieee|::FM_ROW_PROJECTION,
+        op: 0u8,
+        format: |ieee|::IEEE_FMT_BINARY32,
+        arg0: 3u32,
+        arg1: 0u32,
+        arg2: 0u32,
+        arity: 0u8
+    };
+    bad_rows[1u64] = |ieee|::FloatMeaningRow {
+        kind: |ieee|::FM_ROW_APPLICATION,
+        op: 99u8,
+        format: |ieee|::IEEE_FMT_BINARY32,
+        arg0: 0u32,
+        arg1: 0u32,
+        arg2: 0u32,
+        arity: 1u8
+    };
+    require_true(|ieee|::closed_float_meaning_equality(@bad_rows[..], 0u64, 2u64, 1u32, 1u32, @scalars[..], @mutable bufs.fm_scratch[..]) == |ieee|::TRI_UNKNOWN);
+    bad_rows[1u64] = |ieee|::FloatMeaningRow {
+        kind: 99u8,
+        op: |ieee|::FM_OP_NEGATE,
+        format: |ieee|::IEEE_FMT_BINARY32,
+        arg0: 0u32,
+        arg1: 0u32,
+        arg2: 0u32,
+        arity: 1u8
+    };
+    require_true(|ieee|::closed_float_meaning_equality(@bad_rows[..], 0u64, 2u64, 1u32, 1u32, @scalars[..], @mutable bufs.fm_scratch[..]) == |ieee|::TRI_UNKNOWN);
+    bad_rows[1u64] = |ieee|::FloatMeaningRow {
+        kind: |ieee|::FM_ROW_APPLICATION,
+        op: |ieee|::FM_OP_ADD,
+        format: |ieee|::IEEE_FMT_BINARY32,
+        arg0: 0u32,
+        arg1: 0u32,
+        arg2: 0u32,
+        arity: 1u8
+    };
+    require_true(|ieee|::closed_float_meaning_equality(@bad_rows[..], 0u64, 2u64, 1u32, 1u32, @scalars[..], @mutable bufs.fm_scratch[..]) == |ieee|::TRI_UNKNOWN);
+    bad_rows[1u64] = |ieee|::FloatMeaningRow {
+        kind: |ieee|::FM_ROW_APPLICATION,
+        op: |ieee|::FM_OP_NEGATE,
+        format: 99u8,
+        arg0: 0u32,
+        arg1: 0u32,
+        arg2: 0u32,
+        arity: 1u8
+    };
+    require_true(|ieee|::closed_float_meaning_equality(@bad_rows[..], 0u64, 2u64, 1u32, 1u32, @scalars[..], @mutable bufs.fm_scratch[..]) == |ieee|::TRI_UNKNOWN);
 }
 
 // 1:1 port of `integer.rs::tests`: constructors, open values, wrapping embed, giant shifts, budgets.
@@ -757,8 +812,7 @@ machine test_depth_and_shared_node_budget(
                 arr[node_index] = math_bin(|bud|::MATH_ADD, prev, 1u32);
                 build_chain(arr, node_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 
@@ -775,8 +829,7 @@ machine test_depth_and_shared_node_budget(
                 arr[node_index] = math_bin(|bud|::MATH_ADD, prev, prev);
                 build_tree(arr, node_index + 1u64)
             },
-            _ -> {
-            }
+            _ -> {}
         }
     }
 }
