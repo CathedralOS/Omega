@@ -3,6 +3,7 @@ use read/typing/instance_types.omg;
 use read/bodies/saturating_shifts.omg;
 use read/coverage/match_rows.omg as rows;
 use read/proofs/parameter_bounds.omg;
+use read/storage/record_storage.omg;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 // Stage 05 translation cliff: lowers frozen `SyntaxTreeTables` + Stage 02/03/04
 // additive side-tables into flat SSA/CFG `LoweredProgram` IR.
@@ -3269,6 +3270,7 @@ machine lower_instance(
                         false -> 0u32
                     };
                     |service_ceilings|::retain(@tables.type_references, resolved, @declaration, mslot, program);
+                    program.impossible_return[mslot] = |record_storage|::uninhabited(@typed.pool, program, ret_ty);
                     program.progress[mslot] = |ranking_inputs|::progress(tables, resolved, typed, @declaration, program, local_start);
                     program.machines[mslot] = |lpir|::LoweredMachine {
                         sym_id: machine_sym,

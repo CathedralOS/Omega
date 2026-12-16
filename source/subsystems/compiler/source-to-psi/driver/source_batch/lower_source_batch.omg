@@ -71,8 +71,8 @@ machine emit(
     requires index <= roots.count && roots.count <= roots.items.length
     terminates by roots.count - index
 {
-    match index == 0 && pass in Pass::Machines && program.default_candidate_count > 0 && |lpir|::is_ok(program) {
-        true -> |record_storage|::close_defaults(typed, program),
+    match index == 0 && pass in Pass::Machines && program.record_candidate_count > 0 && |lpir|::is_ok(program) {
+        true -> |record_storage|::close_records(typed, program),
         false -> {}
     };
     transition index < roots.count && |lpir|::is_ok(program) {
@@ -102,7 +102,7 @@ machine emit(
                                 },
                                 false -> {}
                             };
-                            |record_storage|::retain_default(@roots.tables, resolved, typed, definition, symbol, first_bound, program);
+                            |record_storage|::retain_candidate(@roots.tables, resolved, typed, definition, symbol, first_bound, program);
                         },
                         _ -> {}
                     },
@@ -322,8 +322,8 @@ public machine lower_file_records(
         false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
         true -> {
             emit(Pass::Records, source, @parsed.tokens.decoded_bytes[..used], @parsed.roots, @direct[..], resolved, typed, prepared, program, 0);
-            match program.default_candidate_count > 0 && |lpir|::is_ok(program) {
-                true -> |record_storage|::close_defaults(typed, program),
+            match program.record_candidate_count > 0 && |lpir|::is_ok(program) {
+                true -> |record_storage|::close_records(typed, program),
                 false -> {}
             };
         }

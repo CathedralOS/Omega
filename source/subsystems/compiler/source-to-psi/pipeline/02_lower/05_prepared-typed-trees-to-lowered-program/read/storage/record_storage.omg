@@ -11,7 +11,7 @@ use {syntax_trees_text}/types/types.omg as references;
 
 // Record the domain decision while the declaration's type handles
 // still select this page. A scalar carrier alone erases qualifications.
-public machine retain_default(
+public machine retain_candidate(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
@@ -24,14 +24,19 @@ public machine retain_default(
     transition |ir|::is_ok(program) && id > 0 && id <= program.zeroable_records.length && !(|ir|::record_for(program, owner) in |ir|::SourceRecord::Absent) {
         false -> {},
         true -> {
-            let next: u64 = program.default_candidate_count;
+            let next: u64 = program.record_candidate_count;
             match {
-                !plain_storage(tables, resolved, typed, definition, true) -> {},
-                definition.requires_facts.count > 0 && !zero_satisfies_bounds(program, @typed.pool, owner, first_bound) -> {},
-                next >= program.default_candidates.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
+                program.empty_records[id - 1] -> {},
+                next >= program.record_candidates.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, owner),
                 _ -> {
-                    program.default_candidates[next] = owner;
-                    program.default_candidate_count = next + 1;
+                    let permits: bool = plain_storage(tables, resolved, typed, definition, true) && (definition.requires_facts.count == 0 || zero_satisfies_bounds(
+                        program,
+                        @typed.pool,
+                        owner,
+                        first_bound
+                    ));
+                    program.record_candidates[next] = |ir|::RecordCandidate { owner: owner, permits_zero: permits };
+                    program.record_candidate_count = next + 1;
                 }
             };
         }
@@ -170,19 +175,70 @@ machine zero_satisfies_bounds(
     }
 }
 
+public machine uninhabited(
+    pool: @|types|::TypePool,
+    program: @|ir|::LoweredProgram,
+    ty: u32
+) -> bool {
+    let owner: u64 = |types|::type_data_a(pool, ty) as u64;
+    ty == |types|::TYPE_NEVER || (|types|::type_kind(pool, ty) == |types|::TY_KIND_DATA && owner > 0 && owner <= program.empty_records.length
+        && program.empty_records[owner - 1])
+}
+
+// Any required empty field rules out its product. A sum needs that proof
+// for every case. A missing row or an empty payload supplies no proof.
+machine empty_product(
+    pool: @|types|::TypePool,
+    program: @|ir|::LoweredProgram,
+    index: u64,
+    left: u64
+) -> bool
+    terminates by left
+{
+    transition {
+        left == 0 || index >= program.field_count || index >= program.fields.length -> false,
+        _ -> {
+            let field: |ir|::SourceField = program.fields[index];
+            let empty: bool = match |types|::array_length(pool, field.type_id) {
+                |types|::FixedArrayLength::Literal { value } -> value > 0 && uninhabited(pool, program, |types|::type_data_a(pool, field.type_id)),
+                _ -> uninhabited(pool, program, field.type_id)
+            };
+            (!field.erased && empty) || empty_product(pool, program, index + 1, left - 1)
+        }
+    }
+}
+
+machine empty_cases(
+    pool: @|types|::TypePool,
+    program: @|ir|::LoweredProgram,
+    index: u64,
+    left: u64
+) -> bool
+    terminates by left
+{
+    transition {
+        left == 0 -> true,
+        index >= program.case_count || index >= program.cases.length -> false,
+        _ -> {
+            let row: |ir|::SourceCase = program.cases[index];
+            empty_product(pool, program, row.first as u64, row.count as u64) && empty_cases(pool, program, index + 1, left - 1)
+        }
+    }
+}
+
 // Declarations may follow their users, including on other pages. Resolve
 // leaves first and keep only waiting parents for the next pass. A cycle
 // or a missing declaration can never produce evidence for its parents.
-public machine close_defaults(
+public machine close_records(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
 ) {
-    let count: u64 = program.default_candidate_count;
-    match count <= program.default_candidates.length {
+    let count: u64 = program.record_candidate_count;
+    match count <= program.record_candidates.length {
         true -> close(typed, program, count),
         false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0)
     };
-    program.default_candidate_count = 0;
+    program.record_candidate_count = 0;
 
     machine close(
         typed: @|types|::TypedSyntaxSideTable,
@@ -212,19 +268,26 @@ public machine close_defaults(
         transition index < count {
             false -> waiting,
             true -> {
-                let symbol: u32 = program.default_candidates[index];
+                let candidate: |ir|::RecordCandidate = program.record_candidates[index];
+                let symbol: u32 = candidate.owner;
                 let id: u64 = symbol as u64;
+                let empty: bool = match |ir|::record_for(program, symbol) {
+                    |ir|::SourceRecord::Fields { first, count as size } -> empty_product(@typed.pool, program, first as u64, size as u64),
+                    |ir|::SourceRecord::Cases { first, count as size } -> size > 0 && empty_cases(@typed.pool, program, first as u64, size as u64),
+                    _ -> false
+                };
                 let ready: bool = match |ir|::default_fields(program, symbol) {
                     |ir|::SourceRecord::Fields { first, count as size } -> established(@typed.pool, program, first as u64, size as u64),
                     _ -> false
                 };
-                transition ready && id > 0 && id <= program.zeroable_records.length {
+                transition (empty || (candidate.permits_zero && ready)) && id > 0 && id <= program.zeroable_records.length {
                     true -> {
-                        program.zeroable_records[id - 1] = true;
+                        program.empty_records[id - 1] = empty;
+                        program.zeroable_records[id - 1] = !empty;
                         sweep(typed, program, count, index + 1, waiting)
                     },
                     false -> {
-                        program.default_candidates[waiting] = symbol;
+                        program.record_candidates[waiting] = candidate;
                         sweep(typed, program, count, index + 1, waiting + 1)
                     }
                 }

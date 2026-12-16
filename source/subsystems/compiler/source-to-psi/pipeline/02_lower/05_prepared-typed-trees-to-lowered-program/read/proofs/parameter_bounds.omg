@@ -389,7 +389,34 @@ machine collect(
             false
         },
         typed.expr_types[id - 1] != |tside|::TYPE_BOOL -> false,
-        prepared.expr_const[id - 1].kind == |pside|::CONST_BOOL -> prepared.expr_const[id - 1].bool_val,
+        prepared.expr_const[id - 1].kind == |pside|::CONST_BOOL -> {
+            transition {
+                prepared.expr_const[id - 1].bool_val -> true,
+                _ ->
+                    match target {
+                        Target::Machine { machine_index, postcondition } -> {
+                            transition postcondition && machine_index < program.impossible_return.length {
+                                true -> {
+                                    program.impossible_return[machine_index] = true;
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        Target::Record { symbol,.. } -> {
+                            let owner: u64 = symbol as u64;
+                            match owner > 0 && owner <= program.empty_records.length {
+                                true -> {
+                                    program.empty_records[owner - 1] = true;
+                                },
+                                false -> {}
+                            };
+                            // Construction and restoration still owe the predicate.
+                            false
+                        }
+                    }
+            }
+        },
         _ -> {
             let node: |exprs|::ExpressionNode = tables.expressions.nodes[id - 1];
             match node {

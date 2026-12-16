@@ -3040,7 +3040,7 @@ machine check_instruction(
                                                 inst_id,
                                                 |lpir|::CRASH_ABORT
                                             ),
-                                        called.guaranteed -> {
+                                        called.guaranteed || program.impossible_return[callee_slot] -> {
                                             workspace.normal_path = false;
                                         },
                                         _ -> {}
@@ -3256,7 +3256,7 @@ machine proves_result(
     let value: u64 = value_id as u64;
     transition {
         owner == 0 || owner > program.result_ranges.length || owner > program.residual_ensures.length -> false,
-        program.residual_ensures[owner - 1] -> false,
+        program.impossible_return[owner - 1] || program.residual_ensures[owner - 1] -> false,
         _ ->
             match program.result_ranges[owner - 1] {
                 |lpir|::EntryRange::Unrestricted -> true,
