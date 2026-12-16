@@ -1584,11 +1584,36 @@ public machine test_checked_application_publishes_division_and_remainder()
     require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
     let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
-    require_ok(publication.publication.input.evidence_seal_count == 6);
-    require_ok(|envelope|::verify_canonical_psiart_v4_bytes(@bytes[..result.written]) == 1);
+    // The scalar-only inspector does not decode sealed operations. Check the
+    // published operands and obligations against their machine-local IDs.
+    require_ok(result.entry_machine_id == 1 && publication.publication.input.struct_op_count == 8);
+    require_ok(publication.publication.input.evidence_seal_count == 6 && operands(@publication.publication, 0));
 
     let invalid: @[u8] = "machine main() { let n: u64 = 23u64; let d: u64 = 0u64; let a: u64 = n / d; }";
-    require_ok(!(|envelope|::parse_through_check_text(invalid, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+    require_ok(|envelope|::parse_through_check_text(invalid, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_DIV_BY_ZERO);
+
+    machine operands(
+        published: @|envelope|::CanonicalPsiartWorkspace,
+        index: u64
+    ) -> bool
+        requires index <= 8
+        terminates by 8 - index
+    {
+        transition {
+            index == 8 -> true,
+            published.input.struct_ops[index].id_a != 1 || published.input.struct_ops[index].id_b != 2 -> false,
+            index < 6 ->
+                (published.input.struct_ops[index].op_tag as u64) == 27 + index && published.input.struct_ops[index].id_c == index + 1 && published.input.evidence_seals[index].obligation_id == index + 1
+                    && published.input.evidence_seals[index].machine_id == 1 && published.input.evidence_seals[index].payload_len > 0 && operands(
+                    published,
+                    index + 1
+                ),
+            _ ->
+                published.input.struct_ops[index].op_tag == 91 && (published.input.struct_ops[index].sub_tag as u64) == index - 2 && published.input.struct_ops[index].id_c == 0
+                    && operands(published, index + 1)
+        }
+    }
 }
 
 // Rust publishes tags 27 through 32 with machine-local obligations 1 through 6.
