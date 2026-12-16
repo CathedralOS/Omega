@@ -1670,6 +1670,26 @@ fn collect_machine_refs_in_expr(
             collect_machine_refs_in_expr(context, unary.operand, symbols, names, qualified);
         }
         ExpressionNode::Cast(cast) => {
+            if cast.target_type.is_valid()
+                && let syntax_trees::types::TypeReferenceNode::Named(ident) = context
+                    .syntax
+                    .type_references
+                    .type_reference(cast.target_type)
+            {
+                let target_name = ident.as_str(context.syntax);
+                if matches!(target_name, "f32" | "f64") {
+                    let prefix = if target_name == "f32" { "F32" } else { "F64" };
+                    for suffix in [
+                        "from_i8", "from_i16", "from_i32", "from_i64", "from_u8", "from_u16",
+                        "from_u32", "from_u64", "from_f32", "from_f64",
+                    ] {
+                        let conversion_name = format!("{prefix}::{suffix}");
+                        if !names.contains(&conversion_name) {
+                            names.push(conversion_name);
+                        }
+                    }
+                }
+            }
             collect_machine_refs_in_expr(context, cast.value, symbols, names, qualified);
         }
         ExpressionNode::Borrow(borrow) => {
