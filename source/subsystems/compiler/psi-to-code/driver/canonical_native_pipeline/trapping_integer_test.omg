@@ -189,7 +189,7 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
                 @mutable bufs.bridge_workspace.arguments[..]
             ) {
             |scalar_inspection|::Inspection::Program { summary } ->
-                |scalar_inspection|::observation_profile(@summary, @bufs.bridge_workspace.parameters[..], @mutable bufs.image_output[..]) == 0,
+                summary.count == 1 && summary.machines[0].body.has_trapping_integer && !|scalar_body|::supports_scalar_output(@summary.machines[0].body),
             _ -> false
         }
     );

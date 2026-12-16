@@ -25,6 +25,8 @@ use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_wire_terminator_wire}/terminator_wire.omg as twire;
 use inspection/inspection_records.omg as records;
 use inspection/module_inspection.omg as mi;
+use inspection/module_observation_profile.omg as mobs;
+use {psi_artifact_wire}/observation_profile.omg as obs;
 use inspection/module_psi_report.omg as mrep;
 use inspection/scalar_inspection.omg as si;
 use envelope.omg as env;
@@ -952,6 +954,49 @@ public machine test_publish_fixed_scalar_array(
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }
 
+// Inspect the published bytes through the same module reader and observation
+// encoder as psi inspect, including the full set of operation crash sites.
+machine published_profile(
+    artifact: @[u8],
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    out: @mutable [u8]
+) -> u64 {
+    mutable tables: |catalog|::ModuleCatalogTables;
+    match |mi|::read(
+            artifact,
+            |cm|::default_load_limits(),
+            @mutable scratch.identity_slots[..],
+            @mutable scratch.pub_bytes[..],
+            @mutable scratch.metadata,
+            @mutable tables
+        ) {
+        |mi|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let size: u64 = summary.sections.semantic_len;
+            transition start <= artifact.length && size <= artifact.length - start {
+                true -> {
+                    mutable workspace: |mobs|::ObservationProfileWorkspace;
+                    let profile: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile(
+                        @artifact[start..start + size],
+                        @scratch.identity_slots[..],
+                        @summary,
+                        @tables,
+                        false,
+                        @mutable workspace,
+                        out
+                    );
+                    match profile.ok {
+                        true -> profile.written,
+                        false -> 0
+                    }
+                },
+                false -> 0
+            }
+        },
+        _ -> 0
+    }
+}
+
 public machine test_scalar_leaf_program(
     bufs: @mutable PublishTestBufs
 )
@@ -1028,8 +1073,8 @@ public machine test_scalar_leaf_program(
     require_ok(
         match inspected {
             |si|::Inspection::Program { summary } -> {
-                let short: u64 = |si|::observation_profile(@summary, @bufs.parameters[..], @mutable profile[0..124]);
-                let length: u64 = |si|::observation_profile(@summary, @bufs.parameters[..], @mutable profile[..]);
+                let short: u64 = published_profile(@bufs.artifact[..used], @mutable bufs.scratch, @mutable profile[0..124]);
+                let length: u64 = published_profile(@bufs.artifact[..used], @mutable bufs.scratch, @mutable profile[..]);
                 summary.count == 1 && summary.machines[0].body.operation_count == 8 && summary.machines[0].body.result.id == 10 && short == 0
                     && length == 125 && profile[37] == 2 && profile[41] == published.fingerprint[0] && profile[73] == 1 && profile[77] == 1 && profile[78] == 1
                     && profile[86] == 2
@@ -1180,7 +1225,7 @@ machine check_independent_bodies(
                 match inspected {
                     |si|::Inspection::Program { summary } ->
                         accepted && summary.count == 2 && summary.machines[0].body.operation_count == 1 && summary.machines[1].body.operation_count == 2
-                            && |si|::observation_profile(@summary, @bufs.parameters[..], @mutable profile[..]) == 122 && profile[78] == 2,
+                            && published_profile(@bufs.artifact[..used], @mutable bufs.scratch, @mutable profile[..]) == 122 && profile[78] == 2,
                     |si|::Inspection::UnsupportedShape -> !accepted,
                     _ -> false
                 }
@@ -1512,6 +1557,86 @@ machine unit_program(
         ..
     };
     bufs.input.machine_count = 1u64;
+}
+
+public machine test_published_trapping_observations(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    check_primitive(bufs, |sop_enc|::TRAPPING_ADD);
+
+    machine check_primitive(
+        bufs: @mutable PublishTestBufs,
+        primitive: u8
+    )
+        requires primitive >= 1 && primitive <= 8
+        terminates by 8u8 - primitive
+        crashes? Trap
+    {
+        unit_program(bufs);
+        let conversion: bool = primitive == |sop_enc|::TRAPPING_CONVERT;
+        let shift: bool = primitive == |sop_enc|::TRAPPING_SHIFT_LEFT || primitive == |sop_enc|::TRAPPING_SHIFT_RIGHT;
+        let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: 3, scalar_type: |scalar|::signed_type(16) };
+        let wide: |scalar|::ScalarType = |scalar|::unsigned_type(64);
+        let left: |scalar|::ScalarType = match conversion {
+            true -> wide,
+            false -> result.scalar_type
+        };
+        let right: |scalar|::ScalarType = match shift {
+            true -> wide,
+            false -> result.scalar_type
+        };
+        bufs.input.ops[0] = |scalar|::integer_constant(1, |scalar|::ScalarValue { id: 1, scalar_type: left }, 2, 0);
+        bufs.input.ops[1] = |scalar|::integer_constant(2, |scalar|::ScalarValue { id: 2, scalar_type: right }, 0, 0);
+        bufs.input.ops[2] = |scalar|::ScalarOperation {
+            id: 3,
+            result: result,
+            kind: |canon|::OP_STRUCTURAL_DISPATCH,
+            ..
+        };
+        bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
+            op_tag: |sop_enc|::OP_TRAPPING_INTEGER,
+            result_kind: |bwire|::TAG_OP_RESULT_SCALAR,
+            sub_tag: primitive,
+            id_a: 1,
+            id_b: match conversion {
+                true -> 0,
+                false -> 2
+            },
+            ..
+        };
+        bufs.input.struct_op_count = 1;
+        bufs.input.op_count = 3;
+        bufs.input.blocks.rows[0].op_count = 3;
+        bufs.input.blocks.rows[0].exit = |scalar|::ScalarExit::Return { edge: 1, value: 3 };
+        bufs.input.machines[0].promises.crash_mask = |scalar|::CRASH_MASK_TRAP;
+        bufs.input.machines[0].result = result;
+        let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+        let used: u64 = published.written;
+        require_ok(published.ok && used <= 8192);
+        mutable profile: [u8; 149];
+        require_ok(published_profile(@bufs.artifact[..used], @mutable bufs.scratch, @mutable profile[..]) == 149);
+        // Rust psi inspect --emit-observation-profile for u64 -> i16, after
+        // the identity header. Only the primitive and operand schema vary.
+        let header: |obs|::ObservationHeaderDecode = |obs|::obs_decode_header(@profile[..]);
+        require_ok(header.status == |obs|::OBS_OK && |loading|::bytes32_eq(header.identity.program_fingerprint, published.fingerprint));
+        require_ok(slices_eq(@profile[73..96], "\x01\x00\x00\x00\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x01\x02\x01\x10\x00"));
+        require_ok(slices_eq(@profile[96..108], "\x00\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00"));
+        require_ok(slices_eq(@profile[108..134], "\x05\x01\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00\x01"));
+        require_ok(profile[134] == primitive);
+        let operand: @[u8] = match shift || conversion {
+            true -> "\x02\x40\x00",
+            false -> "\x01\x10\x00"
+        };
+        require_ok(slices_eq(@profile[135..138], "\x01\x10\x00") && slices_eq(@profile[138..141], operand));
+        require_ok(slices_eq(@profile[141..], "\x00\x00\x00\x00\x00\x00\x00\x00"));
+        transition primitive < 8 {
+            true -> check_primitive(bufs, primitive + 1),
+            false -> {}
+        }
+    }
 }
 
 // Consecutive Rust --emit-psi OperationRows for 2^64, 2^65, i128::MIN,
@@ -2087,9 +2212,9 @@ public machine test_canonical_publish_roundtrip(
                 @mutable bufs.arguments[..]
             ) {
             |si|::Inspection::Program { summary } ->
-                (summary.count == 1u64 && summary.machines[0u64].body.result.id == 0u64 && |si|::observation_profile(
-                    @summary,
-                    @bufs.parameters[..],
+                (summary.count == 1u64 && summary.machines[0u64].body.result.id == 0u64 && published_profile(
+                    @bufs.artifact[..unit_len],
+                    @mutable bufs.scratch,
                     @mutable unit_profile[..]
                 ) == 111 && unit_profile[86] == 0 && unit_profile[90] == 1),
             _ -> false
@@ -2424,7 +2549,7 @@ public machine test_canonical_publish_crash_routes(
                 @mutable bufs.arguments[..]
             ) {
             |si|::Inspection::Program { summary } -> {
-                let prof_len: u64 = |si|::observation_profile(@summary, @bufs.parameters[..], @mutable prof[..]);
+                let prof_len: u64 = published_profile(@bufs.artifact[..art_len], @mutable bufs.scratch, @mutable prof[..]);
                 // 114 bytes (1 bool param, unit result) + 26 bytes for 1 OBS_GROUP_CRASH_EDGE row = 140 bytes.
                 summary.count == 2u64 && summary.machines[0u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP && summary.machines[1u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP
                     && bufs.operations[0].constant == (|scalar|::CRASH_MASK_TRAP as u64) && prof_len == 140u64
