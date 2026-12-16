@@ -124,8 +124,9 @@ pub use compilation::{
 pub use side_table_lowering::{
     SideTableCallSite, SideTableEntryContractInput, SideTableLoweringInput, SideTableScratchStats,
     attach_side_table_program_entry_contracts, lower_from_side_tables,
-    lower_from_side_tables_with_calls, lower_from_side_tables_with_metrics,
-    lower_from_side_tables_with_metrics_and_publication, lower_from_side_tables_with_publication,
+    lower_from_side_tables_with_calls, lower_from_side_tables_with_extra_roots,
+    lower_from_side_tables_with_metrics, lower_from_side_tables_with_metrics_and_publication,
+    lower_from_side_tables_with_publication,
 };
 
 // Crate-internal orchestration and representation imports.

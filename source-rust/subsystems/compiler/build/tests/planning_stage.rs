@@ -1601,6 +1601,10 @@ fn real_named_build_omg_publishes_via_side_table_checked_source() {
             .is_ok(),
         "emitted entry schema should declare ProgramStorageEntry::enter"
     );
+    assert!(
+        !module.interfaces.calling_policy_requests.is_empty(),
+        "named build.omg side-table Psi should carry CallingPolicyRequest"
+    );
     let mut check_timings = source_compiler::CompileTimings::default();
     let checked = pstage
         .check_targets(&[target], None, &mut check_timings)
@@ -1608,6 +1612,19 @@ fn real_named_build_omg_publishes_via_side_table_checked_source() {
     checked
         .for_target(target)
         .expect("named build.omg target row should pass");
+    let mut pub_adv = Vec::new();
+    let mut pub_usage = source_compiler::DeclarationUsageAdvisories::default();
+    let mut pub_timings = source_compiler::CompileTimings::default();
+    let published = pstage
+        .publish(&mut pub_adv, &mut pub_usage, &mut pub_timings)
+        .expect("named build.omg sample should publish via side tables");
+    assert!(
+        matches!(
+            published.program(target, Vec::new()),
+            Ok(compiler::Program::SideTableCheckedSource { .. })
+        ),
+        "named build.omg sample should publish live Program::SideTableCheckedSource"
+    );
 }
 
 #[test]
