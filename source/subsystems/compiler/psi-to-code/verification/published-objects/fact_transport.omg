@@ -2369,6 +2369,47 @@ machine exact_def_lower_bound(
     }
 }
 
+// Omega carries the reported operation and selected opcode separately.
+// A generic opcode cannot witness a sign-sensitive operation.
+machine selected_family_matches(
+    operator_kind: u8,
+    selected_kind: u8
+) -> bool {
+    (operator_kind == EXACT_DIVIDE && (selected_kind == SELECTED_EXACT_DIVIDE_I64 || selected_kind == SELECTED_EXACT_DIVIDE_U64)) || (operator_kind == EXACT_REMAINDER
+        && (selected_kind == SELECTED_EXACT_REMAINDER_I64 || selected_kind == SELECTED_EXACT_REMAINDER_U64)) || (operator_kind == EXACT_SHIFT_RIGHT
+        && (selected_kind == SELECTED_EXACT_SHIFT_RIGHT_I64 || selected_kind == SELECTED_EXACT_SHIFT_RIGHT_U64)) || (selected_kind == SELECTED_EXACT_OTHER
+        && (operator_kind == EXACT_ADD || operator_kind == EXACT_SUBTRACT || operator_kind == EXACT_MULTIPLY || operator_kind == EXACT_SHIFT_LEFT))
+}
+
+machine exact_word_status(
+    definition: @ExactDefinitionRecord,
+    selected_kind: u8
+) -> u8 {
+    match !selected_family_matches(definition.operator_kind, selected_kind) {
+        true -> EXACT_DEF_ERR_INVALID_KIND,
+        false ->
+            match selected_kind == SELECTED_EXACT_OTHER {
+                true -> EXACT_DEF_MATCH,
+                false ->
+                    match !definition.is_fixed_integer {
+                        true -> EXACT_DEF_ERR_NON_INTEGER,
+                        false ->
+                            match definition.bit_width == 0u16 || definition.bit_width > 64u16 {
+                                true -> EXACT_DEF_ERR_WIDTH,
+                                false -> {
+                                    let selected_signed: bool = selected_kind == SELECTED_EXACT_DIVIDE_I64 || selected_kind == SELECTED_EXACT_REMAINDER_I64
+                                        || selected_kind == SELECTED_EXACT_SHIFT_RIGHT_I64;
+                                    match (definition.is_signed || definition.bit_width == 64u16) && definition.is_signed != selected_signed {
+                                        true -> EXACT_DEF_ERR_SIGNEDNESS_CHANGED,
+                                        false -> EXACT_DEF_MATCH
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
 // Mirrors `fact_transport.rs::checked_exact_definition` over `definitions[0..count]`
 // sorted by `(machine_id, obligation_id, accepted_fact)`.
 // Only zero-extended unsigned inputs narrower than a word fit both signed and unsigned instructions.
@@ -2398,33 +2439,16 @@ public machine checked_exact_definition(
                     );
                     match is_ambiguous {
                         true -> CheckedExactDefinitionResult { status: EXACT_DEF_ERR_AMBIGUOUS, definition_index: 0u64 },
-                        false ->
-                            match selected_kind == SELECTED_EXACT_OTHER {
-                                true -> CheckedExactDefinitionResult { status: EXACT_DEF_MATCH, definition_index: start },
-                                false -> {
-                                    let def_row: ExactDefinitionRecord = definitions[start];
-                                    match !def_row.is_fixed_integer {
-                                        true -> CheckedExactDefinitionResult { status: EXACT_DEF_ERR_NON_INTEGER, definition_index: 0u64 },
-                                        false -> {
-                                            match def_row.bit_width == 0u16 || def_row.bit_width > 64u16 {
-                                                true -> CheckedExactDefinitionResult { status: EXACT_DEF_ERR_WIDTH, definition_index: 0u64 },
-                                                false -> {
-                                                    let selected_signed: bool = selected_kind == SELECTED_EXACT_DIVIDE_I64 || selected_kind == SELECTED_EXACT_REMAINDER_I64
-                                                        || selected_kind == SELECTED_EXACT_SHIFT_RIGHT_I64;
-                                                    match (def_row.is_signed || def_row.bit_width == 64u16) && def_row.is_signed != selected_signed {
-                                                        true ->
-                                                            CheckedExactDefinitionResult {
-                                                                status: EXACT_DEF_ERR_SIGNEDNESS_CHANGED,
-                                                                definition_index: 0u64
-                                                            },
-                                                        false -> CheckedExactDefinitionResult { status: EXACT_DEF_MATCH, definition_index: start }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                        false -> {
+                            let status: u8 = exact_word_status(@definitions[start], selected_kind);
+                            CheckedExactDefinitionResult {
+                                status: status,
+                                definition_index: match status == EXACT_DEF_MATCH {
+                                    true -> start,
+                                    false -> 0u64
                                 }
                             }
+                        }
                     }
                 }
             }
@@ -2477,33 +2501,27 @@ public machine audit_selected_word(
 ) -> bool
     requires count <= definitions.length
 {
-    let checks_word_sign: bool = operator_kind == EXACT_DIVIDE || operator_kind == EXACT_REMAINDER || operator_kind == EXACT_SHIFT_RIGHT;
-    match checks_word_sign {
-        false -> true,
-        true -> {
-            let checked: CheckedExactDefinitionResult = checked_exact_definition(definitions, count, machine_id, obligation_id, accepted_fact, selected_kind);
-            match checked.status == EXACT_DEF_NONE || checked.status == EXACT_DEF_MATCH {
-                true -> true,
-                false -> {
-                    report.exact_tokens_in = sat_inc_u64(report.exact_tokens_in);
-                    report.exact_tokens_substituted = sat_inc_u64(report.exact_tokens_substituted);
-                    report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
-                    let cur_v: u64 = $violation_count;
-                    match cur_v < violations.length {
-                        true -> {
-                            violations[cur_v] = FactTransportViolationRecord {
-                                violation_kind: VIOLATION_SILENT_SUBSTITUTION,
-                                stage_boundary: BOUNDARY_STAGE04_TO_STAGE06,
-                                machine_id: machine_id,
-                                subject_id: obligation_id
-                            };
-                            $violation_count = cur_v + 1u64;
-                        },
-                        false -> {}
+    let checked: CheckedExactDefinitionResult = checked_exact_definition(definitions, count, machine_id, obligation_id, accepted_fact, selected_kind);
+    match selected_family_matches(operator_kind, selected_kind) && (checked.status == EXACT_DEF_NONE || checked.status == EXACT_DEF_MATCH) {
+        true -> true,
+        false -> {
+            report.exact_tokens_in = sat_inc_u64(report.exact_tokens_in);
+            report.exact_tokens_substituted = sat_inc_u64(report.exact_tokens_substituted);
+            report.silent_substitution_violations = sat_inc_u64(report.silent_substitution_violations);
+            let cur_v: u64 = $violation_count;
+            match cur_v < violations.length {
+                true -> {
+                    violations[cur_v] = FactTransportViolationRecord {
+                        violation_kind: VIOLATION_SILENT_SUBSTITUTION,
+                        stage_boundary: BOUNDARY_STAGE04_TO_STAGE06,
+                        machine_id: machine_id,
+                        subject_id: obligation_id
                     };
-                    false
-                }
-            }
+                    $violation_count = cur_v + 1u64;
+                },
+                false -> {}
+            };
+            false
         }
     }
 }

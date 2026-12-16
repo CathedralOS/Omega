@@ -1308,6 +1308,9 @@ public machine test_exact_word_operations_preserve_signedness()
     check_pair(|ft|::EXACT_DIVIDE, |ft|::SELECTED_EXACT_DIVIDE_I64, |ft|::SELECTED_EXACT_DIVIDE_U64, @fact, zero_viol);
     check_pair(|ft|::EXACT_REMAINDER, |ft|::SELECTED_EXACT_REMAINDER_I64, |ft|::SELECTED_EXACT_REMAINDER_U64, @fact, zero_viol);
     check_pair(|ft|::EXACT_SHIFT_RIGHT, |ft|::SELECTED_EXACT_SHIFT_RIGHT_I64, |ft|::SELECTED_EXACT_SHIFT_RIGHT_U64, @fact, zero_viol);
+    check_width(32u16, false, |ft|::EXACT_ADD, |ft|::SELECTED_EXACT_OTHER, true, @fact, zero_viol);
+    check_width(32u16, false, |ft|::EXACT_ADD, |ft|::SELECTED_EXACT_DIVIDE_U64, false, @fact, zero_viol);
+    check_width(32u16, false, 255u8, |ft|::SELECTED_EXACT_OTHER, false, @fact, zero_viol);
 
     // Narrow unsigned operand (u32) zero-extended into signed 64-bit division is allowed.
     let narrow_defs: [|ft|::ExactDefinitionRecord; 1] = [|ft|::ExactDefinitionRecord { machine_id: 1u64, obligation_id: 2u64, accepted_fact: fact, operator_kind: |ft|::EXACT_DIVIDE, value_id: 3u64, scalar_type_id: 32u32, is_fixed_integer: true, is_signed: false, bit_width: 32u16 }];
@@ -1338,6 +1341,36 @@ public machine test_exact_word_operations_preserve_signedness()
         @mutable viol_n
     ));
     require_true(|ft|::report_is_clean(@narrow_report, true) && viol_n == 0u64);
+
+    // Keep the division definition fixed. Change the reported operator alone, then both tags.
+    // Both must agree with the opcode even when the proof key is unchanged.
+    mutable family_report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
+    mutable family_count: u64 = 0u64;
+    require_true(!|ft|::audit_selected_word(
+        @narrow_defs[..],
+        1u64,
+        1u64,
+        2u64,
+        @fact,
+        |ft|::EXACT_REMAINDER,
+        |ft|::SELECTED_EXACT_DIVIDE_U64,
+        @mutable family_report,
+        @mutable viols[..],
+        @mutable family_count
+    ));
+    require_true(!|ft|::audit_selected_word(
+        @narrow_defs[..],
+        1u64,
+        1u64,
+        2u64,
+        @fact,
+        |ft|::EXACT_REMAINDER,
+        |ft|::SELECTED_EXACT_REMAINDER_U64,
+        @mutable family_report,
+        @mutable viols[..],
+        @mutable family_count
+    ));
+    require_true(family_count == 2u64 && family_report.exact_tokens_substituted == 2u64 && |ft|::report_denominators_conserved(@family_report));
 
     // Non-exact origin (missing proof key) returns NONE and passes selected-word audit.
     require_true(|ft|::checked_exact_definition(@narrow_defs[..], 1u64, 1u64, 2u64, @other_fact, |ft|::SELECTED_EXACT_DIVIDE_U64).status == |ft|::EXACT_DEF_NONE);
@@ -1392,6 +1425,16 @@ public machine test_exact_word_operations_preserve_signedness()
         crashes? Trap
     {
         check_widths(64u16, operator_kind, signed_kind, unsigned_kind, fact, zero_viol);
+        // Narrow unsigned values fit either sign. Only the arithmetic family
+        // distinguishes these mutations from the accepted instruction.
+        check_width(32u16, false, operator_kind, |ft|::SELECTED_EXACT_DIVIDE_I64, operator_kind == |ft|::EXACT_DIVIDE, fact, zero_viol);
+        check_width(32u16, false, operator_kind, |ft|::SELECTED_EXACT_DIVIDE_U64, operator_kind == |ft|::EXACT_DIVIDE, fact, zero_viol);
+        check_width(32u16, false, operator_kind, |ft|::SELECTED_EXACT_REMAINDER_I64, operator_kind == |ft|::EXACT_REMAINDER, fact, zero_viol);
+        check_width(32u16, false, operator_kind, |ft|::SELECTED_EXACT_REMAINDER_U64, operator_kind == |ft|::EXACT_REMAINDER, fact, zero_viol);
+        check_width(32u16, false, operator_kind, |ft|::SELECTED_EXACT_SHIFT_RIGHT_I64, operator_kind == |ft|::EXACT_SHIFT_RIGHT, fact, zero_viol);
+        check_width(32u16, false, operator_kind, |ft|::SELECTED_EXACT_SHIFT_RIGHT_U64, operator_kind == |ft|::EXACT_SHIFT_RIGHT, fact, zero_viol);
+        check_width(32u16, false, operator_kind, |ft|::SELECTED_EXACT_OTHER, false, fact, zero_viol);
+        check_width(32u16, false, operator_kind, 255u8, false, fact, zero_viol);
         check_width(0u16, false, operator_kind, signed_kind, false, fact, zero_viol);
         check_width(0u16, false, operator_kind, unsigned_kind, false, fact, zero_viol);
         check_width(65u16, true, operator_kind, signed_kind, false, fact, zero_viol);
