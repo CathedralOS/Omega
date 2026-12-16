@@ -426,26 +426,26 @@ pub(super) fn lower_operation(
             right,
             ..
         } => {
-            let op_sc = ctx
-                .value_scalars
-                .get(left)
-                .or_else(|| ctx.value_scalars.get(right))
-                .copied()
-                .unwrap_or(ScalarType::Boolean);
-            let l_vt = ctx.value_val_type(*left, scalar_to_val_type(op_sc, ctx.is_memory64));
-            let r_vt = ctx.value_val_type(*right, l_vt);
-            let op_vt = if l_vt == ValType::I64 || r_vt == ValType::I64 {
+            let (Some(&ScalarType::Integer(lhs)), Some(&ScalarType::Integer(rhs))) =
+                (ctx.value_scalars.get(left), ctx.value_scalars.get(right))
+            else {
+                return Err(vec![Diagnostic::error(
+                    "Wasm integer comparison requires both operand types",
+                )]);
+            };
+            let left_signed = lhs.sign() == IntegerSign::Signed;
+            let right_signed = rhs.sign() == IntegerSign::Signed;
+            let signed = left_signed && right_signed;
+            let op_vt = if [lhs, rhs]
+                .into_iter()
+                .any(|ty| integer_bit_width(ty, ctx.is_memory64) > 32)
+            {
                 ValType::I64
             } else {
                 ValType::I32
             };
-            let l = ctx.ensure_value_as_type(*left, op_vt, out);
-            let r = ctx.ensure_value_as_type(*right, op_vt, out);
-            let dst = ctx.bind_value(*result, ValType::I32);
-            ctx.value_scalars.insert(*result, ScalarType::Boolean);
-            let signed = matches!(op_sc, ScalarType::Integer(i) if i.sign() == IntegerSign::Signed);
-            out.push(Instruction::LocalGet(l));
-            out.push(Instruction::LocalGet(r));
+            ctx.push_arg_as_type(*left, op_vt, out);
+            ctx.push_arg_as_type(*right, op_vt, out);
             let insn = match (op, op_vt, signed) {
                 (AbstractOperation::IntegerEqual { .. }, ValType::I32, _) => Instruction::I32Eq,
                 (AbstractOperation::IntegerEqual { .. }, _, _) => Instruction::I64Eq,
@@ -467,6 +467,24 @@ pub(super) fn lower_operation(
                 _ => Instruction::I64LeU,
             };
             out.push(insn);
+            // An unsigned comparison covers the nonnegative domain. A negative
+            // signed operand only wins an ordering test from the left.
+            if left_signed != right_signed {
+                let operand = if left_signed { *left } else { *right };
+                ctx.push_arg_as_type(operand, op_vt, out);
+                if op_vt == ValType::I32 {
+                    out.extend([Instruction::I32Const(0), Instruction::I32LtS]);
+                } else {
+                    out.extend([Instruction::I64Const(0), Instruction::I64LtS]);
+                }
+                if left_signed && !matches!(op, AbstractOperation::IntegerEqual { .. }) {
+                    out.push(Instruction::I32Or);
+                } else {
+                    out.extend([Instruction::I32Eqz, Instruction::I32And]);
+                }
+            }
+            let dst = ctx.bind_value(*result, ValType::I32);
+            ctx.value_scalars.insert(*result, ScalarType::Boolean);
             out.push(Instruction::LocalSet(dst));
         }
         AbstractOperation::BooleanNot {
