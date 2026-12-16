@@ -217,8 +217,9 @@ pub(crate) fn lower_declarations_and_signatures(
             continue;
         }
         let boundary_name = machine_decl.name.as_str(context.syntax).to_owned();
-        if has_multiple_sources
-            && Some(machine_decl.name.source_span().source_id) != primary_source_id
+        let is_imported_boundary = has_multiple_sources
+            && Some(machine_decl.name.source_span().source_id) != primary_source_id;
+        if is_imported_boundary
             && let Some(ref info) = reachable_info
             && !info.references_boundary_machine(symbol_id, &boundary_name)
         {
@@ -241,14 +242,26 @@ pub(crate) fn lower_declarations_and_signatures(
         let first_state = states
             .first()
             .map(|&state_handle| context.syntax.items.state(state_handle));
-        let mut signature = lower_machine_signature(
+        let mut signature = match lower_machine_signature(
             context,
             bootstrap_machine,
             None,
             symbol_id,
             machine_decl,
             first_state,
-        )?;
+        ) {
+            Ok(signature) => signature,
+            Err(err) => {
+                if is_imported_boundary
+                    && reachable_info
+                        .as_ref()
+                        .is_some_and(|info| !info.symbols.contains(&symbol_id))
+                {
+                    continue;
+                }
+                return Err(err);
+            }
+        };
         // Boundaries require closed crash/reach/invoke ceilings for outcome computation.
         if matches!(signature.crashes, CrashCeiling::Inferred) {
             signature.crashes = CrashCeiling::DeclaredNone;
@@ -1310,12 +1323,18 @@ struct ReachableProgramInfo {
 
 impl ReachableProgramInfo {
     fn references_boundary_machine(&self, symbol_id: u32, name: &str) -> bool {
-        (symbol_id != 0 && self.symbols.contains(&symbol_id))
-            || self
-                .names
-                .iter()
-                .any(|entry| entry == name || entry.rsplit("::").next() == Some(name))
-            || self.qualified.iter().any(|(_, member)| member == name)
+        if symbol_id != 0 && self.symbols.contains(&symbol_id) {
+            return true;
+        }
+        let suffix = format!("::{name}");
+        self.names.iter().any(|entry| {
+            entry == name || entry.rsplit("::").next() == Some(name) || entry.ends_with(&suffix)
+        }) || self.qualified.iter().any(|(qual, member)| {
+            member == name || {
+                let combined = format!("{qual}::{member}");
+                combined == name || combined.ends_with(&suffix)
+            }
+        })
     }
 
     fn references_boundary_trait_method(&self, trait_name: &str, method_name: &str) -> bool {
