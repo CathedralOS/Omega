@@ -1,6 +1,5 @@
 // Source text through resolution, checking and canonical publication.
-use {psi_artifact_codec}/publication/closed_module.omg as closed;
-use {psi_artifact_codec}/envelope.omg as artifact;
+use {checked_program_to_psi}/retained_program_test.omg as verify;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {omega_source_text}/source_text.omg as text;
 use {omega_source}/source.omg as src;
@@ -1449,9 +1448,7 @@ public machine test_guarded_record_slice_index_keeps_both_operands()
     require_ok(publication.input.evidence_seal_count == 1);
     // The native scalar reader has no shared slice call ABI. Check the
     // published envelope and the index obligation directly.
-    let decoded: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(@bytes[..result.written], |closed|::default_load_limits());
-    require_ok(decoded.status == |artifact|::ENV_OK && decoded.slices.marker == |artifact|::PUBLISHED_ARTIFACT_FORMAT_MARKER);
-    require_ok(decoded.slices.has_publication && decoded.slices.semantic_len > 0 && decoded.slices.publication_len > 0);
+    |verify|::verify_published_envelope(@bytes[..result.written]);
     require_ok(publication.input.evidence_seals[0].machine_id == 1 && publication.input.evidence_seals[0].obligation_id != 0);
     require_ok(publication.input.path_seg_count > 0);
     require_ok(publication.input.path_segs[0].u64_a != 0 && publication.input.path_segs[0].u64_b == publication.input.evidence_seals[0].obligation_id);
@@ -1955,9 +1952,7 @@ public machine test_direct_application_lends_a_record_array_to_a_helper()
     require_ok(result.ok && result.written > 0 && result.written <= bytes.length);
     // The native scalar reader has no shared slice call ABI. Check the
     // published envelope and the structural call directly.
-    let decoded: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(@bytes[..result.written], |closed|::default_load_limits());
-    require_ok(decoded.status == |artifact|::ENV_OK && decoded.slices.marker == |artifact|::PUBLISHED_ARTIFACT_FORMAT_MARKER);
-    require_ok(decoded.slices.has_publication && decoded.slices.semantic_len > 0 && decoded.slices.publication_len > 0);
+    |verify|::verify_published_envelope(@bytes[..result.written]);
     require_ok(publication.publication.input.structural_param_count == 1);
     let count: u64 = publication.publication.input.struct_op_count;
     require_ok(count >= 3 && count <= publication.publication.input.struct_ops.length);

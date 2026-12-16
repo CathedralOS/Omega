@@ -1,6 +1,7 @@
 use publish_canonical_psiart.omg as stage;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
+use {psi_artifact_codec}/envelope.omg as artifact;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as operations;
 
@@ -55,16 +56,34 @@ public machine verify_scalar(
     }
 }
 
+public machine verify_published_envelope(
+    bytes: @[u8]
+)
+    crashes? Trap
+{
+    let decoded: |artifact|::EnvelopeDecodeResult = |artifact|::envelope_decode_within(bytes, |closed|::default_load_limits());
+    check(decoded.status == |artifact|::ENV_OK && decoded.slices.marker == |artifact|::PUBLISHED_ARTIFACT_FORMAT_MARKER);
+    check(decoded.slices.has_publication && decoded.slices.semantic_len > 0 && decoded.slices.publication_len > 0);
+}
+
 public machine verify_structural(
     workspace: @mutable |stage|::CanonicalPsiPublishWorkspace,
     bytes: @mutable [u8]
 )
     crashes? Trap
 {
-    _ = seal(workspace, bytes);
-    let input: @|codec|::CanonicalPublishInput = @workspace.input;
-    check(input.struct_op_count == 2 && input.struct_ops[1].op_tag == |operations|::OP_CALL_STRUCTURAL_SCALAR);
-    check(input.struct_ops[1].id_a == 2);
+    let length: u64 = seal(workspace, bytes);
+    transition length <= bytes.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            verify_published_envelope(@bytes[..length]);
+            let input: @|codec|::CanonicalPublishInput = @workspace.input;
+            check(input.struct_op_count == 2 && input.struct_ops[1].op_tag == |operations|::OP_CALL_STRUCTURAL_SCALAR);
+            check(input.struct_ops[1].id_a == 2);
+        }
+    }
 }
 
 public machine verify_appended_guarantee(
