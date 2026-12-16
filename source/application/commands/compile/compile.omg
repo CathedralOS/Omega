@@ -477,7 +477,21 @@ machine compile_batch(
             };
             project.loaded = loaded;
             mutable failed: [bool; 15];
-            let count: u64 = blocks? plan_targets(artifact, ids, rows, batch, result, entry, path, request, @inputs.arguments, project, @mutable failed[..], 0, 0);
+            let count: u64 = blocks? plan_targets(
+                artifact,
+                ids,
+                rows,
+                batch,
+                result,
+                entry,
+                path,
+                request,
+                @inputs.arguments,
+                project,
+                @mutable failed[..],
+                0,
+                0
+            );
             match batch && !request.input.saved && count > 0 {
                 true -> {
                     write_count(count);
