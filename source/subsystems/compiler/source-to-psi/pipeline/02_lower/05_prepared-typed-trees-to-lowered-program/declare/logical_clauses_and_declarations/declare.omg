@@ -43,7 +43,7 @@ public data BinarySearchResult [copy] {
 }
 
 machine binary_search_u64_loop(
-    sorted: @[u64; 16],
+    sorted: @[u64],
     lo: u64,
     hi: u64,
     target: u64,
@@ -51,13 +51,13 @@ machine binary_search_u64_loop(
 ) -> BinarySearchResult
     terminates by remaining_steps
 {
-    match (remaining_steps > 0u64) && (lo < hi) && (hi <= 16u64) {
+    match (remaining_steps > 0u64) && (lo < hi) && (hi <= sorted.length) {
         false -> BinarySearchResult { found: false, index: lo },
         true -> {
             let span: u64 = hi - lo;
             let half: u64 = span / 2u64;
             let mid: u64 = lo + half;
-            match mid < 16u64 {
+            match mid < sorted.length {
                 false -> BinarySearchResult { found: false, index: lo },
                 true -> {
                     let val: u64 = sorted[mid];
@@ -76,25 +76,25 @@ machine binary_search_u64_loop(
 }
 
 public machine binary_search_u64(
-    sorted: @[u64; 16],
+    sorted: @[u64],
     lo: u64,
     hi: u64,
     target: u64
 ) -> BinarySearchResult {
-    binary_search_u64_loop(sorted, lo, hi, target, 16u64)
+    binary_search_u64_loop(sorted, lo, hi, target, sorted.length)
 }
 
 machine reach_within_limit_loop(
-    reach: @[u64; 16],
+    reach: @[u64],
     reach_len: u64,
-    upper_sorted: @[u64; 16],
+    upper_sorted: @[u64],
     upper_len: u64,
     pos: u64
 ) -> bool
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= reach.length
+    terminates by reach.length - pos
 {
-    match (pos < reach_len) && (pos < 16u64) {
+    match (pos < reach_len) && (pos < reach.length) {
         false -> true,
         true ->
             match binary_search_u64(upper_sorted, 0u64, upper_len, reach[pos]).found {
@@ -106,8 +106,8 @@ machine reach_within_limit_loop(
 
 public machine callback_bounds_admits(
     bounds: CallbackBounds,
-    upper_sorted: @[u64; 16],
-    reach: @[u64; 16],
+    upper_sorted: @[u64],
+    reach: @[u64],
     reach_len: u64,
     may_suspend: bool,
     may_block: bool,
@@ -146,18 +146,18 @@ public data ServiceResolveResult [copy] {
 }
 
 machine resolve_services_loop(
-    service_ids_sorted: @[u64; 16],
-    service_identities: @[u64; 16],
+    service_ids_sorted: @[u64],
+    service_identities: @[u64],
     service_count: u64,
-    row: @[u64; 16],
+    row: @[u64],
     row_len: u64,
     pos: u64,
     id_sum: u64
 ) -> ServiceResolveResult
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= row.length
+    terminates by row.length - pos
 {
-    match (pos < row_len) && (pos < 16u64) {
+    match (pos < row_len) && (pos < row.length) {
         false -> ServiceResolveResult {
                 ok: true,
                 resolved_count: pos,
@@ -166,7 +166,7 @@ machine resolve_services_loop(
             },
         true -> {
             let hit: BinarySearchResult = binary_search_u64(service_ids_sorted, 0u64, service_count, row[pos]);
-            match hit.found && (hit.index < 16u64) {
+            match hit.found && (hit.index < service_identities.length) {
                 false -> ServiceResolveResult {
                         ok: false,
                         resolved_count: pos,
@@ -197,10 +197,10 @@ machine resolve_services_loop(
 }
 
 public machine resolve_service_identities(
-    service_ids_sorted: @[u64; 16],
-    service_identities: @[u64; 16],
+    service_ids_sorted: @[u64],
+    service_identities: @[u64],
     service_count: u64,
-    row: @[u64; 16],
+    row: @[u64],
     row_len: u64
 ) -> ServiceResolveResult {
     // Empty row fast path (most machines have no service reach or sync entries).
@@ -228,18 +228,18 @@ public data MachineDeclarationIndices [copy] {
 }
 
 public machine remap_index(
-    remap: @[u64; 16],
+    remap: @[u64],
     remap_len: u64,
     index: u64
 ) -> u64 {
-    match (index < remap_len) && (index < 16u64) {
+    match (index < remap_len) && (index < remap.length) {
         true -> remap[index],
         false -> index
     }
 }
 
 public machine remap_machine_declaration(
-    remap: @[u64; 16],
+    remap: @[u64],
     remap_len: u64,
     decl: MachineDeclarationIndices
 ) -> MachineDeclarationIndices {
@@ -272,19 +272,19 @@ public data DeclarePassPlan [copy] {
 }
 
 machine count_non_req_loop(
-    machine_ids: @[u64; 16],
+    machine_ids: @[u64],
     machine_count: u64,
-    reqs_sorted: @[u64; 16],
+    reqs_sorted: @[u64],
     req_count: u64,
     pos: u64,
     declared: u64,
     skipped: u64,
     searches: u64
 ) -> DeclarePassPlan
-    requires pos <= 16u64
-    terminates by 16u64 - pos
+    requires pos <= machine_ids.length
+    terminates by machine_ids.length - pos
 {
-    match (pos < machine_count) && (pos < 16u64) && (declared < 1000u64) && (skipped < 1000u64) && (searches < 1000u64) {
+    match (pos < machine_count) && (pos < machine_ids.length) && (declared < 1000u64) && (skipped < 1000u64) && (searches < 1000u64) {
         false ->
             DeclarePassPlan {
                 declared_machines: declared,
@@ -309,9 +309,9 @@ machine count_non_req_loop(
 }
 
 public machine plan_declaration_pass(
-    machine_ids: @[u64; 16],
+    machine_ids: @[u64],
     machine_count: u64,
-    reqs_sorted: @[u64; 16],
+    reqs_sorted: @[u64],
     req_count: u64,
     pred_def_count: u64,
     conformance_count: u64,
