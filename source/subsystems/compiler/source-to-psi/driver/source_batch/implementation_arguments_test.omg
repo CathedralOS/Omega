@@ -54,9 +54,10 @@ machine refers(
 }
 
 machine check_application(
-    bytes: @[u8; 429],
+    bytes: @[u8],
     refusal_at: u64
 )
+    requires 429 <= bytes.length
     crashes? Trap
 {
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 171), file(1, 171, 258)];
@@ -66,12 +67,12 @@ machine check_application(
     mutable bindings: [|resolve_batch|::ResolvedPage; 1];
     mutable first: |resolve_batch|::ResolvedPage;
     mutable symbols: |side|::ResolvedSyntaxSideTable;
-    check(|batch|::parse_selected(@files[..], @bytes[..], @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
+    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages[..]) in |batch|::BatchResult::Complete);
     let result: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
         @bytes[..171],
         files[0],
         @pages[0].parsed.roots,
-        @bytes[..],
+        bytes,
         @pages[1..],
         |sources|::SourceRoots { .. },
         @imports[..],
@@ -105,12 +106,12 @@ public machine test_imported_const_roles_select_exact_implementations()
     crashes? Trap
 {
     mutable source: [u8; 429] = "use policy.omg as p; public boundary trait Device: |p|::Calling<|p|::Chosen> {} public Local satisfies |p|::Layout<u8> {} public data DeviceView = |p|::Storage<u8, Local>;public trait Policy {} public trait Wrong {} public trait Layout<T> {} public trait Calling<const P: Policy> {} public trait Mapping<T> {} public boundary data Storage<T, const P: Layout<T>>; public Chosen satisfies Policy {} public Reject satisfies Wrong {}";
-    check_application(@source, 0);
+    check_application(@source[..], 0);
     // Reject is a different policy, although its name resolves in this file.
     _ = |wire|::write_bytes(@mutable source[..], 69, "Reject");
-    check_application(@source, 69);
+    check_application(@source[..], 69);
     // The original implementation cannot satisfy an ordinary type slot.
     _ = |wire|::write_bytes(@mutable source[..], 69, "Chosen");
     _ = |wire|::write_bytes(@mutable source[..], 56, "Mapping");
-    check_application(@source, 69);
+    check_application(@source[..], 69);
 }

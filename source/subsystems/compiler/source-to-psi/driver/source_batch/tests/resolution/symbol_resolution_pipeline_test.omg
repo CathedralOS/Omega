@@ -171,20 +171,22 @@ public machine test_local_aliases_reuse_the_standalone_entry_declarations()
     require_ok(symbols.file_alias_count == 3 && symbols.file_aliases[1].scope == first.module_scope && symbols.file_aliases[2].scope == first.module_scope);
     require_ok(contains (@first.type_syms[..], cell, pages[0].parsed.roots.tables.type_references.count));
     require_ok(contains (@bindings[0].type_syms[..], cell, pages[1].parsed.roots.tables.type_references.count));
-    require_ok(resolve(entry, bytes, @pages, @imports[1..], 1, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    require_ok(resolve(entry, bytes, @pages[..], @imports[1..], 1, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
     pages[1].file.has_package_identity = true;
-    require_ok(resolve(entry, bytes, @pages, @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    require_ok(resolve(entry, bytes, @pages[..], @imports[..], 0, @mutable first, @mutable bindings[..], @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
 
     machine resolve(
         entry: @[u8],
         bytes: @[u8],
-        pages: @[|batch|::ParsedSource; 2],
+        pages: @[|batch|::ParsedSource],
         imports: @[|sources|::SourceImportBinding],
         shared: u64,
         first: @mutable |resolve_batch|::ResolvedPage,
         bindings: @mutable [|resolve_batch|::ResolvedPage],
         symbols: @mutable |side|::ResolvedSyntaxSideTable
-    ) -> |resolve_batch|::ModuleResult {
+    ) -> |resolve_batch|::ModuleResult
+        requires 2 <= pages.length
+    {
         |resolve_batch|::resolve_imported_with_entry(
             entry,
             pages[0].file,
@@ -247,25 +249,27 @@ public machine test_selected_import_rows_require_a_valid_page_and_unique_alias()
     let entry: @[u8] = @bytes[..split];
     mutable symbols: |side|::ResolvedSyntaxSideTable;
     mutable first: |resolve_batch|::ResolvedPage;
-    require_ok(resolve(bytes, entry, @pages, @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
+    require_ok(resolve(bytes, entry, @pages[..], @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::Complete);
     require_ok(first.root_syms[1] == child(@symbols, first.module_scope, "Counter", |side|::KIND_DATA));
     require_ok(first.type_syms[0] == child(@symbols, |side|::ROOT_SYMBOL, "u64", |side|::KIND_BUILTIN_TYPE));
     require_ok(symbols.file_alias_count == 1 && symbols.file_aliases[0].name == |side|::lookup_name_id(@symbols.names, "dep"));
-    require_ok(resolve(bytes, entry, @pages, @imports[..], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    require_ok(resolve(bytes, entry, @pages[..], @imports[..], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
     imports[0].import_ordinal = 9;
-    require_ok(resolve(bytes, entry, @pages, @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    require_ok(resolve(bytes, entry, @pages[..], @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
     imports[0] = row;
     pages[0].parsed.roots.tables.text.sources[0].generation = 0;
-    require_ok(resolve(bytes, entry, @pages, @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
+    require_ok(resolve(bytes, entry, @pages[..], @imports[..1], @mutable first, @mutable symbols) in |resolve_batch|::ModuleResult::InvalidPage);
 
     machine resolve(
         bytes: @[u8],
         entry: @[u8],
-        pages: @[|batch|::ParsedSource; 2],
+        pages: @[|batch|::ParsedSource],
         imports: @[|sources|::SourceImportBinding],
         first: @mutable |resolve_batch|::ResolvedPage,
         symbols: @mutable |side|::ResolvedSyntaxSideTable
-    ) -> |resolve_batch|::ModuleResult {
+    ) -> |resolve_batch|::ModuleResult
+        requires 2 <= pages.length
+    {
         mutable bindings: [|resolve_batch|::ResolvedPage; 1];
         |resolve_batch|::resolve_imported_with_entry(
             entry,

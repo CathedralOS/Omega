@@ -416,9 +416,11 @@ public machine prepare_forwarding_call(
     provider: u32,
     helper: u32,
     site: |rel|::PageHandle,
-    output: @mutable [PreparedPage; 3],
+    output: @mutable [PreparedPage],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
-) -> bool {
+) -> bool
+    requires 3 <= output.length
+{
     let call: u64 = site.arena_index as u64;
     transition {
         !|rside|::is_ok(resolved) || !|tside|::is_ok(typed) -> false,

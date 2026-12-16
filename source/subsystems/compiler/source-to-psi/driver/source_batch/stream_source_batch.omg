@@ -153,7 +153,7 @@ machine reset_body_scratch(
 // Collect the ProgramArena manifest of all top-level machines in root order.
 machine build_manifest(
     roots: @|parser|::ParsedRootItems,
-    root_syms: @[u32; |parser|::ROOT_ITEM_CAPACITY],
+    root_syms: @[u32],
     index: u64,
     limit: u64,
     manifest: @mutable StreamingManifest
@@ -210,7 +210,7 @@ public machine stream_compile_file(
             scratch.manifest.count = 0u64;
             scratch.metrics = StreamingMetrics { .. };
             // Phase 1: Whole-program headers, signatures, constants, and records.
-            |resolve_batch|::resolve_file_headers(source, @parsed.roots, @mutable scratch.root_syms, @mutable scratch.resolved);
+            |resolve_batch|::resolve_file_headers(source, @parsed.roots, @mutable scratch.root_syms[..], @mutable scratch.resolved);
             transition |rside|::is_ok(@scratch.resolved) {
                 false -> StreamResult::ResolveRefused { refusal: scratch.resolved.refusal },
                 true -> {
@@ -226,7 +226,7 @@ public machine stream_compile_file(
                                     transition |lpir|::is_ok(program) {
                                         false -> StreamResult::LowerRefused { refusal: program.refusal },
                                         true -> {
-                                            build_manifest(@parsed.roots, @scratch.root_syms, 0u64, item_count, @mutable scratch.manifest);
+                                            build_manifest(@parsed.roots, @scratch.root_syms[..], 0u64, item_count, @mutable scratch.manifest);
                                             scratch.checkpoint = capture_checkpoint(@scratch.resolved, @scratch.prepared);
                                             scratch.metrics.machines_total = scratch.manifest.count;
                                             scratch.metrics.header_symbol_count = scratch.checkpoint.symbol_count;
