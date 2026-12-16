@@ -21,6 +21,61 @@ public machine retain(
     }
 }
 
+// If self has this exact case, the membership holds without evaluating
+// the other side of a short-circuit disjunction. Keep the obligation for
+// arbitrary values, including subsequent stores.
+public machine retain_case(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    slot: u64,
+    owner: u32,
+    subject: u32,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    transition {
+        slot >= tables.expressions.nodes.length || slot >= tables.expressions.count || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.membership_domains.length ->
+            false,
+        typed.expr_types[slot] != |tside|::TYPE_BOOL || typed.membership_domains[slot] != 0 -> false,
+        _ -> {
+            let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
+            let variant: u32 = resolved.expr_syms[slot];
+            transition node {
+                |exprs|::ExpressionNode::Membership { expression } ->
+                    (expression.value.arena_index as u64) <= slot && retain_membership(tables, resolved, typed, expression, variant, owner, subject, program),
+                _ -> false
+            }
+        }
+    }
+}
+
+// A bare membership clause stores its case on the fact. A membership
+// inside another expression stores it on the expression instead.
+public machine retain_membership(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    test: |exprs|::TableMembershipExpression,
+    variant: u32,
+    owner: u32,
+    subject: u32,
+    program: @mutable |ir|::LoweredProgram
+) -> bool {
+    let id: u64 = test.value.arena_index as u64;
+    transition {
+        test.domain_arguments.count != 0 || test.value.generation != tables.text.sources[0].generation -> false,
+        id == 0 || id > tables.expressions.count || id > resolved.expr_syms.length || id > typed.expr_types.length || id > tables.expressions.nodes.length ->
+            false,
+        !(tables.expressions.nodes[id - 1] in |exprs|::ExpressionNode::Name) || subject == 0 || resolved.expr_syms[id - 1] != subject -> false,
+        !|tside|::case_matches_subject(typed, variant, typed.expr_types[id - 1]) -> false,
+        !(|ir|::payload_for(program, owner, variant) in |ir|::SourceRecord::Fields) -> false,
+        _ -> {
+            retain(program, |ir|::FieldBound { owner: owner, sufficient_case: variant,.. });
+            true
+        }
+    }
+}
+
 public machine projection(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,

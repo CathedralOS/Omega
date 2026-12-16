@@ -211,12 +211,26 @@ public data LoweredCrashRoute [copy] {
 public const MAX_FIELD_BOUNDS: u64 = 128;
 public data FieldBound [copy] {
     owner: u32;
+    // A depth-zero obligation can hold on a particular case alone.
+    // This evidence establishes a default. It never authorizes a write.
+    sufficient_case: u32;
     offsets: [u32; 16];
     depth: u64;
     lower: bool;
     upper: bool;
     strict: bool;
     endpoint: u64;
+}
+
+// Establishing a field and restoring it after a write must agree at
+// both endpoints, including strict comparisons against zero.
+public machine field_range_holds(
+    bound: FieldBound,
+    low: i128,
+    high: i128
+) -> bool {
+    low >= 0 && low <= high && (!bound.lower || low > bound.endpoint || (!bound.strict && low == bound.endpoint)) && (!bound.upper || high < bound.endpoint
+        || (!bound.strict && high == bound.endpoint))
 }
 
 // Declaration handles are module-wide. Page-local member indices expire
@@ -306,6 +320,8 @@ public data LoweredProgram {
     progress: [MachineProgress; MAX_LOWERED_MACHINES];
     // The declaration page owns the default domain. Its field syntax
     // is no longer available when lowering a body from another file.
+    default_candidates: [u32; MAX_RECORD_SYMBOLS];
+    default_candidate_count: u64;
     zeroable_records: [bool; MAX_RECORD_SYMBOLS];
     machines: [LoweredMachine; MAX_LOWERED_MACHINES];
     machine_count: u32;
@@ -370,6 +386,7 @@ public machine requirement_id(
 public machine init_lowered_program(
     program: @mutable LoweredProgram
 ) {
+    program.default_candidate_count = 0;
     program.zeroable_records = zero_value::<[bool; MAX_RECORD_SYMBOLS]>();
     program.requirement_count = 0;
     program.service_closure_count = 0;
@@ -692,24 +709,35 @@ public machine can_zero_record(
     owner: u32
 ) -> bool {
     let id: u64 = owner as u64;
-    transition id > 0 && id <= program.zeroable_records.length && program.zeroable_records[id - 1] {
-        false -> false,
-        true ->
-            match record_for(program, owner) {
-                SourceRecord::Absent -> false,
-                SourceRecord::Fields { first, count } -> count > 0 && fields_fit(program, first, count),
-                SourceRecord::Cases { first, count } -> {
-                    let base: u64 = first as u64;
-                    let size: u64 = count as u64;
-                    transition size > 0 && base < program.case_count && size <= program.case_count - base && base < program.cases.length && size <= program.cases.length - base {
-                        false -> false,
-                        true -> {
-                            let active: SourceCase = program.cases[base];
-                            active.symbol != 0 && !active.explicit_identity && !active.has_retired && fields_fit(program, active.first, active.count)
-                        }
+    id > 0 && id <= program.zeroable_records.length && program.zeroable_records[id - 1] && default_fields(program, owner) in SourceRecord::Fields
+}
+
+public machine default_fields(
+    program: @LoweredProgram,
+    owner: u32
+) -> SourceRecord {
+    let layout: SourceRecord = record_for(program, owner);
+    transition layout {
+        SourceRecord::Absent -> SourceRecord::Absent,
+        SourceRecord::Fields { first, count } ->
+            match count > 0 && fields_fit(program, first, count) {
+                true -> layout,
+                false -> SourceRecord::Absent
+            },
+        SourceRecord::Cases { first, count } -> {
+            let base: u64 = first as u64;
+            let size: u64 = count as u64;
+            transition size > 0 && base < program.case_count && size <= program.case_count - base && base < program.cases.length && size <= program.cases.length - base {
+                false -> SourceRecord::Absent,
+                true -> {
+                    let active: SourceCase = program.cases[base];
+                    transition active.symbol != 0 && !active.explicit_identity && !active.has_retired && fields_fit(program, active.first, active.count) {
+                        true -> SourceRecord::Fields { first: active.first, count: active.count },
+                        false -> SourceRecord::Absent
                     }
                 }
             }
+        }
     }
 
     machine fields_fit(

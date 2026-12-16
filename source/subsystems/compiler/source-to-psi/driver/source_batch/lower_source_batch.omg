@@ -16,8 +16,8 @@ use driver/source_batch/resolve_source_batch.omg as resolve;
 use driver/source_batch/type_source_batch.omg as typing;
 use driver/source_batch/prepare_source_batch.omg as prepare;
 
-// The direct application path can publish plain records and explicit
-// cases. Case layout evidence does not grant a sum a default value.
+// A proved default only needs the active case. Explicit construction
+// requires a supported representation for every field and case.
 public machine direct_storage(
     roots: @|parser|::ParsedRootItems,
     index: u32,
@@ -28,13 +28,16 @@ public machine direct_storage(
 ) -> bool {
     let owner: u32 = |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index, |rside|::KIND_DATA);
     match item {
-        |records|::DataItem::Definition { definition } ->
-            |lpir|::can_zero_record(program, owner) || (|lpir|::record_for(program, owner) in |lpir|::SourceRecord::Cases && |record_storage|::plain_storage(
-                @roots.tables,
-                resolved,
-                typed,
-                definition
-            )),
+        |records|::DataItem::Definition { definition } -> {
+            let layout: bool = match |lpir|::record_for(program, owner) {
+                |lpir|::SourceRecord::Fields { first, count } ->
+                    count == definition.members.count && (first as u64) + (count as u64) <= program.field_count && program.field_count <= program.fields.length,
+                |lpir|::SourceRecord::Cases { first, count } ->
+                    count == definition.members.count && (first as u64) + (count as u64) <= program.case_count && program.case_count <= program.cases.length,
+                _ -> false
+            };
+            layout && |record_storage|::plain_storage(@roots.tables, resolved, typed, definition, false)
+        },
         _ -> false
     }
 }
@@ -61,6 +64,10 @@ machine emit(
     requires index <= roots.count && roots.count <= roots.items.length
     terminates by roots.count - index
 {
+    match index == 0 && pass in Pass::Machines && program.default_candidate_count > 0 && |lpir|::is_ok(program) {
+        true -> |record_storage|::close_defaults(typed, program),
+        false -> {}
+    };
     transition index < roots.count && |lpir|::is_ok(program) {
         false -> {},
         true -> {
@@ -71,7 +78,7 @@ machine emit(
                         |records|::DataItem::Definition { definition } -> {
                             let symbol: u32 = |typing|::lookup_root(resolved, symbols, index, |rside|::KIND_DATA);
                             |record_storage|::lower(@roots.tables, resolved, typed, prepared, definition, symbol, program);
-                            |record_storage|::retain_default(@roots.tables, resolved, typed, definition, symbol, program);
+                            let first_bound: u64 = program.field_bound_count;
                             match definition.requires_facts.count > 0 && |lpir|::is_ok(program) {
                                 true -> {
                                     let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
@@ -88,6 +95,7 @@ machine emit(
                                 },
                                 false -> {}
                             };
+                            |record_storage|::retain_default(@roots.tables, resolved, typed, definition, symbol, first_bound, program);
                         },
                         _ -> {}
                     },

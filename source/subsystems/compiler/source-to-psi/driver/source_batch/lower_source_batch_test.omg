@@ -188,6 +188,89 @@ public machine test_record_defaults_follow_the_declaring_page()
     check(!|checking|::is_admitted(@checked));
 }
 
+public machine test_default_dependencies_cross_source_pages()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    let bytes: @[u8] = "machine read() -> u64 { let root: Root; root.middle.leaf.value } data Root [copy] { middle: Middle; } data Middle [copy] { leaf: Leaf; } data Leaf [copy] { value: u64; }";
+    let split: u64 = 102;
+    check(split <= bytes.length);
+    mutable pair: PreparedPair;
+    prepare_pair(bytes, split, false, @mutable pair);
+    mutable program: |ir|::LoweredProgram;
+    check(lower_pair(bytes, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
+    check(program.default_candidate_count == 0 && program.locals[0].defaulted && program.insts[0].op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    check(|ir|::can_zero_record(@program, pair.bindings[0].root_syms[1]));
+    check(|ir|::can_zero_record(@program, pair.bindings[1].root_syms[0]));
+    check(|ir|::can_zero_record(@program, pair.bindings[1].root_syms[1]));
+    mutable checked: |verdict|::CheckedProgramVerdict;
+    |checking|::check_lowered_program(@program, @pair.typed, @mutable checked);
+    check(|checking|::is_admitted(@checked));
+}
+
+public machine test_default_dependencies_follow_the_active_payload()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let rows: @[u8] = "data Table [copy] { entries: [Entry; 4]; } data Entry [copy] { case Ready(item: Row); case Missing; } data Row [copy] { a: [u32; 2]; } machine new_table() -> Table { let table: Table; table }";
+    check(|envelope|::parse_through_check_text(rows, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted && work.lowered.insts[0].op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL);
+    let inactive: @[u8] = "data Entry [copy] { case Empty; case Full(item: Row); } data Row [copy] requires self.n > 0 { n: u64; } machine empty() -> Entry { let x: Entry; x }";
+    check(|envelope|::parse_through_check_text(inactive, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted);
+    let active: @[u8] = "data Entry [copy] { case Full(item: Row); case Empty; } data Row [copy] requires self.n > 0 { n: u64; } machine empty() -> Entry { let x: Entry; x }";
+    check(!(|envelope|::parse_through_check_text(active, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let constrained: @[u8] = "data Table [copy] { entries: [Row; 2]; } data Row [copy] requires self.n > 0 { n: u64; } machine fresh() -> Table { let x: Table; x }";
+    check(!(|envelope|::parse_through_check_text(constrained, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let empty: @[u8] = "data Table [copy] { entries: [Row; 0]; } data Row [copy] requires self.n > 0 { n: u64; } machine fresh() -> Table { let x: Table; x }";
+    check(|envelope|::parse_through_check_text(empty, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted);
+    let qualified: @[u8] = "domain u64::Positive requires self > 0; data Table [copy] { entries: [u64 in Positive; 2]; } machine fresh() -> Table { let x: Table; x }";
+    check(!(|envelope|::parse_through_check_text(qualified, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
+public machine test_first_case_can_establish_a_guarded_default()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let guarded: @[u8] = "data Place [copy] requires (self in Place::Parameter) || false { case Parameter(index: u64); case Field(index: u64, count: u64); } machine fresh() -> Place { let x: Place; x }";
+    check(|envelope|::parse_through_check_text(guarded, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted && work.lowered.field_bound_count == 1);
+    check(work.lowered.field_bounds[0].depth == 0 && work.lowered.field_bounds[0].sufficient_case != 0);
+    check(work.lowered.field_bounds[0].sufficient_case == work.lowered.cases[0].symbol);
+    let direct: @[u8] = "data Table [copy] { rows: [Place; 2]; } data Place [copy] requires self in Place::Parameter { case Parameter(index: u64); case Field; } machine fresh() -> Table { let x: Table; x }";
+    check(|envelope|::parse_through_check_text(direct, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted);
+    let other: @[u8] = "data Place [copy] requires (self in Place::Field) || false { case Parameter(index: u64); case Field; } machine fresh() -> Place { let x: Place; x }";
+    check(!(|envelope|::parse_through_check_text(other, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let extra: @[u8] = "data Place [copy] requires self in Place::Parameter, self in Place::Field { case Parameter(index: u64); case Field; } machine fresh() -> Place { let x: Place; x }";
+    check(!(|envelope|::parse_through_check_text(extra, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let residual: @[u8] = "data Place [copy] requires (self in Place::Parameter) && false { case Parameter(index: u64); case Field; } machine fresh() -> Place { let x: Place; x }";
+    check(!(|envelope|::parse_through_check_text(residual, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
+public machine test_default_bounds_and_restoration_agree()
+    satisfies LowerSourceBatchTests::run
+    crashes? Trap
+{
+    mutable work: |envelope|::Stage06Workspace;
+    let nested: @[u8] = "data Table [copy] { rows: [Row; 3]; } data Row [copy] requires count <= 8, used < 2 { count: u64; used: u64; } machine fresh() -> Table { let x: Table; x }";
+    check(|envelope|::parse_through_check_text(nested, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.field_bound_count == 2 && work.lowered.locals[0].defaulted);
+    let limit: @[u8] = "data Row [copy] requires self.count <= 2 { count: u64; } machine read() -> u64 { mutable row: Row; row.count = 2; row.count }";
+    check(|envelope|::parse_through_check_text(limit, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+    check(work.lowered.locals[0].defaulted);
+    let strict: @[u8] = "data Row [copy] requires self.count < 2 { count: u64; } machine read() -> u64 { mutable row: Row; row.count = 2; row.count }";
+    check(|envelope|::parse_through_check_text(strict, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
+    check(work.lowered.locals[0].defaulted);
+    let excluded: @[u8] = "data Row [copy] requires count <= 8, used > 0 { count: u64; used: u64; } machine read() -> u64 { let row: Row; row.count }";
+    check(!(|envelope|::parse_through_check_text(excluded, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+    let residual: @[u8] = "data Row [copy] requires count <= 8, used < count { count: u64; used: u64; } machine read() -> u64 { let row: Row; row.count }";
+    check(!(|envelope|::parse_through_check_text(residual, @mutable work) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_record_defaults_require_unqualified_fields()
     satisfies LowerSourceBatchTests::run
     crashes? Trap

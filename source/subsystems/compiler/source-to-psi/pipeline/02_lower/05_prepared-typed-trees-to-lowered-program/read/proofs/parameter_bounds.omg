@@ -80,7 +80,18 @@ machine visit(
                         }
                     }
                 },
-                _ -> false
+                |machines|::ProofFact::Membership { test } ->
+                    match owner {
+                        Target::Machine { .. } -> false,
+                        Target::Record { symbol, subject } -> {
+                            let value: |rel|::PageHandle = typed.fact_values[slot];
+                            match slot < typed.fact_targets.length && slot < resolved.fact_syms.length && value.arena_index == test.value.arena_index
+                                    && value.generation == test.value.generation && typed.fact_targets[slot] == resolved.fact_syms[slot] {
+                                true -> |data_bounds|::retain_membership(tables, resolved, typed, test, typed.fact_targets[slot], symbol, subject, program),
+                                false -> false
+                            }
+                        }
+                    }
             };
             match !complete {
                 true -> retain_residual(program, owner),
@@ -370,6 +381,11 @@ machine collect(
                             pending[b - 1] = true;
                             true
                         },
+                        expression.operator in |exprs|::BinaryOperator::Or ->
+                            match target {
+                                Target::Record { symbol, subject } -> |data_bounds|::retain_case(tables, resolved, typed, a - 1, symbol, subject, program),
+                                _ -> false
+                            },
                         _ -> {
                             let lhs: u64 = a - 1;
                             let rhs: u64 = b - 1;
@@ -388,6 +404,11 @@ machine collect(
                         }
                     }
                 },
+                |exprs|::ExpressionNode::Membership { .. } ->
+                    match target {
+                        Target::Record { symbol, subject } -> |data_bounds|::retain_case(tables, resolved, typed, id - 1, symbol, subject, program),
+                        _ -> false
+                    },
                 _ -> false
             }
         }
