@@ -765,6 +765,40 @@ pub fn publish_discovered_test_via_side_tables(
     Ok(std::sync::Arc::new(sealed))
 }
 
+/// One discovered test machine together with its sealed portable Psi artifact.
+#[derive(Clone)]
+pub struct SideTablePublishedTest {
+    pub test: SideTableDiscoveredTest,
+    pub psi: crate::PublishedPsi,
+}
+
+/// Discovers and publishes every matching concrete zero-parameter top-level test
+/// machine in `source` through Stages `02 -> 07` additive side-tables (zero
+/// `TypedTrees`). Fails closed if any matched test fails Stage 06 checking.
+pub fn compile_stage_tests_via_side_tables(
+    source: &crate::StageSource<'_>,
+    name_prefix: Option<&str>,
+    timings: &mut crate::CompileTimings,
+) -> Result<Vec<SideTablePublishedTest>, Vec<Diagnostic>> {
+    let discovered = discover_stage_tests_via_side_tables(source, name_prefix, timings)?;
+    let request = crate::driver::side_table_pipeline::SideTablePipelineRequest::from_stage_source(
+        source, None, timings,
+    )?;
+    let base_syntax = request.resolution.syntax;
+    let base_sources = request.resolution.sources;
+    let mut published = Vec::with_capacity(discovered.len());
+    for test in discovered {
+        let psi = publish_discovered_test_via_side_tables(
+            base_syntax.clone(),
+            base_sources.clone(),
+            &test.name,
+            timings,
+        )?;
+        published.push(SideTablePublishedTest { test, psi });
+    }
+    Ok(published)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -859,5 +893,81 @@ machine test_beta() -> u64 {
         .expect("publish discovered test via side tables");
         assert!(psi.semantic_bytes().starts_with(b"PSITERM\0"));
         assert!(!psi.view().module().machines.is_empty());
+    }
+
+    #[test]
+    fn compile_stage_tests_via_side_tables_publishes_valid_and_refuses_invalid() {
+        use crate::compile_product::ProductSourceInputs;
+        use semantic_vocabulary::source_selections::ProductTarget;
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        let make_stage = |source_text: &str| {
+            let mut files = crate::representations::source_inputs::SourceMap::default();
+            let root_id = files
+                .add_with_metadata(
+                    PathBuf::from("tests.omg"),
+                    source_text.to_owned(),
+                    PathBuf::from("."),
+                    None,
+                    source_admission::SourceOrigin::User,
+                )
+                .source_id;
+            let parsed =
+                crate::ParsedStageSources::parse(Arc::new(files), vec![root_id], Vec::new())
+                    .expect("parse test stage fixture");
+            crate::StageSource {
+                parsed: Box::new(parsed),
+                product: ProductSourceInputs {
+                    reach_policy: Default::default(),
+                    build_accounting: None,
+                    declaration_scope: None,
+                    build_host: ProductTarget::LinuxX86_64,
+                    targets: &[],
+                    realization_targets: &[],
+                    calling_targets: &[],
+                    subject: None,
+                    root_binding_requests: &[],
+                    policy: Default::default(),
+                    default_provider_selections: &[],
+                    native_bindings: Default::default(),
+                    optimizations: Default::default(),
+                    proof_index_expansion_terms: 64,
+                    automatic_discharge: crate::AutomaticDischargeMode::Default,
+                },
+            }
+        };
+
+        let valid_stage = make_stage(
+            "machine test_one() -> u64 { 1u64 }\n\
+             machine test_two() -> u64 { 2u64 }\n\
+             machine helper(x: u64) -> u64 { x }\n",
+        );
+        let published = super::compile_stage_tests_via_side_tables(
+            &valid_stage,
+            Some("test_"),
+            &mut crate::CompileTimings::default(),
+        )
+        .expect("valid stage tests must compile and seal via side tables");
+        let names: Vec<&str> = published
+            .iter()
+            .map(|entry| entry.test.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["test_one", "test_two"]);
+        assert!(
+            published
+                .iter()
+                .all(|entry| entry.psi.semantic_bytes().starts_with(b"PSITERM\0"))
+        );
+
+        // Fail-closed negative twin: invalid test contract must refuse compilation.
+        let invalid_stage =
+            make_stage("machine test_bad() -> u64 ensures result > 10u64 { 1u64 }\n");
+        let refusal = super::compile_stage_tests_via_side_tables(
+            &invalid_stage,
+            Some("test_"),
+            &mut crate::CompileTimings::default(),
+        );
+        assert!(refusal.is_err(), "invalid test machine must fail closed");
     }
 }
