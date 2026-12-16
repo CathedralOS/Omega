@@ -146,7 +146,14 @@ machine finish(
             transition checked {
                 |imports|::FileImportCheck::Valid -> {
                     resolve_root_operands(source, roots, pending);
-                    transition |qualifiers|::attach(source, generation, @mutable roots.imports[0..count], pending, @mutable roots.qualifiers) {
+                    transition |qualifiers|::attach(
+                            source,
+                            generation,
+                            @mutable roots.imports[0..count],
+                            @roots.members[..used],
+                            pending,
+                            @mutable roots.qualifiers
+                        ) {
                         true -> ParseResult::Complete,
                         false -> ParseResult::Incomplete
                     }

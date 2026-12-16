@@ -501,6 +501,67 @@ public machine test_root_paths_are_product_uses_only_at_their_own_offsets()
     check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
 }
 
+// The same model name appears as a parameter type and twice in a reflected
+// selection. Only the first occurrence requires a Build binding.
+public machine test_applied_reflection_preserves_each_file_qualifier_role()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use {omega}/language/core/types/reflect.omg as reflection; use {api}/types.omg as model; machine inspect(input: |model|::Visible) -> |reflection|::FieldInfo { |reflection|::field(|model|::Outcome::<[|model|::Visible; 2]>::Ready::value) }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.imports[0].qualifiers.count == 2 && file.roots.imports[1].qualifiers.count == 3);
+    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
+    check(file.roots.qualifiers.rows[3].role in |page|::FileQualifierRole::Description);
+    check(file.roots.qualifiers.rows[4].role in |page|::FileQualifierRole::Description);
+    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[1], 1));
+}
+
+public machine test_local_descriptions_defer_to_product_but_supplied_files_remain_visible()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use main.omg as app; use {api}/items.omg; machine f() { _ = | r | :: parameter(|app|::Scheduler::notify::provider); _ = |r|::field(|items|::T::value); _ = |r|::case_of(|app|::Result::Ok); } use {omega}/language/core/types/reflect.omg as r;";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.imports[0].qualifiers.count == 2 && file.roots.imports[1].qualifiers.count == 1);
+    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Description);
+    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Description);
+    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Description);
+    check(file.roots.qualifiers.rows[3].role in |page|::FileQualifierRole::Code);
+    check(|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 1));
+    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[1], 1));
+}
+
+public machine test_reflection_requires_the_installed_file_and_one_symbolic_argument()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use app.omg; use {omega}/language/core/types/reflect.omg as r; use {other}/language/core/types/reflect.omg as fake; machine f() { _ = |fake|::field(|app|::T::x); _ = |r|::field(|app|::get()); _ = |r|::field(|app|::T::x, 0); _ = |r|::other(|app|::T); }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.imports[0].qualifiers.count == 4);
+    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Code);
+    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Code);
+    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
+    check(file.roots.qualifiers.rows[3].role in |page|::FileQualifierRole::Code);
+    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 1));
+}
+
+public machine test_reflected_local_alias_still_loads_for_an_ordinary_call()
+    satisfies ImportTests::run
+    crashes? Trap
+{
+    mutable file: |syntax|::ParsedText;
+    let source: @[u8] = "use app.omg; use {omega}/language/core/types/reflect.omg; machine f(b: u64) { _ = |reflect|::field(|app|::T::x); _ = Build::service::<|app|::Output>(b); |app|::configure(b); }";
+    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.imports[0].qualifiers.count == 3);
+    check(file.roots.qualifiers.rows[0].role in |page|::FileQualifierRole::Description);
+    check(file.roots.qualifiers.rows[1].role in |page|::FileQualifierRole::Description);
+    check(file.roots.qualifiers.rows[2].role in |page|::FileQualifierRole::Code);
+    check(!|qualifiers|::product_only(@file.roots.qualifiers, file.roots.imports[0], 1));
+}
+
 public machine test_root_descriptions_and_invalid_calls_keep_host_imports()
     satisfies ImportTests::run
     crashes? Trap
