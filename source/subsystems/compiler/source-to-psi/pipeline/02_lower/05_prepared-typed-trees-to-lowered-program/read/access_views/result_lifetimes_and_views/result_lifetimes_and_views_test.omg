@@ -44,13 +44,13 @@ public machine test_region_resolution_and_storage_paths()
     };
 
     // Transitive substitution resolves p0 -> p1 -> fixed(7).
-    let res: |rl|::RegionResolveResult = |rl|::resolve_region(r_p0, @subs, 2u64);
+    let res: |rl|::RegionResolveResult = |rl|::resolve_region(r_p0, @subs[..], 2u64);
     assert_true(res.status == |rl|::rl_ok());
     assert_true(res.known);
     assert_true(|rl|::region_key_eq(res.region, r_fix));
 
     // Unresolved inference variable returns known=false.
-    let res_var: |rl|::RegionResolveResult = |rl|::resolve_region(r_var, @subs, 2u64);
+    let res_var: |rl|::RegionResolveResult = |rl|::resolve_region(r_var, @subs[..], 2u64);
     assert_true(res_var.status == |rl|::rl_ok());
     assert_true(!res_var.known);
 
@@ -68,7 +68,7 @@ public machine test_region_resolution_and_storage_paths()
         param_ordinal: 1u64,
         target: r_p0
     };
-    assert_true(|rl|::resolve_region(r_p0, @cyc, 2u64).status == |rl|::err_sub_cycle());
+    assert_true(|rl|::resolve_region(r_p0, @cyc[..], 2u64).status == |rl|::err_sub_cycle());
 
     // declared_storage_path preserves paths without FixedIndex and maps FixedIndex -> AllElements.
     let p_plain: |rl|::StructuralPath = |rl|::path_push(|rl|::empty_path(), |rl|::seg_field(), 3u64);
@@ -130,7 +130,7 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     regs[1u64] = r1;
 
     // Requirement mode allows BorrowingOpaque sibling while retaining Reference leaf.
-    let req_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types, 3u64, regs, 2u64, true, true);
+    let req_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types[..], 3u64, regs, 2u64, true, true);
     assert_true(req_sum.status == |rl|::rl_ok());
     assert_true(req_sum.known);
     assert_true(req_sum.saw_borrowing_opaque);
@@ -140,20 +140,20 @@ public machine test_frontier_records_borrowing_opaque_and_erased_lifetimes()
     assert_true(req_sum.members[0u64].path.seg_id[0u64] == 10u64);
 
     // Ordinary mode refuses BorrowingOpaque (known=false).
-    let ord_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types, 3u64, regs, 2u64, false, false);
+    let ord_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types[..], 3u64, regs, 2u64, false, false);
     assert_true(ord_sum.status == |rl|::rl_ok());
     assert_true(!ord_sum.known);
     assert_true(ord_sum.saw_borrowing_opaque);
 
     // Input mode (allow_rigid=true, allow_borrowing_opaque=false) records BorrowingOpaque as MutableBorrow.
-    let inp_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types, 3u64, regs, 2u64, false, true);
+    let inp_sum: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types[..], 3u64, regs, 2u64, false, true);
     assert_true(inp_sum.status == |rl|::rl_ok());
     assert_true(inp_sum.known);
     assert_true(inp_sum.member_count == 2u64);
     assert_true(inp_sum.members[1u64].access == |rl|::access_mutable());
 
     // Record with erased lifetime retains uncarried own region as SharedBorrow.
-    let erased_rec: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types, 4u64, regs, 1u64, false, false);
+    let erased_rec: |rl|::FrontierWalkResult = |rl|::walk_frontier(@types[..], 4u64, regs, 1u64, false, false);
     assert_true(erased_rec.status == |rl|::rl_ok());
     assert_true(erased_rec.known);
     assert_true(erased_rec.member_count == 1u64);
@@ -194,19 +194,19 @@ public machine test_declared_reference_outputs_and_anchors()
         path: |rl|::empty_path()
     };
 
-    let ok: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots, 1u64, @inputs, 2u64);
+    let ok: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots[..], 1u64, @inputs[..], 2u64);
     assert_true(ok.status == |rl|::rl_ok());
     assert_true(ok.count == 1u64);
     assert_true(ok.outputs[0u64].dep_count == 1u64);
 
     // Without readable anchor (only WriteOnlyBorrow stored slot), fails closed.
-    let no_anchor: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots, 1u64, @inputs, 1u64);
+    let no_anchor: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots[..], 1u64, @inputs[..], 1u64);
     assert_true(no_anchor.status == |rl|::err_no_readable_anchor());
 
     // Duplicate stored lifetime for same family path fails with err_no_unique_lifetime.
     mutable dup_inputs: [|rl|::InputDependency; 8] = inputs;
     dup_inputs[1u64] = inputs[0u64];
-    let dup: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots, 1u64, @dup_inputs, 2u64);
+    let dup: |rl|::RefOutputsResult = |rl|::declared_reference_outputs(@slots[..], 1u64, @dup_inputs[..], 2u64);
     assert_true(dup.status == |rl|::err_no_unique_lifetime());
 }
 

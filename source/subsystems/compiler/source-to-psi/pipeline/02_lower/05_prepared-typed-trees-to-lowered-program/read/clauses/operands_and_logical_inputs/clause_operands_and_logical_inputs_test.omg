@@ -34,7 +34,7 @@ public machine test_formal_operand_and_envelope_rules()
     };
 
     // Rigid by-value formal resolves as Formal operand.
-    let r0: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots, 3u64, 10u64, 100u64, true, false, false);
+    let r0: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots[..], 3u64, 10u64, 100u64, true, false, false);
     match (r0.status == |op|::op_ok()) && (r0.position == 0u64) && (r0.emitted_kind == |op|::operand_formal()) {
         true -> {},
         false -> {
@@ -43,8 +43,8 @@ public machine test_formal_operand_and_envelope_rules()
     };
 
     // Shared borrowed formal dereferenced resolves as Input; mutable borrow is unserved.
-    let r1: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots, 3u64, 11u64, 200u64, false, false, true);
-    let r2: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots, 3u64, 12u64, 200u64, false, false, true);
+    let r1: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots[..], 3u64, 11u64, 200u64, false, false, true);
+    let r2: |op|::FormalResolveResult = |op|::resolve_formal_operand(@slots[..], 3u64, 12u64, 200u64, false, false, true);
     match (r1.status == |op|::op_ok()) && (r1.emitted_kind == |op|::operand_input()) && (r2.status == |op|::op_unserved()) {
         true -> {},
         false -> {
@@ -93,7 +93,7 @@ public machine test_struct_literal_and_applied_op_dedup()
     authored[0u64] = |op|::AuthoredField { field_pos: 1u64, belongs_to_case: true, term_id: 44u64 };
     authored[1u64] = |op|::AuthoredField { field_pos: 0u64, belongs_to_case: true, term_id: 33u64 };
     mutable out_terms: [u64; 8];
-    let lit_ok: |op|::StructLiteralResult = |op|::lower_clause_struct_literal(false, false, 2u64, @authored, 2u64, @mutable out_terms);
+    let lit_ok: |op|::StructLiteralResult = |op|::lower_clause_struct_literal(false, false, 2u64, @authored[..], 2u64, @mutable out_terms[..]);
     match (lit_ok.status == |op|::op_ok()) && (lit_ok.filled_count == 2u64) && (out_terms[0u64] == 33u64) && (out_terms[1u64] == 44u64) {
         true -> {},
         false -> {
@@ -103,7 +103,7 @@ public machine test_struct_literal_and_applied_op_dedup()
 
     // Duplicate field must reject with code 11.
     authored[1u64] = |op|::AuthoredField { field_pos: 1u64, belongs_to_case: true, term_id: 55u64 };
-    let lit_dup: |op|::StructLiteralResult = |op|::lower_clause_struct_literal(false, false, 2u64, @authored, 2u64, @mutable out_terms);
+    let lit_dup: |op|::StructLiteralResult = |op|::lower_clause_struct_literal(false, false, 2u64, @authored[..], 2u64, @mutable out_terms[..]);
     match (lit_dup.status == |op|::op_reject()) && (lit_dup.error_code == 11u64) {
         true -> {},
         false -> {
@@ -122,8 +122,8 @@ public machine test_struct_literal_and_applied_op_dedup()
         dom0: 1u64,
         dom1: 1u64
     };
-    let d1: |op|::DedupResult = |op|::record_applied_identity_op(@mutable op_table, @mutable op_count, rec);
-    let d2: |op|::DedupResult = |op|::record_applied_identity_op(@mutable op_table, @mutable op_count, rec);
+    let d1: |op|::DedupResult = |op|::record_applied_identity_op(@mutable op_table[..], @mutable op_count, rec);
+    let d2: |op|::DedupResult = |op|::record_applied_identity_op(@mutable op_table[..], @mutable op_count, rec);
     match d1.inserted && !d2.inserted && (d2.total_count == 1u64) {
         true -> {},
         false -> {
@@ -155,9 +155,9 @@ public machine test_logical_subject_path_and_domain_validation()
     };
     // Querying prefix (100.10) matches descendant leaf mutability via fallback theory.
     let res: |inp|::ResolvedSubject = |inp|::resolve_subject_path(
-        @origins,
+        @origins[..],
         1u64,
-        @leaves,
+        @leaves[..],
         1u64,
         |inp|::SubjectPathQuery {
             root: 100u64,
@@ -192,7 +192,7 @@ public machine test_logical_subject_path_and_domain_validation()
             issuance: |inp|::issuance_only(),
             has_non_predicate_theory: false
         },
-        @expanding,
+        @expanding[..],
         1u64
     );
     let nom_ok: |inp|::DomainCheckResult = |inp|::validate_domain_constraint(
@@ -210,7 +210,7 @@ public machine test_logical_subject_path_and_domain_validation()
             issuance: |inp|::issuance_only(),
             has_non_predicate_theory: false
         },
-        @expanding,
+        @expanding[..],
         1u64
     );
     match (cyc.status == |inp|::inp_reject()) && (nom_ok.status == |inp|::inp_ok()) && nom_ok.is_nominal {
@@ -233,13 +233,13 @@ public machine test_projected_arrival_validation()
     mutable proj_ok: [|inp|::ProjectionEntry; 8];
     proj_ok[0u64] = |inp|::ProjectionEntry { ordinal: 0u64, symbol: 10u64 };
     proj_ok[1u64] = |inp|::ProjectionEntry { ordinal: 2u64, symbol: 30u64 };
-    let v_ok: |inp|::ArrivalValidateResult = |inp|::validate_projected_arrival_projection(@req_syms, 3u64, @proj_ok, 2u64);
+    let v_ok: |inp|::ArrivalValidateResult = |inp|::validate_projected_arrival_projection(@req_syms[..], 3u64, @proj_ok[..], 2u64);
 
     // Non-increasing ordinal must fail closed with ForeignIdentity.
     mutable proj_bad: [|inp|::ProjectionEntry; 8];
     proj_bad[0u64] = |inp|::ProjectionEntry { ordinal: 2u64, symbol: 30u64 };
     proj_bad[1u64] = |inp|::ProjectionEntry { ordinal: 1u64, symbol: 20u64 };
-    let v_bad: |inp|::ArrivalValidateResult = |inp|::validate_projected_arrival_projection(@req_syms, 3u64, @proj_bad, 2u64);
+    let v_bad: |inp|::ArrivalValidateResult = |inp|::validate_projected_arrival_projection(@req_syms[..], 3u64, @proj_bad[..], 2u64);
 
     match (v_ok.status == |inp|::inp_ok()) && (v_ok.matched_count == 2u64) && (v_bad.status == |inp|::inp_foreign_identity()) {
         true -> {},
@@ -286,7 +286,7 @@ public machine test_mathematical_prefix_validation()
         required_result_type: 200u64,
         required_param_count: 1u64
     };
-    let ok: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(base_input, @formals, @required_params, @mutable out_domains);
+    let ok: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(base_input, @formals[..], @required_params[..], @mutable out_domains[..]);
     match ok.matched && (ok.status == |op|::op_ok()) && (ok.supplied_count == 2u64) && (ok.remaining_count == 1u64) && (out_domains[0u64] == 100u64)
             && (out_domains[1u64] == 101u64) {
         true -> {},
@@ -302,9 +302,9 @@ public machine test_mathematical_prefix_validation()
     mutable res_types: [u64; 8];
     res_types[0u64] = 100u64;
     res_types[1u64] = 101u64;
-    let body_ok: u64 = |op|::validate_mathematical_prefix_body_args(@out_domains, @has_res, @res_types, 2u64);
+    let body_ok: u64 = |op|::validate_mathematical_prefix_body_args(@out_domains[..], @has_res[..], @res_types[..], 2u64);
     res_types[1u64] = 999u64;
-    let body_bad: u64 = |op|::validate_mathematical_prefix_body_args(@out_domains, @has_res, @res_types, 2u64);
+    let body_bad: u64 = |op|::validate_mathematical_prefix_body_args(@out_domains[..], @has_res[..], @res_types[..], 2u64);
     match (body_ok == |op|::op_ok()) && (body_bad == |op|::op_reject()) {
         true -> {},
         false -> {
@@ -337,9 +337,9 @@ public machine test_mathematical_prefix_validation()
             required_result_type: 200u64,
             required_param_count: 1u64
         },
-        @formals,
-        @required_params,
-        @mutable out_domains
+        @formals[..],
+        @required_params[..],
+        @mutable out_domains[..]
     );
     match !non_math.matched && (non_math.status == |op|::op_ok()) {
         true -> {},
@@ -350,11 +350,11 @@ public machine test_mathematical_prefix_validation()
 
     // Incompatible remaining domain type rejects with code 37.
     required_params[0u64] = 999u64;
-    let bad_sig: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(base_input, @formals, @required_params, @mutable out_domains);
+    let bad_sig: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(base_input, @formals[..], @required_params[..], @mutable out_domains[..]);
     // Dependent supplied parameter returns op_unserved with code 35.
     required_params[0u64] = 102u64;
     formals[0u64] = |op|::MathFormalParam { is_ordinary: false, value_type: 100u64 };
-    let dep_sup: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(base_input, @formals, @required_params, @mutable out_domains);
+    let dep_sup: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(base_input, @formals[..], @required_params[..], @mutable out_domains[..]);
     // Fully saturated application (remaining == 0) rejects with code 37.
     formals[0u64] = |op|::MathFormalParam { is_ordinary: true, value_type: 100u64 };
     let full_sat: |op|::MathPrefixResult = |op|::validate_mathematical_prefix(
@@ -381,9 +381,9 @@ public machine test_mathematical_prefix_validation()
             required_result_type: 200u64,
             required_param_count: 0u64
         },
-        @formals,
-        @required_params,
-        @mutable out_domains
+        @formals[..],
+        @required_params[..],
+        @mutable out_domains[..]
     );
     match bad_sig.matched && (bad_sig.status == |op|::op_reject()) && (bad_sig.error_code == 37u64) && dep_sup.matched && (dep_sup.status == |op|::op_unserved())
             && (dep_sup.error_code == 35u64) && full_sat.matched && (full_sat.status == |op|::op_reject()) && (full_sat.error_code == 37u64) {

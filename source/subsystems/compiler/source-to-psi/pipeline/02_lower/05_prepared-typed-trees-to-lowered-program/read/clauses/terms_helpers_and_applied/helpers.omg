@@ -162,21 +162,21 @@ public machine unpack_untyped_array_index(
 }
 
 machine step_formation_stack(
-    nodes: @[FormationNode; 16],
+    nodes: @[FormationNode],
     node_count: u64,
-    stack: @mutable [u64; 16],
+    stack: @mutable [u64],
     top: @mutable u64,
     retained: @mutable u64,
     status: @mutable u64
 ) -> bool {
     let cur_top: u64 = $top;
-    match cur_top > 0u64 && cur_top <= 16u64 {
+    match cur_top > 0u64 && cur_top <= stack.length {
         false -> false,
         true -> {
             let idx: u64 = cur_top - 1u64;
             let nid: u64 = stack[idx];
             $top = idx;
-            match nid < node_count && nid < 16u64 {
+            match nid < node_count && nid < nodes.length {
                 false -> {
                     $status = hlp_err_unformed_element();
                     false
@@ -203,14 +203,14 @@ machine step_formation_stack(
                                             match n.child_count == 0u64 {
                                                 true -> true,
                                                 false ->
-                                                    match n.child_count == 1u64 && idx < 16u64 {
+                                                    match n.child_count == 1u64 && idx < stack.length {
                                                         true -> {
                                                             stack[idx] = n.child0;
                                                             $top = idx + 1u64;
                                                             true
                                                         },
                                                         false ->
-                                                            match n.child_count == 2u64 && idx < 15u64 {
+                                                            match n.child_count == 2u64 && stack.length >= 2u64 && idx < stack.length - 1u64 {
                                                                 true -> {
                                                                     stack[idx] = n.child0;
                                                                     stack[idx + 1u64] = n.child1;
@@ -239,9 +239,9 @@ machine step_formation_stack(
 }
 
 machine formation_stack_loop(
-    nodes: @[FormationNode; 16],
+    nodes: @[FormationNode],
     node_count: u64,
-    stack: @mutable [u64; 16],
+    stack: @mutable [u64],
     top: @mutable u64,
     retained: @mutable u64,
     status: @mutable u64,
@@ -268,11 +268,11 @@ machine formation_stack_loop(
 // Fast-path formation retention: handles non-Constructed Scalar/Place terms
 // directly without allocating a traversal stack.
 public machine retain_formation_terms(
-    nodes: @[FormationNode; 16],
+    nodes: @[FormationNode],
     node_count: u64,
     root: u64
 ) -> FormationResult {
-    match root < node_count && root < 16u64 {
+    match root < node_count && root < nodes.length {
         false -> FormationResult {
                 status: hlp_err_unformed_element(),
                 retained_scalars: 0u64,
@@ -306,7 +306,7 @@ public machine retain_formation_terms(
                                     mutable top: u64 = 1u64;
                                     mutable retained: u64 = 0u64;
                                     mutable status: u64 = hlp_ok();
-                                    _ = formation_stack_loop(nodes, node_count, @mutable stack, @mutable top, @mutable retained, @mutable status, 0u64);
+                                    _ = formation_stack_loop(nodes, node_count, @mutable stack[..], @mutable top, @mutable retained, @mutable status, 0u64);
                                     FormationResult {
                                         status: status,
                                         retained_scalars: retained,
@@ -321,14 +321,14 @@ public machine retain_formation_terms(
 }
 
 machine all_crash_guards_false_loop(
-    guards: @[bool; 4],
+    guards: @[bool],
     count: u64,
     idx: u64
 ) -> bool
-    requires idx <= 4u64
-    terminates by 4u64 - idx
+    requires idx <= guards.length
+    terminates by guards.length - idx
 {
-    match idx < count && idx < 4u64 {
+    match idx < count && idx < guards.length {
         true ->
             match guards[idx] {
                 true -> all_crash_guards_false_loop(guards, count, idx + 1u64),
@@ -357,7 +357,7 @@ public machine plan_within_clause_call(
                 skipped_remap: skipped_remap
             },
         false ->
-            match all_crash_guards_false_loop(@input.crash_guards_false, input.crash_guard_count, 0u64) {
+            match all_crash_guards_false_loop(@input.crash_guards_false[..], input.crash_guard_count, 0u64) {
                 false ->
                     WithinClauseCallResult {
                         status: hlp_err_crash_guard_open(),
