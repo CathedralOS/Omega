@@ -176,7 +176,6 @@ impl Program<'_> {
             || !machine.owned_data.is_empty()
             || !machine.declared_type_equations.is_empty()
             || machine.structural_type_equations_pending
-            || machine.lexical_region_origin.is_some()
             || machine.body_status != crate::source_state::machine::MachineBodyStatus::Complete
             || machine.purpose != crate::source_state::machine::MachinePurpose::Runtime
             || machine.generic_data_template.is_valid()

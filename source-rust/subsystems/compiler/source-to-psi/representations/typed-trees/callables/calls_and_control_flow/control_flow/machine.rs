@@ -31,16 +31,8 @@ impl MachinePurpose {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
-pub struct LexicalRegionOrigin {
-    pub machine: SymbolHandle,
-    pub state: SymbolHandle,
-    pub arguments: HandleSpan<ExpressionHandle>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct Machine {
-    pub lexical_region_origin: Option<LexicalRegionOrigin>,
     pub assembly_target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     pub symbol: SymbolHandle,
     pub name: Identifier,
@@ -125,7 +117,6 @@ impl Machine {
 impl Default for Machine {
     fn default() -> Self {
         Self {
-            lexical_region_origin: None,
             assembly_target_requirement:
                 language_core::inline_assembly::AsmTargetApplicability::Any,
             symbol: SymbolHandle::invalid(),

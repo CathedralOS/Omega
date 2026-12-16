@@ -1882,7 +1882,6 @@ fn normalized_schema(
     // Exhaust the header so a new Machine field requires a deliberate schema
     // decision. Source coordinates and body storage do not change a signature.
     let Machine {
-        lexical_region_origin,
         assembly_target_requirement,
         symbol,
         name: _,
@@ -1921,7 +1920,6 @@ fn normalized_schema(
         states: _,
     } = machine;
     if purpose.is_active_case_visitor()
-        || lexical_region_origin.is_some()
         || attached_data.is_some()
         || attached_data_symbol.is_valid()
         || attached_domain_symbol.is_valid()

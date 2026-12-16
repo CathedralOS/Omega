@@ -1206,7 +1206,6 @@ pub(crate) fn reject_duplicate_result_overloads(program: &TypedTrees) -> Result<
         if !program.symbols.symbol_source_is_selected(machine.symbol)
             || machine.spelling.is_some()
             || machine.has_data_owner()
-            || machine.lexical_region_origin.is_some()
             || program
                 .symbols
                 .get(machine.symbol)

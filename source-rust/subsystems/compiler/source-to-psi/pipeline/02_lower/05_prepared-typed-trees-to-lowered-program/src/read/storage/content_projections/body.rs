@@ -74,7 +74,6 @@ impl Program<'_> {
             || machine.suspends
             || machine.blocks
             || machine.spelling.is_some()
-            || machine.lexical_region_origin.is_some()
             || machine.service_reach_is_installation_bound
             || machine.service_reach_row.0 != 0
                 && !crate::read::services::finite_reach(typed, id, machine.service_reach_row)?
