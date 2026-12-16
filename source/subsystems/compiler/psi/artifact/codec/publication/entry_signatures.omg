@@ -264,3 +264,96 @@ machine parameters(
         }
     }
 }
+
+// A schema keeps its two references in local order. ABI definitions are
+// shared across schemas and must be written in ascending signature order.
+public data Catalog {
+    count: u64;
+    rows: [Signature; 256];
+}
+
+public machine include_pair(
+    catalog: @mutable Catalog,
+    pool: @[u8],
+    pair: Pair
+) -> bool {
+    pair.first.id != 0 && pair.first.id < pair.second.id && pair.first.physical != pair.second.physical && include(catalog, pool, pair.first, 0)
+        && include(catalog, pool, pair.second, 0)
+}
+
+machine include(
+    catalog: @mutable Catalog,
+    pool: @[u8],
+    key: Signature,
+    slot: u64
+) -> bool
+    requires slot <= 256
+    terminates by 256 - slot
+{
+    transition {
+        slot >= catalog.rows.length || catalog.count > catalog.rows.length -> false,
+        slot == catalog.count -> {
+            catalog.rows[slot] = key;
+            catalog.count = slot + 1;
+            true
+        },
+        _ -> {
+            let current: Signature = catalog.rows[slot];
+            transition {
+                current.id == key.id -> agrees(pool, current, key),
+                current.id < key.id -> include(catalog, pool, key, slot + 1),
+                _ -> {
+                    catalog.rows[slot] = key;
+                    include(catalog, pool, current, slot + 1)
+                }
+            }
+        }
+    }
+}
+
+// An ID identifies the declaration and receiver. Reject disagreement in
+// their checked layouts even when the two declarations have the same ID.
+machine agrees(
+    pool: @[u8],
+    left: Signature,
+    right: Signature
+) -> bool {
+    left.physical == right.physical && left.checked_extent == right.checked_extent && left.parameter_count == right.parameter_count && same(
+        pool,
+        left.requirement,
+        right.requirement
+    ) && same(pool, left.application, right.application) && ((left.result_type.len == 0 && right.result_type.len == 0) || same(
+        pool,
+        left.result_type,
+        right.result_type
+    )) && parameters_agree(pool, left, right, 0)
+}
+
+machine parameters_agree(
+    pool: @[u8],
+    left: Signature,
+    right: Signature,
+    ordinal: u64
+) -> bool
+    requires ordinal <= 4
+    terminates by 4 - ordinal
+{
+    transition {
+        ordinal == left.parameter_count -> true,
+        ordinal >= 4 -> false,
+        _ ->
+            left.parameters[ordinal].identity == right.parameters[ordinal].identity && same(
+                pool,
+                left.parameters[ordinal].type_name,
+                right.parameters[ordinal].type_name
+            ) && parameters_agree(pool, left, right, ordinal + 1)
+    }
+}
+
+machine same(
+    pool: @[u8],
+    left: |wire|::ByteSpan,
+    right: |wire|::ByteSpan
+) -> bool {
+    left.len != 0 && left.len == right.len && |wire|::spans_equal_loop(pool, left.start, right.start, left.len)
+}
