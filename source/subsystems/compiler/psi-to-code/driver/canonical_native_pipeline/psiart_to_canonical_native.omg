@@ -404,12 +404,20 @@ machine lower_arith_scalar_op(
         |structural|::OP_EXACT_INTEGER_SUBTRACT -> |abstract_ir|::ADMIT_OP_SUB,
         |scalar_body|::WRAPPING_INTEGER_SUBTRACT -> |abstract_ir|::ADMIT_OP_SUB,
         |scalar_body|::SATURATING_INTEGER_SUBTRACT -> |abstract_ir|::ADMIT_OP_SUB,
+        |structural|::OP_EXACT_INTEGER_DIVIDE -> |abstract_ir|::ADMIT_OP_DIV,
+        |structural|::OP_WRAPPING_INTEGER_DIVIDE -> |abstract_ir|::ADMIT_OP_DIV,
+        |structural|::OP_SATURATING_INTEGER_DIVIDE -> |abstract_ir|::ADMIT_OP_DIV,
+        |structural|::OP_EXACT_INTEGER_REMAINDER -> |abstract_ir|::ADMIT_OP_REM,
+        |structural|::OP_WRAPPING_INTEGER_REMAINDER -> |abstract_ir|::ADMIT_OP_REM,
+        |structural|::OP_SATURATING_INTEGER_REMAINDER -> |abstract_ir|::ADMIT_OP_REM,
         _ -> |abstract_ir|::ADMIT_OP_MUL
     };
-    let is_sat: bool = op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY;
+    // All quotients and remainders need evidence for the divisor. The
+    // obligation alone says nothing about how overflow must behave.
     let policy: u8 = match {
-        is_sat -> |integer|::OVERFLOW_SATURATING,
-        op.obligation != 0 -> |integer|::OVERFLOW_EXACT,
+        op_kind >= |structural|::OP_EXACT_INTEGER_ADD && op_kind <= |structural|::OP_EXACT_INTEGER_REMAINDER -> |integer|::OVERFLOW_EXACT,
+        op_kind == |scalar_body|::SATURATING_INTEGER_ADD || op_kind == |scalar_body|::SATURATING_INTEGER_SUBTRACT || op_kind == |scalar_body|::SATURATING_INTEGER_MULTIPLY || op_kind == |structural|::OP_SATURATING_INTEGER_DIVIDE || op_kind == |structural|::OP_SATURATING_INTEGER_REMAINDER ->
+            |integer|::OVERFLOW_SATURATING,
         _ -> |integer|::OVERFLOW_WRAPPING
     };
     let normalize: bool = policy == |integer|::OVERFLOW_WRAPPING && res_ty.width != 64;
@@ -942,7 +950,7 @@ machine lower_one_scalar_op(
                     }
                 }
             },
-        (op_kind >= |scalar_body|::WRAPPING_INTEGER_ADD && op_kind <= |scalar_body|::SATURATING_INTEGER_MULTIPLY) || (op_kind >= |structural|::OP_EXACT_INTEGER_ADD && op_kind <= |structural|::OP_EXACT_INTEGER_MULTIPLY) ->
+        (op_kind >= |scalar_body|::WRAPPING_INTEGER_ADD && op_kind <= |scalar_body|::SATURATING_INTEGER_MULTIPLY) || (op_kind >= |structural|::OP_EXACT_INTEGER_ADD && op_kind <= |structural|::OP_SATURATING_INTEGER_REMAINDER) ->
             lower_arith_scalar_op(op, dest_cursor, next_temp_vreg, out_input),
         op_kind == |scalar_body|::BOOLEAN_NOT || op_kind == |scalar_body|::INTEGER_BITWISE_NOT ->
             lower_not_scalar_op(op, dest_cursor, next_temp_vreg, out_input),
