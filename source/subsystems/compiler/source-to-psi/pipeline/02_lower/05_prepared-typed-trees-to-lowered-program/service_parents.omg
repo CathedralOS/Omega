@@ -45,7 +45,8 @@ machine add(
 }
 
 // read/supply/subjects.rs and traits.rs::claim_boundary_trait. The
-// installed Build prelude is a dependency, not a source subject.
+// installed prelude and seeded symbols have no source declaration.
+// A referenced service still enters through its contract or call.
 machine add_subjects(
     graph: @mutable Graph,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -58,8 +59,9 @@ machine add_subjects(
         n > resolved.symbol_kind.length -> false,
         _ -> {
             let i: u64 = n - 1;
-            let closed: bool = resolved.symbol_is_boundary_trait[i] && resolved.symbol_kind[i] == |symbols|::KIND_TRAIT && resolved.symbol_parent[i] == |symbols|::ROOT_SYMBOL
-                && resolved.type_parameters[i].count == 0 && resolved.generic_binders[i].lifetimes == 0 && !resolved.has_applied_boundary_parent[i];
+            let closed: bool = resolved.symbol_decl_index[i] != |symbols|::NO_ROOT_DECLARATION && resolved.symbol_is_boundary_trait[i] && resolved.symbol_kind[i] == |symbols|::KIND_TRAIT
+                && resolved.symbol_parent[i] == |symbols|::ROOT_SYMBOL && resolved.type_parameters[i].count == 0 && resolved.generic_binders[i].lifetimes == 0
+                && !resolved.has_applied_boundary_parent[i];
             transition {
                 closed && !add(graph, n) -> false,
                 _ -> add_subjects(graph, resolved, n - 1)
@@ -320,7 +322,6 @@ public machine close(
     graph.used = 0;
     transition {
         !add_subjects(@mutable graph, resolved, resolved.symbol_count as u64) -> false,
-        resolved.boundary_parent_count == 0 && graph.count == 0 && program.requirement_count == 0 && typed.selection_count == 0 -> true,
         !add_rows(@mutable graph, @program.requirement_reach, program.requirement_count) -> false,
         !add_rows(@mutable graph, @program.reach, n) || !add_rows(@mutable graph, @program.entries, n) -> false,
         (resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(@mutable graph, typed, @program.insts[..], program.inst_count as u64) ->
