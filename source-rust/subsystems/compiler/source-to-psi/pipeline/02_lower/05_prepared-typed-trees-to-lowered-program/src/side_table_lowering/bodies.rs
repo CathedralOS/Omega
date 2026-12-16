@@ -4181,8 +4181,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if names.is_empty() && !self.spec_type_args.is_empty() {
                     // Nested machine inside a generic enclosing machine inherits its parent's
                     // type parameters when specialized.
-                    fn contains_nested<'a>(
-                        syntax: &'a syntax_trees::SyntaxTrees,
+                    fn contains_nested(
+                        syntax: &syntax_trees::SyntaxTrees,
                         machine: &syntax_trees::item::Machine,
                         target: syntax_trees::item::ItemHandle,
                     ) -> bool {
