@@ -168,29 +168,32 @@ public machine test_boundary_requirements_admit_ensures_and_plain_generics_while
     |typing|::type_resolved_file(source, @page.roots, @resolved, @mutable typed);
     check(|types|::is_ok(@typed));
 
-    // Positives: provider-only `ensures` and plain un-bounded type parameters are admitted.
-    check_boundary_owner(@resolved, @typed, "Guaranteed", 0, true);
-    check_boundary_owner(@resolved, @typed, "GenericMark", 1, true);
+    // Positives: provider-only `ensures`, plain un-bounded type parameters, and
+    // unconditional `crashes? Trap` (verified by Stage 06 `OP_BOUNDARY_CALL`) are admitted.
+    check_boundary_owner(@resolved, @typed, "Guaranteed", 0, true, 0u8);
+    check_boundary_owner(@resolved, @typed, "GenericMark", 1, true, 0u8);
+    check_boundary_owner(@resolved, @typed, "Crashing", 3, true, |types|::BOUNDARY_CRASH_TRAP);
 
-    // Fail-closed negative twins: caller obligations (`requires`, `crashes?`), non-plain
+    // Fail-closed negative twins: unchecked caller obligations (`requires`), non-plain
     // const generics, and combined `requires` + `ensures` stay refused.
-    check_boundary_owner(@resolved, @typed, "Preconditioned", 2, false);
-    check_boundary_owner(@resolved, @typed, "Crashing", 3, false);
-    check_boundary_owner(@resolved, @typed, "ConstGeneric", 4, false);
-    check_boundary_owner(@resolved, @typed, "BothClauses", 5, false);
+    check_boundary_owner(@resolved, @typed, "Preconditioned", 2, false, 0u8);
+    check_boundary_owner(@resolved, @typed, "ConstGeneric", 4, false, 0u8);
+    check_boundary_owner(@resolved, @typed, "BothClauses", 5, false, 0u8);
 
     machine check_boundary_owner(
         resolved: @|side|::ResolvedSyntaxSideTable,
         typed: @|types|::TypedSyntaxSideTable,
         name: @[u8],
         ordinal: u32,
-        expected: bool
+        expected: bool,
+        expected_crash: u8
     )
         crashes? Trap
     {
         let owner: u32 = |side|::find_child_by_name_and_kind(resolved, |side|::ROOT_SYMBOL, |side|::lookup_name_id(@resolved.names, name), |side|::KIND_TRAIT);
         let member: u32 = |side|::find_child_by_decl_and_kind(resolved, owner, ordinal, |side|::KIND_STATE);
-        check(owner != 0 && member > 0 && (member as u64) <= typed.sym_types.length);
+        check(owner != 0 && member > 0 && (member as u64) <= typed.sym_types.length && (member as u64) <= typed.boundary_crashes.length);
         check((|types|::boundary_signature(typed, member) != |types|::TYPE_NONE) == expected);
+        check(typed.boundary_crashes[(member - 1) as u64] == expected_crash);
     }
 }

@@ -237,13 +237,20 @@ machine type_signatures(
                     true -> {
                         |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, roots.signatures.items[slot], symbol, typed);
                         let id: u64 = symbol as u64;
-                        match boundary && id > 0 && id <= typed.boundary_owner.length && supported_requirement(
-                                roots,
-                                roots.signatures.items[slot],
-                                resolved.generic_binders[id - 1].plain_types && !resolved.generic_binders[id - 1].bounded
-                            ) {
+                        match boundary && id > 0 && id <= typed.boundary_owner.length && id <= typed.boundary_crashes.length {
                             true -> {
-                                typed.boundary_owner[id - 1] = owner;
+                                let crash_mask: u8 = supported_requirement_crash_mask(
+                                    roots,
+                                    roots.signatures.items[slot],
+                                    resolved.generic_binders[id - 1].plain_types && !resolved.generic_binders[id - 1].bounded
+                                );
+                                match crash_mask != 255u8 {
+                                    true -> {
+                                        typed.boundary_owner[id - 1] = owner;
+                                        typed.boundary_crashes[id - 1] = crash_mask;
+                                    },
+                                    false -> {}
+                                };
                             },
                             false -> {}
                         };
@@ -254,28 +261,31 @@ machine type_signatures(
         }
     }
 
-    // Other completions, caller obligations (`requires`, `crashes`, `invokes`,
-    // installation-bound reaches) and erased arguments need their own
-    // invocation evidence. Never discard those by preparing a plain call.
-    // Plain un-bounded type parameters and provider-only `ensures` clauses
-    // impose no unchecked caller obligation and are safe to admit.
-    machine supported_requirement(
+    // Other completions, unchecked caller obligations (`requires`, `invokes`,
+    // installation-bound reaches, conditional crashes) and erased arguments
+    // need their own invocation evidence. Never discard those by preparing a
+    // plain call. Plain un-bounded type parameters, provider-only `ensures`,
+    // and unconditional `Trap`/`Abort` crash clauses (verified by Stage 06 at
+    // every `OP_BOUNDARY_CALL` site) are safe to admit.
+    // Returns `255u8` when unsupported, otherwise the `BOUNDARY_CRASH_*` bitmask.
+    machine supported_requirement_crash_mask(
         roots: @|parser|::ParsedRootItems,
         signature: |machine_decl|::Machine,
         plain_generics: bool
-    ) -> bool {
+    ) -> u8 {
         let parameters: @|machine_decl|::ParameterPage = @roots.parameters;
         let first: u64 = signature.parameters.start.arena_index as u64;
         let count: u64 = signature.parameters.count as u64;
         let used: u64 = parameters.used as u64;
+        let clause_mask: u8 = supported_requirement_clauses(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation);
         transition {
             !signature.bodyless || (!plain_generics && signature.generics.type_parameters.count != 0) || signature.native_callback_parameters.count != 0 ->
-                false,
-            signature.service_reach_is_installation_bound -> false,
-            signature.invokes.count != 0 || !supported_requirement_clauses(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation) -> false,
-            count == 0 -> true,
-            used > parameters.items.length || first == 0 || first > used || count > used - first + 1 -> false,
-            _ -> runtime_parameters(@parameters.items[..used], first - 1, count)
+                255u8,
+            signature.service_reach_is_installation_bound || signature.invokes.count != 0 || clause_mask == 255u8 -> 255u8,
+            count == 0 -> clause_mask,
+            used > parameters.items.length || first == 0 || first > used || count > used - first + 1 -> 255u8,
+            runtime_parameters(@parameters.items[..used], first - 1, count) -> clause_mask,
+            _ -> 255u8
         }
     }
 
@@ -283,32 +293,52 @@ machine type_signatures(
         page: @|machine_decl|::ClausePage,
         span: |rel|::PageHandleSpan,
         generation: u32
-    ) -> bool {
+    ) -> u8 {
         let first: u64 = span.start.arena_index as u64;
         let count: u64 = span.count as u64;
         let used: u64 = page.used as u64;
         transition {
-            count == 0 -> true,
-            generation == 0 || span.start.generation != generation -> false,
-            used > page.items.length || first == 0 || first > used || count > used - first + 1 -> false,
-            _ -> scan_clauses(@page.items[..used], first - 1, count)
+            count == 0 -> 0u8,
+            generation == 0 || span.start.generation != generation -> 255u8,
+            used > page.items.length || first == 0 || first > used || count > used - first + 1 -> 255u8,
+            _ -> scan_clauses(@page.items[..used], first - 1, count, 0u8)
         }
 
         machine scan_clauses(
             items: @[|machine_decl|::OperationalClause],
             index: u64,
-            count: u64
-        ) -> bool
+            count: u64,
+            mask: u8
+        ) -> u8
             terminates by count
         {
             transition {
-                count == 0 -> true,
-                index >= items.length -> false,
-                items[index].kind in |machine_decl|::ClauseKind::Ensures -> scan_clauses(items, index + 1, count - 1),
-                items[index].facts.count != 0 -> false,
+                count == 0 -> mask,
+                index >= items.length -> 255u8,
+                items[index].kind in |machine_decl|::ClauseKind::Ensures -> scan_clauses(items, index + 1, count - 1, mask),
+                items[index].facts.count != 0 -> 255u8,
                 items[index].kind in |machine_decl|::ClauseKind::ReachesNone || items[index].kind in |machine_decl|::ClauseKind::Reaches || items[index].kind in |machine_decl|::ClauseKind::Suspends || items[index].kind in |machine_decl|::ClauseKind::Blocks ->
-                    scan_clauses(items, index + 1, count - 1),
-                _ -> false
+                    scan_clauses(items, index + 1, count - 1, mask),
+                _ -> {
+                    match items[index].kind {
+                        |machine_decl|::ClauseKind::Crashes { cause, modality } -> {
+                            let cause_bit: u8 = match cause {
+                                1u32 -> |tside|::BOUNDARY_CRASH_TRAP,
+                                2u32 -> |tside|::BOUNDARY_CRASH_ABORT,
+                                _ -> 0u8
+                            };
+                            let guar_bit: u8 = match modality {
+                                2u8 -> |tside|::BOUNDARY_CRASH_GUARANTEED,
+                                _ -> 0u8
+                            };
+                            match cause_bit != 0u8 && (modality == 1u8 || modality == 2u8) {
+                                true -> scan_clauses(items, index + 1, count - 1, mask | cause_bit | guar_bit),
+                                false -> 255u8
+                            }
+                        },
+                        _ -> 255u8
+                    }
+                }
             }
         }
     }

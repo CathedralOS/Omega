@@ -354,6 +354,10 @@ public data FieldApplication [copy] {
     type_id: u32;
 }
 
+public const BOUNDARY_CRASH_TRAP: u8 = 1u8;
+public const BOUNDARY_CRASH_ABORT: u8 = 2u8;
+public const BOUNDARY_CRASH_GUARANTEED: u8 = 4u8;
+
 public data TypedSyntaxSideTable {
     data_parameters: [DataParameters; MAX_TYPED_SYMBOLS];
     field_applications: [FieldApplication; MAX_TYPES];
@@ -392,6 +396,8 @@ public data TypedSyntaxSideTable {
     // Indexed by the exact requirement symbol, including overloaded names.
     // Only ordinary, normally returning boundary signatures can use this lane.
     boundary_owner: [u32; MAX_TYPED_SYMBOLS];
+    // Bitmask of BOUNDARY_CRASH_* flags for boundary trait requirements checked by Stage 06.
+    boundary_crashes: [u8; MAX_TYPED_SYMBOLS];
     // A nonzero owner identifies a variant. Its payload symbols immediately
     // follow it in declaration order, including when labels repeat across cases.
     variant_owner: [u32; MAX_TYPED_SYMBOLS];
@@ -1914,6 +1920,7 @@ public machine init_typed_side_table(
     typed.boundary_indexed_count = 0u64;
     typed.waiting = zero_value::<[WaitingContract; MAX_TYPED_SYMBOLS]>();
     typed.boundary_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
+    typed.boundary_crashes = zero_value::<[u8; MAX_TYPED_SYMBOLS]>();
     typed.data_parameters = zero_value::<[DataParameters; MAX_TYPED_SYMBOLS]>();
     typed.field_application_count = 0;
     bump_field_application_epoch(typed);
