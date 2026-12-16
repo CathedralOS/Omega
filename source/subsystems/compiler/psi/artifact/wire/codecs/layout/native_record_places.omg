@@ -36,15 +36,16 @@ machine scalar_array_inventory(
 machine plain_storage(
     row: @|catalog|::StructuralRow,
     tag: u8,
-    saved: bool
+    anonymous: bool
 ) -> bool {
     let h: |types|::DeclarationHeader = row.header;
-    let declaration: bool = match saved {
-        true -> h.declaration_identity == 0 && h.no_code_affine_cleanup && h.descriptor_cleanup,
-        false -> h.identity == h.declaration_identity && !h.no_code_affine_cleanup && !h.descriptor_cleanup
+    // Naming affects the declaration reference only. Both forms carry
+    // the same cleanup guarantees from the scalar and its array.
+    let declaration: bool = match anonymous {
+        true -> h.declaration_identity == 0,
+        false -> h.identity != 0 && h.identity == h.declaration_identity
     };
-    declaration && h.shape.shape_tag == tag && h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && !h.shape.declares_requires && row.clause_count == 0
-        && !h.owns_linear_claim && !h.has_erased_lifetimes && h.cleanup_declaration == 0 && h.cleanup_machine == 0 && h.quotient_carrier == 0
+    declaration && h.shape.shape_tag == tag && h.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && plain_local(row)
 }
 
 // Preserve exact scalar identity, including signedness, before any native
@@ -65,12 +66,12 @@ machine local_scalar(
 machine scalar_type(
     bytes: @[u8],
     row: @|catalog|::StructuralRow,
-    saved: bool
+    anonymous: bool
 ) -> |places|::ScalarTypeWire {
     let absent: |places|::ScalarTypeWire = |places|::ScalarTypeWire { .. };
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
     transition {
-        !plain_storage(row, |types|::TAG_PRIMITIVE_SCALAR, saved) || row.payload_end > bytes.length || reader.offset >= row.payload_end -> absent,
+        !plain_storage(row, |types|::TAG_PRIMITIVE_SCALAR, anonymous) || row.payload_end > bytes.length || reader.offset >= row.payload_end -> absent,
         _ -> {
             let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @bytes[..row.payload_end]);
             transition scalar.status == |codec|::CODEC_OK && reader.offset == row.payload_end && local_scalar(scalar.value) {
@@ -85,11 +86,11 @@ machine array_extent(
     bytes: @[u8],
     row: @|catalog|::StructuralRow,
     element_type: u64,
-    saved: bool
+    anonymous: bool
 ) -> u64 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
     transition {
-        !plain_storage(row, |types|::TAG_FIXED_ARRAY, saved) || row.target_type != element_type || row.payload_end > bytes.length || reader.offset >= row.payload_end ->
+        !plain_storage(row, |types|::TAG_FIXED_ARRAY, anonymous) || row.target_type != element_type || row.payload_end > bytes.length || reader.offset >= row.payload_end ->
             0,
         _ -> {
             let input: @[u8] = @bytes[..row.payload_end];
@@ -338,13 +339,13 @@ machine read_storage(
         },
         records[index].header.shape.shape_tag == |types|::TAG_FIXED_ARRAY -> {
             let element: u64 = records[index].target_type;
-            let saved: bool = records[index].header.declaration_identity == 0;
-            place.extent = array_extent(bytes, @records[index], element, saved);
-            place.element = match saved {
+            let anonymous: bool = records[index].header.declaration_identity == 0;
+            place.extent = array_extent(bytes, @records[index], element, anonymous);
+            place.element = match anonymous {
                 true -> inline_scalar(bytes, records, element, 0),
                 false -> scalar_type(bytes, @records[0], false)
             };
-            place.extent != 0 && (saved || element == records[0].header.type_id) && place.element.tag != 0
+            place.extent != 0 && (anonymous || element == records[0].header.type_id) && place.element.tag != 0
         },
         _ -> {
             let row: |catalog|::StructuralRow = records[index];
@@ -380,8 +381,8 @@ machine plain_sum(
     row.header.shape.shape_tag == |types|::TAG_SUM && row.case_count > 0 && plain_local(row)
 }
 
-// Records and sums share the same whole-value ownership rules. Only
-// scalar leaves are decoded, and dropping a root cannot invoke code.
+// Records, sums and scalar arrays share these whole-value ownership
+// rules. Dropping a root cannot invoke code.
 machine plain_local(
     row: @|catalog|::StructuralRow
 ) -> bool {
