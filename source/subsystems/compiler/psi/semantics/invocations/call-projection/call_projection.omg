@@ -72,7 +72,7 @@ public machine view_access_compatible(
 ) -> bool {
     transition left_access == ACCESS_NONE {
         true -> {
-            right_access == ACCESS_NONE || right_access != ACCESS_WRITE_ONLY
+            right_access <= ACCESS_MUTABLE
         },
         false -> {
             transition right_access == ACCESS_NONE {

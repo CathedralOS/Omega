@@ -168,7 +168,13 @@ public machine is_straight_line_cfg(
     is_jump_to_next: [bool; 8],
     has_no_succs: [bool; 8]
 ) -> bool {
-    entry_is_first && !has_block_params && block_count > 0u64 && check_straight_line_loop(block_count, is_jump_to_next, has_no_succs, 0u64, 8u64)
+    entry_is_first && !has_block_params && block_count > 0u64 && block_count <= 8u64 && check_straight_line_loop(
+        block_count,
+        is_jump_to_next,
+        has_no_succs,
+        0u64,
+        8u64
+    )
 }
 
 // 1:1 with `compute_must_execute_completion_effect` on a bounded 8-block CFG
@@ -274,7 +280,7 @@ public machine compute_must_execute_effect_mask(
     entry_bit: u64,
     has_effect_mask: u64
 ) -> u64 {
-    transition has_effect_mask == 0u64 {
+    transition has_effect_mask == 0u64 || block_count == 0u64 || block_count > 8u64 {
         true -> 0u64,
         false -> {
             let reach: u64 = reachable_fixpoint(succ_mask, block_count, entry_bit, 8u64);

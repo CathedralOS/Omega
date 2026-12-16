@@ -157,6 +157,11 @@ machine call_projection_translation_test()
     path[0u64] = |cp|::ProjStep { kind: |cp|::PROJ_FIELD, id_or_index: 101u64 };
     let erased: |cp|::TranslateResult = |cp|::translate_projection(@types[..], @fields[..], @cases[..], 1u32, 2u32, @path[..], 1u64, @mutable out[..]);
     expect(!erased.ok);
+
+    // Unknown access tag in view_access_compatible fails closed.
+    expect(|cp|::view_access_compatible(|cp|::ACCESS_NONE, |cp|::ACCESS_SHARED));
+    expect(!|cp|::view_access_compatible(|cp|::ACCESS_NONE, |cp|::ACCESS_WRITE_ONLY));
+    expect(!|cp|::view_access_compatible(|cp|::ACCESS_NONE, 99u8));
 }
 
 machine boundary_family_path_and_leaf_coverage_test()

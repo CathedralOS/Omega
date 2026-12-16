@@ -104,6 +104,38 @@ public machine test_inline_byte_field_capacity()
         false
     );
     assert_true(mut_ok.found && mut_ok.capacity == 32u64);
+
+    // Owned or unknown requested_access fails closed even when arg_access == expected_access.
+    let owned_bad: |cclt|::CapacityLookup = |cclt|::resolve_inline_byte_field_capacity(
+        |cclt|::ACCESS_OWNED,
+        |cclt|::ACCESS_OWNED,
+        |cclt|::ACCESS_OWNED,
+        false,
+        false,
+        true,
+        false,
+        |cclt|::CARRIER_OTHER,
+        0u64,
+        |cclt|::CARRIER_BOUNDED_OWNED,
+        32u64,
+        false
+    );
+    assert_true(!owned_bad.found);
+    let unknown_bad: |cclt|::CapacityLookup = |cclt|::resolve_inline_byte_field_capacity(
+        99u64,
+        99u64,
+        99u64,
+        false,
+        false,
+        true,
+        false,
+        |cclt|::CARRIER_OTHER,
+        0u64,
+        |cclt|::CARRIER_BOUNDED_OWNED,
+        32u64,
+        false
+    );
+    assert_true(!unknown_bad.found);
 }
 
 public machine test_layout_target_snapshot_validation()

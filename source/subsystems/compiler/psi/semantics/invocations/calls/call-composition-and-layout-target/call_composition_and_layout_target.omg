@@ -54,8 +54,8 @@ public machine resolve_inline_byte_field_capacity(
     field_capacity: u64,
     field_has_predicates: bool
 ) -> CapacityLookup {
-    let header_ok: bool = arg_access == requested_access && expected_access == requested_access && !expected_has_quals && !expected_has_projected_quals
-        && expected_is_borrowed_view;
+    let header_ok: bool = (requested_access == ACCESS_SHARED || requested_access == ACCESS_MUTABLE) && arg_access == requested_access && expected_access == requested_access
+        && !expected_has_quals && !expected_has_projected_quals && expected_is_borrowed_view;
     transition !header_ok {
         true -> CapacityLookup { found: false, capacity: 0u64 },
         false -> {

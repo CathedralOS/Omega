@@ -64,6 +64,8 @@ public machine test_successor_access_and_straight_line()
     assert_true(|paw|::is_straight_line_cfg(true, false, 3u64, jumps_ok, no_succs));
     assert_true(!|paw|::is_straight_line_cfg(true, true, 3u64, jumps_ok, no_succs));
     assert_true(!|paw|::is_straight_line_cfg(true, false, 3u64, no_succs, no_succs));
+    let jumps_all: [bool; 8] = [true, true, true, true, true, true, true, true];
+    assert_true(!|paw|::is_straight_line_cfg(true, false, 9u64, jumps_all, no_succs));
 }
 
 public machine test_must_execute_completion_effect()
@@ -86,7 +88,8 @@ public machine test_must_execute_completion_effect()
     let entry_eff: u64 = |paw|::compute_must_execute_effect_mask(diamond, 4u64, 1u64, 1u64);
     assert_true(entry_eff == 15u64);
 
-    // Zero-effect fast exit: no block has a completion effect -> 0 without fixpoint traversal.
+    // Zero-effect fast exit and out-of-range block_count fail closed to 0.
     let no_eff: u64 = |paw|::compute_must_execute_effect_mask(diamond, 4u64, 1u64, 0u64);
     assert_true(no_eff == 0u64);
+    assert_true(|paw|::compute_must_execute_effect_mask(diamond, 9u64, 1u64, 6u64) == 0u64);
 }
