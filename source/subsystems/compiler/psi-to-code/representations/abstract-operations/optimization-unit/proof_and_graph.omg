@@ -164,6 +164,40 @@ public machine accepted_obligation_fact_identity(
     |de|::dde_finish(enc)
 }
 
+// Mirrors AcceptedObligationFact::new for checked integer operations.
+// These sites have no proposition bytes or scalar receiving payload.
+public machine checked_integer_fact(
+    psi: |fi|::TerminalPsiIdentity,
+    proof_bundle_fp: [u8; 32],
+    machine_id: u64,
+    operation: u64,
+    obligation: u64
+) -> AcceptedObligationFactRecord {
+    mutable enc: |de|::DomainDigestEncoder = zero_value::<|de|::DomainDigestEncoder>();
+    let empty: [u8; 1] = [0u8];
+    AcceptedObligationFactRecord {
+        identity: accepted_obligation_fact_identity(
+            @mutable enc,
+            psi,
+            proof_bundle_fp,
+            machine_id,
+            OWNER_OPERATION,
+            operation,
+            obligation,
+            @empty[..0],
+            false,
+            @empty[..0]
+        ),
+        psi: psi,
+        proof_bundle_fp: proof_bundle_fp,
+        machine: machine_id,
+        owner_kind: OWNER_OPERATION,
+        owner_id: operation,
+        obligation: obligation,
+        ..
+    }
+}
+
 machine fact_key_lt(
     a: AcceptedObligationFactRecord,
     b: AcceptedObligationFactRecord
@@ -462,27 +496,32 @@ public machine attach_accepted_obligation_facts(
                     let rc: u8 = validate_and_copy_facts(enc, unit_psi, facts, prop_arena, recv_arena, 0u64, n, out_sorted);
                     match rc != ATTACH_OK {
                         true -> rc,
-                        _ ->
-                            match n > 1u64 {
-                                true -> {
-                                    let order_kind: u8 = classify_facts_order(@out_sorted[..], 0u64, n - 1u64);
-                                    match order_kind == FACTS_ORDER_STRICTLY_ASCENDING {
-                                        true -> ATTACH_OK,
-                                        _ ->
-                                            match order_kind == FACTS_ORDER_DUPLICATE {
-                                                true -> ATTACH_DUPLICATE_OWNER,
-                                                _ -> {
-                                                    sort_facts_heapsort(out_sorted, n);
-                                                    match check_dup_facts(@out_sorted[..], 0u64, n - 1u64) {
-                                                        true -> ATTACH_DUPLICATE_OWNER,
-                                                        _ -> ATTACH_OK
-                                                    }
-                                                }
-                                            }
-                                    }
-                                },
-                                _ -> ATTACH_OK
-                            }
+                        false -> order_accepted_facts(@mutable out_sorted[..n])
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Shared by validated input records and facts constructed at their
+// checked operation sites. Only the live prefix participates in ordering.
+public machine order_accepted_facts(
+    facts: @mutable [AcceptedObligationFactRecord]
+) -> u8 {
+    let n: u64 = facts.length;
+    transition n > 1 {
+        false -> ATTACH_OK,
+        true -> {
+            let order: u8 = classify_facts_order(@facts[..], 0, n - 1);
+            transition {
+                order == FACTS_ORDER_STRICTLY_ASCENDING -> ATTACH_OK,
+                order == FACTS_ORDER_DUPLICATE -> ATTACH_DUPLICATE_OWNER,
+                _ -> {
+                    sort_facts_heapsort(facts, n);
+                    match check_dup_facts(@facts[..], 0, n - 1) {
+                        true -> ATTACH_DUPLICATE_OWNER,
+                        false -> ATTACH_OK
                     }
                 }
             }

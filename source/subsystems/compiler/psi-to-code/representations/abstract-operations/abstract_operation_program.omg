@@ -2,6 +2,7 @@
 // Stage 00 validates admitted native inputs and writes `AbstractOperationProgram`;
 // Stage 01 reads `AbstractOperationProgram` by immutable reference with zero cross-stage imports.
 
+use {native_optimization_unit}/proof_and_graph.omg as proof;
 use {target_vocabulary}/publication.omg;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use calls.omg as call_defs;
@@ -181,6 +182,7 @@ public const ADMIT_REFUSAL_STORAGE_ACCESS: u32 = 9u32;
 public const ADMIT_REFUSAL_STORAGE_ALIAS: u32 = 10u32;
 public const ADMIT_REFUSAL_TERMINATOR: u32 = 11u32;
 public const ADMIT_REFUSAL_CAPACITY: u32 = 12u32;
+public const ADMIT_REFUSAL_OBLIGATION: u32 = 14u32;
 public const ADMIT_REFUSAL_INVALID_SPAN: u32 = 13u32;
 
 // Scalar publication admits 128 machines. The shared block and operation
@@ -311,7 +313,21 @@ public data EntryInput [copy] {
     case Published(entry: |publication|::PublishedEntry);
 }
 
+// Only checked operations use the evidence slot at their operation offset.
+// Machine, operation and obligation already live on the input rows.
+public data IntegerEvidence [copy] {
+    proof_bundle_fp: [u8; 32];
+    identity: [u8; 32];
+}
+
+// Sorted by (machine, owner, obligation) once for all selection batches.
+public data OperationFacts {
+    count: u64;
+    rows: [|proof|::AcceptedObligationFactRecord; MAX_ABSTRACT_OPERATIONS];
+}
+
 public data AdmittedNativeInputProgram {
+    evidence: [IntegerEvidence; MAX_ABSTRACT_OPERATIONS];
     target_arch: u8;
     entry_machine_id: u64;
     entry: EntryInput;
@@ -383,6 +399,7 @@ public data AbstractTerminatorEntry [copy] {
 }
 
 public data AbstractOperationProgram {
+    facts: OperationFacts;
     admitted: bool;
     refusal_code: u32;
     refusal_site: u64;

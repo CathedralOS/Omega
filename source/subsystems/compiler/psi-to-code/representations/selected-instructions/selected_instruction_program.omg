@@ -119,6 +119,7 @@ public const SELECT_REFUSAL_INVALID_CALL_MARSHAL: u32 = 107u32;
 public const SELECT_REFUSAL_UNSUPPORTED_OP: u32 = 108u32;
 public const SELECT_REFUSAL_CAPACITY: u32 = 109u32;
 public const SELECT_REFUSAL_INVALID_FUNCTION_TABLE: u32 = 110u32;
+public const SELECT_REFUSAL_MISSING_OBLIGATION: u32 = 111u32;
 
 // Stage 02 rewrite refusal codes (0 = admitted).
 public const REWRITE_OK: u32 = 0u32;
