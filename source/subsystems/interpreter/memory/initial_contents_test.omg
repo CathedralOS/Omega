@@ -155,3 +155,30 @@ public machine test_late_invalid_span_and_exhaustion_leave_live_storage_unchange
     check(supply(bufs, "\x01\x02", @spans[..], "abc"));
     check(bufs.vm.byte_arena_used == |st|::MAX_BYTE_ARENA);
 }
+
+public machine test_direct_list_checks_the_entire_buffer_before_binding(
+    bufs: @mutable |engine|::EngineTestBufs
+)
+    satisfies InitialContentsTests::run
+    terminates?
+    crashes? Trap
+{
+    let none: |st|::PathKey = |st|::empty_path();
+    mutable spans: [|views|::FieldSpan; 2] = [
+        |views|::FieldSpan { offset: 0, length: 1 },
+        |views|::FieldSpan { offset: 2, length: 1 }
+    ];
+    check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..], "abc"));
+    spans[1].offset = 1;
+    check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..], "abc"));
+    check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..], "a"));
+    check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..0], "a"));
+    check(bufs.vm.tmp_places[0].root_id == 0 && bufs.vm.initial_sequence_root == 0 && bufs.vm.next_root_id == 0);
+    check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
+    mutable empty: [|views|::FieldSpan; 257];
+    check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @empty[..], ""));
+    check(|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @empty[..256], ""));
+    let list: |st|::PlaceBinding = bufs.vm.tmp_places[0];
+    check(list.len == 256 && list.root_id != 0 && list.root_id == bufs.vm.initial_sequence_root);
+    check(bufs.vm.byte_field_count == 256 && item(@bufs.vm, list, 255).len == 0);
+}
