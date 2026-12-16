@@ -2039,6 +2039,42 @@ fn preregister_builtin_atomic_records(
     for type_ref in type_refs {
         preregister_builtin_atomic_in_type_ref(context, type_ref, data_items);
     }
+    // Also scan generic type references to record builtin generic owner symbols
+    // (`Atomic<T>`, `u<N>`, `i<N>`) that have no user `Item::Data` declaration.
+    let generic_refs: Vec<(syntax_trees::types::TypeReferenceHandle, String)> = context
+        .syntax
+        .type_references
+        .iter_type_references()
+        .filter_map(|(tr_handle, tr_node)| match tr_node {
+            syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
+                let name = base_name.as_str(context.syntax);
+                let leaf = name.rsplit("::").next().unwrap_or(name);
+                matches!(leaf, "Atomic" | "u" | "i").then(|| (tr_handle, leaf.to_owned()))
+            }
+            _ => None,
+        })
+        .collect();
+    for (tr_handle, leaf) in generic_refs {
+        let Some(type_id) = context.type_reference_type(tr_handle) else {
+            continue;
+        };
+        let Some(row) = context.typed.type_pool.row(type_id) else {
+            continue;
+        };
+        if row.kind != typed_trees::side_table::TypeKind::GenericInstance {
+            continue;
+        }
+        let owner_symbol = row.data_first;
+        if context.item_for_symbol(owner_symbol).is_some() {
+            continue;
+        }
+        match leaf.as_str() {
+            "Atomic" => context.register_builtin_atomic_generic_symbol(owner_symbol),
+            "u" => context.register_builtin_unsigned_width_symbol(owner_symbol),
+            "i" => context.register_builtin_signed_width_symbol(owner_symbol),
+            _ => {}
+        }
+    }
 }
 
 fn type_id_references_any_symbol(

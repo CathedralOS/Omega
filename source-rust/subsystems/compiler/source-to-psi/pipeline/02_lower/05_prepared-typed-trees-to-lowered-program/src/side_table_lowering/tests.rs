@@ -4975,3 +4975,245 @@ fn side_table_trait_record_refuses_cross_trait_callable_rebinding() {
         "rebinding a nominal trait callable `source.apply` into another trait `Other` must be refused fail-closed"
     );
 }
+
+#[test]
+fn builtin_atomic_and_fixed_width_integer_generic_instances_lower_and_fail_closed() {
+    use syntax_trees::types::TypeReferenceNode;
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u32_ref = make_named_type(&mut syntax, "u32");
+    let f64_ref = make_named_type(&mut syntax, "f64");
+    let atomic_u32_args = syntax
+        .type_references
+        .insert_type_reference_handles([u32_ref]);
+    let atomic_u32_ref = syntax.type_references.insert(TypeReferenceNode::Generic {
+        base_name: make_ident("Atomic", 10),
+        lifetime_arguments: Vec::new(),
+        arguments: atomic_u32_args,
+    });
+    let width_13_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(13)));
+    let width_13_ref = syntax
+        .type_references
+        .insert(TypeReferenceNode::ConstExpression(width_13_expr));
+    let u13_args = syntax
+        .type_references
+        .insert_type_reference_handles([width_13_ref]);
+    let u13_ref = syntax.type_references.insert(TypeReferenceNode::Generic {
+        base_name: make_ident("u", 20),
+        lifetime_arguments: Vec::new(),
+        arguments: u13_args,
+    });
+
+    let cell_field = push_data_members(
+        &mut syntax,
+        vec![DataMember::Field(DataField {
+            name: make_ident("cell", 30),
+            type_reference: atomic_u32_ref,
+            ..Default::default()
+        })],
+    );
+    let cell_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("AtomicCell", 1),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Affine,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+        members: cell_field,
+    }));
+
+    let param = syntax
+        .items
+        .insert_state_parameter_node(StateParameterNode {
+            name: make_ident("value", 50),
+            type_reference: u13_ref,
+            relevance: language_core::BindingRelevance::Relevant,
+            ..Default::default()
+        });
+    let params = push_params(&mut syntax, &[param]);
+    let ret_expr = make_name_expr(&mut syntax, &["value"]);
+    let tail_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(ret_expr));
+    let stmts = push_statements(&mut syntax, &[tail_stmt]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("keep_u13", 50),
+        parameters: params,
+        return_type: u13_ref,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let machine_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("keep_u13", 50),
+        is_public: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+
+    let atomic_sym = SymbolId::new(1).unwrap();
+    let u_sym = SymbolId::new(2).unwrap();
+    let cell_sym = SymbolId::new(3).unwrap();
+    let machine_sym = SymbolId::new(4).unwrap();
+    let param_sym = SymbolId::new(5).unwrap();
+    resolved.bind_item_symbol(&dense_index, cell_item, cell_sym);
+    resolved.bind_item_symbol(&dense_index, machine_item, machine_sym);
+    resolved.bind_expression_symbol(&dense_index, ret_expr, param_sym);
+
+    let atomic_u32_ty = typed
+        .type_pool
+        .intern_generic_instance(atomic_sym.raw(), &[TypeId::U32.raw()]);
+    let const_13_ty = typed.type_pool.intern_const_u64(13);
+    let u13_ty = typed
+        .type_pool
+        .intern_generic_instance(u_sym.raw(), &[const_13_ty.raw()]);
+    let cell_ty = typed.type_pool.intern_data(cell_sym.raw());
+
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(u32_ref).unwrap(),
+        TypeId::U32,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(f64_ref).unwrap(),
+        TypeId::F64,
+    );
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(atomic_u32_ref).unwrap(),
+        atomic_u32_ty,
+    );
+    typed.bind_type_reference_type(dense_index.type_reference_slot(u13_ref).unwrap(), u13_ty);
+    typed.bind_expression_type(dense_index.expression_slot(ret_expr).unwrap(), u13_ty);
+    typed.bind_symbol_type(cell_sym.raw(), cell_ty);
+    prepared.register_monomorphic_specialization(
+        machine_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("Atomic<u32> and u<13> must lower cleanly");
+    assert!(
+        elaboration
+            .module
+            .types
+            .structural_types
+            .iter()
+            .any(|row| matches!(row.shape, terminal_psi::StructuralTypeShape::AtomicCell(_))),
+        "Atomic<u32> must materialize an AtomicCell structural type"
+    );
+
+    // Fail-closed negative twin: u<0> must be refused (invalid zero bit width).
+    let const_0_ty = typed.type_pool.intern_const_u64(0);
+    let u0_ty = typed
+        .type_pool
+        .intern_generic_instance(u_sym.raw(), &[const_0_ty.raw()]);
+    typed.bind_type_reference_type(dense_index.type_reference_slot(u13_ref).unwrap(), u0_ty);
+    typed.bind_expression_type(dense_index.expression_slot(ret_expr).unwrap(), u0_ty);
+    let refusal = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect_err("u<0> must fail closed as invalid bit width");
+    assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::Unsupported
+    );
+
+    // Fail-closed negative twin: Atomic<f64> must be refused (float is not atomic-supported).
+    typed.bind_type_reference_type(dense_index.type_reference_slot(u13_ref).unwrap(), u13_ty);
+    typed.bind_expression_type(dense_index.expression_slot(ret_expr).unwrap(), u13_ty);
+    let atomic_f64_ty = typed
+        .type_pool
+        .intern_generic_instance(atomic_sym.raw(), &[TypeId::F64.raw()]);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(atomic_u32_ref).unwrap(),
+        atomic_f64_ty,
+    );
+    let atomic_refusal = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect_err("Atomic<f64> must fail closed");
+    assert_eq!(
+        atomic_refusal.reason,
+        terminal_check_tables::RefusalReason::Unsupported
+    );
+}
+
+#[test]
+fn packed_integer_immediate_limit_and_operation_fail_closed_on_out_of_range() {
+    use language_core::sealed_intrinsics::PackedIntegerPrimitive;
+    let machine_id = semantic_vocabulary::MachineId::new(1).unwrap();
+    let source = crate::SourceOrigin::of(dummy_span(0, 1));
+    assert_eq!(
+        crate::read::Program::packed_integer_immediate_limit(
+            PackedIntegerPrimitive::ShiftRightI16x8
+        ),
+        16
+    );
+    let ok_add = crate::read::Program::lower_packed_integer_operation(
+        machine_id,
+        source,
+        PackedIntegerPrimitive::WrappingAddI16x8,
+        &[],
+    )
+    .expect("vpaddw with 0 immediates must lower");
+    assert!(matches!(
+        ok_add,
+        crate::body::PackedIntegerOperation::Binary(
+            semantic_vocabulary::PackedIntegerBinaryOperation::WrappingAddI16x8
+        )
+    ));
+    let ok_shift = crate::read::Program::lower_packed_integer_operation(
+        machine_id,
+        source,
+        PackedIntegerPrimitive::ShiftRightI16x8,
+        &[1],
+    )
+    .expect("vpsraw with 1 immediate must lower");
+    assert!(matches!(
+        ok_shift,
+        crate::body::PackedIntegerOperation::Unary(
+            semantic_vocabulary::PackedIntegerUnaryOperation::ShiftRightArithmeticI16x8 {
+                count: 1
+            }
+        )
+    ));
+    assert!(
+        crate::read::Program::lower_packed_integer_operation(
+            machine_id,
+            source,
+            PackedIntegerPrimitive::ShiftRightI16x8,
+            &[],
+        )
+        .is_err(),
+        "vpsraw with missing immediate must fail closed"
+    );
+}

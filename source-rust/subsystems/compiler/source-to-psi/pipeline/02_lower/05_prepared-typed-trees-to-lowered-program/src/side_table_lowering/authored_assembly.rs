@@ -1039,6 +1039,85 @@ fn lower_block_instructions(
                     source: instr_source,
                 });
             }
+            AsmInstructionShape::PackedInteger(primitive) => {
+                let expected_operands = 1 + primitive.inputs() + primitive.immediates();
+                if operand_handles.len() != expected_operands {
+                    return Err(reject(
+                        lowerer.machine_id,
+                        instr_source,
+                        format!(
+                            "packed assembly instruction `{}` expects {} operand(s), got {}",
+                            primitive.mnemonic(),
+                            expected_operands,
+                            operand_handles.len()
+                        ),
+                    ));
+                }
+                let dst_expr = lowerer.lower_expression(operand_handles[0])?;
+                let mut operands = Vec::with_capacity(primitive.inputs());
+                for &input_handle in &operand_handles[1..1 + primitive.inputs()] {
+                    let input_expr = lowerer.lower_expression(input_handle)?;
+                    let borrowed_input = if matches!(input_expr.kind, ExpressionKind::Borrow { .. })
+                    {
+                        input_expr
+                    } else {
+                        let input_result = input_expr.result;
+                        Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Borrow {
+                                access: language_core::ReferenceAccess::Shared,
+                                place: Box::new(input_expr),
+                                window: None,
+                                home: None,
+                            },
+                            result: input_result,
+                            source: instr_source,
+                        }
+                    };
+                    operands.push(borrowed_input);
+                }
+                let mut indices = Vec::with_capacity(primitive.immediates());
+                let max_imm = crate::read::Program::packed_integer_immediate_limit(primitive);
+                for &imm_handle in &operand_handles[1 + primitive.inputs()..] {
+                    let imm_expr = lowerer.lower_expression(imm_handle)?;
+                    let imm_value = match imm_expr.kind {
+                        ExpressionKind::Integer(IntegerValue::Unsigned(value)) => Some(value),
+                        ExpressionKind::Integer(IntegerValue::Signed(value)) if value >= 0 => {
+                            Some(value as u128)
+                        }
+                        _ => None,
+                    };
+                    let index = imm_value
+                        .and_then(|value| u8::try_from(value).ok())
+                        .filter(|&index| u16::from(index) < max_imm)
+                        .ok_or_else(|| {
+                            reject(
+                                lowerer.machine_id,
+                                instr_source,
+                                "packed operation immediate must be a concrete in-range constant",
+                            )
+                        })?;
+                    indices.push(index);
+                }
+                let operation = crate::read::Program::lower_packed_integer_operation(
+                    lowerer.machine_id,
+                    instr_source,
+                    primitive,
+                    &indices,
+                )?;
+                let obligations = packed_primitive_obligations(primitive);
+                let packed_expr = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::PackedInteger {
+                        obligations,
+                        operation,
+                        operands,
+                    },
+                    result: dst_expr.result,
+                    source: instr_source,
+                };
+                emit_assignment(lowerer, dst_expr, packed_expr, instr_source, out);
+            }
             _ => {
                 return Err(refuse(
                     lowerer.machine_id,
@@ -1755,4 +1834,38 @@ fn strict_bin(
         result: Some(result),
         source,
     }
+}
+
+fn packed_primitive_obligations(
+    primitive: language_core::sealed_intrinsics::PackedIntegerPrimitive,
+) -> Vec<(
+    language_core::cpu_features::CpuFeature,
+    language_core::cpu_features::CpuFeaturePolicy,
+)> {
+    use language_core::cpu_features::{
+        Aarch64FeatureSet, CpuFeature, CpuFeaturePolicy, X86FeatureSet, packed_primitive_features,
+    };
+    let required = packed_primitive_features(primitive);
+    let mut obligations = Vec::new();
+    for feature in required
+        .x86_64
+        .iter()
+        .filter(|feature| !X86FeatureSet::BASELINE_X86_64.contains(*feature))
+    {
+        let entry = (CpuFeature::X86_64(feature), CpuFeaturePolicy::Runtime);
+        if !obligations.contains(&entry) {
+            obligations.push(entry);
+        }
+    }
+    for feature in required
+        .aarch64
+        .iter()
+        .filter(|feature| !Aarch64FeatureSet::BASELINE_AARCH64.contains(*feature))
+    {
+        let entry = (CpuFeature::Aarch64(feature), CpuFeaturePolicy::Runtime);
+        if !obligations.contains(&entry) {
+            obligations.push(entry);
+        }
+    }
+    obligations
 }
