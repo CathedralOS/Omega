@@ -28,9 +28,11 @@ public machine publish(
 {
     let failed: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
     let base: u64 = workspace.input.machine_count;
+    let address_bits: |targets|::OptU32 = |targets|::profile_address_bits(slot.owner);
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
     transition {
+        !address_bits.some || address_bits.value > 65535u32 -> failed,
         !application.ok || application.written == 0 || application.written > output.length -> failed,
         application.entry_machine_id == 0 || application.entry_machine_id > base -> failed,
         |selection|::select_entry_slot(@mutable selected, slot, false) != |selection|::SEED_OK -> failed,
@@ -57,7 +59,7 @@ public machine publish(
                 |stage|::RetainedCallable::Refused { .. } -> failed,
                 |stage|::RetainedCallable::Appended { machine_id } -> {
                     transition {
-                        !|canon|::publish_entry_abis(@mutable workspace.input) -> failed,
+                        !|canon|::publish_entry_abis(@mutable workspace.input, address_bits.value as u16) -> failed,
                         !|canon|::bind_installed_policy(@mutable workspace.input, 0, base, policy, machine_id) -> failed,
                         _ -> {
                             let sealed: |canon|::CanonicalPublishResult = |canon|::publish_source_psiart_v4(

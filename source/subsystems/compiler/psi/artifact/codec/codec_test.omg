@@ -2340,7 +2340,7 @@ public machine test_installed_entry_catalog(
     crashes? Trap
 {
     unit_program(bufs);
-    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input));
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
     mutable storage: |entry_signatures|::Signature = |entry_signatures|::Signature {
         id: 20,
         checked_extent: true,
@@ -2369,22 +2369,59 @@ public machine test_installed_entry_catalog(
     let names: u64 = bufs.input.name_len;
     // Equal IDs cannot hide a disagreement about a formal.
     bufs.input.interfaces.schemas[1].entry_signatures.second.parameters[0].identity = 23;
-    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input));
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
     require_ok(bufs.input.interfaces.calling.signature_count == 0 && bufs.input.interfaces.calling.abi_count == 0);
     bufs.input.interfaces.schemas[1].entry_signatures.second = storage;
     // The last row fails after both the earlier scalar and record were built.
     bufs.input.interfaces.schemas[0].entry_signatures.second.result_type = extent;
-    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input));
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
     require_ok(bufs.input.name_len == names && bufs.input.structural_type_count == 0 && bufs.input.structural_field_count == 0);
     require_ok(bufs.input.interfaces.calling.signature_count == 0 && bufs.input.interfaces.calling.abi_count == 0 && bufs.input.interfaces.calling.parameter_count == 0);
     bufs.input.interfaces.schemas[0].entry_signatures.second.result_type = physical.result_type;
-    require_ok(|canon|::publish_entry_abis(@mutable bufs.input));
+    require_ok(|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
     require_ok(bufs.input.interfaces.calling.abi_count == 3 && bufs.input.interfaces.calling.signature_count == 4);
     require_ok(bufs.input.interfaces.calling.abis[0].id == 10 && bufs.input.interfaces.calling.abis[1].id == 20 && bufs.input.interfaces.calling.abis[2].id == 30);
     require_ok(bufs.input.interfaces.calling.signatures[0] == 20 && bufs.input.interfaces.calling.signatures[1] == 30);
     require_ok(bufs.input.interfaces.calling.signatures[2] == 10 && bufs.input.interfaces.calling.signatures[3] == 20);
     require_ok(bufs.input.interfaces.calling.parameter_count == 2);
-    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input));
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 64u16));
+}
+
+public machine test_freestanding_entry_uses_target_address_and_fixed_byte_count(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    mutable storage: |entry_signatures|::Signature = |entry_signatures|::Signature {
+        id: 3,
+        checked_extent: true,
+        parameter_count: 2,
+        requirement: |entry_fixture|::text(@mutable bufs.input, "storage"),
+        application: |entry_fixture|::text(@mutable bufs.input, "Storage"),
+        ..
+    };
+    storage.parameters[0].identity = 17;
+    storage.parameters[1].identity = 19;
+    let physical: |entry_signatures|::Signature = |entry_signatures|::Signature {
+        id: 2,
+        physical: true,
+        requirement: |entry_fixture|::text(@mutable bufs.input, "start"),
+        application: |entry_fixture|::text(@mutable bufs.input, "Start"),
+        ..
+    };
+    bufs.input.interfaces.schemas[0].entry_signatures = |entry_signatures|::Pair { first: physical, second: storage };
+    bufs.input.interfaces.schema_count = 1;
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 0u16));
+    require_ok(!|canon|::publish_entry_abis(@mutable bufs.input, 129u16));
+    require_ok(bufs.input.structural_type_count == 0 && bufs.input.interfaces.calling.abi_count == 0);
+    require_ok(|canon|::publish_entry_abis(@mutable bufs.input, 32u16));
+    require_ok(bufs.input.interfaces.calling.abis[0].result_type == 0 && bufs.input.interfaces.calling.abis[0].parameters.count == 0);
+    require_ok(bufs.input.interfaces.calling.abis[1].parameters.count == 2 && bufs.input.structural_field_count == 2);
+    require_ok(bufs.input.structural_types[0].primitive_scalar.sub_tag == |places|::INT_WIRE_ADDRESS && bufs.input.structural_types[0].primitive_scalar.width_bits == 32);
+    require_ok(bufs.input.structural_types[1].primitive_scalar.sub_tag == |places|::INT_WIRE_UNSIGNED && bufs.input.structural_types[1].primitive_scalar.width_bits == 64);
+    require_ok(bufs.input.structural_fields[0].inline_carrier == 1 && bufs.input.structural_fields[1].inline_carrier == 2);
 }
 
 public machine test_shared_entry_record(
@@ -2397,14 +2434,14 @@ public machine test_shared_entry_record(
     mutable key: |entry_signatures|::Signature = |entry_signatures|::Signature { id: 7, parameter_count: 2, .. };
     key.parameters[0].identity = 17;
     key.parameters[1].identity = 19;
-    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key));
+    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key, 64u16));
     key.checked_extent = true;
     let names: u64 = bufs.input.name_len;
     bufs.input.structural_field_count = bufs.input.structural_fields.length - 1;
-    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key));
+    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key, 64u16));
     require_ok(bufs.input.structural_type_count == 0 && bufs.input.name_len == names && bufs.input.interfaces.calling.parameter_count == 0);
     bufs.input.structural_field_count = 0;
-    require_ok(|canon|::append_entry_abi(@mutable bufs.input, key));
+    require_ok(|canon|::append_entry_abi(@mutable bufs.input, key, 64u16));
     require_ok(bufs.input.structural_type_count == 3 && bufs.input.structural_field_count == 2);
     require_ok(bufs.input.structural_types[2].multiplicity == |decl_tags|::MULTIPLICITY_LINEAR && bufs.input.structural_types[2].owns_linear_claim);
     require_ok(bufs.input.interfaces.calling.parameters[0].structural_type == 3 && bufs.input.interfaces.calling.parameters[1].structural_type == 3);
@@ -2443,16 +2480,16 @@ public machine test_physical_entry_storage(
         identity: 19,
         type_name: |ssw|::ByteSpan { start: address_start, len: 19 }
     };
-    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key));
+    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key, 32u16));
     require_ok(bufs.input.name_len == before && bufs.input.structural_type_count == 0);
     require_ok(bufs.input.interfaces.calling.abi_count == 0 && bufs.input.interfaces.calling.parameter_count == 0);
     key.parameters[1].type_name = address_span;
-    require_ok(|canon|::append_entry_abi(@mutable bufs.input, key));
-    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key));
+    require_ok(|canon|::append_entry_abi(@mutable bufs.input, key, 32u16));
+    require_ok(!|canon|::append_entry_abi(@mutable bufs.input, key, 32u16));
     require_ok(bufs.input.structural_type_count == 2 && bufs.input.interfaces.calling.parameter_count == 2);
     require_ok(bufs.input.interfaces.calling.abis[0].result_type == 1 && bufs.input.interfaces.calling.abis[0].parameters.count == 2);
     require_ok(bufs.input.structural_types[0].primitive_scalar.sub_tag == |places|::INT_WIRE_SIGNED && bufs.input.structural_types[0].primitive_scalar.width_bits == 32);
-    require_ok(bufs.input.structural_types[1].primitive_scalar.sub_tag == |places|::INT_WIRE_ADDRESS && bufs.input.structural_types[1].primitive_scalar.width_bits == 64);
+    require_ok(bufs.input.structural_types[1].primitive_scalar.sub_tag == |places|::INT_WIRE_ADDRESS && bufs.input.structural_types[1].primitive_scalar.width_bits == 32);
     require_ok(bufs.input.interfaces.calling.parameters[0].identity == 17 && bufs.input.interfaces.calling.parameters[1].identity == 19);
     require_ok(bufs.input.interfaces.calling.parameters[0].access == |decl_tags|::ACCESS_OWNED && bufs.input.interfaces.calling.parameters[0].structural_type == 2
         && bufs.input.interfaces.calling.parameters[1].structural_type == 2);
