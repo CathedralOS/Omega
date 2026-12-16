@@ -1040,3 +1040,168 @@ public machine test_scalar_contract_node_admits_domain_removal_cast_and_negation
     require_ok(resolved.scalar_guarantee_owner[2] == 0u32);
     require_ok(resolved.result_owner[0] == fn_sym);
 }
+
+public machine test_build_prelude_installs_build_vocabulary_and_keeps_ordinary_scope_closed()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    // Positive twin: Build-scoped side table installs `<build-prelude>`
+    // declarations, target constants, protocols, and namespace modules.
+    mutable build_resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_build_side_table(@mutable build_resolved);
+    require_ok(|resolver|::is_ok(@build_resolved));
+    require_ok(build_resolved.has_file_selection);
+    require_ok(build_resolved.module_in_build_scope[0]);
+    require_ok(build_resolved.build_plan != |resolver|::SYMBOL_NONE);
+    require_ok(build_resolved.selection_module != |resolver|::SYMBOL_NONE);
+    require_ok(build_resolved.selection_protocol != |resolver|::SYMBOL_NONE);
+    require_ok(build_resolved.request_protocol != |resolver|::SYMBOL_NONE);
+    require_ok(build_resolved.selection_receiver != |resolver|::SYMBOL_NONE);
+    require_ok(build_resolved.selection_target != |resolver|::SYMBOL_NONE);
+
+    let plan_name: u32 = |resolver|::lookup_name_id(@build_resolved.names, "BuildPlan");
+    let plan_sym: u32 = |resolver|::lookup_lexical(@build_resolved, |resolver|::ROOT_SYMBOL, plan_name, |resolver|::NS_TYPE);
+    require_ok(plan_sym == build_resolved.build_plan);
+    let product_field_name: u32 = |resolver|::lookup_name_id(@build_resolved.names, "product");
+    require_ok(|rside|::find_child_by_name_and_kind(@build_resolved, plan_sym, product_field_name, |rside|::KIND_FIELD) != |resolver|::SYMBOL_NONE);
+
+    let product_name: u32 = |resolver|::lookup_name_id(@build_resolved.names, "BuildProduct");
+    let product_sym: u32 = |resolver|::lookup_lexical(@build_resolved, |resolver|::ROOT_SYMBOL, product_name, |resolver|::NS_TYPE);
+    require_ok(product_sym != |resolver|::SYMBOL_NONE);
+    let app_variant_name: u32 = |resolver|::lookup_name_id(@build_resolved.names, "Application");
+    require_ok(|rside|::find_child_by_name_and_kind(@build_resolved, product_sym, app_variant_name, |rside|::KIND_VARIANT) != |resolver|::SYMBOL_NONE);
+
+    let target_name: u32 = |resolver|::lookup_name_id(@build_resolved.names, "BuildTarget");
+    require_ok(|resolver|::lookup_lexical(@build_resolved, |resolver|::ROOT_SYMBOL, target_name, |resolver|::NS_TYPE) != |resolver|::SYMBOL_NONE);
+    let win_const_name: u32 = |resolver|::lookup_name_id(@build_resolved.names, "windows_x86_64");
+    require_ok(|resolver|::lookup_lexical(@build_resolved, |resolver|::ROOT_SYMBOL, win_const_name, |resolver|::NS_VALUE) != |resolver|::SYMBOL_NONE);
+    let dep_fn_name: u32 = |resolver|::lookup_name_id(@build_resolved.names, "dependency");
+    require_ok(|rside|::find_child_by_name_and_kind(@build_resolved, build_resolved.selection_module, dep_fn_name, |rside|::KIND_MACHINE) != |resolver|::SYMBOL_NONE);
+    // Designated Build ops stay absent as ordinary machines so namespace call
+    // resolution routes them to `CALL_PRODUCT`.
+    let service_fn_name: u32 = |resolver|::intern_name(@mutable build_resolved.names, "service");
+    require_ok(|rside|::find_child_by_name_and_kind(@build_resolved, build_resolved.selection_module, service_fn_name, |rside|::KIND_MACHINE) == |resolver|::SYMBOL_NONE);
+
+    // Negative twin: ordinary non-build side table remains strictly fail-closed
+    // on `<build-prelude>` types (`BuildPlan` -> `REFUSAL_UNDECLARED_TYPE`).
+    mutable ordinary_resolved: |resolver|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable ordinary_resolved);
+    require_ok(|resolver|::is_ok(@ordinary_resolved));
+    require_ok(!ordinary_resolved.module_in_build_scope[0]);
+    require_ok(ordinary_resolved.build_plan == |resolver|::SYMBOL_NONE);
+    require_ok(ordinary_resolved.selection_module == |resolver|::SYMBOL_NONE);
+
+    let type_source: @[u8] = "BuildPlan";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    tables.type_references.names[0] = make_ident(0, 9);
+    tables.type_references.used = 1u64;
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0, 1),.. } };
+    tables.type_references.count = 1u64;
+
+    mutable signatures: |machines|::MachinePage;
+    signatures.used = 0u32;
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0u32;
+    let build_type_sym: u32 = |resolver|::resolve_type_reference(
+        type_source,
+        @tables,
+        @signatures,
+        @parameters,
+        make_handle(0),
+        |resolver|::ROOT_SYMBOL,
+        @mutable build_resolved
+    );
+    require_ok(|resolver|::is_ok(@build_resolved));
+    require_ok(build_type_sym == build_resolved.build_plan);
+
+    let ordinary_type_sym: u32 = |resolver|::resolve_type_reference(
+        type_source,
+        @tables,
+        @signatures,
+        @parameters,
+        make_handle(0),
+        |resolver|::ROOT_SYMBOL,
+        @mutable ordinary_resolved
+    );
+    require_ok(ordinary_type_sym == |resolver|::SYMBOL_NONE);
+    require_ok(ordinary_resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+}
+
+public machine test_resolve_build_module_resolves_build_entry_and_refuses_unknown_type()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    // Positive twin: `machine build(builder: @mutable BuildPlan)` resolves cleanly.
+    //  01234 6789012 456789012
+    let ok_source: @[u8] = "build builder BuildPlan";
+    mutable ok_tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable ok_tables);
+    ok_tables.text.sources[0].generation = 1u32;
+    ok_tables.expressions.path_members[0] = make_ident(0, 5);
+    ok_tables.expressions.path_count = 1u32;
+    ok_tables.type_references.names[0] = make_ident(14, 23);
+    ok_tables.type_references.used = 1u64;
+    ok_tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0, 1),.. } };
+    ok_tables.type_references.count = 1u64;
+
+    mutable ok_sigs: |machines|::MachinePage;
+    ok_sigs.used = 0u32;
+    mutable ok_params: |machines|::ParameterPage;
+    ok_params.items[0] = |machines|::StateParameterNode {
+        name: make_ident(6, 13),
+        type_reference: make_handle(0),
+        is_const: false,
+        is_mutable: false,
+        is_erased: false
+    };
+    ok_params.used = 1u32;
+    mutable ok_clauses: |machines|::ClausePage;
+    ok_clauses.used = 0u32;
+
+    let ok_decl: |machines|::Machine = |machines|::Machine { path: make_span(0, 1), parameters: make_span(0, 1), .. };
+    mutable ok_resolved: |resolver|::ResolvedSyntaxSideTable;
+    let ok_sym: u32 = |resolver|::resolve_build_module(
+        ok_source,
+        @ok_tables,
+        @ok_sigs,
+        @ok_params,
+        @ok_clauses,
+        @ok_tables.expressions.path_members[0..2],
+        ok_decl,
+        0u32,
+        @mutable ok_resolved
+    );
+    require_ok(ok_sym != |resolver|::SYMBOL_NONE);
+    require_ok(|resolver|::is_ok(@ok_resolved));
+    require_ok(ok_resolved.type_syms[0] == ok_resolved.build_plan);
+
+    // Negative twin: unknown type inside `resolve_build_module` still fails closed.
+    //  01234 6789012 4567890123456789
+    let bad_source: @[u8] = "build builder UnknownBuildType";
+    mutable bad_tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable bad_tables);
+    bad_tables.text.sources[0].generation = 1u32;
+    bad_tables.expressions.path_members[0] = make_ident(0, 5);
+    bad_tables.expressions.path_count = 1u32;
+    bad_tables.type_references.names[0] = make_ident(14, 30);
+    bad_tables.type_references.used = 1u64;
+    bad_tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0, 1),.. } };
+    bad_tables.type_references.count = 1u64;
+
+    mutable bad_resolved: |resolver|::ResolvedSyntaxSideTable;
+    let bad_sym: u32 = |resolver|::resolve_build_module(
+        bad_source,
+        @bad_tables,
+        @ok_sigs,
+        @ok_params,
+        @ok_clauses,
+        @bad_tables.expressions.path_members[0..2],
+        ok_decl,
+        0u32,
+        @mutable bad_resolved
+    );
+    require_ok(bad_sym == |resolver|::SYMBOL_NONE);
+    require_ok(bad_resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+}
