@@ -486,7 +486,7 @@ machine push_wasm_op(
     ops_cursor: u64,
     instruction: |atomics|::WasmOp
 ) -> u64
-    requires ops_cursor <= MAX_OPS_POOL && ops_pool.length >= MAX_OPS_POOL
+    requires ops_cursor <= MAX_OPS_POOL + 1 && ops_pool.length >= MAX_OPS_POOL
     ensures result <= MAX_OPS_POOL + 1u64
 {
     transition ops_cursor < MAX_OPS_POOL {
@@ -528,27 +528,60 @@ machine map_lower_ops_opcode_to_wasm_op_kind(
     }
 }
 
-machine emit_subword_unsigned_mask_if_needed(
-    ops_pool: @mutable [|atomics|::WasmOp],
-    ops_cursor: u64,
-    bit_width: u16,
-    is_signed: bool
+// Keep narrow values in their declared carrier even when a Wasm local
+// holds a full i32. A failed append keeps the cursor past the pool.
+machine store_integer_result(
+    ops: @mutable [|atomics|::WasmOp],
+    cursor: u64,
+    destination: ValueBindingLookup
 ) -> u64
-    requires ops_cursor <= MAX_OPS_POOL && ops_pool.length >= MAX_OPS_POOL
+    requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
     ensures result <= MAX_OPS_POOL + 1u64
 {
-    transition is_signed || bit_width >= 32u16 {
-        true -> ops_cursor,
-        false -> {
-            let mask_u32: u32 = match bit_width == 8u16 {
-                true -> 0xFFu32,
-                false -> 0xFFFFu32
+    let width: u16 = destination.bit_width;
+    let normalized: u64 = match {
+        width != 8 && width != 16 -> cursor,
+        destination.is_signed -> {
+            let extend: u8 = match width == 8 {
+                true -> |atomics|::OP_I32_EXTEND8_S,
+                false -> |atomics|::OP_I32_EXTEND16_S
             };
-            let after_const: u64 = push_wasm_op(ops_pool, ops_cursor, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, mask_u32));
-            transition after_const > MAX_OPS_POOL {
-                true -> MAX_OPS_POOL + 1u64,
-                false -> push_wasm_op(ops_pool, after_const, |atomics|::wasm_op_simple(|atomics|::OP_I32_AND))
-            }
+            push_wasm_op(ops, cursor, |atomics|::wasm_op_simple(extend))
+        },
+        _ -> {
+            let mask: u32 = match width == 8 {
+                true -> 255,
+                false -> 65535
+            };
+            let bits: u64 = push_wasm_op(ops, cursor, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, mask));
+            push_wasm_op(ops, bits, |atomics|::wasm_op_simple(|atomics|::OP_I32_AND))
+        }
+    };
+    push_wasm_op(ops, normalized, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index))
+}
+
+// The admitted widths are powers of two. Wasm shifts consume only the
+// low five or six count bits. Subword values need a smaller mask.
+machine wrapping_shift_count(
+    ops: @mutable [|atomics|::WasmOp],
+    cursor: u64,
+    value: ValueBindingLookup,
+    count: ValueBindingLookup
+) -> u64
+    requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
+    ensures result <= MAX_OPS_POOL + 1
+{
+    let converted: u64 = match {
+        count.val_type == value.val_type -> cursor,
+        value.val_type == |atomics|::VALTYPE_I32 -> push_wasm_op(ops, cursor, |atomics|::wasm_op_simple(|atomics|::OP_I32_WRAP_I64)),
+        _ -> push_wasm_op(ops, cursor, |atomics|::wasm_op_simple(|atomics|::OP_I64_EXTEND_I32_U))
+    };
+    transition value.bit_width == 8 || value.bit_width == 16 {
+        false -> converted,
+        true -> {
+            let mask: u32 = (value.bit_width as u32) - 1;
+            let bits: u64 = push_wasm_op(ops, converted, |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, mask));
+            push_wasm_op(ops, bits, |atomics|::wasm_op_simple(|atomics|::OP_I32_AND))
         }
     }
 }
@@ -1254,61 +1287,32 @@ machine lower_scalar_operation_to_wasm(
             let right: ValueBindingLookup = lookup_value_binding(workspace, binding_count, operation.right);
             transition !destination.found || !left.found || !right.found {
                 true -> MAX_OPS_POOL + 2u64,
-                false ->
-                    emit_binary_wasm_op(workspace, ops_cursor, left.local_index, right.local_index, |atomics|::OP_I32_EQ, destination.local_index, 32u16, true)
+                false -> emit_binary_wasm_op(workspace, ops_cursor, left, right, |atomics|::OP_I32_EQ, destination, false)
             }
         },
         kind == |scalar_body|::INTEGER_BITWISE_NOT -> {
             let destination: ValueBindingLookup = lookup_value_binding(workspace, binding_count, operation.result.id);
             let source: ValueBindingLookup = lookup_value_binding(workspace, binding_count, operation.left);
             transition !destination.found || !source.found || destination.val_type != source.val_type {
-                true -> MAX_OPS_POOL + 2u64,
+                true -> MAX_OPS_POOL + 2,
                 false -> {
-                    let after_get: u64 = push_wasm_op(
+                    let small: bool = destination.val_type == |atomics|::VALTYPE_I32;
+                    let mask: |atomics|::WasmOp = match small {
+                        true -> |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0xFFFFFFFFu32),
+                        false -> |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0xFFFFFFFFFFFFFFFFu64)
+                    };
+                    let xor_kind: u8 = match small {
+                        true -> |atomics|::OP_I32_XOR,
+                        false -> |atomics|::OP_I64_XOR
+                    };
+                    let value: u64 = push_wasm_op(
                         @mutable workspace.ops_pool[..],
                         ops_cursor,
                         |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, source.local_index)
                     );
-                    transition after_get > MAX_OPS_POOL {
-                        true -> MAX_OPS_POOL + 1u64,
-                        false -> {
-                            let mask_op: |atomics|::WasmOp = match destination.val_type == |atomics|::VALTYPE_I32 {
-                                true -> |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0xFFFFFFFFu32),
-                                false -> |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0xFFFFFFFFFFFFFFFFu64)
-                            };
-                            let xor_op: |atomics|::WasmOp = match destination.val_type == |atomics|::VALTYPE_I32 {
-                                true -> |atomics|::wasm_op_simple(|atomics|::OP_I32_XOR),
-                                false -> |atomics|::wasm_op_simple(|atomics|::OP_I64_XOR)
-                            };
-                            let after_mask_const: u64 = push_wasm_op(@mutable workspace.ops_pool[..], after_get, mask_op);
-                            transition after_mask_const > MAX_OPS_POOL {
-                                true -> MAX_OPS_POOL + 1u64,
-                                false -> {
-                                    let after_xor: u64 = push_wasm_op(@mutable workspace.ops_pool[..], after_mask_const, xor_op);
-                                    transition after_xor > MAX_OPS_POOL {
-                                        true -> MAX_OPS_POOL + 1u64,
-                                        false -> {
-                                            let after_subword: u64 = emit_subword_unsigned_mask_if_needed(
-                                                @mutable workspace.ops_pool[..],
-                                                after_xor,
-                                                destination.bit_width,
-                                                destination.is_signed
-                                            );
-                                            transition after_subword > MAX_OPS_POOL {
-                                                true -> MAX_OPS_POOL + 1u64,
-                                                false ->
-                                                    push_wasm_op(
-                                                        @mutable workspace.ops_pool[..],
-                                                        after_subword,
-                                                        |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, destination.local_index)
-                                                    )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    let bits: u64 = push_wasm_op(@mutable workspace.ops_pool[..], value, mask);
+                    let inverted: u64 = push_wasm_op(@mutable workspace.ops_pool[..], bits, |atomics|::wasm_op_simple(xor_kind));
+                    store_integer_result(@mutable workspace.ops_pool[..], inverted, destination)
                 }
             }
         },
@@ -1332,17 +1336,7 @@ machine lower_scalar_operation_to_wasm(
                     let op_kind: u8 = map_lower_ops_opcode_to_wasm_op_kind(selected_opcode);
                     transition op_kind == 255u8 {
                         true -> MAX_OPS_POOL + 3u64,
-                        false ->
-                            emit_binary_wasm_op(
-                                workspace,
-                                ops_cursor,
-                                left.local_index,
-                                right.local_index,
-                                op_kind,
-                                destination.local_index,
-                                destination.bit_width,
-                                destination.is_signed
-                            )
+                        false -> emit_binary_wasm_op(workspace, ops_cursor, left, right, op_kind, destination, false)
                     }
                 }
             }
@@ -1368,7 +1362,7 @@ machine lower_scalar_operation_to_wasm(
                                 _ -> |atomics|::OP_I64_XOR
                             }
                     };
-                    emit_binary_wasm_op(workspace, ops_cursor, left.local_index, right.local_index, op_kind, destination.local_index, 32u16, true)
+                    emit_binary_wasm_op(workspace, ops_cursor, left, right, op_kind, destination, false)
                 }
             }
         },
@@ -1376,7 +1370,7 @@ machine lower_scalar_operation_to_wasm(
             let destination: ValueBindingLookup = lookup_value_binding(workspace, binding_count, operation.result.id);
             let left: ValueBindingLookup = lookup_value_binding(workspace, binding_count, operation.left);
             let right: ValueBindingLookup = lookup_value_binding(workspace, binding_count, operation.right);
-            transition !destination.found || !left.found || !right.found || destination.val_type != left.val_type || destination.val_type != right.val_type {
+            transition !destination.found || !left.found || !right.found || destination.val_type != left.val_type {
                 true -> MAX_OPS_POOL + 2u64,
                 false -> {
                     let wasm_val_kind: u64 = match destination.val_type == |atomics|::VALTYPE_I32 {
@@ -1391,17 +1385,7 @@ machine lower_scalar_operation_to_wasm(
                     let op_kind: u8 = map_lower_ops_opcode_to_wasm_op_kind(selected_opcode);
                     transition op_kind == 255u8 {
                         true -> MAX_OPS_POOL + 3u64,
-                        false ->
-                            emit_binary_wasm_op(
-                                workspace,
-                                ops_cursor,
-                                left.local_index,
-                                right.local_index,
-                                op_kind,
-                                destination.local_index,
-                                destination.bit_width,
-                                destination.is_signed
-                            )
+                        false -> emit_binary_wasm_op(workspace, ops_cursor, left, right, op_kind, destination, true)
                     }
                 }
             }
@@ -1426,7 +1410,7 @@ machine lower_scalar_operation_to_wasm(
                     let op_kind: u8 = map_lower_ops_opcode_to_wasm_op_kind(selected_opcode);
                     transition op_kind == 255u8 {
                         true -> MAX_OPS_POOL + 3u64,
-                        false -> emit_binary_wasm_op(workspace, ops_cursor, left.local_index, right.local_index, op_kind, destination.local_index, 32u16, true)
+                        false -> emit_binary_wasm_op(workspace, ops_cursor, left, right, op_kind, destination, false)
                     }
                 }
             }
@@ -1531,40 +1515,24 @@ machine lower_scalar_operation_to_wasm(
 
     machine emit_binary_wasm_op(
         state: @mutable SavedPsiToWasmWorkspace,
-        start_cursor: u64,
-        left_local: u32,
-        right_local: u32,
+        cursor: u64,
+        left: ValueBindingLookup,
+        right: ValueBindingLookup,
         op_kind: u8,
-        dst_local: u32,
-        dst_width: u16,
-        dst_signed: bool
+        destination: ValueBindingLookup,
+        shift: bool
     ) -> u64
-        requires start_cursor <= MAX_OPS_POOL
+        requires cursor <= MAX_OPS_POOL
         ensures result <= MAX_OPS_POOL + 1u64
     {
-        let after_left: u64 = push_wasm_op(@mutable state.ops_pool[..], start_cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, left_local));
-        transition after_left > MAX_OPS_POOL {
-            true -> MAX_OPS_POOL + 1u64,
-            false -> {
-                let after_right: u64 = push_wasm_op(@mutable state.ops_pool[..], after_left, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, right_local));
-                transition after_right > MAX_OPS_POOL {
-                    true -> MAX_OPS_POOL + 1u64,
-                    false -> {
-                        let after_alu: u64 = push_wasm_op(@mutable state.ops_pool[..], after_right, |atomics|::wasm_op_simple(op_kind));
-                        transition after_alu > MAX_OPS_POOL {
-                            true -> MAX_OPS_POOL + 1u64,
-                            false -> {
-                                let after_mask: u64 = emit_subword_unsigned_mask_if_needed(@mutable state.ops_pool[..], after_alu, dst_width, dst_signed);
-                                transition after_mask > MAX_OPS_POOL {
-                                    true -> MAX_OPS_POOL + 1u64,
-                                    false -> push_wasm_op(@mutable state.ops_pool[..], after_mask, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_SET, dst_local))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        let lhs: u64 = push_wasm_op(@mutable state.ops_pool[..], cursor, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, left.local_index));
+        let rhs: u64 = push_wasm_op(@mutable state.ops_pool[..], lhs, |atomics|::wasm_op_u32(|atomics|::OP_LOCAL_GET, right.local_index));
+        let operands: u64 = match shift {
+            true -> wrapping_shift_count(@mutable state.ops_pool[..], rhs, left, right),
+            false -> rhs
+        };
+        let result_cursor: u64 = push_wasm_op(@mutable state.ops_pool[..], operands, |atomics|::wasm_op_simple(op_kind));
+        store_integer_result(@mutable state.ops_pool[..], result_cursor, destination)
     }
 
     machine push_call_args_loop(
@@ -2095,6 +2063,16 @@ machine validate_function_wasm_ops(
         }
     }
 
+    machine check_unary_op(
+        checker_state: |validator|::StackCheckerState,
+        operand_type: u8,
+        result_type: u8,
+        state: @mutable SavedPsiToWasmWorkspace
+    ) -> |validator|::StackCheckerState {
+        let operand: |validator|::StackCheckerState = |validator|::stack_pop_expect(@state.stack_vals[..], @state.ctrl_frames[..], checker_state, operand_type);
+        |validator|::stack_push_val(@mutable state.stack_vals[..], operand, result_type)
+    }
+
     machine check_binary_op(
         checker_state: |validator|::StackCheckerState,
         operand_type: u8,
@@ -2269,33 +2247,12 @@ machine validate_function_wasm_ops(
                     },
                     |atomics|::OP_I32_CONST -> |validator|::stack_push_val(@mutable state.stack_vals[..], checker_state, |atomics|::VALTYPE_I32),
                     |atomics|::OP_I64_CONST -> |validator|::stack_push_val(@mutable state.stack_vals[..], checker_state, |atomics|::VALTYPE_I64),
-                    |atomics|::OP_I32_EQZ -> {
-                        let popped: |validator|::StackCheckerState = |validator|::stack_pop_expect(
-                            @state.stack_vals[..],
-                            @state.ctrl_frames[..],
-                            checker_state,
-                            |atomics|::VALTYPE_I32
-                        );
-                        |validator|::stack_push_val(@mutable state.stack_vals[..], popped, |atomics|::VALTYPE_I32)
-                    },
-                    |atomics|::OP_I64_EXTEND_I32_S -> {
-                        let popped: |validator|::StackCheckerState = |validator|::stack_pop_expect(
-                            @state.stack_vals[..],
-                            @state.ctrl_frames[..],
-                            checker_state,
-                            |atomics|::VALTYPE_I32
-                        );
-                        |validator|::stack_push_val(@mutable state.stack_vals[..], popped, |atomics|::VALTYPE_I64)
-                    },
-                    |atomics|::OP_I64_EXTEND_I32_U -> {
-                        let popped: |validator|::StackCheckerState = |validator|::stack_pop_expect(
-                            @state.stack_vals[..],
-                            @state.ctrl_frames[..],
-                            checker_state,
-                            |atomics|::VALTYPE_I32
-                        );
-                        |validator|::stack_push_val(@mutable state.stack_vals[..], popped, |atomics|::VALTYPE_I64)
-                    },
+                    |atomics|::OP_I32_EQZ -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I32_EXTEND8_S -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I32_EXTEND16_S -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I32_WRAP_I64 -> check_unary_op(checker_state, |atomics|::VALTYPE_I64, |atomics|::VALTYPE_I32, state),
+                    |atomics|::OP_I64_EXTEND_I32_S -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I64, state),
+                    |atomics|::OP_I64_EXTEND_I32_U -> check_unary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I64, state),
                     |atomics|::OP_I32_EQ -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_LT_S -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
                     |atomics|::OP_I32_LT_U -> check_binary_op(checker_state, |atomics|::VALTYPE_I32, |atomics|::VALTYPE_I32, state),
