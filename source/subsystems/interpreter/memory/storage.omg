@@ -38,6 +38,7 @@ public const PLACE_HOME: u8 = 1u8;
 public const PLACE_BYTES_SEMANTIC: u8 = 2u8;
 public const PLACE_BYTES_ARENA: u8 = 3u8;
 public const PLACE_ELEM_VIEW: u8 = 4u8;
+public const PLACE_SCALAR_REFERENCE: u8 = 5u8;
 
 public const SEG_KIND_FIELD: u8 = 1u8;
 public const SEG_KIND_INDEX: u8 = 2u8;

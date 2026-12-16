@@ -30,6 +30,7 @@ use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/ent
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/storage/establish_reference.omg as references;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
 use {psi_wire_structural_type_wire}/structural_type_wire.omg as stype;
 use {psi_declaration_encoding}/error.omg as codec;
@@ -3150,7 +3151,7 @@ machine exec_op_payload(
         62u8 -> {
             let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
             let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
-            transition pid.status == |codec|::CODEC_OK && pl.found && has_sres {
+            transition pid.status == |codec|::CODEC_OK && pl.found && has_sres && pl.binding.kind != |st|::PLACE_SCALAR_REFERENCE {
                 false -> yield_op(RunEvent::Malformed { code: 50u8 }),
                 true -> {
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, pl.binding.path);
@@ -3168,26 +3169,25 @@ machine exec_op_payload(
         89u8 -> {
             let pid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
             let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
-            let pr: PathRead = match pid.status == |codec|::CODEC_OK && pl.found {
-                true -> eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id),
-                false -> PathRead {
-                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                        path: |st|::empty_path(),
-                        type_id: 0u64
-                    }
-            };
-            transition pr.status == |codec|::CODEC_OK && pl.found && has_sres {
-                false -> yield_op(RunEvent::Malformed { code: 52u8 }),
-                true -> {
-                    let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
-                    let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, full_p);
-                    let val: |vals|::ScalarVal = match cell.found {
-                        true -> cell.val,
-                        false -> zero_scalar_for_type(sres_ty)
-                    };
-                    match val.tag != |vals|::VAL_UNIT && |st|::frame_set_scalar(vm, sres_id, val) {
-                        true -> cont_op(),
-                        false -> yield_op(RunEvent::Malformed { code: 53u8 })
+            transition {
+                pid.status != |codec|::CODEC_OK || !pl.found || !has_sres -> yield_op(RunEvent::Malformed { code: 52u8 }),
+                pl.binding.kind == |st|::PLACE_SCALAR_REFERENCE -> read_scalar_reference(r, semantic, vm, pl.binding, sres_id, sres_ty),
+                _ -> {
+                    let pr: PathRead = eval_structural_path(r, semantic, stypes, vm, pl.binding.type_id);
+                    transition pr.status == |codec|::CODEC_OK {
+                        false -> yield_op(RunEvent::Malformed { code: 52u8 }),
+                        true -> {
+                            let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
+                            let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, pl.binding.root_id, full_p);
+                            let val: |vals|::ScalarVal = match cell.found {
+                                true -> cell.val,
+                                false -> zero_scalar_for_type(sres_ty)
+                            };
+                            match val.tag != |vals|::VAL_UNIT && |st|::frame_set_scalar(vm, sres_id, val) {
+                                true -> cont_op(),
+                                false -> yield_op(RunEvent::Malformed { code: 53u8 })
+                            }
+                        }
                     }
                 }
             }
@@ -3380,7 +3380,7 @@ machine exec_op_payload(
         },
         // 69, 111, 124: EstablishReference / MoveStructuralValue / UpgradeMutability
         69u8 -> exec_rebind_struct_arg(r, semantic, stypes, vm, has_pres, pres_id),
-        111u8 -> exec_rebind_struct_arg(r, semantic, stypes, vm, has_pres, pres_id),
+        111u8 -> establish_stored_reference(r, semantic, stypes, vm, has_pres, pres_id, pres_ty, multiplicity),
         124u8 -> exec_rebind_struct_arg(r, semantic, stypes, vm, has_pres, pres_id),
         // 70, 108, 140: ReleaseReference / DecomposeStructuralValue (no-op)
         70u8 -> cont_op(),
@@ -5316,6 +5316,95 @@ machine exec_struct_field_store(
             match |st|::cell_set(vm, pl.binding.root_id, full_p, got.val) {
                 true -> cont_op(),
                 false -> yield_op(RunEvent::Malformed { code: 85u8 })
+            }
+        }
+    }
+}
+
+// A stored scalar reference keeps the original cell. The result type
+// describes how to read its bits, not a replacement value for the cell.
+machine same_layout(
+    left: |st|::ScalarViewLayout,
+    right: |st|::ScalarViewLayout
+) -> bool {
+    left.element_bytes != 0 && left.element_bytes == right.element_bytes && left.tag == right.tag && left.sub_tag == right.sub_tag
+}
+
+machine establish_stored_reference(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    has_result: bool,
+    result: u64,
+    reference: u64,
+    multiplicity: u8
+) -> OpOutcome {
+    // OperationSite.payload starts immediately after the opcode. The
+    // declaration codec consumes the opcode as well as the storage view.
+    mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: reader.offset -| 1 };
+    mutable operation: |references|::EstablishReference;
+    let invalid: OpOutcome = yield_op(RunEvent::Malformed { code: 86 });
+    transition {
+        !has_result || reader.offset == 0 || |references|::decode_establish_reference(@mutable cursor, semantic, @mutable operation) != |codec|::CODEC_OK ->
+            invalid,
+        !operation.has_storage -> invalid,
+        !operation.storage_view.has_scalar -> exec_rebind_struct_arg(reader, semantic, stypes, vm, has_result, result),
+        _ -> {
+            let source: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
+            let offset: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, operation.storage_view.byte_offset);
+            let row: |st|::IndexLookupResult = find_structural_row_loop(stypes, reference, 0);
+            let stored: |st|::ScalarViewLayout = scalar_layout(operation.storage_view.stored_scalar);
+            transition {
+                source.status != |codec|::CODEC_OK || !offset.found || !row.found || row.index >= stypes.length -> invalid,
+                stypes[row.index].header.shape.shape_tag != |stype|::TAG_REFERENCE || stypes[row.index].target_access != source.binding.access -> invalid,
+                multiplicity != |tags|::MULTIPLICITY_AFFINE || offset.val.tag != |vals|::VAL_INT || offset.val.sign != |places|::INT_WIRE_UNSIGNED -> invalid,
+                source.binding.access != |tags|::ACCESS_SHARED_BORROW || source.binding.kind != |st|::PLACE_HOME || offset.val.lo != 0 || offset.val.hi != 0 ->
+                    yield_op(RunEvent::Unavailable),
+                !same_layout(stored, scalar_view_layout(semantic, stypes, source.binding.type_id)) -> invalid,
+                _ -> {
+                    let target: |st|::ScalarViewLayout = scalar_view_layout(semantic, stypes, stypes[row.index].target_type);
+                    let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, source.binding.root_id, source.binding.path);
+                    transition {
+                        target.element_bytes != stored.element_bytes || !cell.found || !same_scalar_type(cell.val, zero_scalar_for_type(operation.storage_view.stored_scalar)) ->
+                            invalid,
+                        _ -> {
+                            mutable loan: |st|::PlaceBinding = source.binding;
+                            loan.kind = |st|::PLACE_SCALAR_REFERENCE;
+                            loan.type_id = reference;
+                            loan.layout = target;
+                            match |st|::frame_set_place(vm, result, loan) {
+                                true -> cont_op(),
+                                false -> yield_op(RunEvent::Malformed { code: 87 })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_scalar_reference(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    loan: |st|::PlaceBinding,
+    result: u64,
+    ty: |places|::ScalarTypeWire
+) -> OpOutcome {
+    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    let segment: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
+    let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, loan.root_id, loan.path);
+    let invalid: OpOutcome = yield_op(RunEvent::Malformed { code: 52 });
+    transition {
+        count.status != |codec|::CODEC_OK || count.value != 1 || segment.status != |codec|::CODEC_OK || segment.value != |places|::SEG_REFERENT -> invalid,
+        !cell.found || !same_layout(loan.layout, scalar_layout(ty)) -> invalid,
+        _ -> {
+            let viewed: |vals|::ArithResult = |vals|::scalar_rep_view(cell.val, ty);
+            match viewed.status == |vals|::ARITH_OK && |st|::frame_set_scalar(vm, result, viewed.val) {
+                true -> cont_op(),
+                false -> invalid
             }
         }
     }
