@@ -20,9 +20,10 @@ machine assert_true(
 }
 
 machine fill_constrained_chain(
-    nodes: @mutable [|ff|::TypeRefEntry; 41],
+    nodes: @mutable [|ff|::TypeRefEntry],
     position: u64
 )
+    requires 40u64 <= nodes.length
     requires position <= 40u64
     terminates by 40u64 - position
 {
@@ -44,7 +45,7 @@ public machine test_deep_callable_contract()
     crashes? Trap
 {
     mutable nodes: [|ff|::TypeRefEntry; 41];
-    fill_constrained_chain(@mutable nodes, 0u64);
+    fill_constrained_chain(@mutable nodes[..], 0u64);
     nodes[40] = |ff|::TypeRefEntry {
         kind: |ff|::TY_NODE_CALLABLE,
         payload: 7u32,
@@ -274,10 +275,12 @@ public machine test_runtime_argument_requires_a_nonzero_expression_handle()
 }
 
 machine fill_roster_arguments(
-    arguments: @mutable [|ff|::FamilyCallArg; 18],
-    roster: @mutable [u64; 34],
+    arguments: @mutable [|ff|::FamilyCallArg],
+    roster: @mutable [u64],
     position: u64
 )
+    requires 17u64 <= arguments.length
+    requires 34u64 <= roster.length
     requires position <= 17u64
     terminates by 17u64 - position
 {
@@ -302,7 +305,7 @@ public machine test_roster_lookup_uses_the_active_argument_slice()
     mutable plans: [|ff|::RuntimeArgPlan; 17];
     let references: [|ff|::TypeRefEntry; 0] = [];
     let enclosing: [|ff|::EnclosingParameter; 0] = [];
-    fill_roster_arguments(@mutable arguments, @mutable roster, 0u64);
+    fill_roster_arguments(@mutable arguments[..], @mutable roster[..], 0u64);
     roster[16] = 99u64;
     let selected: |ff|::DispatchClassification = |ff|::classify_call_arguments(
         @references[..],
