@@ -109,11 +109,11 @@ machine is_valid_binding_kind(
 }
 
 machine validate_plan_rows(
-    rows: @[PlanRow; 16],
+    rows: @[PlanRow],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= MAX_PLAN_ROWS
+    requires i <= n && n <= rows.length
     terminates by n - i
 {
     transition i < n {
@@ -145,11 +145,11 @@ public machine nonzero_u64(
 }
 
 machine u64_16_is_sorted(
-    arr: @[u64; 16],
+    arr: @[u64],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -163,12 +163,12 @@ machine u64_16_is_sorted(
 }
 
 machine bsearch_u64_16(
-    arr: @[u64; 16],
+    arr: @[u64],
     lo: u64,
     hi: u64,
     target: u64
 ) -> bool
-    requires lo <= hi && hi <= 16
+    requires lo <= hi && hi <= arr.length
     terminates by hi - lo
 {
     transition lo < hi {
@@ -192,12 +192,12 @@ machine bsearch_u64_16(
 }
 
 machine linear_u64_16(
-    arr: @[u64; 16],
+    arr: @[u64],
     i: u64,
     n: u64,
     target: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -211,12 +211,12 @@ machine linear_u64_16(
 }
 
 public machine demanded_contains(
-    demanded: @[u64; 16],
+    demanded: @[u64],
     n: u64,
     is_sorted: bool,
     target: u64
 ) -> bool
-    requires n <= 16
+    requires n <= demanded.length
 {
     transition is_sorted {
         true -> bsearch_u64_16(demanded, 0, n, target),
@@ -225,15 +225,15 @@ public machine demanded_contains(
 }
 
 // =========================================================================
-// Guarded sort + duplicate check + binary search on ExactPlanEntry[16]
+// Guarded sort + duplicate check + binary search on ExactPlanEntry slice
 // =========================================================================
 
 machine exact_is_sorted(
-    arr: @[ExactPlanEntry; 16],
+    arr: @[ExactPlanEntry],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -247,25 +247,25 @@ machine exact_is_sorted(
 }
 
 machine sift_down_exact(
-    arr: @mutable [ExactPlanEntry; 16],
+    arr: @mutable [ExactPlanEntry],
     heap_len: u64,
     root_index: u64,
     steps_remaining: u64
 )
-    requires heap_len <= 16u64 && root_index < heap_len
+    requires heap_len <= arr.length && root_index < heap_len
     terminates by steps_remaining
 {
     transition steps_remaining > 0u64 && root_index < 1073741824u64 {
         true -> {
             let left_child: u64 = (root_index * 2u64) + 1u64;
-            match left_child < heap_len && left_child < 16u64 {
+            match left_child < heap_len && left_child < arr.length {
                 true -> {
                     let right_child: u64 = left_child + 1u64;
-                    let largest_child: u64 = match right_child < heap_len && right_child < 16u64 && arr[right_child].requirement_id > arr[left_child].requirement_id {
+                    let largest_child: u64 = match right_child < heap_len && right_child < arr.length && arr[right_child].requirement_id > arr[left_child].requirement_id {
                         true -> right_child,
                         false -> left_child
                     };
-                    match largest_child < heap_len && largest_child < 16u64 && arr[largest_child].requirement_id > arr[root_index].requirement_id {
+                    match largest_child < heap_len && largest_child < arr.length && arr[largest_child].requirement_id > arr[root_index].requirement_id {
                         true -> {
                             let tmp: ExactPlanEntry = arr[root_index];
                             arr[root_index] = arr[largest_child];
@@ -283,11 +283,11 @@ machine sift_down_exact(
 }
 
 machine build_exact_heap(
-    arr: @mutable [ExactPlanEntry; 16],
+    arr: @mutable [ExactPlanEntry],
     n: u64,
     remaining: u64
 )
-    requires n <= 16u64 && remaining <= n
+    requires n <= arr.length && remaining <= n
     terminates by remaining
 {
     transition remaining > 0u64 {
@@ -301,10 +301,10 @@ machine build_exact_heap(
 }
 
 machine extract_exact_heap(
-    arr: @mutable [ExactPlanEntry; 16],
+    arr: @mutable [ExactPlanEntry],
     heap_len: u64
 )
-    requires heap_len <= 16u64
+    requires heap_len <= arr.length
     terminates by heap_len
 {
     transition heap_len > 1u64 {
@@ -321,10 +321,10 @@ machine extract_exact_heap(
 }
 
 machine sort_exact_heapsort(
-    arr: @mutable [ExactPlanEntry; 16],
+    arr: @mutable [ExactPlanEntry],
     n: u64
 )
-    requires n <= 16u64
+    requires n <= arr.length
 {
     match n <= 1u64 {
         true -> {},
@@ -336,11 +336,11 @@ machine sort_exact_heapsort(
 }
 
 machine exact_has_dup(
-    arr: @[ExactPlanEntry; 16],
+    arr: @[ExactPlanEntry],
     i: u64,
     n: u64
 ) -> bool
-    requires i <= n && n <= 16
+    requires i <= n && n <= arr.length
     terminates by n - i
 {
     transition i < n {
@@ -354,13 +354,13 @@ machine exact_has_dup(
 }
 
 machine bsearch_exact(
-    arr: @[ExactPlanEntry; 16],
+    arr: @[ExactPlanEntry],
     lo: u64,
     hi: u64,
     req_id: u64
 ) -> u64
-    requires lo <= hi && hi <= 16
-    ensures result <= 16
+    requires lo <= hi && hi <= arr.length
+    ensures result <= hi
     terminates by hi - lo
 {
     transition lo < hi {
@@ -376,10 +376,10 @@ machine bsearch_exact(
                                 _ -> bsearch_exact(arr, lo, mid, req_id)
                             }
                     },
-                _ -> 16
+                _ -> hi
             }
         },
-        _ -> 16
+        _ -> hi
     }
 }
 
@@ -393,7 +393,7 @@ machine collect_demanded_imports(
     rows_n: u64,
     dem_n: u64,
     dem_sorted: bool,
-    exact: @mutable [ExactPlanEntry; 16],
+    exact: @mutable [ExactPlanEntry],
     exact_len: @mutable u64
 ) -> u64
     requires i <= rows_n && rows_n <= 16 && dem_n <= 16
@@ -402,12 +402,12 @@ machine collect_demanded_imports(
     transition i < rows_n {
         true -> {
             let row: PlanRow = input.plan_rows[i];
-            match !demanded_contains(@input.demanded, dem_n, dem_sorted, row.requirement_id) {
+            match !demanded_contains(@input.demanded[..], dem_n, dem_sorted, row.requirement_id) {
                 true -> collect_demanded_imports(input, i + 1, rows_n, dem_n, dem_sorted, exact, exact_len),
                 _ ->
                     match row.binding_kind == BIND_IMPORT {
                         true ->
-                            match $exact_len >= MAX_PLAN_ROWS {
+                            match $exact_len >= exact.length {
                                 true -> SEB_ERR_CAPACITY,
                                 _ -> {
                                     let cur: u64 = $exact_len;
@@ -430,20 +430,20 @@ machine collect_demanded_imports(
 
 machine mint_imports_loop(
     input: @PrepareInput,
-    exact: @[ExactPlanEntry; 16],
+    exact: @[ExactPlanEntry],
     i: u64,
     exact_n: u64,
     rows_n: u64,
     id_n: u64,
     out: @mutable PrepareResult
 ) -> u64
-    requires i <= exact_n && exact_n <= 16 && rows_n <= 16 && id_n <= 16
+    requires i <= exact_n && exact_n <= exact.length && rows_n <= 16 && id_n <= 16
     terminates by exact_n - i
 {
     transition i < exact_n {
         true -> {
             let entry: ExactPlanEntry = exact[i];
-            match !linear_u64_16(@input.identities, 0, id_n, entry.requirement_id) {
+            match !linear_u64_16(@input.identities[..], 0, id_n, entry.requirement_id) {
                 true -> SEB_ERR_ABSENT_IDENTITY,
                 _ ->
                     match !input.same_stack_admission_ok || entry.row_idx >= rows_n {
@@ -474,23 +474,23 @@ machine mint_imports_loop(
 }
 
 machine rejoin_supplied_loop(
-    supplied: @[SuppliedSettlement; 16],
+    supplied: @[SuppliedSettlement],
     i: u64,
     sup_n: u64,
-    exact: @[ExactPlanEntry; 16],
+    exact: @[ExactPlanEntry],
     exact_n: u64,
-    seen: @mutable [bool; 16],
+    seen: @mutable [bool],
     remaining: @mutable u64,
     out: @mutable PrepareResult
 ) -> u64
-    requires i <= sup_n && sup_n <= 16 && exact_n <= 16
+    requires i <= sup_n && sup_n <= supplied.length && exact_n <= exact.length && exact_n <= seen.length
     terminates by sup_n - i
 {
     transition i < sup_n {
         true -> {
             let sup: SuppliedSettlement = supplied[i];
             let idx: u64 = bsearch_exact(exact, 0, exact_n, sup.requirement_id);
-            match idx >= exact_n {
+            match idx >= exact_n || idx >= exact.length || idx >= seen.length {
                 true -> SEB_ERR_SUPPLIED_NOT_DEMANDED,
                 _ ->
                     match seen[idx] {
@@ -536,13 +536,13 @@ machine rejoin_supplied_loop(
 }
 
 machine count_rows_for_req(
-    rows: @[PlanRow; 16],
+    rows: @[PlanRow],
     i: u64,
     n: u64,
     req_id: u64,
     acc: u64
 ) -> u64
-    requires i <= n && n <= 16 && acc <= i
+    requires i <= n && n <= rows.length && acc <= i
     terminates by n - i
 {
     transition i < n {
@@ -569,10 +569,10 @@ machine prepare_syscalls_loop(
     transition i < rows_n {
         true -> {
             let row: PlanRow = input.plan_rows[i];
-            match row.binding_kind != BIND_SYSCALL || !demanded_contains(@input.demanded, dem_n, dem_sorted, row.requirement_id) {
+            match row.binding_kind != BIND_SYSCALL || !demanded_contains(@input.demanded[..], dem_n, dem_sorted, row.requirement_id) {
                 true -> prepare_syscalls_loop(input, i + 1, rows_n, dem_n, dem_sorted, out),
                 _ -> {
-                    let cnt: u64 = count_rows_for_req(@input.plan_rows, 0, rows_n, row.requirement_id, 0);
+                    let cnt: u64 = count_rows_for_req(@input.plan_rows[..], 0, rows_n, row.requirement_id, 0);
                     match cnt != 1 {
                         true -> SEB_ERR_SYSCALL_AMBIGUOUS,
                         _ ->
@@ -614,18 +614,18 @@ public machine prepare_source_evaluated_bindings(
             let rows_n: u64 = input.plan_row_count;
             let sup_n: u64 = input.supplied_count;
             let id_n: u64 = input.identity_count;
-            match !validate_plan_rows(@input.plan_rows, 0, rows_n) {
+            match !validate_plan_rows(@input.plan_rows[..], 0, rows_n) {
                 true -> {
                     out.status = SEB_ERR_INVALID_BINDING_KIND;
                     out
                 },
                 _ -> {
-                    let dem_sorted: bool = dem_n > 8 && u64_16_is_sorted(@input.demanded, 1, dem_n);
+                    let dem_sorted: bool = dem_n > 8 && u64_16_is_sorted(@input.demanded[..], 1, dem_n);
                     mutable exact: [ExactPlanEntry; 16];
                     mutable exact_len: u64 = 0;
                     let imp_st: u64 = match dem_n == 0 || rows_n == 0 {
                         true -> SEB_OK,
-                        _ -> collect_demanded_imports(input, 0, rows_n, dem_n, dem_sorted, @mutable exact, @mutable exact_len)
+                        _ -> collect_demanded_imports(input, 0, rows_n, dem_n, dem_sorted, @mutable exact[..], @mutable exact_len)
                     };
                     match imp_st != SEB_OK {
                         true -> {
@@ -643,11 +643,11 @@ public machine prepare_source_evaluated_bindings(
                                     mutable dup_imp: bool = false;
                                     match exact_n > 1 {
                                         true -> {
-                                            match exact_is_sorted(@exact, 1, exact_n) {
+                                            match exact_is_sorted(@exact[..], 1, exact_n) {
                                                 true -> {},
-                                                _ -> sort_exact_heapsort(@mutable exact, exact_n)
+                                                _ -> sort_exact_heapsort(@mutable exact[..], exact_n)
                                             };
-                                            dup_imp = exact_has_dup(@exact, 1, exact_n);
+                                            dup_imp = exact_has_dup(@exact[..], 1, exact_n);
                                         },
                                         _ -> {}
                                     };
@@ -661,18 +661,18 @@ public machine prepare_source_evaluated_bindings(
                                                 true -> SEB_OK,
                                                 _ ->
                                                     match sup_n == 0 {
-                                                        true -> mint_imports_loop(input, @exact, 0, exact_n, rows_n, id_n, @mutable out),
+                                                        true -> mint_imports_loop(input, @exact[..], 0, exact_n, rows_n, id_n, @mutable out),
                                                         _ -> {
                                                             out.used_supplied = true;
                                                             mutable seen: [bool; 16];
                                                             mutable remaining: u64 = exact_n;
                                                             rejoin_supplied_loop(
-                                                                @input.supplied,
+                                                                @input.supplied[..],
                                                                 0,
                                                                 sup_n,
-                                                                @exact,
+                                                                @exact[..],
                                                                 exact_n,
-                                                                @mutable seen,
+                                                                @mutable seen[..],
                                                                 @mutable remaining,
                                                                 @mutable out
                                                             )
