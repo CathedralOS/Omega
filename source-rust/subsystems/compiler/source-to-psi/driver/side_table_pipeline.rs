@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use artifacts::compile_timings::CompileTimings;
-use checked_program_to_psi::{ProducedTerminalProgram, publish_checked_program};
+use checked_program_to_psi::{
+    ProducedTerminalProgram, emit_modular_psi_from_checked_program, publish_checked_program,
+};
 use diagnostics::Diagnostic;
 use language_core::bundled_files::BundledFile;
 use lowered_program_to_checked_program::{
@@ -28,6 +30,7 @@ use typed_trees_to_prepared_typed_trees::{
 };
 
 use crate::driver::frontend_stats::FrontendStageStats;
+use crate::driver::side_table_core_store::{bundled_core_snapshot, default_bundled_core_snapshot};
 
 #[cfg(test)]
 mod tests;
@@ -181,6 +184,24 @@ impl SideTablePipelineRequest {
         let mut request = Self::from_syntax_trees(syntax);
         request.resolution.sources = Some(Arc::new(sources));
         Ok(request)
+    }
+    /// Creates an additive pipeline request by overlaying `user_sources` onto the
+    /// process-cached [`crate::driver::side_table_core_store::SideTableCoreSnapshot`]
+    /// (`OnceLock` / `Arc`-shared bundled core) without re-lexing or re-parsing core.
+    pub fn from_cached_bundled_core(
+        user_sources: &[(&str, &str)],
+    ) -> Result<Self, Vec<Diagnostic>> {
+        default_bundled_core_snapshot()?.overlay_user_request(user_sources)
+    }
+
+    /// Creates an additive pipeline request by overlaying `user_sources` onto the
+    /// process-cached [`crate::driver::side_table_core_store::SideTableCoreSnapshot`]
+    /// for the specified bundled `files` without re-lexing or re-parsing core.
+    pub fn from_cached_bundled_core_files(
+        files: &[BundledFile],
+        user_sources: &[(&str, &str)],
+    ) -> Result<Self, Vec<Diagnostic>> {
+        bundled_core_snapshot(files)?.overlay_user_request(user_sources)
     }
 }
 
@@ -370,4 +391,57 @@ pub fn publish_syntax_via_side_tables_with_timings(
 ) -> Result<ProducedTerminalProgram, Vec<Diagnostic>> {
     let checked = check_syntax_via_side_tables(request)?;
     publish_checked_program(checked.checked.program(), kind, timings)
+}
+
+/// Modular `.psi` (`PSIMOD\0\0`) + naturally 64-byte-aligned Section 6 summary (`PSIALN\0\0`)
+/// published end-to-end by [`publish_modular_psi_via_side_tables`].
+pub struct SideTableModularPsiPublication {
+    pub modular_bytes: Vec<u8>,
+    pub summary: terminal_codec::InterfaceSummarySection,
+    pub aligned_summaries: terminal_codec::AlignedMachineSummaryBuffer,
+    pub stats: FrontendStageStats,
+}
+
+impl SideTableModularPsiPublication {
+    /// Opens a zero-copy, zero-allocation 64-byte-aligned read-only view over the emitted
+    /// `PSIALN\0\0` machine summary table under the caller's explicit trust policy.
+    pub fn open_aligned_view(
+        &self,
+        policy: &terminal_codec::InterfaceSummaryTrustPolicy,
+    ) -> Result<terminal_codec::AlignedMachineSummaryView<'_>, terminal_codec::InterfaceSummaryError>
+    {
+        terminal_codec::AlignedMachineSummaryView::open(self.aligned_summaries.as_bytes(), policy)
+    }
+}
+
+/// Runs the complete Mark 3 + additive side-table pipeline (`Stages 02 -> 07`):
+/// - Stages 02–05 resolve, type, prepare, and lower over frozen `SyntaxTrees` + additive
+///   side-tables (optionally overlaid onto a cached `SideTableCoreSnapshot`), explicitly
+///   dropping all frontend AST and side-table memory at the Stage 05 translation cliff.
+/// - Stage 06 verifies the lowered Terminal Psi via `judge_publication`.
+/// - Stage 07 emits a modular `PSIMOD\0\0` container (Section 6 interface summary +
+///   canonical `PSITERM\0` semantic module) directly from the `CheckedProgram` (source-free)
+///   and encodes a naturally 64-byte-aligned `PSIALN\0\0` summary buffer for zero-copy reads.
+pub fn publish_modular_psi_via_side_tables(
+    request: SideTablePipelineRequest,
+) -> Result<SideTableModularPsiPublication, Vec<Diagnostic>> {
+    let checked = check_syntax_via_side_tables(request)?;
+    let (modular_bytes, summary) = emit_modular_psi_from_checked_program(checked.checked.program())
+        .map_err(|error| {
+            vec![Diagnostic::error(format!(
+                "modular Psi Section 6 emission failed: {error:?}"
+            ))]
+        })?;
+    let aligned_summaries =
+        terminal_codec::encode_aligned_machine_summaries(&summary).map_err(|error| {
+            vec![Diagnostic::error(format!(
+                "aligned Section 6 machine summary encoding failed: {error:?}"
+            ))]
+        })?;
+    Ok(SideTableModularPsiPublication {
+        modular_bytes,
+        summary,
+        aligned_summaries,
+        stats: checked.stats,
+    })
 }
