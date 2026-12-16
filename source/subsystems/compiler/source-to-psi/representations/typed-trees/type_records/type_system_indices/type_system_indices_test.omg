@@ -310,3 +310,46 @@ public machine test_reused_typed_workspace_clears_selections_and_types()
     require_true(typed.expr_meaning_kinds[expression] == 0 && typed.expr_result_routes[expression] == 0);
     require_true(|side|::type_kind(@typed.pool, |side|::TYPE_U64) == |side|::TY_KIND_INT);
 }
+
+public machine test_type_pool_hash_dedup_slices_and_rebuild_parity()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_typed_side_table(@mutable typed);
+
+    // Identical machine parameter slices stored at distinct arg offsets deduplicate.
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_BOOL));
+    let fn_a: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U64);
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_BOOL));
+    let fn_b: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 2u32, 2u32, |side|::TYPE_U64);
+    require_true(fn_a != |side|::TYPE_NONE && fn_b == fn_a);
+
+    // Distinct parameter order or return type produces a distinct TypeId.
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_BOOL));
+    require_true(|side|::append_type_arg(@mutable typed.pool, |side|::TYPE_U32));
+    let fn_c: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 4u32, 2u32, |side|::TYPE_U64);
+    let fn_d: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 2u32, |side|::TYPE_U32);
+    require_true(fn_c != fn_a && fn_d != fn_a && fn_c != fn_d);
+
+    // Generic instances deduplicate by owner + argument slice contents across offsets.
+    let gi_a: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 77u32, 0u32, 2u32);
+    let gi_b: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 77u32, 2u32, 2u32);
+    let gi_other_owner: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 78u32, 0u32, 2u32);
+    require_true(gi_a != |side|::TYPE_NONE && gi_b == gi_a && gi_other_owner != gi_a);
+
+    // Negative twin: external pool truncation invalidates the index; next intern
+    // rebuilds via O(1) epoch bump so stale entries never collide and kept entries dedup.
+    let kept_count: u32 = fn_a;
+    typed.pool.count = kept_count;
+    let re_hit: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 2u32, 2u32, |side|::TYPE_U64);
+    require_true(re_hit == fn_a);
+    let re_gi: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_GENERIC_INSTANCE, 77u32, 0u32, 2u32);
+    require_true((re_gi as u64) == (kept_count as u64) + 1u64);
+
+    // Negative twin: out-of-bounds argument slice never falsely deduplicates with a valid row.
+    let oob_fn: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 100u32, 2u32, |side|::TYPE_U64);
+    require_true(oob_fn != fn_a && oob_fn != |side|::TYPE_NONE);
+}
