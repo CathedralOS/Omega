@@ -307,13 +307,12 @@ struct DeclarationIndex {
 
 /// Deterministic high-bit namespace tag for synthesized conformance-member machine IDs
 /// that do not carry their own root `ItemHandle` symbol.
-const CONFORMANCE_METHOD_SYMBOL_TAG: u32 = 0x8000_0000;
-
 #[inline]
 fn synthesized_conformance_method_symbol(conformance_symbol_id: u32, member_index: usize) -> u32 {
-    CONFORMANCE_METHOD_SYMBOL_TAG
-        | ((conformance_symbol_id & 0x000f_ffff) << 10)
-        | ((member_index as u32) & 0x03ff)
+    prepared_source::side_table::encode_conformance_method_symbol(
+        conformance_symbol_id,
+        member_index,
+    )
 }
 
 fn conformance_member_machine(

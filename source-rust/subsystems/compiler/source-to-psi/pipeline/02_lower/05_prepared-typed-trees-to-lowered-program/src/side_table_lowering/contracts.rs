@@ -205,6 +205,11 @@ impl<'a> ClauseScope<'a> {
                 .formal_names
                 .push(param.name.as_str(context.syntax).to_owned());
         }
+        scope.const_bindings = const_bindings_from_type_params(
+            context,
+            state_signature.type_parameters,
+            spec_type_args,
+        );
         scope.is_state_signature = true;
         scope
     }
@@ -3626,7 +3631,7 @@ fn const_bindings_from_type_params(
 ) -> Vec<(String, ScalarTerm, ScalarType)> {
     let mut bindings = Vec::new();
     let params = context.syntax.items.type_parameters(type_params);
-    for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
+    for (param_idx, (param, &raw_arg)) in params.iter().zip(spec_type_args.iter()).enumerate() {
         // `TypeParameterKind::Value` binders are lowered as real runtime formals in
         // `declarations.rs` / `bodies.rs` / `ClauseScope::formal_names`, not compile-time literals.
         if matches!(param.kind, TypeParameterKind::Value { .. }) {
@@ -3638,6 +3643,29 @@ fn const_bindings_from_type_params(
                 .and_then(|ty| scalar_type_from_type_id(context, ty)),
             _ => None,
         };
+        if let Some(&(_, override_val)) = context
+            .active_const_overrides
+            .iter()
+            .find(|&&(ci, _)| ci == param_idx)
+        {
+            let int_ty = match carrier_from_param {
+                Some(ScalarType::Integer(ty)) => ty,
+                _ => match IntegerType::new(IntegerSign::Unsigned, 64) {
+                    Ok(ty) => ty,
+                    Err(_) => continue,
+                },
+            };
+            if let Ok(term) =
+                ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(override_val))
+            {
+                bindings.push((
+                    param.name.as_str(context.syntax).to_owned(),
+                    term,
+                    ScalarType::Integer(int_ty),
+                ));
+            }
+            continue;
+        }
         if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg) {
             if let Some(const_val) = context.prepared.const_value(const_id)
                 && let Some((term, scalar_ty)) =

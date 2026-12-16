@@ -4728,6 +4728,10 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             } else {
                                 domain_pred
                             };
+                            let arm_value = self.lower_expression(arm.value)?;
+                            if inferred_result.is_none() {
+                                inferred_result = arm_value.result;
+                            }
                             arms.push((Selector::Guard(selector_guard), arm_value));
                         } else {
                             let arm_value = self.lower_expression(arm.value)?;
@@ -5545,24 +5549,26 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             if *param_name != ident_name {
                 continue;
             }
-            let raw_bits = if let Some(type_id) = TypeId::new(raw_arg)
+            let raw_bits = if let Some(const_id) =
+                prepared_source::side_table::decode_spec_const_value(raw_arg)
+                && let Some(cv) = self.context.prepared.const_value(const_id)
+            {
+                match cv {
+                    prepared_source::side_table::PreparedConstValue::Uint(v) => v,
+                    prepared_source::side_table::PreparedConstValue::Int(v) => v as u64,
+                    _ => continue,
+                }
+            } else if let Some(type_id) = TypeId::new(raw_arg)
                 && let Some(row) = self.context.typed.type_pool.row(type_id)
                 && row.kind == typed_trees::side_table::TypeKind::ConstInteger
             {
                 u64::from(row.data_second) | (u64::from(row.data_third) << 32)
-            } else if (raw_arg & 0x4000_0000) == 0
-                && self
-                    .context
-                    .typed
-                    .type_pool
-                    .row(TypeId::new(raw_arg)?)
-                    .is_none()
-            {
-                u64::from(raw_arg)
             } else if let Some(type_id) = TypeId::new(raw_arg)
                 && let Some(val) = self.context.resolve_const_type_arg_u64(type_id)
             {
                 val
+            } else if (raw_arg & 0x4000_0000) == 0 {
+                u64::from(raw_arg)
             } else {
                 continue;
             };

@@ -2890,3 +2890,39 @@ fn stage03_scalar_binding_domain_check_allows_compound_qualified_expressions() {
         );
     }
 }
+
+#[test]
+fn generic_boundary_const_and_application_arguments_twins() {
+    let root = repo_root();
+    let product_inputs = standalone_product_inputs();
+    for rel in [
+        "samples/spec/language/simd_lane_bounds/valid/main.omg",
+        "samples/spec/language/method_array_operand_inference/local/main.omg",
+        "samples/spec/language/method_array_operand_inference/main.omg",
+        "samples/spec/language/generic_terminated_array/local/main.omg",
+        "samples/spec/language/target_family_open_const/local/main.omg",
+        "samples/spec/language/target_family_open_const/target_body/main.omg",
+        "samples/spec/language/target_family_callback_guarantee/local/main.omg",
+        "samples/spec/language/target_family_callback_guarantee/target_body/main.omg",
+        "samples/spec/language/target_family_contract_operand/local/main.omg",
+        "samples/spec/language/target_family_contract_operand/target_body/main.omg",
+        "samples/spec/language/generic_requirement_statement_call/local/main.omg",
+    ] {
+        let files = vec![rel.to_owned()];
+        publish_sample_files_via_side_tables(&root, &files, &product_inputs)
+            .unwrap_or_else(|err| panic!("expected positive sample {rel} to publish: {err:?}"));
+    }
+    for rel in [
+        "samples/spec/language/simd_lane_bounds/invalid/main.omg",
+        "samples/spec/language/method_array_operand_inference/invalid_local/main.omg",
+        "samples/spec/language/generic_terminated_array/invalid_local/main.omg",
+        "samples/spec/language/generic_requirement_statement_call/invalid_local/main.omg",
+        "samples/spec/language/target_family_open_const/invalid_local/main.omg",
+    ] {
+        let files = vec![rel.to_owned()];
+        assert!(
+            publish_sample_files_via_side_tables(&root, &files, &product_inputs).is_err(),
+            "expected negative sample {rel} to fail closed"
+        );
+    }
+}

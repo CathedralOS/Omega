@@ -2582,13 +2582,21 @@ fn register_specialized_generic_boundary_methods(
             if let Some(spec_id) = spec_opt
                 && let Some(local_idx) = context.prepared.local_expression_index(spec_id, call_slot)
                 && let Some(target) = context.prepared.closed_call_target(spec_id, local_idx)
-                && matches!(
-                    target,
-                    prepared_source::side_table::PreparedCallTarget::Machine { .. }
-                        | prepared_source::side_table::PreparedCallTarget::Provider { .. }
-                )
             {
-                continue;
+                let has_lowered_machine = match target {
+                    prepared_source::side_table::PreparedCallTarget::Machine {
+                        spec_id: target_spec,
+                        ..
+                    } => context
+                        .machine_plans
+                        .iter()
+                        .any(|p| p.spec_id == Some(target_spec)),
+                    prepared_source::side_table::PreparedCallTarget::Provider { .. } => false,
+                    _ => false,
+                };
+                if has_lowered_machine {
+                    continue;
+                }
             }
             let caller_spec_args: Vec<u32> = spec_opt
                 .map(|s| context.prepared.specialization_type_args(s).to_vec())
@@ -2596,12 +2604,87 @@ fn register_specialized_generic_boundary_methods(
 
             let mut type_args: Vec<u32> = vec![0; total_params];
             let mut const_overrides: Vec<(usize, u64)> = Vec::new();
+            let mut satisfied_erased_const: Vec<bool> = vec![false; total_params];
 
-            // 1. Collect explicit static arguments (`Mark::record::<T>`, `CText::length::<4>`).
-            for (idx, static_arg) in call.machine_arguments.iter().enumerate() {
+            let explicit_static_args: Vec<syntax_trees::expression::StaticMachineArgument> =
+                if !call.machine_arguments.is_empty() {
+                    call.machine_arguments.to_vec()
+                } else if call.callee.is_valid()
+                    && let syntax_trees::expression::ExpressionNode::Name {
+                        application: Some(app),
+                        ..
+                    } = context.syntax.expressions.expression(call.callee)
+                {
+                    app.arguments.to_vec()
+                } else {
+                    Vec::new()
+                };
+
+            let caller_type_param_names: Vec<(String, bool)> = spec_opt
+                .and_then(|s| context.prepared.specs.get(s.zero_based_index()))
+                .and_then(|entry| context.machine_source_for_symbol(entry.declaration_symbol_id))
+                .and_then(|source| context.machine_decl(source))
+                .map(|decl| {
+                    context
+                        .syntax
+                        .items
+                        .type_parameters(decl.type_parameters)
+                        .iter()
+                        .map(|tp| {
+                            let is_const = matches!(
+                                tp.kind,
+                                syntax_trees::item::TypeParameterKind::Const { .. }
+                            );
+                            (tp.name.as_str(context.syntax).to_owned(), is_const)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let decode_caller_const = |caller_raw: u32| -> Option<u64> {
+                if let Some(const_id) =
+                    prepared_source::side_table::decode_spec_const_value(caller_raw)
+                {
+                    match context.prepared.const_value(const_id) {
+                        Some(prepared_source::side_table::PreparedConstValue::Uint(v)) => Some(v),
+                        Some(prepared_source::side_table::PreparedConstValue::Int(v)) if v >= 0 => {
+                            Some(v as u64)
+                        }
+                        _ => None,
+                    }
+                } else if let Some(cid) = TypeId::new(caller_raw)
+                    && let Some(crow) = context.typed.type_pool.row(cid)
+                    && crow.kind == typed_trees::side_table::TypeKind::ConstInteger
+                {
+                    Some(u64::from(crow.data_second) | (u64::from(crow.data_third) << 32))
+                } else if (caller_raw & 0x4000_0000) == 0 {
+                    Some(u64::from(caller_raw))
+                } else {
+                    None
+                }
+            };
+
+            let method_type_params: Vec<bool> = context
+                .syntax
+                .items
+                .type_parameters(
+                    context
+                        .syntax
+                        .items
+                        .state_signature(sig_handle)
+                        .type_parameters,
+                )
+                .iter()
+                .map(|tp| matches!(tp.kind, syntax_trees::item::TypeParameterKind::Const { .. }))
+                .collect();
+
+            // 1. Collect explicit static arguments (`Mark::record::<T>`, `CText::length::<4>`,
+            // `BoundedValue::bound::<Maximum>`, `CallbackApply::apply::<identity>`).
+            for (idx, static_arg) in explicit_static_args.iter().enumerate() {
                 if idx >= total_params {
                     break;
                 }
+                let is_const_param = method_type_params.get(idx).copied().unwrap_or(false);
                 if let Some(lit) = &static_arg.const_literal
                     && let Some(val) = lit.value_u64()
                 {
@@ -2609,9 +2692,23 @@ fn register_specialized_generic_boundary_methods(
                         type_args[idx] = const_ty;
                     }
                     const_overrides.push((idx, val));
-                } else if static_arg.type_reference.is_valid()
+                    continue;
+                }
+                if static_arg.type_reference.is_valid()
                     && let Some(raw_ty) = context.type_reference_type(static_arg.type_reference)
                 {
+                    if is_const_param
+                        && let Some(row) = context.typed.type_pool.row(raw_ty)
+                        && row.kind == typed_trees::side_table::TypeKind::GenericParam
+                        && let Some(&caller_raw) = caller_spec_args.get(row.data_second as usize)
+                        && let Some(val) = decode_caller_const(caller_raw)
+                    {
+                        if let Some(const_ty) = find_interned_const_u64(context.typed, val) {
+                            type_args[idx] = const_ty;
+                        }
+                        const_overrides.push((idx, val));
+                        continue;
+                    }
                     let concrete =
                         substitute_caller_generic_param(context.typed, raw_ty, &caller_spec_args);
                     if !matches!(
@@ -2619,7 +2716,55 @@ fn register_specialized_generic_boundary_methods(
                         Some(typed_trees::side_table::TypeKind::GenericParam)
                     ) {
                         type_args[idx] = concrete.raw();
+                        continue;
                     }
+                }
+                // Static argument spelled as a bare identifier/path (`::<Maximum>`, `::<identity>`,
+                // `::<Callback>`) or unresolved `Named` type reference.
+                let arg_ident_name: Option<&str> = if static_arg.path.len() == 1 {
+                    Some(static_arg.path[0].as_str(context.syntax))
+                } else if static_arg.type_reference.is_valid()
+                    && let syntax_trees::types::TypeReferenceNode::Named(name) = context
+                        .syntax
+                        .type_references
+                        .type_reference(static_arg.type_reference)
+                {
+                    Some(name.as_str(context.syntax))
+                } else {
+                    None
+                };
+                if let Some(name) = arg_ident_name
+                    && let Some(caller_idx) = caller_type_param_names
+                        .iter()
+                        .position(|(param_name, _)| param_name == name)
+                    && let Some(&caller_raw) = caller_spec_args.get(caller_idx)
+                {
+                    if is_const_param {
+                        if let Some(val) = decode_caller_const(caller_raw) {
+                            if let Some(const_ty) = find_interned_const_u64(context.typed, val) {
+                                type_args[idx] = const_ty;
+                            }
+                            const_overrides.push((idx, val));
+                            continue;
+                        }
+                    } else if let Some(cid) = TypeId::new(caller_raw)
+                        && !matches!(
+                            context.typed.type_pool.kind(cid),
+                            Some(typed_trees::side_table::TypeKind::GenericParam)
+                        )
+                    {
+                        type_args[idx] = cid.raw();
+                        continue;
+                    }
+                }
+                // Non-integer `const` static argument (e.g. callable machine `::<identity>` or
+                // forwarded callable parameter `::<Callback>`): does not enter the boundary's
+                // runtime ABI signature, and contract lowering will still fail closed if it is
+                // referenced as an integer constant.
+                if is_const_param
+                    && (!static_arg.path.is_empty() || static_arg.type_reference.is_valid())
+                {
+                    satisfied_erased_const[idx] = true;
                 }
             }
 
@@ -2695,8 +2840,11 @@ fn register_specialized_generic_boundary_methods(
             }
 
             // Fail closed: every generic parameter must be concretely resolved.
-            let all_resolved = (0..total_params)
-                .all(|idx| type_args[idx] != 0 || const_overrides.iter().any(|&(ci, _)| ci == idx));
+            let all_resolved = (0..total_params).all(|idx| {
+                type_args[idx] != 0
+                    || const_overrides.iter().any(|&(ci, _)| ci == idx)
+                    || satisfied_erased_const[idx]
+            });
             if !all_resolved {
                 continue;
             }
