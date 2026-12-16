@@ -24,7 +24,6 @@ use package_compilation::bundled_record::{
     write_retained_declaration, write_retained_provider_selection, write_slice_with,
 };
 use package_compilation::optimization_requests::OptimizationReportRequest;
-use prepared_source::ConstantRead;
 use provider_choice_inputs::{
     NativeBindingSelection, NativeBuildSupply, ProviderApplicationId,
     ProviderOperatorFamilyCoordinate, ProviderOperatorFamilySelection, ProviderSelection,
@@ -36,6 +35,8 @@ use semantic_vocabulary::{
     CrashCause, ForeignExportCandidate, NativeBindingLocator, PackageKeyIdentity,
     TerminalAuthorityClass,
 };
+use source_compiler::representations::ConstantRead;
+use source_compiler::representations::source_state::opaque_representations::OpaqueRepresentationSelection;
 use source_declarations::declaration_selection::product_operands::ProductStaticEnvironment;
 use source_declarations::declaration_selection::{
     DescribedProductEntry, EnumExclusionRequest, ExecutedEnumExclusion, ExecutedNativeBinding,
@@ -51,7 +52,6 @@ use source_text::SourceSpan;
 use std::sync::Arc;
 use symbols::SymbolHandle;
 use symbols::root_grants::{AuthoredRootGrant, RootGrantSubject};
-use typed_trees::source_state::opaque_representations::OpaqueRepresentationSelection;
 
 fn write_provider_identity(
     id: &ProviderSelectionIdentity,

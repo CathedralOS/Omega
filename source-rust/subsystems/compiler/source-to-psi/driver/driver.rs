@@ -55,6 +55,7 @@ pub mod compile_product;
 pub mod compile_time_invocations;
 pub mod core_store;
 pub(crate) mod declaration_usage;
+pub mod frontend_stats;
 pub(crate) mod judge_lowered_source;
 pub(crate) mod package_handoff;
 #[path = "parse_source_batch/parse_source_batch.rs"]
@@ -107,6 +108,33 @@ pub(crate) fn publish_stage_with_typing(
     accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
     timings: &mut CompileTimings,
 ) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
+    publish_stage_with_typing_and_stats(
+        source,
+        retained,
+        entry,
+        advisories,
+        declaration_usage,
+        accounting,
+        timings,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn publish_stage_with_typing_and_stats(
+    source: StageSource<'_>,
+    retained: Option<SourceTypingCheckpoint>,
+    entry: ProductEntry<'_>,
+    advisories: Option<&mut Vec<Diagnostic>>,
+    declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
+    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
+    timings: &mut CompileTimings,
+    mut stats: Option<&mut frontend_stats::FrontendStageStats>,
+) -> Result<(PublishedPsi, CompletedProductSource), Vec<Diagnostic>> {
+    let started_at = stats.as_ref().map(|_| std::time::Instant::now());
+    if let Some(stats) = stats.as_deref_mut() {
+        stats.record_syntax(&source.parsed.syntax.trees);
+    }
     let (product, continuation) = match retained {
         Some(checkpoint) => (source.product, checkpoint),
         None => timings.record_scope(stages::RESOLVE_SOURCE, |timings| {
@@ -125,6 +153,9 @@ pub(crate) fn publish_stage_with_typing(
         let _window = profile::start(timings.is_enabled(), "publish");
         product.publish(&checked, timings)
     })?;
+    if let Some(stats) = stats {
+        stats.record_completed_product(&checked, started_at.map(|instant| instant.elapsed()));
+    }
     if let Some(declaration_usage) = declaration_usage {
         declaration_usage.extend(&checked.declaration_usage);
     }

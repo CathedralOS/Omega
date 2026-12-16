@@ -6,9 +6,7 @@ use artifacts::compile_timings::{BoundaryCounts, CompileTimings, source as stage
 use declaration_scope::PackageDeclarationScope;
 
 fn typed_node_count(typed: &typed_trees::TypedTrees) -> u64 {
-    (typed.expression_table.expression_count()
-        + typed.statement_table.statement_count()
-        + typed.type_reference_table.type_reference_count()) as u64
+    crate::driver::frontend_stats::TypedStageCounts::from_typed_trees(typed).total_node_count
 }
 use diagnostics::{Diagnostic, DiagnosticStage, DriverRefusalKind};
 use std::sync::Arc;

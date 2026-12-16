@@ -6,6 +6,7 @@ pub use published_target_program::{
     RuntimePermissionDeclarations, RuntimeServiceDeclaration, RuntimeServiceRequirementDeclaration,
 };
 
+pub use prepared_source::ConstantRead;
 pub use source_declarations::declaration_selection;
 pub use source_symbol_table::{source_inputs, source_symbols};
 pub use typed_trees::source_state;
