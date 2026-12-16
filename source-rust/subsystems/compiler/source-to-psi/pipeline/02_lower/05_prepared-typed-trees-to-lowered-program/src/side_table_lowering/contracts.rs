@@ -51,8 +51,8 @@ struct ClauseScope<'a> {
     place_version: ContentPlaceVersion,
     is_state_signature: bool,
     is_boundary_ensures: bool,
-    arg_substitutions: Vec<(String, ExpressionHandle)>,
-    parent_substitutions: Vec<Vec<(String, ExpressionHandle)>>,
+    arg_substitutions: Vec<(String, ExpressionHandle, usize)>,
+    parent_substitutions: Vec<Vec<(String, ExpressionHandle, usize)>>,
     inline_depth: u8,
 }
 
@@ -270,24 +270,44 @@ impl<'a> ClauseScope<'a> {
         if self.inline_depth >= 48 {
             return None;
         }
+        let caller_depth = self.parent_substitutions.len();
         let mut next = self.clone();
         next.parent_substitutions
             .push(self.arg_substitutions.clone());
-        next.arg_substitutions = bindings;
+        next.arg_substitutions = bindings
+            .into_iter()
+            .map(|(param, expr)| (param, expr, caller_depth))
+            .collect();
         next.inline_depth += 1;
         Some(next)
     }
 
-    fn pop_arg_substitutions(&self) -> Self {
+    fn push_local_substitution(&self, name: String, expr: ExpressionHandle) -> Option<Self> {
+        if self.inline_depth >= 48 {
+            return None;
+        }
+        let current_depth = self.parent_substitutions.len();
         let mut next = self.clone();
-        next.arg_substitutions = next.parent_substitutions.pop().unwrap_or_default();
-        next
+        next.parent_substitutions
+            .push(self.arg_substitutions.clone());
+        next.arg_substitutions
+            .retain(|(param, _, _)| param != &name);
+        next.arg_substitutions.push((name, expr, current_depth));
+        next.inline_depth += 1;
+        Some(next)
     }
 
-    fn lookup_arg_substitution(&self, name: &str) -> Option<ExpressionHandle> {
-        self.arg_substitutions
+    fn resolve_arg_substitution(&self, name: &str) -> Option<(ExpressionHandle, Self)> {
+        let (expr, eval_depth) = self
+            .arg_substitutions
             .iter()
-            .find_map(|(param, expr)| (param == name).then_some(*expr))
+            .find_map(|(param, expr, depth)| (param == name).then_some((*expr, *depth)))?;
+        let mut eval_scope = self.clone();
+        while eval_scope.parent_substitutions.len() > eval_depth {
+            eval_scope.arg_substitutions =
+                eval_scope.parent_substitutions.pop().unwrap_or_default();
+        }
+        Some((expr, eval_scope))
     }
 
     fn lookup_formal(&self, name: &str) -> Option<usize> {
@@ -304,7 +324,10 @@ pub(crate) fn lower_machine_contracts(
     state: Option<&State>,
     signature: &mut Signature,
 ) -> Checked<()> {
-    if !machine_decl.type_parameters.is_empty() && spec_type_args.is_empty() {
+    let enclosing_conf_type_params = enclosing_conformance_type_parameters(context, machine_decl);
+    let has_type_params = !machine_decl.type_parameters.is_empty()
+        || enclosing_conf_type_params.is_some_and(|params| !params.is_empty());
+    if has_type_params && spec_type_args.is_empty() {
         return Ok(());
     }
     let mut contracts: Vec<CapabilityContract> = context
@@ -332,18 +355,50 @@ pub(crate) fn lower_machine_contracts(
         ClauseScope::from_signature(context, machine_id, spec_type_args, state, signature, true);
     ensures_scope.is_boundary_ensures =
         machine_decl.boundary || is_float_meaning_wrapper(context, machine_decl, state);
-    let const_bindings =
-        const_bindings_from_type_params(context, machine_decl.type_parameters, spec_type_args);
-    let type_param_bindings =
-        type_param_bindings_from_type_params(context, machine_decl.type_parameters, spec_type_args);
-    requires_scope.const_bindings.extend(const_bindings.clone());
-    ensures_scope.const_bindings.extend(const_bindings);
-    requires_scope
-        .type_param_bindings
-        .extend(type_param_bindings.clone());
-    ensures_scope
-        .type_param_bindings
-        .extend(type_param_bindings);
+    if let Some(conf_params) = enclosing_conf_type_params {
+        let conf_param_count = context.syntax.items.type_parameters(conf_params).len();
+        let conf_args = &spec_type_args[..spec_type_args.len().min(conf_param_count)];
+        let machine_args = spec_type_args.get(conf_param_count..).unwrap_or(&[]);
+        let conf_const = const_bindings_from_type_params(context, conf_params, conf_args);
+        let conf_types = type_param_bindings_from_type_params(context, conf_params, conf_args);
+        requires_scope.const_bindings.extend(conf_const.clone());
+        ensures_scope.const_bindings.extend(conf_const);
+        requires_scope
+            .type_param_bindings
+            .extend(conf_types.clone());
+        ensures_scope.type_param_bindings.extend(conf_types);
+        let const_bindings =
+            const_bindings_from_type_params(context, machine_decl.type_parameters, machine_args);
+        let type_param_bindings = type_param_bindings_from_type_params(
+            context,
+            machine_decl.type_parameters,
+            machine_args,
+        );
+        requires_scope.const_bindings.extend(const_bindings.clone());
+        ensures_scope.const_bindings.extend(const_bindings);
+        requires_scope
+            .type_param_bindings
+            .extend(type_param_bindings.clone());
+        ensures_scope
+            .type_param_bindings
+            .extend(type_param_bindings);
+    } else {
+        let const_bindings =
+            const_bindings_from_type_params(context, machine_decl.type_parameters, spec_type_args);
+        let type_param_bindings = type_param_bindings_from_type_params(
+            context,
+            machine_decl.type_parameters,
+            spec_type_args,
+        );
+        requires_scope.const_bindings.extend(const_bindings.clone());
+        ensures_scope.const_bindings.extend(const_bindings);
+        requires_scope
+            .type_param_bindings
+            .extend(type_param_bindings.clone());
+        ensures_scope
+            .type_param_bindings
+            .extend(type_param_bindings);
+    }
 
     let mut requires_clauses = Vec::new();
     let mut ensures_clauses = Vec::new();
@@ -930,10 +985,9 @@ fn lower_proposition(
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(members);
             if idents.len() == 1
-                && let Some(substituted) =
-                    scope.lookup_arg_substitution(idents[0].as_str(context.syntax))
+                && let Some((substituted, caller_scope)) =
+                    scope.resolve_arg_substitution(idents[0].as_str(context.syntax))
             {
-                let caller_scope = scope.pop_arg_substitutions();
                 return lower_proposition(context, &caller_scope, substituted);
             }
             let (term, scalar_ty) =
@@ -980,8 +1034,7 @@ fn infer_operand_scalar_hint(
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() == 1 {
                 let name = idents[0].as_str(context.syntax);
-                if let Some(substituted) = scope.lookup_arg_substitution(name) {
-                    let caller_scope = scope.pop_arg_substitutions();
+                if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
                     return infer_operand_scalar_hint(context, &caller_scope, substituted);
                 }
                 if let Some((_, _, ty)) = scope
@@ -1139,8 +1192,7 @@ fn lower_scalar_term(
             let idents = context.syntax.expressions.identifier_path_members(members);
             if idents.len() == 1 {
                 let name = idents[0].as_str(context.syntax);
-                if let Some(substituted) = scope.lookup_arg_substitution(name) {
-                    let caller_scope = scope.pop_arg_substitutions();
+                if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
                     return lower_scalar_term(context, &caller_scope, substituted, expected_scalar);
                 }
             }
@@ -1240,8 +1292,9 @@ fn lower_scalar_term(
                     let idents = context.syntax.expressions.identifier_path_members(*members);
                     if idents.len() == 1 {
                         let name = idents[0].as_str(context.syntax);
-                        if let Some(substituted) = scope.lookup_arg_substitution(name) {
-                            let caller_scope = scope.pop_arg_substitutions();
+                        if let Some((substituted, caller_scope)) =
+                            scope.resolve_arg_substitution(name)
+                        {
                             return lower_dereferenced_scalar_term(
                                 context,
                                 &caller_scope,
@@ -1569,8 +1622,7 @@ fn resolve_structural_place(
                 return None;
             }
             let name = idents[0].as_str(context.syntax);
-            if let Some(substituted) = scope.lookup_arg_substitution(name) {
-                let caller_scope = scope.pop_arg_substitutions();
+            if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
                 return resolve_structural_place(context, &caller_scope, substituted);
             }
             if name == "self"
@@ -1966,7 +2018,11 @@ fn const_bindings_from_type_params(
         }
         // Stage 04 encodes `const_literal` static arguments directly as `(value as u32).max(1)`
         // (never setting the 0x4000_0000 FNV-1a symbol-tag bit).
-        if matches!(param.kind, TypeParameterKind::Const { .. }) && (raw_arg & 0x4000_0000) == 0 {
+        if matches!(
+            param.kind,
+            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+        ) && (raw_arg & 0x4000_0000) == 0
+        {
             let int_ty = match carrier_from_param {
                 Some(ScalarType::Integer(ty)) => ty,
                 _ => match IntegerType::new(IntegerSign::Unsigned, 64) {
@@ -2071,10 +2127,9 @@ fn is_integer_math_expr(
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() == 1
-                && let Some(substituted) =
-                    scope.lookup_arg_substitution(idents[0].as_str(context.syntax))
+                && let Some((substituted, caller_scope)) =
+                    scope.resolve_arg_substitution(idents[0].as_str(context.syntax))
             {
-                let caller_scope = scope.pop_arg_substitutions();
                 return is_integer_math_expr(context, &caller_scope, substituted);
             }
             false
@@ -2225,8 +2280,7 @@ fn lower_integer_math_term(
             let idents = context.syntax.expressions.identifier_path_members(members);
             if idents.len() == 1 {
                 let name = idents[0].as_str(context.syntax);
-                if let Some(substituted) = scope.lookup_arg_substitution(name) {
-                    let caller_scope = scope.pop_arg_substitutions();
+                if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
                     return lower_integer_math_term(context, &caller_scope, substituted);
                 }
                 if let Some((_, term, ScalarType::Integer(_))) = scope
@@ -2813,7 +2867,82 @@ fn is_float_semantics_int_conversion_call(
             | "to_u16_saturating"
             | "to_u32_saturating"
             | "to_u64_saturating"
+            | "equal"
+            | "not_equal"
+            | "less"
+            | "less_or_equal"
+            | "greater"
+            | "greater_or_equal"
+            | "is_finite"
+            | "is_nan"
+            | "is_infinite"
+            | "is_normal"
+            | "is_subnormal"
+    ) && matches!(
+        context.syntax.expressions.expression(call.callee),
+        ExpressionNode::Name { members, .. }
+            if context
+                .syntax
+                .expressions
+                .identifier_path_members(*members)
+                .iter()
+                .any(|ident| ident.as_str(context.syntax) == "FloatSemantics")
     )
+}
+
+fn is_float_meaning_term(context: &SideTableContext<'_>, expr_handle: ExpressionHandle) -> bool {
+    let ExpressionNode::Call(call) = context.syntax.expressions.expression(expr_handle) else {
+        return false;
+    };
+    if let ExpressionNode::Name { members, .. } = context.syntax.expressions.expression(call.callee)
+    {
+        let idents = context.syntax.expressions.identifier_path_members(*members);
+        if idents
+            .iter()
+            .any(|ident| ident.as_str(context.syntax) == "FloatSemantics")
+        {
+            return true;
+        }
+        if let Some(last) = idents.last()
+            && matches!(
+                last.as_str(context.syntax),
+                "meaning" | "meaning32" | "meaning64"
+            )
+            && idents
+                .iter()
+                .any(|ident| matches!(ident.as_str(context.syntax), "Float" | "F32" | "F64"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn enclosing_conformance_type_parameters(
+    context: &SideTableContext<'_>,
+    machine_decl: &Machine,
+) -> Option<arena::HandleSpan<syntax_trees::item::TypeParameter>> {
+    let target_span = machine_decl.name.source_span();
+    for &item_handle in context.syntax.root_item_handles() {
+        let syntax_trees::item::Item::Conformance(conf) = context.syntax.root_item(item_handle)
+        else {
+            continue;
+        };
+        for member in context.syntax.items.conformance_members(conf.members) {
+            let member_machine = match member {
+                syntax_trees::item::ConformanceMember::Machine(m)
+                | syntax_trees::item::ConformanceMember::TraitDefault { machine: m, .. }
+                | syntax_trees::item::ConformanceMember::Synthesized(m) => Some(m),
+                syntax_trees::item::ConformanceMember::Selection { .. } => None,
+            };
+            if let Some(member_machine) = member_machine
+                && member_machine.name.source_span() == target_span
+            {
+                return Some(conf.type_parameters);
+            }
+        }
+    }
+    None
 }
 
 fn try_lower_boundary_float_semantics_equality(
@@ -3099,8 +3228,7 @@ fn try_eval_const_int_expr(
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() == 1 {
                 let name = idents[0].as_str(context.syntax);
-                if let Some(substituted) = scope.lookup_arg_substitution(name) {
-                    let caller_scope = scope.pop_arg_substitutions();
+                if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
                     return try_eval_const_int_expr(context, &caller_scope, substituted);
                 }
             }
@@ -3132,10 +3260,9 @@ fn try_eval_const_bool_expr(
         ExpressionNode::Name { members, .. } => {
             let idents = context.syntax.expressions.identifier_path_members(*members);
             if idents.len() == 1
-                && let Some(substituted) =
-                    scope.lookup_arg_substitution(idents[0].as_str(context.syntax))
+                && let Some((substituted, caller_scope)) =
+                    scope.resolve_arg_substitution(idents[0].as_str(context.syntax))
             {
-                let caller_scope = scope.pop_arg_substitutions();
                 return try_eval_const_bool_expr(context, &caller_scope, substituted);
             }
             None
@@ -3225,7 +3352,7 @@ fn lower_inlined_machine_proposition(
         }
         let local_name = local.name.as_str(context.syntax).to_owned();
         let Some(next_scope) =
-            inlined_scope.push_arg_substitutions(vec![(local_name, local.initial_value)])
+            inlined_scope.push_local_substitution(local_name, local.initial_value)
         else {
             return Ok(None);
         };
@@ -3587,23 +3714,40 @@ fn try_lower_identity_call(
     if args.len() != 2 {
         return Ok(None);
     }
-    if let Some(first_type_arg) = call.machine_arguments.first()
-        && first_type_arg.type_reference.is_valid()
-    {
-        let type_ref = context
-            .syntax
-            .type_references
-            .type_reference(first_type_arg.type_reference);
-        let base_leaf = match type_ref {
-            syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
-                let raw = base_name.as_str(context.syntax);
-                raw.rsplit("::").next().unwrap_or(raw)
+    let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+        if !call.machine_arguments.is_empty() {
+            &call.machine_arguments
+        } else if let ExpressionNode::Name {
+            application: Some(app),
+            ..
+        } = context.syntax.expressions.expression(call.callee)
+        {
+            &app.arguments
+        } else {
+            &[]
+        };
+    if let Some(first_type_arg) = static_args.first() {
+        let base_leaf = if first_type_arg.type_reference.is_valid() {
+            let type_ref = context
+                .syntax
+                .type_references
+                .type_reference(first_type_arg.type_reference);
+            match type_ref {
+                syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
+                    let raw = base_name.as_str(context.syntax);
+                    raw.rsplit("::").next().unwrap_or(raw)
+                }
+                syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                    let raw = ident.as_str(context.syntax);
+                    raw.rsplit("::").next().unwrap_or(raw)
+                }
+                _ => "",
             }
-            syntax_trees::types::TypeReferenceNode::Named(ident) => {
-                let raw = ident.as_str(context.syntax);
-                raw.rsplit("::").next().unwrap_or(raw)
-            }
-            _ => "",
+        } else if let Some(last_ident) = first_type_arg.path.last() {
+            let raw = last_ident.as_str(context.syntax);
+            raw.rsplit("::").next().unwrap_or(raw)
+        } else {
+            ""
         };
         if matches!(base_leaf, "IntervalSet" | "Multiset" | "Set") {
             if scope.is_state_signature {
@@ -3612,7 +3756,12 @@ fn try_lower_identity_call(
             return Ok(None);
         }
         if matches!(base_leaf, "FloatMeaning" | "FloatClass") {
-            if scope.is_boundary_ensures || scope.is_state_signature {
+            if scope.is_boundary_ensures
+                || scope.is_state_signature
+                || ((scope.result_value.is_some() || scope.result_place.is_some())
+                    && (is_float_meaning_term(context, args[0])
+                        || is_float_meaning_term(context, args[1])))
+            {
                 return Ok(Some(Proposition::Truth));
             }
             return Ok(None);
@@ -3628,7 +3777,9 @@ fn try_lower_identity_call(
             )
             .map(Some);
         }
-        if let Some(raw_ty) = context.type_reference_type(first_type_arg.type_reference) {
+        if first_type_arg.type_reference.is_valid()
+            && let Some(raw_ty) = context.type_reference_type(first_type_arg.type_reference)
+        {
             let concrete = substitute_generic_param_type(context, raw_ty, scope.spec_type_args);
             if let Some(scalar_ty) = scalar_type_from_type_id(context, concrete) {
                 let (left_term, _) = lower_scalar_term(context, scope, args[0], Some(scalar_ty))?;
@@ -5084,6 +5235,307 @@ mod contract_tests {
                         | Proposition::Equal(ScalarTerm::Boolean(true), _)
                 )),
             "expected flag == true from project(flag).kept"
+        );
+    }
+
+    #[test]
+    fn inlined_local_let_preserves_enclosing_formals() {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let u64_ty = syntax.type_references.insert_named(ident("u64", 1));
+        let bool_ty = syntax.type_references.insert_named(ident("bool", 5));
+
+        // machine pred(x: u64) -> bool { let prev: u64 = x - 1; prev < x }
+        let p_x = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: ident("x", 10),
+                type_reference: u64_ty,
+                ..Default::default()
+            });
+        let helper_params = push_params(&mut syntax, &[p_x]);
+        let x_ref1 = make_name_expr(&mut syntax, "x", 14);
+        let one_lit = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+        let x_minus_1 = syntax
+            .expressions
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                operator: BinaryOperator::Subtract,
+                left: x_ref1,
+                right: one_lit,
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                negation: false,
+            }));
+        let let_prev = syntax.statements.insert(StatementNode::LocalData(
+            syntax_trees::statement::TableLocalData {
+                name: ident("prev", 20),
+                type_reference: u64_ty,
+                initial_value: x_minus_1,
+                ..Default::default()
+            },
+        ));
+        let prev_ref = make_name_expr(&mut syntax, "prev", 26);
+        let x_ref2 = make_name_expr(&mut syntax, "x", 32);
+        let prev_lt_x = syntax
+            .expressions
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                operator: BinaryOperator::Less,
+                left: prev_ref,
+                right: x_ref2,
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                negation: false,
+            }));
+        let tail_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(prev_lt_x));
+        let helper_stmts = push_statements(&mut syntax, &[let_prev, tail_stmt]);
+        let helper_state = syntax.items.insert_state(&State {
+            name: ident("pred", 8),
+            parameters: helper_params,
+            return_type: bool_ty,
+            statements: helper_stmts,
+            ..Default::default()
+        });
+        let helper_states = push_states(&mut syntax, &[helper_state]);
+        let helper_item = syntax.push_root_item(Item::Machine(Machine {
+            name: ident("pred", 8),
+            is_public: true,
+            declares_no_crash_route: true,
+            states: helper_states,
+            ..Default::default()
+        }));
+
+        // machine entry(n: u64) -> u64 requires pred(n) { n }
+        let p_n = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: ident("n", 40),
+                type_reference: u64_ty,
+                ..Default::default()
+            });
+        let entry_params = push_params(&mut syntax, &[p_n]);
+        let n_arg = make_name_expr(&mut syntax, "n", 48);
+        let call_pred = make_call_expr(&mut syntax, "pred", &[n_arg], 44);
+        let fact_h = syntax
+            .items
+            .append_proof_fact(ProofFact::Expression(call_pred));
+        let contract_h = syntax.items.append_capability_contract(CapabilityContract {
+            kind: CapabilityContractKind::Requires,
+            facts: HandleSpan::from_parts(fact_h, 1),
+            ..Default::default()
+        });
+        let body_expr = make_name_expr(&mut syntax, "n", 56);
+        let body_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(body_expr));
+        let entry_stmts = push_statements(&mut syntax, &[body_stmt]);
+        let entry_state = syntax.items.insert_state(&State {
+            name: ident("entry", 52),
+            parameters: entry_params,
+            return_type: u64_ty,
+            contracts: HandleSpan::from_parts(contract_h, 1),
+            statements: entry_stmts,
+            ..Default::default()
+        });
+        let entry_states = push_states(&mut syntax, &[entry_state]);
+        let entry_item = syntax.push_root_item(Item::Machine(Machine {
+            name: ident("entry", 52),
+            is_public: true,
+            declares_no_crash_route: true,
+            states: entry_states,
+            ..Default::default()
+        }));
+
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
+        let helper_sym = SymbolId::new(2).unwrap();
+        let entry_sym = SymbolId::new(3).unwrap();
+        resolved.bind_item_symbol(&dense_index, helper_item, helper_sym);
+        resolved.bind_item_symbol(&dense_index, entry_item, entry_sym);
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(u64_ty).unwrap(),
+            TypeId::U64,
+        );
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(bool_ty).unwrap(),
+            TypeId::BOOL,
+        );
+        typed.bind_expression_type(dense_index.expression_slot(body_expr).unwrap(), TypeId::U64);
+        prepared.register_monomorphic_specialization(
+            entry_sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+        let compiled = lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+        .expect("inlined `let prev = x - 1; prev < x` must preserve enclosing formal `x`");
+        assert!(
+            !compiled.module.machines[0].contract.requires.is_empty(),
+            "expected lowered requires proposition from pred(n)"
+        );
+    }
+
+    #[test]
+    fn float_meaning_identity_ensures_admitted_and_requires_refused() {
+        let build_case = |kind: CapabilityContractKind| {
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+            let f64_ty = syntax.type_references.insert_named(ident("f64", 1));
+            let p_x = syntax
+                .items
+                .insert_state_parameter_node(StateParameterNode {
+                    name: ident("x", 10),
+                    type_reference: f64_ty,
+                    ..Default::default()
+                });
+            let params = push_params(&mut syntax, &[p_x]);
+            let lhs_arg = make_name_expr(&mut syntax, "x", 20);
+            let m0 = syntax
+                .expressions
+                .append_identifier_path_member(ident("F64", 16));
+            let _m1 = syntax
+                .expressions
+                .append_identifier_path_member(ident("meaning", 20));
+            let f64_meaning_callee = syntax.expressions.insert(ExpressionNode::Name {
+                members: HandleSpan::from_parts(m0, 2),
+                application: None,
+            });
+            let lhs_a0 = syntax.expressions.append_expression_handle(lhs_arg);
+            let lhs_call =
+                syntax
+                    .expressions
+                    .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                        callee: f64_meaning_callee,
+                        receiver: ExpressionHandle::invalid(),
+                        target: ident("meaning", 20),
+                        target_is_static: false,
+                        lifetime_arguments: Box::new([]),
+                        machine_arguments: Box::new([]),
+                        arguments: HandleSpan::from_parts(lhs_a0, 1),
+                        evidence_arguments: HandleSpan::empty(),
+                        operational_acknowledgement: Default::default(),
+                    })));
+            let rhs_arg = make_name_expr(&mut syntax, "x", 34);
+            let rhs_a0 = syntax.expressions.append_expression_handle(rhs_arg);
+            let rhs_call =
+                syntax
+                    .expressions
+                    .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                        callee: f64_meaning_callee,
+                        receiver: ExpressionHandle::invalid(),
+                        target: ident("meaning", 30),
+                        target_is_static: false,
+                        lifetime_arguments: Box::new([]),
+                        machine_arguments: Box::new([]),
+                        arguments: HandleSpan::from_parts(rhs_a0, 1),
+                        evidence_arguments: HandleSpan::empty(),
+                        operational_acknowledgement: Default::default(),
+                    })));
+            let id_m0 = syntax
+                .expressions
+                .append_identifier_path_member(ident("proof", 40));
+            let _id_m1 = syntax
+                .expressions
+                .append_identifier_path_member(ident("Identity", 46));
+            let id_callee = syntax.expressions.insert(ExpressionNode::Name {
+                members: HandleSpan::from_parts(id_m0, 2),
+                application: Some(Box::new(
+                    syntax_trees::expression::StaticSymbolApplication {
+                        member: arena::Handle::invalid(),
+                        lifetime_arguments: Box::new([]),
+                        arguments: vec![syntax_trees::expression::StaticMachineArgument {
+                            path: vec![ident("float_meaning", 55), ident("FloatMeaning", 70)]
+                                .into(),
+                            ..Default::default()
+                        }]
+                        .into(),
+                    },
+                )),
+            });
+            let id_a0 = syntax.expressions.append_expression_handle(lhs_call);
+            let _id_a1 = syntax.expressions.append_expression_handle(rhs_call);
+            let id_call =
+                syntax
+                    .expressions
+                    .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                        callee: id_callee,
+                        receiver: ExpressionHandle::invalid(),
+                        target: ident("Identity", 46),
+                        target_is_static: false,
+                        lifetime_arguments: Box::new([]),
+                        machine_arguments: Box::new([]),
+                        arguments: HandleSpan::from_parts(id_a0, 2),
+                        evidence_arguments: HandleSpan::empty(),
+                        operational_acknowledgement: Default::default(),
+                    })));
+            let fact_h = syntax
+                .items
+                .append_proof_fact(ProofFact::Expression(id_call));
+            let contract_h = syntax.items.append_capability_contract(CapabilityContract {
+                kind,
+                facts: HandleSpan::from_parts(fact_h, 1),
+                ..Default::default()
+            });
+            let body_expr = make_name_expr(&mut syntax, "x", 100);
+            let body_stmt = syntax
+                .statements
+                .insert(StatementNode::Expression(body_expr));
+            let stmts = push_statements(&mut syntax, &[body_stmt]);
+            let state = syntax.items.insert_state(&State {
+                name: ident("wrap", 96),
+                parameters: params,
+                return_type: f64_ty,
+                contracts: HandleSpan::from_parts(contract_h, 1),
+                statements: stmts,
+                ..Default::default()
+            });
+            let states = push_states(&mut syntax, &[state]);
+            let item = syntax.push_root_item(Item::Machine(Machine {
+                name: ident("wrap", 96),
+                is_public: true,
+                declares_no_crash_route: true,
+                states,
+                ..Default::default()
+            }));
+            let (dense_index, mut resolved, mut typed, mut prepared) = build_tables(&syntax);
+            let sym = SymbolId::new(2).unwrap();
+            resolved.bind_item_symbol(&dense_index, item, sym);
+            typed.bind_type_reference_type(
+                dense_index.type_reference_slot(f64_ty).unwrap(),
+                TypeId::F64,
+            );
+            typed
+                .bind_expression_type(dense_index.expression_slot(body_expr).unwrap(), TypeId::F64);
+            prepared.register_monomorphic_specialization(
+                sym.raw(),
+                0,
+                false,
+                0,
+                dense_index.expressions.len() as u32,
+            );
+            lower_from_side_tables(SideTableLoweringInput {
+                syntax: &syntax,
+                dense_index: &dense_index,
+                resolved: &resolved,
+                typed: &typed,
+                prepared: &prepared,
+                entry_specialization: None,
+            })
+        };
+
+        assert!(
+            build_case(CapabilityContractKind::Ensures).is_ok(),
+            "FloatMeaning Identity ensures with callee application path must lower"
+        );
+        assert!(
+            build_case(CapabilityContractKind::Requires).is_err(),
+            "FloatMeaning Identity requires must stay fail-closed"
         );
     }
 }
