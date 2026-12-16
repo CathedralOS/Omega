@@ -277,3 +277,25 @@ below the base. Run `omega source analyze FILE --summary` on the original,
 the reordered subtraction, and a twin allowing equality. Alpha.5 rejected
 the original and the unsafe twin for both lookups. Both reordered versions
 passed. Preserve the strict guard and the sparse lookup path.
+
+## Measure a large saved application case directly
+
+Use [hosted.omg](assets/saved-applications/hosted.omg) for the six
+policy identities and [images.omg](assets/saved-applications/images.omg)
+for the two images from one artifact. Each calls the test through its
+original workspace initializer. Work in a disposable copy at the tested
+revision. Keep the test function and helpers byte-identical.
+
+1. Copy the selected file as `hosted.omg` beside the copied
+   `source/application/project_build/source_to_native/build.omg`.
+2. In the copied manifest keep the current package name, dependencies
+   and services. Change the product to `BuildProduct::Application`.
+   Replace test imports with `use hosted.omg as checks;` and group
+   registrations with
+   `Build::bind(builder, linux_x86_64::ProgramEntry, |checks|::main);`.
+3. From that directory run
+   `omega build --no-opt --target linux_x86_64 build.omg` and
+   `timeout 120 build/omega-program < /dev/null`. Independently run
+   `timeout 4500 omega run --psi-work-budget 400000000 --target linux_x86_64 build.omg < /dev/null`.
+   Run one command at a time per build directory. Record process status,
+   test scope, and any fixed-allowance failures from the registered group.
