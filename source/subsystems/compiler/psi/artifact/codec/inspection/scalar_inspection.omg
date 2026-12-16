@@ -444,8 +444,10 @@ machine bind_integer_seals(
                 _ ->
                     match |evidence|::integer_seal(section, keys, goals, owner, op.id, op.obligation, work) {
                         |evidence|::IntegerSeal::Sealed { fingerprint } -> {
-                            operations[i].proof_bundle_fp = fingerprint;
-                            bind_integer_seals(section, keys, goals, work, owner, operations, i + 1)
+                            transition |scalar|::retain_proof_bundle(@mutable operations[i], @fingerprint) {
+                                true -> bind_integer_seals(section, keys, goals, work, owner, operations, i + 1),
+                                false -> false
+                            }
                         },
                         _ -> false
                     }

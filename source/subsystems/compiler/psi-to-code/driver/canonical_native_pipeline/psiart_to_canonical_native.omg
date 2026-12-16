@@ -1190,20 +1190,22 @@ machine bind_checked_integer(
     index: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> bool {
+    mutable fingerprint: [u8; 32];
     transition {
         index >= OP_CAPACITY || !|scalar_body|::native_checked_integer(op.kind) -> false,
         out_input.operations[index].psi_operation != op.id || out_input.operations[index].obligation != op.obligation -> false,
+        !|scalar_body|::proof_bundle_bytes(@op, @mutable fingerprint) -> false,
         _ ->
             match out_input.entry {
                 |abstract_ir|::EntryInput::Published { entry } -> {
                     let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(
                         entry.terminal,
-                        op.proof_bundle_fp,
+                        fingerprint,
                         machine_id,
                         op.id,
                         op.obligation
                     );
-                    out_input.evidence[index] = |abstract_ir|::IntegerEvidence { proof_bundle_fp: op.proof_bundle_fp, identity: fact.identity };
+                    out_input.evidence[index] = |abstract_ir|::IntegerEvidence { proof_bundle_fp: fingerprint, identity: fact.identity };
                     true
                 },
                 _ -> false
