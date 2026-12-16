@@ -3,6 +3,7 @@
 // and `slp_vectorize` to lower `representations/abstract-operations` into
 // `representations/selected-instructions` for register targets.
 
+use {edge_transfer_construction}/scalar_bindings.omg as transfers;
 use {backend_target_lowering_preparation}/legalization_and_projection.omg as legal;
 use {backend_target_lowering_preparation}/native_geometry_and_bindings.omg as geometry;
 use {operation_operands}/integer_arithmetic.omg as integer;
@@ -1806,8 +1807,32 @@ machine collect_use_owners(
                 true -> reserve(state, index + 1, term.value_id),
                 false -> {}
             };
+            edge_uses(@program.bindings, term.scalar_edges.taken, 0, state);
+            edge_uses(@program.bindings, term.scalar_edges.other, 0, state);
             visit(program, state, index + 1, block.operations_start, block.operations_len);
             collect_use_owners(program, state, index + 1, end)
+        }
+    }
+
+    // Block parameters are definitions even on a loop backedge. An
+    // outgoing argument must survive any fusion in the predecessor.
+    machine edge_uses(
+        bindings: @|abstract_ir|::ScalarBindings,
+        edge: |abstract_ir|::ScalarEdge,
+        offset: u64,
+        state: @mutable BlockSelectionState
+    )
+        requires offset <= edge.count
+        terminates by edge.count - offset
+    {
+        transition offset < edge.count && offset < bindings.rows.length && edge.start < bindings.rows.length - offset {
+            false -> {},
+            true -> {
+                let pair: |abstract_ir|::ScalarBinding = bindings.rows[edge.start + offset];
+                reserve(state, |abstract_ir|::MAX_ABSTRACT_BLOCKS + 1, pair.argument);
+                _ = note_vreg_defined(state, pair.parameter, false, false, 0);
+                edge_uses(bindings, edge, offset + 1, state)
+            }
         }
     }
 
@@ -1823,6 +1848,14 @@ machine collect_use_owners(
         transition remaining != 0 && index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
             true -> {
                 let op: |abstract_ir|::AbstractOperationEntry = program.operations[index];
+                // Reserve the full function's register interval before the
+                // first edge can allocate scratch for a cycle.
+                match op.result_value_id >= state.highest_vreg && op.result_value_id < MAX_TRACKED_VREGS {
+                    true -> {
+                        state.highest_vreg = op.result_value_id + 1;
+                    },
+                    false -> {}
+                };
                 match {
                     op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL -> {
                         match op.call_arg_count > 0 {
@@ -1954,8 +1987,9 @@ machine select_function_blocks_loop(
                                                 branch_clone_plan: 0u8,
                                                 conditional_bool_source: 0u8
                                             };
+                                            let targets: |abstract_ir|::AbstractTerminatorEntry = |transfers|::branch_targets(term_entry, dest);
                                             let term_outcome: TerminatorSelectOutcome = select_block_terminator(
-                                                term_entry,
+                                                targets,
                                                 dest,
                                                 inst_start,
                                                 after_shift_len,
@@ -1980,15 +2014,27 @@ machine select_function_blocks_loop(
                                                                 },
                                                                 false -> {}
                                                             };
-                                                            select_function_blocks_loop(
-                                                                abstract_program,
-                                                                block_start,
-                                                                block_cursor + 1u64,
-                                                                block_end,
-                                                                state,
-                                                                scratch,
-                                                                out_selected
-                                                            )
+                                                            transition |transfers|::emit(
+                                                                    @abstract_program.bindings,
+                                                                    term_entry,
+                                                                    targets,
+                                                                    state.highest_vreg,
+                                                                    @state.defined[..],
+                                                                    out_selected
+                                                                ) {
+                                                                false ->
+                                                                    record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
+                                                                true ->
+                                                                    select_function_blocks_loop(
+                                                                        abstract_program,
+                                                                        block_start,
+                                                                        block_cursor + 1u64,
+                                                                        block_end,
+                                                                        state,
+                                                                        scratch,
+                                                                        out_selected
+                                                                    )
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -2044,16 +2090,17 @@ machine select_functions_loop(
                                 scratch,
                                 out_selected
                             );
-                            match block_status != |selected_ir|::SELECT_OK {
-                                true -> block_status,
-                                false -> {
+                            transition {
+                                block_status != |selected_ir|::SELECT_OK -> block_status,
+                                out_selected.block_count < start -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, function_cursor),
+                                _ -> {
                                     out_selected.function_count = index + 1;
                                     out_selected.functions[index] = |selected_ir|::SelectedFunctionEntry {
                                         machine_id: fn_entry.row.machine_id,
                                         entry_block_id: fn_entry.row.entry_block_id,
                                         parameter_count: fn_entry.parameter_count,
                                         blocks_start: start,
-                                        blocks_len: blocks_len,
+                                        blocks_len: out_selected.block_count - start,
                                         storage_id: fn_table.next_storage_id
                                     };
                                     select_functions_loop(

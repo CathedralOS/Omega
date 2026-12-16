@@ -90,6 +90,7 @@ machine seed_valid_input(
             policy_declaring_app_0: 0u64
         }
     };
+    input.bindings.count = 0;
     input.function_count = 1u64;
     input.block_count = 1u64;
     input.operation_count = 2u64;
@@ -114,7 +115,7 @@ machine seed_valid_input(
         terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
         true_target_block: 0u64,
         false_target_block: 0u64,
-        edge_scalar_arg_count: 0u64,
+        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
         edge_structural_arg_count: 0u64
     };
     input.operations[0u64] = |abstract_ir|::AdmittedOpInput {
@@ -475,12 +476,12 @@ public machine test_refuses_storage_access_and_unsupported_op(
         terminator_return_kind: |scalar_lower|::MACHINE_RESULT_SCALAR,
         true_target_block: 0u64,
         false_target_block: 0u64,
-        edge_scalar_arg_count: 0u64,
+        scalar_edges: |abstract_ir|::ScalarSuccessors { .. },
         edge_structural_arg_count: 0u64
     };
     bufs.input_program.blocks[0u64].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
     bufs.input_program.blocks[0u64].true_target_block = 20u64;
-    bufs.input_program.blocks[0u64].edge_scalar_arg_count = 1u64;
+    bufs.input_program.blocks[0u64].scalar_edges.taken.count = 1u64;
     let cross_fn_jump: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
     require_ok(cross_fn_jump == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
     require_ok(!bufs.abstract_program.admitted);
@@ -551,7 +552,7 @@ public machine test_admits_crash_terminator_and_refuses_dirty_fields(
     bufs.input_program.blocks[0u64].terminator_return_kind = 0u8;
     bufs.input_program.blocks[0u64].true_target_block = 0u64;
     bufs.input_program.blocks[0u64].false_target_block = 0u64;
-    bufs.input_program.blocks[0u64].edge_scalar_arg_count = 0u64;
+    bufs.input_program.blocks[0u64].scalar_edges.taken.count = 0u64;
     bufs.input_program.blocks[0u64].edge_structural_arg_count = 0u64;
     let ok: u32 = |stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program);
     require_ok(ok == |abstract_ir|::ADMIT_OK && bufs.abstract_program.admitted);
@@ -708,12 +709,31 @@ public machine test_sparse_block_identity_and_duplicate_refusal(
     bufs.input_program.blocks[0].terminator_kind = |abstract_ir|::ADMIT_TERM_BRANCH;
     bufs.input_program.blocks[0].true_target_block = 1;
     bufs.input_program.blocks[0].false_target_block = 1025;
-    bufs.input_program.blocks[0].edge_scalar_arg_count = 1;
+    bufs.input_program.blocks[0].scalar_edges.taken.count = 1;
+    bufs.input_program.blocks[0].scalar_edges.other = |abstract_ir|::ScalarEdge { start: 1, count: 1 };
+    bufs.input_program.bindings.rows[0] = |abstract_ir|::ScalarBinding {
+        argument: 2,
+        parameter: 3,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.input_program.bindings.rows[1] = |abstract_ir|::ScalarBinding {
+        argument: 3,
+        parameter: 1,
+        scalar_type: |abstract_ir|::SCALAR_TYPE_U64
+    };
+    bufs.input_program.bindings.count = 1;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    bufs.input_program.bindings.count = 2;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_OK);
     require_ok(bufs.abstract_program.functions[0].row.entry_block_id == 1);
     require_ok(bufs.abstract_program.blocks[1].row.block_id == 2);
     require_ok(bufs.abstract_program.terminators[0].true_target_block == 2);
     require_ok(bufs.abstract_program.terminators[0].false_target_block == 1);
+    require_ok(bufs.abstract_program.bindings.count == 2 && bufs.abstract_program.bindings.rows[1].parameter == 1);
+    require_ok(bufs.abstract_program.terminators[0].scalar_edges.other.start == 1);
+    bufs.input_program.blocks[0].scalar_edges.other.start = 0;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
+    bufs.input_program.blocks[0].scalar_edges.other.start = 1;
     // A dense slot is not an input identity.
     bufs.input_program.blocks[0].true_target_block = 2;
     require_ok(|stage00|::admit_native_inputs_to_abstract_operations(@bufs.input_program, @mutable bufs.abstract_program) == |abstract_ir|::ADMIT_REFUSAL_TERMINATOR);
