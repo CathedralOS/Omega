@@ -1393,12 +1393,19 @@ public machine verify_packed_isolated(
     ws: @mutable MixedWorkspace
 ) -> u8 {
     let is_arm: bool = vector_bank == 2u16;
-    let alt_status: u8 = match check_output_demands_loop(original, retained, demand_regs, roots, classes.length, 0u64, 0u64) {
-        true -> verify_mixed_alternatives(forms, is_arm),
-        false -> MIX_STATUS_PACKED_ROOT_MISMATCH
+    // Both slices contain actual rows. Compare the ordered copy operands
+    // even on the zero path, where an injected copy has no original peer.
+    let identity: u8 = verify_packed_copy_identities(original, retained, false);
+    let status: u8 = match identity != MIX_STATUS_OK {
+        true -> identity,
+        false ->
+            match check_output_demands_loop(original, retained, demand_regs, roots, classes.length, 0u64, 0u64) {
+                true -> verify_mixed_alternatives(forms, is_arm),
+                false -> MIX_STATUS_PACKED_ROOT_MISMATCH
+            }
     };
-    match alt_status != MIX_STATUS_OK {
-        true -> alt_status,
+    match status != MIX_STATUS_OK {
+        true -> status,
         false ->
             match has_packed_copy_loop(original, 0u64) {
                 true -> verify_packed_copies(original, retained, demand_regs, classes, forms, picks, roots, ws),
