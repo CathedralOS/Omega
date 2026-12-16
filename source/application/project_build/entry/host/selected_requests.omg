@@ -37,8 +37,8 @@ machine collect_providers(
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
                 |executed|::path(@rows.names, row.request.subject.name).length == 0 || |executed|::path(@rows.names, row.request.provider.name).length == 0 ->
                     false,
-                !|bindings|::insert(calls, row.prepare, count) || !|bindings|::insert(calls, row.select, count + 1) -> false,
-                _ -> collect_providers(rows, calls, count + 2, index + 1)
+                !|bindings|::insert(calls, row.prepare, count) || !|bindings|::insert(calls, row.select, count +| 1) -> false,
+                _ -> collect_providers(rows, calls, count +| 2, index + 1)
             }
         }
     }
@@ -76,7 +76,7 @@ machine start(
                     };
                     transition {
                         !host.roots.active -> false,
-                        host.site_count != count && !|services|::install(@mutable host.roots, @companion.calls[..count], summary, tables) -> false,
+                        host.site_count != count && !|services|::install(@mutable host.roots, companion, summary, tables) -> false,
                         _ -> install_providers(@mutable host.roots, @companion.providers.rows[..selections], 0)
                     }
                 }
@@ -136,7 +136,7 @@ machine structural(
             transition {
                 row.machine_id != call.site.machine_id || row.operation_id != call.site.operation_id -> structural(rows, host, artifact, vm, index + 1),
                 row.boundary_id != call.site.boundary_id || call.result_scalar != 0 -> |binding_response|::refuse(),
-                row.request in |source|::Request::DescribeService || row.request in |source|::Request::ExtendReach -> {
+                (row.request in |source|::Request::DescribeService) || (row.request in |source|::Request::DescribeProductService) || (row.request in |source|::Request::ExtendReach) -> {
                     host.last_serial = call.serial;
                     let invocation: u64 = host.registrations.owner.activation_id;
                     let reply: |requests|::Reply = match row.request in |source|::Request::ExtendReach {

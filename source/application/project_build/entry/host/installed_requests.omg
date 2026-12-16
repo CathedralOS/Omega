@@ -74,7 +74,8 @@ public machine install(
         count == 0 && roots == 0 && providers == 0 -> true,
         last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> false,
         !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..count], @mutable rows, 0) -> false,
-        rows.services != rows.descriptions || rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0) -> false,
+        rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> false,
+        rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0 && rows.product_services == 0) -> false,
         !|bindings|::collect(@companion.roots, @mutable session.calls[..], count, 0) -> false,
         !|selected|::collect_providers(@companion.providers, @mutable session.calls[..], count + roots * 2, 0) -> false,
         _ -> {
@@ -93,6 +94,8 @@ data RowCounts {
     registrations: u64;
     services: u64;
     descriptions: u64;
+    product_services: u64;
+    product_descriptions: u64;
     unsafe_preparations: u64;
     unsafe_selections: u64;
     extends: bool;
@@ -132,28 +135,47 @@ machine collect(
                 index > 0 && calls[index - 1].machine_id == row.machine_id && calls[index - 1].operation_id >= row.operation_id -> false,
                 _ -> {
                     calls[index] = site;
-                    match row.request {
+                    let accepted: bool = match row.request {
                         |source|::Request::PrepareService { .. } -> {
                             rows.services = rows.services +| 1;
+                            true
                         },
                         |source|::Request::DescribeService { .. } -> {
                             rows.descriptions = rows.descriptions +| 1;
+                            true
+                        },
+                        |source|::Request::PrepareProductService { .. } -> {
+                            rows.product_services = rows.product_services +| 1;
+                            true
+                        },
+                        |source|::Request::DescribeProductService { .. } -> {
+                            rows.product_descriptions = rows.product_descriptions +| 1;
+                            true
                         },
                         |source|::Request::PrepareUnsafe { .. } -> {
                             rows.unsafe_preparations = rows.unsafe_preparations +| 1;
+                            true
                         },
                         |source|::Request::EnableUnsafe { .. } -> {
                             rows.unsafe_selections = rows.unsafe_selections +| 1;
+                            true
                         },
                         |source|::Request::ExtendReach -> {
                             rows.extends = true;
+                            true
                         },
                         _ -> {
-                            sites[rows.registrations] = |dependencies|::Site { call: site, source: kind };
-                            rows.registrations = rows.registrations +| 1;
+                            transition kind in |dependencies|::Source::Unknown {
+                                true -> false,
+                                false -> {
+                                    sites[rows.registrations] = |dependencies|::Site { call: site, source: kind };
+                                    rows.registrations = rows.registrations +| 1;
+                                    true
+                                }
+                            }
                         }
                     };
-                    collect(source_calls, calls, sites, rows, index + 1)
+                    accepted && collect(source_calls, calls, sites, rows, index + 1)
                 }
             }
         }
