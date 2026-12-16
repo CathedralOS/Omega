@@ -1100,6 +1100,14 @@ machine emit_selection(
             let row: |tside|::BuildSelection = typed.selections[index];
             let signature: u32 = |tside|::applied_boundary_signature(typed, row.commit);
             let source: u32 = get_expr_val(map, row.builder);
+            // The authored values are already evaluated. Convert the target
+            // before taking the mutable plan returned by the receiver helper.
+            // The next instruction must consume that borrow in prepare.
+            let at: u64 = row.values.start.arena_index as u64;
+            let target: u32 = match row.target != 0 && at > 0 && at <= tables.expressions.expression_handles.length {
+                true -> helper(typed, prepared, block, row.target, get_expr_val(map, tables.expressions.expression_handles[at - 1]), program),
+                false -> 0
+            };
             let receiver: u32 = match row.receiver {
                 |tside|::SelectionReceiver::Description { .. } -> 0,
                 |tside|::SelectionReceiver::Helper { symbol } -> helper(typed, prepared, block, symbol, source, program),
@@ -1108,11 +1116,6 @@ machine emit_selection(
                         true -> 0,
                         false -> |lpir|::append_inst(program, block, |lpir|::OP_BORROW, shared, source, |tside|::REF_ACCESS_SHARED, 0)
                     }
-            };
-            let at: u64 = row.values.start.arena_index as u64;
-            let target: u32 = match row.target != 0 && at > 0 && at <= tables.expressions.expression_handles.length {
-                true -> helper(typed, prepared, block, row.target, get_expr_val(map, tables.expressions.expression_handles[at - 1]), program),
-                false -> 0
             };
             let first: u32 = program.arg_count;
             transition {
