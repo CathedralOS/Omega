@@ -1,4 +1,5 @@
 use access_lifecycles.omg as al;
+use resource_profile.omg as rp;
 
 public trait AccessLifecyclesTests {
     machine run()
@@ -205,4 +206,412 @@ public machine test_resource_profile_geometry_validation()
     mutable bad_ops: |al|::ProfileLayoutSpec = ok_prof;
     bad_ops.atomic_ops_field_count = 11u64;
     assert_true(!|al|::validate_profile_layout(bad_ops));
+}
+
+public machine test_resource_profile_validation_invariants()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+{
+    let ext_rules: [|rp|::TransferRule; 2] = [
+        |rp|::TransferRule {
+            width_bits: 32u64,
+            alignment: 4u64,
+            op_bits: 0u16,
+            op_non_boolean: false
+        },
+        |rp|::TransferRule {
+            width_bits: 64u64,
+            alignment: 8u64,
+            op_bits: 0u16,
+            op_non_boolean: false
+        }
+    ];
+    let atom_rules: [|rp|::TransferRule; 1] = [|rp|::TransferRule { width_bits: 64u64, alignment: 8u64, op_bits: |rp|::ATOMIC_LOAD | |rp|::ATOMIC_STORE | |rp|::ATOMIC_FETCH_ADD, op_non_boolean: false }];
+    let reach: [u64; 2] = [10u64, 20u64];
+
+    let r0: |rp|::RegionSpec = |rp|::RegionSpec {
+        start: 0u64,
+        length: 64u64,
+        peer: 0u64,
+        stable: 3u64,
+        external: 1u64,
+        atomic: 1u64,
+        external_read: 1u64,
+        external_write: 1u64,
+        external_rules_start: 0u64,
+        external_rules_count: 2u64,
+        atomic_rules_start: 0u64,
+        atomic_rules_count: 1u64,
+        reach_start: 0u64,
+        reach_count: 2u64
+    };
+    let r1: |rp|::RegionSpec = |rp|::RegionSpec {
+        start: 64u64,
+        length: 64u64,
+        peer: 1u64,
+        stable: 0u64,
+        external: 1u64,
+        atomic: 0u64,
+        external_read: 2u64,
+        external_write: 0u64,
+        external_rules_start: 0u64,
+        external_rules_count: 2u64,
+        atomic_rules_start: 0u64,
+        atomic_rules_count: 0u64,
+        reach_start: 1u64,
+        reach_count: 1u64
+    };
+    let valid_regions: [|rp|::RegionSpec; 2] = [r0, r1];
+    assert_true(|rp|::validate_profile(@valid_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 128u64));
+    // Exceeds available (120 < 128).
+    assert_true(!|rp|::validate_profile(@valid_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 120u64));
+
+    // Overlapping regions rejected.
+    mutable overlap_r1: |rp|::RegionSpec = r1;
+    overlap_r1.start = 60u64;
+    let overlap_regions: [|rp|::RegionSpec; 2] = [r0, overlap_r1];
+    assert_true(!|rp|::validate_profile(@overlap_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 128u64));
+
+    // Hostile peer + stable forbidden.
+    mutable hostile_stable: |rp|::RegionSpec = r1;
+    hostile_stable.stable = 1u64;
+    let hostile_regions: [|rp|::RegionSpec; 1] = [hostile_stable];
+    assert_true(!|rp|::validate_profile(@hostile_regions[..], @ext_rules[..], @atom_rules[..], @reach[..], 128u64));
+
+    // Duplicate transfer rule width rejected; non-pow2 alignment rejected; zero atomic ops rejected; zero reach service rejected.
+    let dup_rules: [|rp|::TransferRule; 2] = [
+        |rp|::TransferRule {
+            width_bits: 32u64,
+            alignment: 4u64,
+            op_bits: 0u16,
+            op_non_boolean: false
+        },
+        |rp|::TransferRule {
+            width_bits: 32u64,
+            alignment: 8u64,
+            op_bits: 0u16,
+            op_non_boolean: false
+        }
+    ];
+    let r0_only: [|rp|::RegionSpec; 1] = [r0];
+    assert_true(!|rp|::validate_profile(@r0_only[..], @dup_rules[..], @atom_rules[..], @reach[..], 128u64));
+
+    let bad_atom: [|rp|::TransferRule; 1] = [|rp|::TransferRule { width_bits: 64u64, alignment: 8u64, op_bits: 0u16, op_non_boolean: false }];
+    assert_true(!|rp|::validate_profile(@r0_only[..], @ext_rules[..], @bad_atom[..], @reach[..], 128u64));
+
+    let bad_reach: [u64; 2] = [10u64, 0u64];
+    assert_true(!|rp|::validate_profile(@r0_only[..], @ext_rules[..], @atom_rules[..], @bad_reach[..], 128u64));
+}
+
+public machine test_resource_profile_compatibility_and_alignment()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+{
+    // Two adjacent equivalent regions with permuted external rules and permuted reach IDs.
+    let ext_rules: [|rp|::TransferRule; 4] = [
+        |rp|::TransferRule {
+            width_bits: 32u64,
+            alignment: 4u64,
+            op_bits: 0u16,
+            op_non_boolean: false
+        },
+        |rp|::TransferRule {
+            width_bits: 64u64,
+            alignment: 16u64,
+            op_bits: 0u16,
+            op_non_boolean: false
+        },
+        |rp|::TransferRule {
+            width_bits: 64u64,
+            alignment: 16u64,
+            op_bits: 0u16,
+            op_non_boolean: false
+        },
+        |rp|::TransferRule {
+            width_bits: 32u64,
+            alignment: 4u64,
+            op_bits: 0u16,
+            op_non_boolean: false
+        }
+    ];
+    let atom_rules: [|rp|::TransferRule; 1] = [|rp|::TransferRule { width_bits: 32u64, alignment: 4u64, op_bits: |rp|::ATOMIC_LOAD | |rp|::ATOMIC_COMPARE_EXCHANGE, op_non_boolean: false }];
+    let reach: [u64; 4] = [7u64, 11u64, 11u64, 7u64];
+    let r0: |rp|::RegionSpec = |rp|::RegionSpec {
+        start: 0u64,
+        length: 16u64,
+        peer: 0u64,
+        stable: 3u64,
+        external: 1u64,
+        atomic: 1u64,
+        external_read: 1u64,
+        external_write: 1u64,
+        external_rules_start: 0u64,
+        external_rules_count: 2u64,
+        atomic_rules_start: 0u64,
+        atomic_rules_count: 1u64,
+        reach_start: 0u64,
+        reach_count: 2u64
+    };
+    let r1: |rp|::RegionSpec = |rp|::RegionSpec {
+        start: 16u64,
+        length: 16u64,
+        peer: 0u64,
+        stable: 3u64,
+        external: 1u64,
+        atomic: 1u64,
+        external_read: 1u64,
+        external_write: 1u64,
+        external_rules_start: 2u64,
+        external_rules_count: 2u64,
+        atomic_rules_start: 0u64,
+        atomic_rules_count: 1u64,
+        reach_start: 2u64,
+        reach_count: 2u64
+    };
+    assert_true(|rp|::regions_equivalent(r0, r1, @ext_rules[..], @atom_rules[..], @reach[..]));
+
+    // External Take cannot fall back to stable; External Read can fall back when no matching width rule exists.
+    let take_res: |rp|::EffectiveAlignResult = |rp|::effective_alignment(
+        r0,
+        @ext_rules[..],
+        @atom_rules[..],
+        |rp|::FIELD_ACCESS_EXTERNAL,
+        16u16,
+        false,
+        false,
+        |rp|::EXT_READ_TAKE,
+        false,
+        0u16
+    );
+    assert_true(take_res.ok && take_res.alignment == 0u64);
+    let read_fallback: |rp|::EffectiveAlignResult = |rp|::effective_alignment(
+        r0,
+        @ext_rules[..],
+        @atom_rules[..],
+        |rp|::FIELD_ACCESS_EXTERNAL,
+        16u16,
+        false,
+        false,
+        |rp|::EXT_READ_READ,
+        false,
+        0u16
+    );
+    assert_true(read_fallback.ok && read_fallback.alignment == 2u64);
+
+    // Alignment congruence composition: offset 8 with align 16 => residue 8 mod 16; compatible with offset 0 align 8 (residue 0 mod 8 since 8 & 7 == 0).
+    let a0: |rp|::AlignmentAcc = |rp|::AlignmentAcc { compatible: true, modulus: 1u64, residue: 0u64 };
+    let a1: |rp|::AlignmentAcc = |rp|::combine_alignment(a0, 8u64, 0u64);
+    let a2: |rp|::AlignmentAcc = |rp|::combine_alignment(a1, 16u64, 8u64);
+    assert_true(a2.compatible && a2.modulus == 16u64 && a2.residue == 8u64);
+    // Inconsistent constraint: offset 4 with align 8 => residue 4 mod 8 conflicts with residue 8 mod 16 (8 & 7 == 0 != 4).
+    let a3: |rp|::AlignmentAcc = |rp|::combine_alignment(a2, 8u64, 4u64);
+    assert_true(!a3.compatible);
+
+    // Assess a cell spanning r0 + r1 with a 64-bit external field at offset 12 (crosses r0/r1 seam, requires align 16 -> residue 4 mod 16)
+    // and an atomic 32-bit field at offset 4.
+    let regions: [|rp|::RegionSpec; 2] = [r0, r1];
+    let req_svc: [u64; 1] = [11u64];
+    let fds: [|rp|::FieldDescriptorSpec; 2] = [
+        |rp|::FieldDescriptorSpec {
+            container_byte_offset: 12u64,
+            transfer_width_bits: 64u16,
+            access_kind: |rp|::FIELD_ACCESS_EXTERNAL,
+            stable_read: false,
+            stable_write: false,
+            external_read: |rp|::EXT_READ_READ,
+            external_write: true,
+            atomic_ops_mask: 0u16
+        },
+        |rp|::FieldDescriptorSpec {
+            container_byte_offset: 4u64,
+            transfer_width_bits: 32u16,
+            access_kind: |rp|::FIELD_ACCESS_ATOMIC,
+            stable_read: false,
+            stable_write: false,
+            external_read: |rp|::EXT_READ_NONE,
+            external_write: false,
+            atomic_ops_mask: |rp|::ATOMIC_LOAD | |rp|::ATOMIC_COMPARE_EXCHANGE
+        }
+    ];
+    let fregs: [|rp|::FieldRegionSpec; 1] = [|rp|::FieldRegionSpec { byte_offset: 20u64, byte_length: 8u64, byte_alignment: 4u64, observation: |rp|::OBSERVATION_REPEATED, transfer_width_bits: 32u16, access_kind: |rp|::FIELD_ACCESS_EXTERNAL, stable_read: false, stable_write: false, external_read: |rp|::EXT_READ_READ, external_write: false, atomic_ops_mask: 0u16 }];
+    let placement: |rp|::PlacementSpec = |rp|::PlacementSpec {
+        layout_size_bytes: 32u64,
+        layout_align: 4u64,
+        has_fixed_size: true
+    };
+    let res: |rp|::CompatibilityResult = |rp|::assess_profile(
+        @regions[..],
+        @ext_rules[..],
+        @atom_rules[..],
+        @reach[..],
+        @req_svc[..],
+        @fds[..],
+        @fregs[..],
+        placement,
+        |rp|::LIFECYCLE_INITIALIZE,
+        32u64
+    );
+    assert_true(res.ok && res.well_formed && res.compatible && res.modulus == 16u64 && res.residue == 4u64);
+
+    // Missing required reach service makes it incompatible.
+    let missing_svc: [u64; 1] = [99u64];
+    let res_missing: |rp|::CompatibilityResult = |rp|::assess_profile(
+        @regions[..],
+        @ext_rules[..],
+        @atom_rules[..],
+        @reach[..],
+        @missing_svc[..],
+        @fds[..],
+        @fregs[..],
+        placement,
+        |rp|::LIFECYCLE_VIEW,
+        32u64
+    );
+    assert_true(res_missing.ok && res_missing.well_formed && !res_missing.compatible);
+}
+
+public machine test_resource_profile_run_relocation_assessment()
+    satisfies AccessLifecyclesTests::run
+    crashes? Trap
+{
+    assert_true(|rp|::boundary_cell(10u64, 16u64, 0u64) == 0u64);
+    assert_true(|rp|::boundary_cell(10u64, 16u64, 15u64) == 0u64);
+    assert_true(|rp|::boundary_cell(10u64, 16u64, 16u64) == 1u64);
+    assert_true(|rp|::boundary_cell(10u64, 16u64, 85u64) == 5u64);
+    assert_true(|rp|::boundary_cell(10u64, 16u64, 500u64) == 10u64);
+
+    let ext_rules: [|rp|::TransferRule; 1] = [|rp|::TransferRule { width_bits: 64u64, alignment: 8u64, op_bits: 0u16, op_non_boolean: false }];
+    let empty_atom: [|rp|::TransferRule; 0] = [];
+    let reach: [u64; 1] = [5u64];
+    let req_svc: [u64; 1] = [5u64];
+
+    // Two adjacent regions covering [0, 32) and [32, 64), both stable RW + external 64-bit.
+    let r0: |rp|::RegionSpec = |rp|::RegionSpec {
+        start: 0u64,
+        length: 32u64,
+        peer: 0u64,
+        stable: 3u64,
+        external: 1u64,
+        atomic: 0u64,
+        external_read: 1u64,
+        external_write: 1u64,
+        external_rules_start: 0u64,
+        external_rules_count: 1u64,
+        atomic_rules_start: 0u64,
+        atomic_rules_count: 0u64,
+        reach_start: 0u64,
+        reach_count: 1u64
+    };
+    let r1: |rp|::RegionSpec = |rp|::RegionSpec {
+        start: 32u64,
+        length: 32u64,
+        peer: 0u64,
+        stable: 3u64,
+        external: 1u64,
+        atomic: 0u64,
+        external_read: 1u64,
+        external_write: 1u64,
+        external_rules_start: 0u64,
+        external_rules_count: 1u64,
+        atomic_rules_start: 0u64,
+        atomic_rules_count: 0u64,
+        reach_start: 0u64,
+        reach_count: 1u64
+    };
+    let regions: [|rp|::RegionSpec; 2] = [r0, r1];
+    let fds: [|rp|::FieldDescriptorSpec; 1] = [|rp|::FieldDescriptorSpec { container_byte_offset: 0u64, transfer_width_bits: 64u16, access_kind: |rp|::FIELD_ACCESS_EXTERNAL, stable_read: false, stable_write: false, external_read: |rp|::EXT_READ_READ, external_write: true, atomic_ops_mask: 0u16 }];
+    let empty_fregs: [|rp|::FieldRegionSpec; 0] = [];
+    let placement: |rp|::PlacementSpec = |rp|::PlacementSpec {
+        layout_size_bytes: 16u64,
+        layout_align: 8u64,
+        has_fixed_size: true
+    };
+
+    // 4 cells * 16 bytes = 64 bytes, base 64 (8-byte aligned): compatible for both Source and Destination.
+    let dst_ok: |rp|::CompatibilityResult = |rp|::assess_run(
+        @regions[..],
+        @ext_rules[..],
+        @empty_atom[..],
+        @reach[..],
+        @req_svc[..],
+        @fds[..],
+        @empty_fregs[..],
+        placement,
+        4u64,
+        64u64,
+        64u64,
+        |rp|::SUPPLY_DESTINATION
+    );
+    assert_true(dst_ok.ok && dst_ok.well_formed && dst_ok.compatible);
+
+    let src_ok: |rp|::CompatibilityResult = |rp|::assess_run(
+        @regions[..],
+        @ext_rules[..],
+        @empty_atom[..],
+        @reach[..],
+        @req_svc[..],
+        @fds[..],
+        @empty_fregs[..],
+        placement,
+        4u64,
+        64u64,
+        64u64,
+        |rp|::SUPPLY_SOURCE
+    );
+    assert_true(src_ok.ok && src_ok.well_formed && src_ok.compatible);
+
+    // Misaligned base (68 % 8 == 4 != 0) rejected for Destination, accepted for Source (which checks stable read only).
+    let dst_misaligned: |rp|::CompatibilityResult = |rp|::assess_run(
+        @regions[..],
+        @ext_rules[..],
+        @empty_atom[..],
+        @reach[..],
+        @req_svc[..],
+        @fds[..],
+        @empty_fregs[..],
+        placement,
+        4u64,
+        68u64,
+        64u64,
+        |rp|::SUPPLY_DESTINATION
+    );
+    assert_true(dst_misaligned.ok && dst_misaligned.well_formed && !dst_misaligned.compatible);
+
+    // Non-exact length (count * footprint != length) rejected.
+    let bad_len: |rp|::CompatibilityResult = |rp|::assess_run(
+        @regions[..],
+        @ext_rules[..],
+        @empty_atom[..],
+        @reach[..],
+        @req_svc[..],
+        @fds[..],
+        @empty_fregs[..],
+        placement,
+        3u64,
+        64u64,
+        64u64,
+        |rp|::SUPPLY_DESTINATION
+    );
+    assert_true(bad_len.ok && bad_len.well_formed && !bad_len.compatible);
+
+    // Region 1 lacks external write -> boundary cell check catches cell 2 at offset 32!
+    mutable r1_no_write: |rp|::RegionSpec = r1;
+    r1_no_write.external_write = 0u64;
+    r1_no_write.stable = 2u64;
+    let mixed_regions: [|rp|::RegionSpec; 2] = [r0, r1_no_write];
+    let dst_mixed: |rp|::CompatibilityResult = |rp|::assess_run(
+        @mixed_regions[..],
+        @ext_rules[..],
+        @empty_atom[..],
+        @reach[..],
+        @req_svc[..],
+        @fds[..],
+        @empty_fregs[..],
+        placement,
+        4u64,
+        64u64,
+        64u64,
+        |rp|::SUPPLY_DESTINATION
+    );
+    assert_true(dst_mixed.ok && dst_mixed.well_formed && !dst_mixed.compatible);
 }
