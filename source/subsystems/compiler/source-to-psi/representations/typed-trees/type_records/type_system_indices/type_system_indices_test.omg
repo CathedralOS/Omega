@@ -1,4 +1,5 @@
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/storage/relocation.omg as rel;
 use typed_syntax_side_table.omg as side;
 use slice_view_and_policy_indices.omg as type_indices;
 
@@ -352,4 +353,66 @@ public machine test_type_pool_hash_dedup_slices_and_rebuild_parity()
     // Negative twin: out-of-bounds argument slice never falsely deduplicates with a valid row.
     let oob_fn: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 100u32, 2u32, |side|::TYPE_U64);
     require_true(oob_fn != fn_a && oob_fn != |side|::TYPE_NONE);
+}
+
+public machine test_boundary_and_array_length_o1_indices_epoch_and_fallback()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap
+{
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_typed_side_table(@mutable typed);
+
+    // 1. Array-length interning deduplicates Literal, ConstParameter, and Expression extents in O(1).
+    let arr_u8_16: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 16u64 });
+    let arr_u32_16: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U32, |side|::FixedArrayLength::Literal { value: 16u64 });
+    let arr_u8_16_dup: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 16u64 });
+    let arr_const: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::ConstParameter { symbol: 42u32 });
+    let arr_const_dup: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::ConstParameter { symbol: 42u32 });
+    let expr_len: |side|::FixedArrayLength = |side|::FixedArrayLength::Expression {
+        module: 3u32,
+        type_reference: |rel|::PageHandle { arena_index: 7u32, generation: 2u32 }
+    };
+    let arr_expr: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U64, expr_len);
+    let arr_expr_dup: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U64, expr_len);
+    require_true(arr_u8_16 != |side|::TYPE_NONE && arr_u8_16 == arr_u8_16_dup && arr_u32_16 != arr_u8_16);
+    require_true(arr_const != |side|::TYPE_NONE && arr_const == arr_const_dup);
+    require_true(arr_expr != |side|::TYPE_NONE && arr_expr == arr_expr_dup);
+    require_true(typed.pool.length_count == 3u32 && typed.pool.length_indexed_count == 3u32);
+
+    // 2. Boundary application retention and O(1) lookup across distinct keys.
+    let sig: u32 = |side|::intern_type(@mutable typed.pool, |side|::TY_KIND_MACHINE, 0u32, 0u32, |side|::TYPE_U64);
+    typed.boundary_owner[0u64] = 10u32;
+    typed.sym_types[0u64] = sig;
+    let b1: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 100u32, 0u32, sig, 0u64, 0u64);
+    let b2: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 200u32, 0u32, sig, 0u64, 0u64);
+    let b3: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 100u32, 55u32, sig, 0u64, 0u64);
+    let b1_dup: u32 = |side|::retain_boundary_application(@mutable typed, 1u32, 100u32, 0u32, sig, 0u64, 0u64);
+    require_true(b1 == 1u32 && b2 == 2u32 && b3 == 3u32 && b1_dup == b1);
+    require_true(|side|::find_boundary_application(@typed, 1u32, 100u32, 0u32) == b1);
+    require_true(|side|::find_boundary_application(@typed, 1u32, 200u32, 0u32) == b2);
+    require_true(|side|::find_boundary_application(@typed, 1u32, 100u32, 55u32) == b3);
+    require_true(|side|::find_boundary_application(@typed, 1u32, 999u32, 0u32) == 0u32);
+
+    // 3. Direct boundary mutation triggers transparent linear fallback; rebuild restores O(1).
+    typed.boundary_applications[3u64] = |side|::BoundaryApplication {
+        description_protocol: 0u8,
+        description_declaration: 0u32,
+        member_arguments: 77u32,
+        symbol: 1u32,
+        receiver: 300u32,
+        signature: sig
+    };
+    typed.boundary_count = 4u64;
+    require_true(typed.boundary_indexed_count != typed.boundary_count);
+    require_true(|side|::find_boundary_application(@typed, 1u32, 300u32, 77u32) == 4u32);
+    |side|::rebuild_boundary_index(@mutable typed);
+    require_true(typed.boundary_indexed_count == 4u64);
+    require_true(|side|::find_boundary_application(@typed, 1u32, 300u32, 77u32) == 4u32);
+
+    // 4. Re-init bumps epochs in O(1) so stale length and boundary entries read empty.
+    |side|::init_typed_side_table(@mutable typed);
+    require_true(typed.pool.length_epoch == 2u16 && typed.boundary_epoch == 3u16);
+    require_true(|side|::find_boundary_application(@typed, 1u32, 100u32, 0u32) == 0u32);
+    let fresh_arr: u32 = |side|::intern_array(@mutable typed.pool, |side|::TYPE_U8, |side|::FixedArrayLength::Literal { value: 16u64 });
+    require_true(fresh_arr != |side|::TYPE_NONE && typed.pool.length_count == 1u32 && typed.pool.length_indexed_count == 1u32);
 }
