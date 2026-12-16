@@ -1757,15 +1757,23 @@ const SOURCE_SUBSYSTEM_RULES: &[(&str, &[&str], &str)] = &[
 
 // A build root can register these exact input paths for its consumers.
 // A registration grants no import to the root or other stages.
-const BUILD_ONLY_REGISTRATIONS: &[(&str, &[&str])] = &[(
-    "source/subsystems/compiler/source-to-psi/build.omg",
-    &[
-        "source/subsystems/compiler/psi/artifact/wire",
-        "source/subsystems/compiler/psi/artifact/codec",
-        "source/subsystems/source/lexer-literals",
-        "source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/arithmetic/integer_bounds_and_open_terms",
-    ],
-)];
+const BUILD_ONLY_REGISTRATIONS: &[(&str, &[&str])] = &[
+    (
+        "source/subsystems/compiler/source-to-psi/build.omg",
+        &[
+            "source/subsystems/compiler/psi/artifact/wire",
+            "source/subsystems/compiler/psi/artifact/codec",
+            "source/subsystems/source/lexer-literals",
+            "source/subsystems/compiler/psi/semantics/proofs/bounded/integer_rules/arithmetic/integer_bounds_and_open_terms",
+        ],
+    ),
+    // The provider fixture reads WriteResult::next_pos from the target
+    // spelling writer. No stage module imports foundation/wire.
+    (
+        "source/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/build.omg",
+        &["source/foundation/wire"],
+    ),
+];
 
 const SOURCE_PACKAGE_DIRS: &[(&str, &str)] = &[
     ("source/library/system", "system"),

@@ -5,6 +5,11 @@
 
 const COMPILER: &str = "source/subsystems/compiler/";
 const EXECUTION_INPUTS: &str = "build/inputs/build_execution/build-execution-inputs";
+const SYMBOLS: &str = "source-to-psi/representations/symbol-resolved-trees/symbol-table";
+const BUILD_RESULT: &str = "build/evaluation/result";
+const DEMANDS: &str = "source-to-psi/compile_time_invocations/demands_and_frontier";
+const HANDOFF: &str = "source-to-psi/driver/registered_tests_and_package_handoff";
+const DRIVER: &str = "source-to-psi/driver/source_to_psi_driver";
 const SELECTION: &str = "build/inputs/package/selection-and-generated";
 const PUBLISH: &str = "source-to-psi/pipeline/03_check/07_checked-program-to-psi";
 const NATIVE: &str = "psi-to-code/driver/canonical_native_pipeline";
@@ -48,10 +53,21 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
             "build" | EXECUTION_INPUTS | SELECTION,
             "source-to-psi/representations/source-files/custody",
         ) => reads(&["custody.omg"]),
-        (
-            "build" | EXECUTION_INPUTS,
-            "source-to-psi/representations/symbol-resolved-trees/symbol-table",
-        ) => reads(&["resolved_syntax_side_table.omg", "source_selection.omg"]),
+        ("build" | EXECUTION_INPUTS, SYMBOLS) => {
+            reads(&["resolved_syntax_side_table.omg", "source_selection.omg"])
+        }
+        // Executed bindings copy selected paths out of the publication name
+        // pool before its storage is reused. They never select source roots.
+        (BUILD_RESULT, SYMBOLS) => {
+            imported.is_none()
+                || (matches!(
+                    file.strip_prefix(owner),
+                    Some("/executed_bindings.omg" | "/executed_bindings_test.omg")
+                ) && reads(&["resolved_syntax_side_table.omg"]))
+        }
+        // The source driver and its handoff share the selection result.
+        // Neither runs the compile-time invocation frontier.
+        (DRIVER | HANDOFF, DEMANDS) => reads(&["demands.omg"]),
         (
             "build" | EXECUTION_INPUTS,
             "source-to-psi/representations/typed-trees/type_records/type_system_indices",
@@ -157,6 +173,63 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn executed_bindings_can_copy_names_but_cannot_select_roots() {
+        let owner = format!("{COMPILER}{BUILD_RESULT}");
+        let symbols = format!("{COMPILER}{SYMBOLS}");
+        let names = Some("resolved_syntax_side_table.omg");
+        assert!(permits(
+            &owner,
+            &symbols,
+            &format!("{owner}/build.omg"),
+            None
+        ));
+        for name in ["executed_bindings.omg", "executed_bindings_test.omg"] {
+            let file = format!("{owner}/{name}");
+            assert!(permits(&owner, &symbols, &file, names));
+            assert!(!permits(
+                &owner,
+                &symbols,
+                &file,
+                Some("source_selection.omg")
+            ));
+        }
+        assert!(!permits(
+            &owner,
+            &symbols,
+            &format!("{owner}/result.omg"),
+            names
+        ));
+        assert!(!permits(
+            &owner,
+            &symbols,
+            &format!("{owner}/nested/executed_bindings.omg"),
+            names
+        ));
+    }
+
+    #[test]
+    fn registered_tests_share_selection_without_the_invocation_frontier() {
+        let provider = format!("{COMPILER}{DEMANDS}");
+        for package in [DRIVER, HANDOFF] {
+            let owner = format!("{COMPILER}{package}");
+            assert!(permits(&owner, &provider, "build.omg", None));
+            assert!(permits(&owner, &provider, "read.omg", Some("demands.omg")));
+            assert!(!permits(
+                &owner,
+                &provider,
+                "read.omg",
+                Some("frontier.omg")
+            ));
+            assert!(!permits(
+                &format!("{owner}/nested"),
+                &provider,
+                "read.omg",
+                Some("demands.omg")
+            ));
+        }
+    }
+
+    #[test]
     fn wire_and_codec_read_distinct_scalar_records() {
         let provider = format!("{COMPILER}{SCALARS}");
         for (package, allowed, forbidden) in [
@@ -189,6 +262,39 @@ mod tests {
             &file,
             Some("counts.omg")
         ));
+    }
+
+    #[test]
+    fn publication_registration_cannot_import_wire() {
+        let root =
+            std::env::temp_dir().join(format!("omega-publication-wire-{}", std::process::id()));
+        let publication = root.join(COMPILER).join(PUBLISH);
+        let wire = root.join("source/foundation/wire");
+        fs::create_dir_all(&publication).unwrap();
+        fs::create_dir_all(&wire).unwrap();
+        fs::write(wire.join("build.omg"), build_fixture("wire", &[])).unwrap();
+        fs::write(wire.join("bytes.omg"), "").unwrap();
+        fs::write(
+            publication.join("build.omg"),
+            build_fixture(
+                "checked_program_to_psi",
+                &["../../../../../../foundation/wire"],
+            ),
+        )
+        .unwrap();
+        assert_eq!(source_subsystem_violations(&root), Vec::<String>::new());
+        for name in ["publish.omg", "publish_test.omg"] {
+            fs::write(publication.join(name), "use {wire}/bytes.omg;").unwrap();
+        }
+        let findings = source_subsystem_violations(&root);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(findings.len(), 2, "{findings:?}");
+        for name in ["publish.omg", "publish_test.omg"] {
+            assert!(
+                findings.iter().any(|finding| finding.contains(name)),
+                "{findings:?}"
+            );
+        }
     }
 
     #[test]
