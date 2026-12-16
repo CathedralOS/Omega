@@ -3699,6 +3699,63 @@ public machine test_slice_length_parameter_comparison_window_and_refusal()
     require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_INDEX_OUT_OF_BOUNDS);
 }
 
+// The second machine's block IDs differ from its local CFG IDs. Each
+// selected edge must retain the established parameter, on either arm.
+public machine test_known_successor_preserves_the_later_machine_parameter()
+    satisfies CheckLoweredTests::run
+    crashes? Trap
+{
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable program: |lpir|::LoweredProgram;
+    |lpir|::init_lowered_program(@mutable program);
+    let prior: u32 = |lpir|::append_block(@mutable program);
+    |lpir|::set_block_terminator(@mutable program, prior, |lpir|::TERM_RETURN, 0, 0, 0, 0);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: 1,
+        spec_id: 1,
+        return_type: |tside|::TYPE_UNIT,
+        entry_block: prior,
+        block_count: 1,
+        ..
+    };
+    let param: u32 = |lpir|::append_local(@mutable program, 10, |tside|::TYPE_U64, true, false);
+    let unset: u32 = |lpir|::append_local(@mutable program, 11, |tside|::TYPE_U64, false, true);
+    let entry: u32 = |lpir|::append_block(@mutable program);
+    let yes: u32 = |lpir|::append_block(@mutable program);
+    let no: u32 = |lpir|::append_block(@mutable program);
+    let flag: u32 = |lpir|::append_inst(@mutable program, entry, |lpir|::OP_CONST_BOOL, |tside|::TYPE_BOOL, 0, 0, 1);
+    |lpir|::set_block_terminator(@mutable program, entry, |lpir|::TERM_BRANCH, flag, 0, yes, no);
+    |lpir|::begin_block_insts(@mutable program, yes);
+    let left: u32 = |lpir|::append_inst(@mutable program, yes, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, param, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, yes, |lpir|::TERM_RETURN, left, 0, 0, 0);
+    |lpir|::begin_block_insts(@mutable program, no);
+    let right: u32 = |lpir|::append_inst(@mutable program, no, |lpir|::OP_LOAD_LOCAL, |tside|::TYPE_U64, param, 0, 0);
+    |lpir|::set_block_terminator(@mutable program, no, |lpir|::TERM_RETURN, right, 0, 0, 0);
+    program.machines[1] = |lpir|::LoweredMachine {
+        sym_id: 2,
+        spec_id: 2,
+        return_type: |tside|::TYPE_U64,
+        entry_block: entry,
+        param_count: 1,
+        local_count: 2,
+        block_start: 1,
+        block_count: 3,
+        ..
+    };
+    program.machine_count = 2;
+    require_ok(flag == 1 && left == 2 && right == 3);
+    mutable verdict: |cverdict|::CheckedProgramVerdict;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.insts[0].imm_u64 = 0;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(|checker|::is_admitted(@verdict));
+    program.insts[2].arg_a = unset;
+    |checker|::check_lowered_program(@program, @typed, @mutable verdict);
+    require_ok(!verdict.admitted && verdict.refusal.kind == |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL && verdict.refusal.related_id == unset);
+}
+
 public machine test_embedded_call_result_and_dead_branch_join_pruning()
     satisfies CheckLoweredTests::run
     crashes? Trap

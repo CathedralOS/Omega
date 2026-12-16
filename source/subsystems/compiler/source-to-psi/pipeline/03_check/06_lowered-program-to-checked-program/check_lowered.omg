@@ -90,7 +90,7 @@ data MachineCheckWorkspace {
     block_checked: [bool; MAX_MACHINE_BLOCKS];
     normal_entry: [bool; MAX_MACHINE_BLOCKS];
     normal_exit: [bool; MAX_MACHINE_BLOCKS];
-    known_taken: [u32; MAX_MACHINE_BLOCKS];
+    known_local_successor: [u32; MAX_MACHINE_BLOCKS];
     branches: [|branch_bounds|::Branch; MAX_MACHINE_BLOCKS];
     history: |projection_bounds|::History;
     normal_path: bool;
@@ -423,7 +423,7 @@ machine reset_machine_workspace(
                 workspace.block_checked[block_index] = false;
                 workspace.normal_entry[block_index] = false;
                 workspace.normal_exit[block_index] = false;
-                workspace.known_taken[block_index] = 0u32;
+                workspace.known_local_successor[block_index] = 0u32;
                 workspace.out_cyclic[block_index] = 0u8;
                 clear_blocks(workspace, block_index + 1u64, limit)
             },
@@ -993,7 +993,7 @@ machine merge_predecessor_local_states(
                     false -> 0
                 };
                 let skip_infeasible: bool = pred_slot < MAX_MACHINE_BLOCKS && workspace.normal_entry[block_local_slot] && (!workspace.normal_exit[pred_slot]
-                    || (workspace.known_taken[pred_slot] != 0u32 && target != (workspace.known_taken[pred_slot] as u64)));
+                    || (workspace.known_local_successor[pred_slot] != 0u32 && target != (workspace.known_local_successor[pred_slot] as u64)));
                 transition {
                     pred_slot >= MAX_MACHINE_BLOCKS -> false,
                     !workspace.block_checked[pred_slot] || skip_infeasible ->
@@ -6261,23 +6261,26 @@ machine check_block(
     // crash and normal-return obligations along feasible control-flow edges.
     workspace.normal_exit[block_local_slot] = |cverdict|::is_ok(verdict) && workspace.normal_path && (blk.terminator_kind == |lpir|::TERM_JUMP
         || blk.terminator_kind == |lpir|::TERM_BRANCH);
-    workspace.known_taken[block_local_slot] = 0u32;
+    workspace.known_local_successor[block_local_slot] = 0u32;
     match |cverdict|::is_ok(verdict) && workspace.normal_path && block_slot >= block_local_slot {
         false -> {},
         true -> {
             let first: u64 = block_slot - block_local_slot;
             match {
-                blk.terminator_kind == |lpir|::TERM_JUMP -> mark_successor(workspace, first, blk.term_target_true),
+                blk.terminator_kind == |lpir|::TERM_JUMP -> {
+                    _ = mark_successor(workspace, first, blk.term_target_true);
+                },
                 blk.terminator_kind == |lpir|::TERM_BRANCH -> {
                     let taken: u32 = known_successor(program, typed, verdict, blk);
-                    workspace.known_taken[block_local_slot] = taken;
                     match taken != 0 {
                         true -> {
-                            mark_successor(workspace, first, taken);
+                            // Incoming CFG edges use one-based IDs within this machine.
+                            let local: u32 = mark_successor(workspace, first, taken);
+                            workspace.known_local_successor[block_local_slot] = local;
                         },
                         false -> {
-                            mark_successor(workspace, first, blk.term_target_true);
-                            mark_successor(workspace, first, blk.term_target_false);
+                            _ = mark_successor(workspace, first, blk.term_target_true);
+                            _ = mark_successor(workspace, first, blk.term_target_false);
                         }
                     };
                 },
@@ -6290,20 +6293,21 @@ machine check_block(
         workspace: @mutable MachineCheckWorkspace,
         first: u64,
         target: u32
-    ) {
+    ) -> u32 {
         let id: u64 = target as u64;
-        match id > first {
+        transition id > first {
+            false -> 0,
             true -> {
                 let local_id: u64 = id - first;
-                match local_id > 0 && local_id <= MAX_MACHINE_BLOCKS {
+                transition local_id > 0 && local_id <= MAX_MACHINE_BLOCKS {
                     true -> {
                         workspace.normal_entry[local_id - 1] = true;
+                        local_id as u32
                     },
-                    false -> {}
-                };
-            },
-            false -> {}
-        };
+                    false -> 0
+                }
+            }
+        }
     }
 
     machine loop_insts(
