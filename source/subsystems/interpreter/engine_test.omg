@@ -3361,6 +3361,89 @@ machine write_record_parameter(
     _ = |wire|::write_u32(writer, bytes, 0);
 }
 
+machine check_view_parameter(
+    bufs: @mutable EngineTestBufs,
+    formal: u64,
+    element: u64,
+    target_access: u8,
+    mode: u8,
+    accepted: bool
+)
+    terminates?
+    crashes? Trap
+{
+    mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
+    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
+    bufs.tables.structural_types[0].header.type_id = 32;
+    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
+    bufs.tables.structural_types[0].target_type = element;
+    bufs.tables.structural_types[0].target_access = target_access;
+    let blocks: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 4);
+    write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 560, 1, scalar_u64_type(), 10, 0);
+    write_pair_and_view(@mutable writer, @mutable bufs.semantic[..], false);
+    write_record_call(@mutable writer, @mutable bufs.semantic[..], 564, 2, 2, |tags|::ACCESS_SHARED_BORROW);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 901);
+    register_entry_machine(bufs, 0, blocks, writer.offset);
+
+    let params: u64 = writer.offset;
+    write_record_parameter(@mutable writer, @mutable bufs.semantic[..], formal, 0, mode);
+    let callee: u64 = writer.offset;
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 0);
+    write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
+    bufs.tables.machines[1] = bufs.tables.machines[0];
+    bufs.tables.machines[1].body.machine_id = 2;
+    bufs.tables.machines[1].body.blocks_start = callee;
+    bufs.tables.machines[1].body.blocks_end = writer.offset;
+    bufs.tables.machines[1].contract.structural_parameters_start = params;
+    bufs.tables.machines[1].contract.structural_parameter_count = 1;
+    let length: u64 = writer.offset;
+    transition length <= 4096 {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
+            summary.counts.machine_count = 2;
+            summary.counts.structural_type_count = 1;
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            match accepted {
+                false -> {
+                    require_ok(call.kind == 2 && is_malformed(call.event));
+                    require_ok(bufs.vm.frame_depth == 1 && bufs.vm.place_top == 2);
+                },
+                true -> {
+                    require_ok(call.kind == 1 && bufs.vm.frame_depth == 2);
+                    let arg: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
+                    require_ok(arg.found && arg.binding.kind == |st|::PLACE_ELEM_VIEW && arg.binding.type_id == 34);
+                    require_ok(arg.binding.access == mode && arg.binding.len == 2 && arg.binding.root_id == bufs.vm.place_bindings[0].root_id);
+                }
+            }
+        }
+    }
+}
+
+public machine test_slice_parameter_checks_the_captured_element_and_access(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::run
+    terminates?
+    crashes? Trap
+{
+    let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
+    check_view_parameter(bufs, 32, 34, 0, shared, true);
+    check_view_parameter(bufs, 32, 34, shared, shared, true);
+    check_view_parameter(bufs, 32, 35, 0, shared, false);
+    check_view_parameter(bufs, 34, 34, 0, shared, false);
+    check_view_parameter(bufs, 32, 34, |tags|::ACCESS_MUTABLE_BORROW, shared, false);
+    check_view_parameter(bufs, 32, 34, 0, |tags|::ACCESS_MUTABLE_BORROW, false);
+}
+
 // A relay accepts the caller's record, then lends its parameter to a writer.
 // The caller observes that write only when it lent the original storage.
 machine check_record_call(
