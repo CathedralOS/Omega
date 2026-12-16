@@ -271,4 +271,158 @@ fn type_refusals_and_record_storage_roundtrip() {
     let decoded: TypedSideTable =
         record_storage::decode(&encoded, limits).expect("side table should decode");
     assert_eq!(decoded, table);
+    assert_eq!(
+        decoded.coercion_for_expression(0),
+        table.coercion_for_expression(0)
+    );
+}
+
+#[test]
+fn sparse_flat_indices_handle_rehashes_updates_decode_and_external_mutation() {
+    let mut table = TypedSideTable::default();
+    let receiver_a = table
+        .type_pool
+        .intern_generic_instance(11, &[TypeId::U32.raw()]);
+    let receiver_b = table
+        .type_pool
+        .intern_generic_instance(12, &[TypeId::U64.raw()]);
+
+    // Insert out-of-order across multiple power-of-two rehashes for all four sparse tables.
+    for step in (0..96u32).rev() {
+        let slot = step * 7 + 3;
+        table.record_coercion(CoercionEntry {
+            expression_slot: slot,
+            kind: CoercionKind::UntypedIntMaterialize,
+            source_type: TypeId::UNTYPED_INT,
+            target_type: if step % 2 == 0 {
+                TypeId::U32
+            } else {
+                TypeId::I64
+            },
+        });
+        table.record_member_field(slot, 100 + step);
+        table.record_call_target(slot, 1000 + step);
+        let receiver = if step % 2 == 0 {
+            receiver_a
+        } else {
+            receiver_b
+        };
+        table.record_field_application(FieldApplicationEntry {
+            receiver_type: receiver,
+            field_symbol: 200 + step,
+            field_type: if step % 3 == 0 {
+                TypeId::BOOL
+            } else {
+                TypeId::U64
+            },
+        });
+    }
+
+    assert_eq!(table.coercions.len(), 96);
+    assert_eq!(table.member_fields.len(), 96);
+    assert_eq!(table.call_targets.len(), 96);
+    assert_eq!(table.field_applications.len(), 96);
+
+    // Update existing keys in place without growing entry counts.
+    let updated_coercion = CoercionEntry {
+        expression_slot: 42 * 7 + 3,
+        kind: CoercionKind::NeverToExpected,
+        source_type: TypeId::NEVER,
+        target_type: TypeId::STR,
+    };
+    table.record_coercion(updated_coercion);
+    table.record_member_field(42 * 7 + 3, 999);
+    table.record_call_target(42 * 7 + 3, 8888);
+    table.record_field_application(FieldApplicationEntry {
+        receiver_type: receiver_a,
+        field_symbol: 242,
+        field_type: TypeId::STR,
+    });
+    assert_eq!(table.coercions.len(), 96);
+    assert_eq!(table.member_fields.len(), 96);
+    assert_eq!(table.call_targets.len(), 96);
+    assert_eq!(table.field_applications.len(), 96);
+
+    for step in 0..96u32 {
+        let slot = step * 7 + 3;
+        if step == 42 {
+            assert_eq!(table.coercion_for_expression(slot), Some(updated_coercion));
+            assert_eq!(table.member_field_for_expression(slot), Some(999));
+            assert_eq!(table.call_target_for_expression(slot), Some(8888));
+            assert_eq!(table.applied_field_type(receiver_a, 242), Some(TypeId::STR));
+        } else {
+            assert_eq!(
+                table.coercion_for_expression(slot).map(|c| c.target_type),
+                Some(if step % 2 == 0 {
+                    TypeId::U32
+                } else {
+                    TypeId::I64
+                })
+            );
+            assert_eq!(table.member_field_for_expression(slot), Some(100 + step));
+            assert_eq!(table.call_target_for_expression(slot), Some(1000 + step));
+            let receiver = if step % 2 == 0 {
+                receiver_a
+            } else {
+                receiver_b
+            };
+            assert_eq!(
+                table.applied_field_type(receiver, 200 + step),
+                Some(if step % 3 == 0 {
+                    TypeId::BOOL
+                } else {
+                    TypeId::U64
+                })
+            );
+        }
+    }
+    assert_eq!(table.coercion_for_expression(999_999), None);
+    assert_eq!(table.member_field_for_expression(999_999), None);
+    assert_eq!(table.call_target_for_expression(999_999), None);
+    assert_eq!(table.applied_field_type(receiver_a, 999_999), None);
+
+    // Decoded tables start with skipped/empty indices; reads fall back and subsequent writes rebuild.
+    let limits = record_storage::RecordLimits::default();
+    let encoded = record_storage::encode(&table, limits).expect("side table should encode");
+    let mut decoded: TypedSideTable =
+        record_storage::decode(&encoded, limits).expect("side table should decode");
+    assert_eq!(decoded, table);
+    assert_eq!(
+        decoded.coercion_for_expression(42 * 7 + 3),
+        Some(updated_coercion)
+    );
+    assert_eq!(decoded.member_field_for_expression(42 * 7 + 3), Some(999));
+    assert_eq!(decoded.call_target_for_expression(42 * 7 + 3), Some(8888));
+    assert_eq!(
+        decoded.applied_field_type(receiver_a, 242),
+        Some(TypeId::STR)
+    );
+
+    // Direct external push invalidates the index; reads fall back and next record heals the index.
+    decoded.field_applications.push(FieldApplicationEntry {
+        receiver_type: receiver_b,
+        field_symbol: 777,
+        field_type: TypeId::F64,
+    });
+    assert_eq!(
+        decoded.applied_field_type(receiver_b, 777),
+        Some(TypeId::F64)
+    );
+    decoded.record_field_application(FieldApplicationEntry {
+        receiver_type: receiver_b,
+        field_symbol: 778,
+        field_type: TypeId::F32,
+    });
+    assert_eq!(
+        decoded.applied_field_type(receiver_b, 777),
+        Some(TypeId::F64)
+    );
+    assert_eq!(
+        decoded.applied_field_type(receiver_b, 778),
+        Some(TypeId::F32)
+    );
+    assert_eq!(
+        decoded.applied_field_type(receiver_a, 242),
+        Some(TypeId::STR)
+    );
 }
