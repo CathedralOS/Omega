@@ -3100,6 +3100,18 @@ public machine push_zeroed_storage(
             let nonlinear: bool = row.multiplicity == |decl_tags|::MULTIPLICITY_UNRESTRICTED || row.multiplicity == |decl_tags|::MULTIPLICITY_AFFINE;
             let plain: bool = match row.shape_tag {
                 |stype|::TAG_RECORD_PACKED -> row.field_count > 0,
+                |stype|::TAG_SUM -> {
+                    let first: u64 = row.first_case;
+                    let count: u64 = input.structural_case_count;
+                    transition row.case_count > 0 && first < count && count <= input.structural_cases.length && row.case_count <= count - first {
+                        false -> false,
+                        true -> {
+                            let active: PublishedStructuralCase = input.structural_cases[first];
+                            let fields: u64 = input.structural_field_count;
+                            active.id > 0 && fields <= input.structural_fields.length && active.first_field <= fields && active.field_count <= fields - active.first_field
+                        }
+                    }
+                },
                 |stype|::TAG_FIXED_ARRAY -> {
                     let target: u64 = row.target_type;
                     match row.array_length > 0 && target > 0 && target < storage && target <= input.structural_types.length {
