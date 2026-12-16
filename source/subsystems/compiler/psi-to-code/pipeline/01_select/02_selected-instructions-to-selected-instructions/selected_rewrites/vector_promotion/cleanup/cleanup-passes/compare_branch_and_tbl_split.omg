@@ -50,9 +50,11 @@ public data CmpBranchInstruction [copy] {
     immediate_value: u64;
     operand_0: u32;
     operand_0_is_use: bool;
+    operand_0_fixed_or_tied: bool;
     operand_count: u8;
     has_obligations: bool;
     has_edges: bool;
+    has_origin_dependent: bool;
     provenance_ops_mask: u64;
     provenance_work_units: u64;
     is_memory_access: bool;
@@ -63,6 +65,7 @@ public data CmpBranchBlock [copy] {
     instructions: [CmpBranchInstruction; 12];
     has_op_continuation: bool;
     has_settlement_at_or_after_last: bool;
+    successor_reads_flags: bool;
     terminator_kind: u8;
     terminator_operand_count: u8;
     terminator_operand_0: u32;
@@ -81,8 +84,9 @@ public machine fuse_compare_zero_branches_block(
             let last_index: u64 = block.instruction_count - 1u64;
             let last: CmpBranchInstruction = block.instructions[last_index];
             let is_cmp_zero: bool = last.kind_tag == INST_COMPARE_I64_ZERO || (last.kind_tag == INST_COMPARE_I64_IMM && last.immediate_value == 0u64);
-            let guards_ok: bool = is_cmp_zero && last.operand_count == 1u8 && last.operand_0_is_use && !last.has_obligations && !last.has_edges
-                && !(block.has_op_continuation && last.provenance_work_units != 0u64) && !last.is_memory_access && !block.has_settlement_at_or_after_last;
+            let guards_ok: bool = is_cmp_zero && last.operand_count == 1u8 && last.operand_0_is_use && !last.operand_0_fixed_or_tied && !last.has_obligations
+                && !last.has_edges && !last.has_origin_dependent && !(block.has_op_continuation && last.provenance_work_units != 0u64) && !last.is_memory_access
+                && !block.has_settlement_at_or_after_last && !block.successor_reads_flags;
             let src_reg: u64 = last.operand_0 as u64;
             let class_ok: bool = match src_reg < vreg_classes.length {
                 true -> vreg_classes[src_reg] == expected_class,
@@ -137,6 +141,7 @@ public data TblInstruction [copy] {
 public data TblBlock [copy] {
     instruction_count: u64;
     instructions: [TblInstruction; 12];
+    has_settlement: bool;
 }
 
 public data TblVregMeta [copy] {
@@ -896,7 +901,8 @@ machine plan_sanitizers_loop(
                                 true -> {
                                     let blk_len: u64 = blocks[site.block_index].instruction_count;
                                     let planned: u64 = planned_per_block[site.block_index];
-                                    blk_len <= MAX_BLOCK_INSTS && site.insert_position <= blk_len && planned <= MAX_BLOCK_INSTS && blk_len + planned < MAX_BLOCK_INSTS
+                                    !blocks[site.block_index].has_settlement && blk_len <= MAX_BLOCK_INSTS && site.insert_position <= blk_len
+                                        && planned <= MAX_BLOCK_INSTS && blk_len + planned < MAX_BLOCK_INSTS
                                 },
                                 false -> false
                             };
