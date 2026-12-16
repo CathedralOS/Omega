@@ -1612,8 +1612,9 @@ machine publish_selected(
                                                                 };
                                                                 workspace.input.machines[machine_slot] = |canonical_publish|::PublishedMachineSpec {
                                                                     package_key: custody.package_key,
+                                                                    derived_termination: program.progress[machine_slot].derive_termination && !program.progress[machine_slot].may_diverge,
                                                                     promises: |canonical_publish|::ScalarPromises {
-                                                                        termination: true,
+                                                                        termination: !program.progress[machine_slot].may_diverge && !program.progress[machine_slot].derive_termination,
                                                                         authored_reaches: false,
                                                                         authored_invokes: false,
                                                                         crash_mask: declared_mask

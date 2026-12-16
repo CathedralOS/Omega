@@ -433,6 +433,9 @@ public data ScalarPromises [copy] {
 }
 
 public data PublishedMachineSpec [copy] {
+    // Private progress can strengthen the callable envelope without
+    // changing the declaration or its contract digest.
+    derived_termination: bool;
     package_key: [u8; 32];
     promises: ScalarPromises;
     id: u64;
@@ -7411,7 +7414,8 @@ machine validate_machine_effects_and_ranks(
                         );
                         let flow: |scalar|::ControlFlow = classify_machine_cfg(input, spec);
                         let rank_ok: bool = match spec.ranked_component_count == 0u64 {
-                            true -> (spec.block_ext_count == 0u32 || flow.valid) && !(flow.valid && flow.cyclic && spec.promises.termination),
+                            true ->
+                                (spec.block_ext_count == 0u32 || flow.valid) && !(flow.valid && flow.cyclic && (spec.promises.termination || spec.derived_termination)),
                             false ->
                                 flow.valid && validate_ranked_components(input, spec, spec.first_ranked_component, spec.ranked_component_count, 0u64)
                                     && validate_strict_edges_cut_all_cycles(input, spec)
@@ -9650,7 +9654,7 @@ machine encode_semantic_module(
                         mutable tail: [u8; 7];
                         tail[0] = spec.may_suspend as u8;
                         tail[1] = spec.may_block as u8;
-                        let length: u64 = match spec.promises.termination {
+                        let length: u64 = match spec.promises.termination || spec.derived_termination {
                             true -> {
                                 tail[2] = 1u8;
                                 7u64

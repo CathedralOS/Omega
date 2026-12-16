@@ -426,6 +426,29 @@ public machine test_boundary_requirement_retains_its_argument_and_result()
     check(workspace.lowered.machine_count == 1);
 }
 
+public machine test_publication_settles_private_termination()
+    satisfies DirectCallOverloadTests::run
+    crashes? Trap
+{
+    let source: @[u8] = "public machine external() terminates? {} machine helper() terminates? { external(); } machine finite() terminates? {} machine caller() { finite(); } machine repeat() terminates? { repeat(); }";
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::CanonicalPsiartWorkspace;
+    mutable bytes: [u8; 16384];
+    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+        source,
+        @mutable workspace,
+        @mutable publication,
+        @mutable bytes[..]
+    );
+    check(result.ok && result.written > 0 && result.written <= bytes.length);
+    check(publication.input.machine_count == 5);
+    check(!publication.input.machines[0].promises.termination && !publication.input.machines[0].derived_termination);
+    check(!publication.input.machines[1].promises.termination && !publication.input.machines[1].derived_termination);
+    check(publication.input.machines[2].derived_termination && !publication.input.machines[2].promises.termination);
+    check(!publication.input.machines[3].derived_termination && publication.input.machines[3].promises.termination);
+    check(!publication.input.machines[4].promises.termination && !publication.input.machines[4].derived_termination);
+}
+
 public machine test_boundary_calls_preserve_record_results_in_psi()
     satisfies DirectCallOverloadTests::run
     crashes? Trap
