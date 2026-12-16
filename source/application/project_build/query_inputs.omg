@@ -17,7 +17,7 @@ use {source_admission}/custody.omg;
 
 public data Request [copy] {
     case Refused;
-    case Local(serial: u64, source_id: u64, generation: u32, ordinal: u64);
+    case Local(serial: u64, source_id: u64, generation: u32, ordinal: u64, owner_name: |custody|::TextSpan);
 }
 
 public machine request(
@@ -126,12 +126,26 @@ machine from_page(
                     output
                 ) {
                 |imports|::Selection::Refused -> Request::Refused,
-                |imports|::Selection::Local { ordinal } -> Request::Local {
-                        serial: serial,
-                        source_id: id,
-                        generation: generation,
-                        ordinal: ordinal
+                |imports|::Selection::Local { ordinal } -> {
+                    transition {
+                        ordinal >= count || ordinal >= roots.imports.length -> Request::Refused,
+                        _ -> {
+                            let first: u64 = roots.imports[ordinal].alias.source_span.span.start;
+                            let limit: u64 = roots.imports[ordinal].alias.source_span.span.end;
+                            transition {
+                                first >= limit || limit > length -> Request::Refused,
+                                _ ->
+                                    Request::Local {
+                                        serial: serial,
+                                        source_id: id,
+                                        generation: generation,
+                                        ordinal: ordinal,
+                                        owner_name: |lookup|::owner_name(call, @pool[start..start + length], first, limit, start)
+                                    }
+                            }
+                        }
                     }
+                }
             }
         }
     }

@@ -47,6 +47,8 @@ machine prepare(
                 product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != generation -> 0,
                 !|subject|::matches_entry(member, binding.source_id, product.parsed.roots.tables.text.sources[0].text_len as u64) -> 0,
                 count > product.parsed.roots.items.length || root >= count || root >= product.parsed.roots.items.length || root >= binding.root_syms.length -> 0,
+                binding.headers_only != page.headers_only || binding.member_owner != page.member_owner -> 0,
+                binding.member_owner != 0 && (!binding.headers_only || binding.member_owner != owner) -> 0,
                 owner <= |symbols|::ROOT_SYMBOL || binding.root_syms[root] != owner -> 0,
                 _ -> {
                     let declaration: |parser|::Root = product.parsed.roots.items[root];
