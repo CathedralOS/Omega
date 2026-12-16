@@ -186,7 +186,43 @@ machine OmegaScalarCompiler::prove_slice_term(@mutable self, source: @[u8], stat
                 OmegaGuardGoal::SliceTerm(state, term, slot, slot_offset, bindings, width, strict)) == 1) ||
             ((slot_offset == 8) && (self.slice_term_cancelled(source, state, before, slot, term, width, strict, first, count, target, guard, truth) == 1)) ||
             ((slot_offset == 8) && (width == 64) && (self.slice_term_zero_addend(source, state, before, slot, slice, term, strict, first, count, target, guard, truth) == 1)) ||
-            ((slot_offset == 8) && (width == 64) && (strict == 0) && (self.slice_term_split_conservation(source, state, before, slot, term, first, count, target) == 1));
+            ((slot_offset == 8) && (width == 64) && (strict == 0) && (self.slice_term_split_conservation(source, state, before, slot, term, first, count, target) == 1)) ||
+            ((slot_offset == 8) && (self.slice_term_monotone_sum(source, state, before, slot, term, width, strict, first, count, target, guard, truth) == 1));
+    }
+}
+
+// For a binary sum term `a + b <=/< slot.length`, transfer any caller
+// SliceExtent `p + q <=/< slot.length` when `arg(a) <= p` and `arg(b) <= q`
+// (and strictly if needed) via `slice_sum_order`.
+machine OmegaScalarCompiler::slice_term_monotone_sum(
+    @mutable self, source: @[u8], state: i32, before: i32, slot: i32, term: i32,
+    width: i32, strict: i32, first: i32, count: i32, target: i32, guard: i32, truth: i32
+) -> i32 {
+    transition (guard == self.value_guard.condition) && (truth == self.value_guard.truth) {
+        true -> node(self.equation_terms[term])
+        _ -> return 0
+    }
+    machine node(root: OmegaEquationTerm) {
+        transition root {
+            OmegaEquationTerm::Addition{a, b} -> terms(self.term_slot(a), self.term_slot(b))
+            _ -> return 0
+        }
+    }
+    machine terms(a_slot: i32, b_slot: i32) {
+        transition (a_slot >= 0) && (b_slot >= 0) {
+            true -> args(self.equation_argument(a_slot, first, count, target),
+                self.equation_argument(b_slot, first, count, target))
+            _ -> return 0
+        }
+    }
+    machine args(a_expr: i32, b_expr: i32) {
+        transition (a_expr >= 0) && (b_expr >= 0) {
+            true -> return self.slice_sum_order(source, state, before, slot,
+                self.sum_order_slot(state, a_expr), self.sum_order_offset(state, a_expr),
+                self.sum_order_slot(state, b_expr), self.sum_order_offset(state, b_expr),
+                width, strict)
+            _ -> return 0
+        }
     }
 }
 

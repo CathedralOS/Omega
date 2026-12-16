@@ -16486,6 +16486,333 @@ machine bad(facts: @[AffineFact], i: u64) -> u64
     )
 
 
+def subrange_lower_local_slice_and_monotone_extent_cases():
+    """PR #98:
+    1. Subrange length lower bounds in prove_call_bounds (`0..end` against
+       `bound.minimum`/`bound.maximum`, and `start < end` for `>= 1`).
+    2. Immutable local slice subrange unfolding in prove_actual_slice_index,
+       prove_call_bounds::forward, and stable_bound_argument::local_slice.
+    3. Monotone binary-sum SliceExtent transfer via slice_term_monotone_sum
+       (e.g. `bytes_span_eq` calling `loop_eq` under `a_len == b_len`).
+    """
+    from compiler_cases import application_packet
+    pos_src = b"""machine main() -> u8 {
+    mutable nums: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let s1: u64 = call_nonempty(@mutable nums[0..4], 3u64);
+    let s2: u64 = call_min2(@nums[0..4], 2u64);
+    let s3: u64 = call_mid(@nums[0..4], 1u64, 3u64);
+
+    let st: Stream = Stream {
+        kinds: [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8],
+        token_len: 5u64
+    };
+    let k1: u64 = match st.token_len == 5u64 {
+        true -> check_local_slice(@st, 1u64, 4u64),
+        false -> 0u64
+    };
+
+    let pool: [u8; 8] = [1u8, 2u8, 3u8, 1u8, 2u8, 3u8, 9u8, 9u8];
+    let e1: bool = bytes_span_eq(@pool[0..8], 0u64, 3u64, 3u64, 3u64);
+    let e2: bool = bytes_span_eq(@pool[0..8], 0u64, 3u64, 5u64, 3u64);
+    let e3: bool = monotone_shrink(@pool[0..8], 0u64, 3u64, 2u64);
+
+    let ok: bool = s1 == 3u64 && s2 == 2u64 && s3 == 2u64 &&
+        k1 == 4u64 && e1 && !e2 && e3;
+    match ok {
+        true -> 42u8,
+        false -> 1u8
+    }
+}
+
+data Stream [copy] {
+    kinds: [u8; 8];
+    token_len: u64;
+}
+
+machine scan_mut(rows: @mutable [u64]) -> u64
+    requires rows.length > 0u64
+{
+    rows.length
+}
+
+machine call_nonempty(rows: @mutable [u64], len: u64) -> u64
+    requires len <= rows.length
+{
+    transition len == 0u64 {
+        true -> 0u64,
+        false -> scan_mut(@mutable rows[0u64..len])
+    }
+}
+
+machine scan_min2(rows: @[u64]) -> u64
+    requires rows.length >= 2u64
+{
+    rows.length
+}
+
+machine call_min2(rows: @[u64], len: u64) -> u64
+    requires len <= rows.length, len >= 2u64
+{
+    scan_min2(@rows[0u64..len])
+}
+
+machine scan_shared(rows: @[u64]) -> u64
+    requires rows.length > 0u64
+{
+    rows.length
+}
+
+machine call_mid(rows: @[u64], start: u64, end: u64) -> u64
+    requires start < end, end <= rows.length
+{
+    scan_shared(@rows[start..end])
+}
+
+machine following(kinds: @[u8], index: u64) -> u64
+    ensures result <= kinds.length
+{
+    match index < kinds.length {
+        true -> index + 1u64,
+        false -> kinds.length
+    }
+}
+
+machine next_sem(kinds: @[u8], start: u64) -> u64
+    requires start <= kinds.length
+    ensures result <= kinds.length
+{
+    start
+}
+
+machine need_nonempty_u8(kinds: @[u8]) -> u64
+    requires kinds.length > 0u64
+{
+    kinds.length
+}
+
+machine scan_tail(kinds: @[u8], index: u64) -> bool
+    requires index <= kinds.length
+{
+    index <= kinds.length
+}
+
+machine check_local_slice(stream: @Stream, start: u64, end: u64) -> u64
+    requires start <= end && end <= stream.token_len && stream.token_len <= 8u64 && end > 0u64
+{
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    let first: u64 = next_sem(kinds, start);
+    let n: u64 = need_nonempty_u8(kinds);
+    match start <= end && scan_tail(kinds, following(kinds, first)) {
+        true -> n,
+        false -> 0u64
+    }
+}
+
+machine loop_eq(pool: @[u8], a_start: u64, b_start: u64, span_len: u64, byte_index: u64) -> bool
+    requires a_start <= pool.length
+    requires span_len <= pool.length - a_start
+    requires b_start <= pool.length
+    requires span_len <= pool.length - b_start
+    requires byte_index <= span_len
+    terminates by span_len - byte_index
+{
+    transition byte_index < span_len {
+        true ->
+            match pool[a_start + byte_index] == pool[b_start + byte_index] {
+                true -> loop_eq(pool, a_start, b_start, span_len, byte_index + 1u64),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+machine bytes_span_eq(pool: @[u8], a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool
+    requires a_start <= pool.length
+    requires a_len <= pool.length - a_start
+    requires b_start <= pool.length
+    requires b_len <= pool.length - b_start
+{
+    match a_len == b_len {
+        false -> false,
+        true -> loop_eq(pool, a_start, b_start, a_len, 0u64)
+    }
+}
+
+machine monotone_shrink(pool: @[u8], start: u64, len: u64, sub_len: u64) -> bool
+    requires start <= pool.length
+    requires len <= pool.length - start
+    requires sub_len <= len
+{
+    loop_eq(pool, start, start, sub_len, 0u64)
+}
+"""
+
+    def neg_case(name, src, code, marker):
+        pkt = application_packet(src.decode())
+        arena_len = int.from_bytes(pkt[32:36], "little")
+        arena = pkt[len(pkt) - arena_len:]
+        off = arena.index(marker)
+        return (name, pkt, (code, off))
+
+    neg_cases = [
+        neg_case(
+            "subrange-lower-missing-nonzero-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine scan(rows: @mutable [u64]) -> u64
+    requires rows.length > 0u64
+{ rows.length }
+machine bad(rows: @mutable [u64], len: u64) -> u64
+    requires len <= rows.length
+{
+    scan(@mutable rows[0u64..len])
+}
+""",
+            2,
+            b"scan(@mutable rows[0u64..len])",
+        ),
+        neg_case(
+            "subrange-lower-nonzero-start-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine scan(rows: @[u64]) -> u64
+    requires rows.length > 0u64
+{ rows.length }
+machine bad(rows: @[u64], len: u64) -> u64
+    requires len >= 1u64, len <= rows.length
+{
+    scan(@rows[1u64..len])
+}
+""",
+            2,
+            b"scan(@rows[1u64..len])",
+        ),
+        neg_case(
+            "subrange-lower-mid-not-strict-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine scan(rows: @[u64]) -> u64
+    requires rows.length > 0u64
+{ rows.length }
+machine bad(rows: @[u64], start: u64, end: u64) -> u64
+    requires start <= end, end <= rows.length
+{
+    scan(@rows[start..end])
+}
+""",
+            2,
+            b"scan(@rows[start..end])",
+        ),
+        neg_case(
+            "local-slice-subrange-start-exceeds-end-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Stream [copy] { kinds: [u8; 8]; token_len: u64; }
+machine next_sem(kinds: @[u8], start: u64) -> u64
+    requires start <= kinds.length
+{ start }
+machine bad(stream: @Stream, start: u64, end: u64) -> u64
+    requires end <= stream.token_len && stream.token_len <= 8u64
+{
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    next_sem(kinds, start)
+}
+""",
+            2,
+            b"next_sem(kinds, start)",
+        ),
+        neg_case(
+            "local-slice-subrange-strict-unproved-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Stream [copy] { kinds: [u8; 8]; token_len: u64; }
+machine read_at(kinds: @[u8], start: u64) -> u8
+    requires start < kinds.length
+{ kinds[start] }
+machine bad(stream: @Stream, start: u64, end: u64) -> u8
+    requires start <= end && end <= stream.token_len && stream.token_len <= 8u64
+{
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    read_at(kinds, start)
+}
+""",
+            2,
+            b"read_at(kinds, start)",
+        ),
+        neg_case(
+            "local-slice-subrange-nonempty-unproved-refused",
+            b"""machine main() -> u8 { 42u8 }
+data Stream [copy] { kinds: [u8; 8]; token_len: u64; }
+machine need_nonempty(kinds: @[u8]) -> u64
+    requires kinds.length > 0u64
+{ kinds.length }
+machine bad(stream: @Stream, end: u64) -> u64
+    requires end <= stream.token_len && stream.token_len <= 8u64
+{
+    let kinds: @[u8] = @stream.kinds[0u64..end];
+    need_nonempty(kinds)
+}
+""",
+            2,
+            b"need_nonempty(kinds)",
+        ),
+        neg_case(
+            "monotone-extent-missing-eq-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine loop_eq(pool: @[u8], a_start: u64, b_start: u64, span_len: u64) -> bool
+    requires a_start <= pool.length, span_len <= pool.length - a_start,
+             b_start <= pool.length, span_len <= pool.length - b_start
+{ true }
+machine bad(pool: @[u8], a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool
+    requires a_start <= pool.length, a_len <= pool.length - a_start,
+             b_start <= pool.length, b_len <= pool.length - b_start
+{
+    loop_eq(pool, a_start, b_start, a_len)
+}
+""",
+            2,
+            b"loop_eq(pool, a_start, b_start, a_len)",
+        ),
+        neg_case(
+            "monotone-extent-wrong-direction-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_fit(pool: @[u8], start: u64, span_len: u64) -> bool
+    requires start <= pool.length, span_len <= pool.length - start
+{ true }
+machine bad(pool: @[u8], start: u64, len: u64, big_len: u64) -> bool
+    requires start <= pool.length, len <= pool.length - start, len <= big_len
+{
+    need_fit(pool, start, big_len)
+}
+""",
+            2,
+            b"need_fit(pool, start, big_len)",
+        ),
+        neg_case(
+            "monotone-extent-strict-unproved-refused",
+            b"""machine main() -> u8 { 42u8 }
+machine need_strict(pool: @[u8], start: u64, span_len: u64) -> bool
+    requires start <= pool.length, span_len < pool.length - start
+{ true }
+machine bad(pool: @[u8], a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool
+    requires a_start <= pool.length, a_len <= pool.length - a_start,
+             b_start <= pool.length, b_len <= pool.length - b_start
+{
+    match a_len == b_len {
+        false -> false,
+        true -> need_strict(pool, b_start, a_len)
+    }
+}
+""",
+            2,
+            b"need_strict(pool, b_start, a_len)",
+        ),
+    ]
+
+    return (
+        [
+            ("subrange-lower-local-slice-and-monotone-extent",
+             application_packet(pos_src.decode()), 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -16780,6 +17107,9 @@ if __name__ == "__main__":
     se_pr97_pos, se_pr97_neg = subrange_exit_stable_call_and_affine_slice_borrow_cases()
     programs.extend(se_pr97_pos)
     refusals.extend(se_pr97_neg)
+    sl_pr98_pos, sl_pr98_neg = subrange_lower_local_slice_and_monotone_extent_cases()
+    programs.extend(sl_pr98_pos)
+    refusals.extend(sl_pr98_neg)
     run_cases(__doc__, programs, refusals)
 
 

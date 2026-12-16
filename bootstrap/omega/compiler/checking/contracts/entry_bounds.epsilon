@@ -987,6 +987,13 @@ machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, ex
                 (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0)) ||
                 ((omega_slice_element(self.parameter_types[slot]) > 0) &&
                  (self.parameter_types[slot] / 100000 == 5)))
+            _ -> local_slice(slot)
+        }
+    }
+    machine local_slice(slot: i32) {
+        transition (slot >= 65536) && (slot < 81920) {
+            true -> return (self.parser.local_data_statements[slot - 65536].is_mutable == 0) &&
+                (omega_slice_element(self.cell_types[slot]) > 0)
             _ -> return 0
         }
     }
@@ -1492,6 +1499,13 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine length_subrange(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
         transition (sub.end < 0) && ((sub.start < 0) || (self.interval_literal(sub.start) == 0)) {
             true -> length_subrange_full(index, bound, argument, sub.backing)
+            _ -> length_subrange_zero_start(index, bound, argument, sub)
+        }
+    }
+    machine length_subrange_zero_start(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
+        transition (sub.end >= 0) && ((sub.start < 0) || (self.interval_literal(sub.start) == 0)) &&
+            (self.prove_bound(source, state_index, before, sub.end, bound.minimum, bound.maximum, guard, truth) == 1) {
+            true -> requirement(index + 1)
             _ -> length_subrange_upper(index, bound, argument, sub)
         }
     }
@@ -1504,6 +1518,13 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine length_subrange_upper(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
         transition bound.minimum <= 0 {
             true -> length_subrange_backing(index, bound, argument, sub)
+            _ -> length_subrange_nonempty(index, bound, argument, sub)
+        }
+    }
+    machine length_subrange_nonempty(index: i32, bound: OmegaEntryBound, argument: i32, sub: OmegaSliceSubrange) {
+        transition (bound.minimum == 1) && (bound.maximum < 0) && (sub.start >= 0) && (sub.end >= 0) &&
+            (self.prove_actual_scalar_order(source, state_index, before, sub.start, sub.end, guard, truth, 1) == 1) {
+            true -> requirement(index + 1)
             _ -> known(index, bound, self.known_slice_length(source, argument))
         }
     }
@@ -1537,7 +1558,25 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition self.prove_place_bound(source, state_index, before, slot, 8, -1, 64,
             bound.minimum, bound.maximum, guard, truth) {
             1 -> requirement(index + 1)
+            _ -> forward_local(index, bound, slot)
+        }
+    }
+    machine forward_local(index: i32, bound: OmegaEntryBound, slot: i32) {
+        transition (slot >= 65536) && (slot < 81920) {
+            true -> forward_local_decl(index, bound, self.parser.local_data_statements[slot - 65536])
             _ -> unsupported()
+        }
+    }
+    machine forward_local_decl(index: i32, bound: OmegaEntryBound, decl: OmegaLocalDataStatementSyntax) {
+        transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
+            true -> forward_local_init(index, bound, decl.initial_value)
+            _ -> unsupported()
+        }
+    }
+    machine forward_local_init(index: i32, bound: OmegaEntryBound, init_expr: i32) {
+        transition self.value_kinds[init_expr] {
+            OmegaCheckedValueKind::SliceSubrange -> length_subrange(index, bound, init_expr, self.slice_subranges[init_expr])
+            _ -> known(index, bound, self.known_slice_length(source, init_expr))
         }
     }
     machine record(index: i32, bound: OmegaEntryBound, argument: i32) {

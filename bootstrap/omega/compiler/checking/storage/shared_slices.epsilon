@@ -3096,7 +3096,28 @@ machine OmegaScalarCompiler::prove_actual_slice_index(
         }
     }
     machine forward(slot: i32) {
-        return self.prove_index_at_length(source, state_index, before, index, slot, guard, truth, strict);
+        transition self.prove_index_at_length(source, state_index, before, index, slot, guard, truth, strict) {
+            1 -> return 1
+            _ -> forward_local(slot)
+        }
+    }
+    machine forward_local(slot: i32) {
+        transition (slot >= 65536) && (slot < 81920) {
+            true -> forward_local_decl(self.parser.local_data_statements[slot - 65536])
+            _ -> return 0
+        }
+    }
+    machine forward_local_decl(decl: OmegaLocalDataStatementSyntax) {
+        transition (decl.is_mutable == 0) && (decl.has_initial_value == 1) && (decl.initial_value >= 0) {
+            true -> forward_local_init(decl.initial_value)
+            _ -> return 0
+        }
+    }
+    machine forward_local_init(init_expr: i32) {
+        transition self.value_kinds[init_expr] {
+            OmegaCheckedValueKind::SliceSubrange -> subrange(self.slice_subranges[init_expr])
+            _ -> length(self.known_slice_length(source, init_expr))
+        }
     }
 }
 
