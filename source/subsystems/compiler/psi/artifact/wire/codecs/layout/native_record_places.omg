@@ -555,12 +555,11 @@ machine read_fields(
             reader.offset = field.end;
             locals.scalars[index] = scalar;
             locals.ids[index] = field.header.field_id;
-            // Rust projects Boolean fields by identity without a separate
-            // inline integer carrier. Check any supplied carrier below.
-            locals.identities[index] = match field.header.has_inline_carrier || scalar.tag == |places|::SCALAR_BOOLEAN {
-                true -> field.header.identity as u64,
-                false -> 0
-            };
+            // The catalog checks that each relevant field has a unique
+            // identity. Rust supplies an inline carrier only if the same
+            // primitive type also occurs in the structural type table.
+            // Check any supplied carrier against the exact scalar below.
+            locals.identities[index] = field.header.identity as u64;
             locals.total = index + 1;
             transition local_scalar(scalar) && carrier.tag == scalar.tag && carrier.sub_tag == scalar.sub_tag && carrier.width_bits == scalar.width_bits {
                 true -> read_fields(module_bytes, records, bytes, reader, locals, remaining - 1, field.header.field_id),
