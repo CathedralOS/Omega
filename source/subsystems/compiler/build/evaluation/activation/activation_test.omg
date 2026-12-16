@@ -581,6 +581,30 @@ public machine test_build_arguments_retain_ordered_contents_on_the_selected_rece
         }
     };
 
+    match |arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..], @backing[..]) {
+        |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } ->
+            require_true(argument_index == 0 && field_id == 4 && length == 5 && byte_count == 23),
+        _ -> {
+            crash Trap;
+        }
+    };
+    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..0], "") in |arguments|::InitialValues::Absent);
+    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..0], "x") in |arguments|::InitialValues::InvalidArgument);
+    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..4], @backing[..]) in |arguments|::InitialValues::InvalidArgument);
+    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..], @backing[..22]) in |arguments|::InitialValues::InvalidArgument);
+    values[2].offset = 14;
+    match |arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..], @backing[..]) {
+        |arguments|::InitialValues::InvalidArgument { index } -> require_true(index == 2),
+        _ -> {
+            crash Trap;
+        }
+    };
+    values[2].offset = 15;
+    backing[21] = 0;
+    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..], @backing[..]) in |arguments|::InitialValues::InvalidArgument);
+    backing[21] = 255;
+    require_true(|arguments|::retained_values(source, @identities[..], @rows[..], 5, @values[..], @backing[..]) in |arguments|::InitialValues::InvalidArgument);
+
     // Empty input needs no receiver. A missing field on a record differs
     // from a non-record receiver or malformed identity table.
     require_true(|arguments|::initial_values(source, @identities[..0], @rows[..0], 0, @args[..0], @mutable values[..], @mutable backing[..]) in |arguments|::InitialValues::Absent);

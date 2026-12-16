@@ -1,4 +1,6 @@
 use arguments/cursor.omg;
+use arguments/build_inputs.omg as capture;
+use {cli_options}/build_section.omg as section;
 use arguments/invocation.omg as request;
 use {system}/arguments.omg as argv;
 use {omega}/language/core/authority/process_authority.omg as process;
@@ -18,29 +20,6 @@ data RunParseState {
     has_trusted_artifact: bool;
     trusted_arg_index: u64;
     target_arg_index: u64;
-}
-
-machine validate_guest_arguments_loop(
-    args: @mutable |cursor|::Arguments,
-    scratch: @mutable [u8]
-) -> bool
-    reaches |process|::ProcessArguments
-    terminates?
-{
-    transition |cursor|::next_value(args, scratch) {
-        |argv|::ArgumentRead::End -> true,
-        |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= scratch.length {
-                false -> false,
-                true ->
-                    match |policies|::guest_argument_valid(@scratch[0u64..length]) {
-                        true -> validate_guest_arguments_loop(args, scratch),
-                        false -> false
-                    }
-            }
-        },
-        _ -> false
-    }
 }
 
 machine finalize_run(
@@ -99,6 +78,7 @@ machine parse_run_loop(
     args: @mutable |cursor|::Arguments,
     output: @mutable [u8],
     scratch: @mutable [u8],
+    retained: @mutable |capture|::BuildArguments,
     state: @mutable RunParseState
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
@@ -113,8 +93,25 @@ machine parse_run_loop(
                 true -> {
                     let token: @[u8] = @scratch[0u64..length];
                     transition {
+                        |tokens|::bytes_equal(token, "--build-args") -> {
+                            transition {
+                                !state.has_root -> |request|::Invocation::SectionUsage {
+                                        issue: |section|::Issue::BeforeRoot { short: false },
+                                        run: true
+                                    },
+                                _ ->
+                                    match |cursor|::take_section(args, scratch, retained, true) {
+                                        |cursor|::SectionRead::Failed { command } -> command,
+                                        |cursor|::SectionRead::Complete ->
+                                            match state.root_is_psi_ext && !state.help {
+                                                true -> |request|::Invocation::SectionUsage { issue: |section|::Issue::Saved, run: true },
+                                                false -> finalize_run(state)
+                                            }
+                                    }
+                            }
+                        },
                         |tokens|::bytes_equal(token, "--") ->
-                            match validate_guest_arguments_loop(args, scratch) {
+                            match |cursor|::validate_guest_arguments_loop(args, scratch) {
                                 true -> finalize_run(state),
                                 false -> |request|::Invocation::ReadError
                             },
@@ -123,7 +120,7 @@ machine parse_run_loop(
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateHelp },
                                 false -> {
                                     state.help = true;
-                                    parse_run_loop(args, output, scratch, state)
+                                    parse_run_loop(args, output, scratch, retained, state)
                                 }
                             }
                         },
@@ -152,7 +149,7 @@ machine parse_run_loop(
                                                         true -> {
                                                             state.has_max_bytes = true;
                                                             state.max_bytes = parsed.value;
-                                                            parse_run_loop(args, output, scratch, state)
+                                                            parse_run_loop(args, output, scratch, retained, state)
                                                         }
                                                     }
                                                 }
@@ -179,7 +176,7 @@ machine parse_run_loop(
                                                         true -> {
                                                             state.has_work_budget = true;
                                                             state.work_budget = parsed.value;
-                                                            parse_run_loop(args, output, scratch, state)
+                                                            parse_run_loop(args, output, scratch, retained, state)
                                                         }
                                                     }
                                                 }
@@ -205,7 +202,7 @@ machine parse_run_loop(
                                                         true -> {
                                                             state.has_trusted_artifact = true;
                                                             state.trusted_arg_index = val_index;
-                                                            parse_run_loop(args, output, scratch, state)
+                                                            parse_run_loop(args, output, scratch, retained, state)
                                                         }
                                                     }
                                             }
@@ -233,7 +230,7 @@ machine parse_run_loop(
                                                             |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
                                                         |tokens|::RunTargetStatus::Valid -> {
                                                             state.target_arg_index = val_index;
-                                                            parse_run_loop(args, output, scratch, state)
+                                                            parse_run_loop(args, output, scratch, retained, state)
                                                         }
                                                     }
                                             }
@@ -256,7 +253,7 @@ machine parse_run_loop(
                                             state.has_root = true;
                                             state.root_len = length;
                                             state.root_is_psi_ext = |tokens|::has_psi_extension(token);
-                                            parse_run_loop(args, output, scratch, state)
+                                            parse_run_loop(args, output, scratch, retained, state)
                                         }
                                     }
                                 }
@@ -272,7 +269,8 @@ machine parse_run_loop(
 
 public machine parse_run(
     args: @mutable |cursor|::Arguments,
-    output: @mutable [u8]
+    output: @mutable [u8],
+    retained: @mutable |capture|::BuildArguments
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
     terminates?
@@ -292,5 +290,5 @@ public machine parse_run(
         trusted_arg_index: 0u64,
         target_arg_index: 0u64
     };
-    parse_run_loop(args, output, @mutable scratch[..], @mutable state)
+    parse_run_loop(args, output, @mutable scratch[..], retained, @mutable state)
 }

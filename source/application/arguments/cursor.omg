@@ -4,6 +4,10 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {cli_options}/validation.omg as policies;
 use {cli_options}/subcommands.omg as tokens;
 
+use arguments/invocation.omg as request;
+use arguments/build_inputs.omg as capture;
+use {cli_options}/build_section.omg as section;
+
 public data Arguments {
     index: u64;
     verbose: bool;
@@ -137,5 +141,73 @@ public machine copy_bytes_loop(
             dst[idx] = src[idx];
             copy_bytes_loop(src, dst, idx + 1u64)
         }
+    }
+}
+
+public machine validate_guest_arguments_loop(
+    args: @mutable Arguments,
+    scratch: @mutable [u8]
+) -> bool
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    transition next_value(args, scratch) {
+        |argv|::ArgumentRead::End -> true,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= scratch.length {
+                false -> false,
+                true ->
+                    match |policies|::guest_argument_valid(@scratch[0u64..length]) {
+                        true -> validate_guest_arguments_loop(args, scratch),
+                        false -> false
+                    }
+            }
+        },
+        _ -> false
+    }
+}
+
+public data SectionRead [copy] {
+    case Complete;
+    case Failed(command: |request|::Invocation);
+}
+
+public machine take_section(
+    args: @mutable Arguments,
+    scratch: @mutable [u8],
+    retained: @mutable |capture|::BuildArguments,
+    run: bool
+) -> SectionRead
+    reaches |process|::ProcessArguments
+    terminates?
+{
+    transition next_value(args, scratch) {
+        |argv|::ArgumentRead::End -> SectionRead::Complete,
+        |argv|::ArgumentRead::Ok { length } -> {
+            transition length <= scratch.length {
+                false -> SectionRead::Failed { command: |request|::Invocation::ReadError },
+                true -> {
+                    let step: |section|::Step = |section|::take(
+                        @scratch[..length],
+                        run,
+                        @mutable retained.cursor,
+                        @mutable retained.spans[..],
+                        @mutable retained.bytes[..]
+                    );
+                    transition step {
+                        |section|::Step::Retained -> take_section(args, scratch, retained, run),
+                        |section|::Step::Guest ->
+                            match validate_guest_arguments_loop(args, scratch) {
+                                true -> SectionRead::Complete,
+                                false -> SectionRead::Failed { command: |request|::Invocation::ReadError }
+                            },
+                        |section|::Step::Refused { issue } -> SectionRead::Failed {
+                                command: |request|::Invocation::SectionUsage { issue: issue, run: run }
+                            }
+                    }
+                }
+            }
+        },
+        _ -> SectionRead::Failed { command: |request|::Invocation::ReadError }
     }
 }

@@ -5,8 +5,19 @@ use {source_acquisition_selection}/selection.omg;
 use {omega_source}/source.omg as src;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/stderr.omg as err;
+use {cli_options}/build_section.omg as section;
+use {wire}/record_views.omg as views;
+
+// Retain the root Build's literal arguments independently of the sorted
+// capture request. The interpreter allows 256 byte fields and 512 KiB.
+public data BuildArguments {
+    cursor: |section|::Cursor;
+    spans: [|views|::FieldSpan; 256];
+    bytes: [u8; 524288];
+}
 
 public data Inventory {
+    arguments: BuildArguments;
     paths: [u8; 65536];
     entries: [|selection|::CaptureEntry; 512];
     used: u64;

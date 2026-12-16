@@ -1,6 +1,7 @@
 // The parser returns one command or usage error. The application dispatches this value.
 use arguments/build_inputs.omg as capture;
 use {cli_options}/compile.omg;
+use {cli_options}/build_section.omg as section;
 
 public data InspectUsageReason [copy] {
     case DuplicateArtifact;
@@ -158,6 +159,7 @@ public data Invocation [copy] {
     case InputUsage(issue: |capture|::Issue);
     case DiscoveryFailed;
     case BuildUsage(reason: |compile|::BuildRefusal);
+    case SectionUsage(issue: |section|::Issue, run: bool);
     case SourceHelp;
     case ParseHelp;
     case ParseSource(length: u64);

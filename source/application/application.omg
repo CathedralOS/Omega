@@ -1,5 +1,6 @@
 use {cli_command_policies}/policy.omg as cmd_policies;
 use {cli_options}/compile.omg;
+use {cli_options}/build_section.omg as section;
 use arguments/build_inputs.omg as capture;
 use arguments/arguments.omg as parser;
 use arguments/invocation.omg as args;
@@ -161,6 +162,14 @@ public machine run()
         |args|::Invocation::InputUsage { issue } -> {
             |capture|::report(@inputs, issue);
             |usage|::help(true);
+            |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
+        },
+        |args|::Invocation::SectionUsage { issue, run } -> {
+            |err|::ErrorConsole::write_line(|section|::diagnostic(issue));
+            match run {
+                true -> |usage|::run(true),
+                false -> |usage|::help(true)
+            };
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::BuildUsage { reason } -> {
@@ -335,7 +344,7 @@ public machine run()
         |args|::Invocation::RunSource { length, has_work_budget, work_budget, target_arg_index, tests } -> {
             transition length <= argument.length {
                 false -> |process_exit|::ProcessExit::exit_process(1),
-                true -> blocks? |run_cmd|::run_source(@argument[..length], has_work_budget, work_budget, target_arg_index, tests)
+                true -> blocks? |run_cmd|::run_source(@inputs, @argument[..length], has_work_budget, work_budget, target_arg_index, tests)
             }
         },
         |args|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_work_budget, work_budget, has_trusted_artifact, trusted_arg_index, target_arg_index } -> {
