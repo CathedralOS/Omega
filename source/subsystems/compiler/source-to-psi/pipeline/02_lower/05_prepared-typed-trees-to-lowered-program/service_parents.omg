@@ -111,8 +111,29 @@ machine add_calls(
         n == 0 -> true,
         n > insts.length -> false,
         insts[n - 1].op != |ir|::OP_BOUNDARY_CALL -> add_calls(graph, typed, insts, n - 1),
+        !add_requirement(graph, typed, insts[n - 1].selection as u64) -> false,
         !add(graph, call_owner(typed, insts[n - 1].arg_a as u64)) -> false,
         _ -> add_calls(graph, typed, insts, n - 1)
+    }
+}
+
+// A designated service is awaited even when no machine calls one of
+// its members. It belongs in the catalog, never in the caller's reach.
+machine add_requirement(
+    graph: @mutable Graph,
+    typed: @|types|::TypedSyntaxSideTable,
+    selection: u64
+) -> bool {
+    transition {
+        selection == 0 -> true,
+        selection > typed.selection_count || selection > typed.selections.length -> false,
+        _ -> {
+            let owner: u32 = typed.selections[selection - 1].requirement_symbol;
+            transition owner == |symbols|::SYMBOL_NONE {
+                true -> true,
+                false -> add(graph, owner as u64)
+            }
+        }
     }
 }
 
@@ -299,10 +320,11 @@ public machine close(
     graph.used = 0;
     transition {
         !add_subjects(@mutable graph, resolved, resolved.symbol_count as u64) -> false,
-        resolved.boundary_parent_count == 0 && graph.count == 0 && program.requirement_count == 0 -> true,
+        resolved.boundary_parent_count == 0 && graph.count == 0 && program.requirement_count == 0 && typed.selection_count == 0 -> true,
         !add_rows(@mutable graph, @program.requirement_reach, program.requirement_count) -> false,
         !add_rows(@mutable graph, @program.reach, n) || !add_rows(@mutable graph, @program.entries, n) -> false,
-        resolved.boundary_parent_count != 0 && !add_calls(@mutable graph, typed, @program.insts[..], program.inst_count as u64) -> false,
+        (resolved.boundary_parent_count != 0 || typed.selection_count != 0) && !add_calls(@mutable graph, typed, @program.insts[..], program.inst_count as u64) ->
+            false,
         !expand(@mutable graph, resolved, 0) || !retain(@graph, @mutable program.service_closures[..], graph.count) -> false,
         _ -> {
             program.service_closure_count = graph.count;

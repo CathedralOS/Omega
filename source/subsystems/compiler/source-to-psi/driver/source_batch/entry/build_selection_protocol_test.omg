@@ -223,6 +223,20 @@ public machine test_product_calls_require_the_installed_namespace_and_static_ari
     product("machine f(b: @mutable Plan) { Build::accept_boundary::<1u64>(b); }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
 }
 
+machine has_service(
+    rows: @[|ir|::ServiceClosure],
+    count: u64,
+    owner: u64
+) -> bool
+    terminates by count
+{
+    transition {
+        count == 0 || count > rows.length -> false,
+        rows[count - 1].owner == owner -> true,
+        _ -> has_service(rows, count - 1, owner)
+    }
+}
+
 machine verify_pages(
     entry: @[u8],
     installed: bool,
@@ -421,6 +435,13 @@ machine verify_pages(
                                 @mutable prepared,
                                 @mutable program
                             ) in |lower|::ModuleResult::Complete);
+                            match row.requirement_symbol != 0 {
+                                true -> {
+                                    check(has_service(@program.service_closures[..], program.service_closure_count, row.requirement_symbol as u64));
+                                    check(program.reach.counts[0] == 0 && program.entries.counts[0] == 0);
+                                },
+                                false -> {}
+                            };
                             mutable checked: |verdict|::CheckedProgramVerdict;
                             |checking|::check_lowered_program(@program, @typed, @mutable checked);
                             check(|checking|::is_admitted(@checked));
