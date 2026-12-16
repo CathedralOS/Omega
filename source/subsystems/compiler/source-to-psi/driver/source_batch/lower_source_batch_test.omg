@@ -2248,3 +2248,137 @@ public machine test_payload_ordinal_belongs_to_its_case()
     |checking|::check_lowered_program(@work.lowered, @work.typed, @mutable work.verdict);
     check(work.verdict.refusal.kind == |verdict|::CHECK_REFUSAL_INVALID_SSA_USE);
 }
+
+data MultiFileLowerWorkspace {
+    pages: [|batch|::ParsedSource; 5];
+    imports: [|sources|::SourceImportBinding; 6];
+    entry_binding: |resolve_batch|::ResolvedPage;
+    bindings: [|resolve_batch|::ResolvedPage; 4];
+    typed_pages: [|type_batch|::TypedPage; 5];
+    facts: [|prepare|::PreparedPage; 5];
+    symbols: |side|::ResolvedSyntaxSideTable;
+    typed: |types|::TypedSyntaxSideTable;
+    prepared: |prep|::PreparedSyntaxSideTable;
+    program: |ir|::LoweredProgram;
+}
+
+public machine test_lower_imported_batch_sibling_and_omega_numeric_policy_and_system()
+    satisfies ImportedApplicationTests::run
+    crashes? Trap
+{
+    let p_helper: @[u8] = "helper.omg";
+    let p_policy: @[u8] = "core/numeric/numeric_policy.omg";
+    let p_integer: @[u8] = "core/numeric/integer.omg";
+    let p_console: @[u8] = "system/console/mod.omg";
+
+    let entry_src: @[u8] = "use helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }";
+    let helper_src: @[u8] = "public machine step(v: u64) -> u64 { v +| 1u64 }";
+    let policy_src: @[u8] = "use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();";
+    let integer_src: @[u8] = "public machine is_fixed_width_integer<T>() -> bool { true }";
+    let console_src: @[u8] = "public machine tag() -> u64 { 2u64 }";
+
+    let bytes: @[u8] = "helper.omgcore/numeric/numeric_policy.omgcore/numeric/integer.omgsystem/console/mod.omguse helper.omg as h; use {omega}/language/core/numeric/numeric_policy.omg; use {system}/console.omg; machine main() -> u64 { let x: u64 in |numeric_policy|::Wrapping = 5u64 as + |numeric_policy|::Wrapping; |h|::step(x as - |numeric_policy|::Wrapping) +| |console|::tag() }public machine step(v: u64) -> u64 { v +| 1u64 }use numeric/integer.omg; public domain<T> T::Wrapping requires |integer|::is_fixed_width_integer::<T>();public machine is_fixed_width_integer<T>() -> bool { true }public machine tag() -> u64 { 2u64 }";
+
+    let o_policy: u64 = p_helper.length;
+    let o_integer: u64 = o_policy + p_policy.length;
+    let o_console: u64 = o_integer + p_integer.length;
+    let s_entry: u64 = o_console + p_console.length;
+    let s_helper: u64 = s_entry + entry_src.length;
+    let s_policy: u64 = s_helper + helper_src.length;
+    let s_integer: u64 = s_policy + policy_src.length;
+    let s_console: u64 = s_integer + integer_src.length;
+
+    let files: [|custody|::SourceFile; 5] = [
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(0),
+            source: |custody|::TextSpan { start: s_entry, len: entry_src.length },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(1),
+            path: |custody|::TextSpan { start: 0, len: p_helper.length },
+            source: |custody|::TextSpan { start: s_helper, len: helper_src.length },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(2),
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: o_policy, len: p_policy.length },
+            source: |custody|::TextSpan { start: s_policy, len: policy_src.length },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(3),
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: o_integer, len: p_integer.length },
+            source: |custody|::TextSpan { start: s_integer, len: integer_src.length },
+            ..
+        },
+        |custody|::SourceFile {
+            source_id: |source_text|::source_id_new(4),
+            origin: |custody|::SOURCE_ORIGIN_TOOLCHAIN,
+            path: |custody|::TextSpan { start: o_console, len: p_console.length },
+            source: |custody|::TextSpan { start: s_console, len: console_src.length },
+            ..
+        }
+    ];
+    let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
+    mutable ws: MultiFileLowerWorkspace;
+    check(|batch|::parse_selected(@files[..], bytes, @all, 17u32, @mutable ws.pages[..]) in |batch|::BatchResult::Complete);
+
+    // Positive: end-to-end Stages 02-05 over sibling + `{omega}/language/core/numeric/numeric_policy.omg` + `{system}/console.omg`.
+    match |lower|::lower_imported_batch(
+            entry_src,
+            files[0],
+            @ws.pages[0].parsed,
+            bytes,
+            @ws.pages[1..],
+            |sources|::SourceRoots { .. },
+            @mutable ws.imports[..],
+            @mutable ws.entry_binding,
+            @mutable ws.bindings[..],
+            @mutable ws.typed_pages[..],
+            @mutable ws.facts[..],
+            @mutable ws.symbols,
+            @mutable ws.typed,
+            @mutable ws.prepared,
+            @mutable ws.program
+        ) {
+        |lower|::ImportedBatchResult::Complete { import_count } -> {
+            check(import_count == 4 && |ir|::is_ok(@ws.program) && ws.program.machine_count > 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    // Negative twin: unmatched `{system}/missing.omg` fails closed before Stage 02.
+    let missing_src: @[u8] = "use {system}/missing.omg; machine main() -> u64 { 0u64 }";
+    let missing_files: [|custody|::SourceFile; 1] = [file(0, 0, missing_src.length)];
+    mutable missing_pages: [|batch|::ParsedSource; 1];
+    check(|batch|::parse_selected(@missing_files[..], missing_src, @all, 23u32, @mutable missing_pages[..]) in |batch|::BatchResult::Complete);
+    match |lower|::lower_imported_batch(
+            missing_src,
+            missing_files[0],
+            @missing_pages[0].parsed,
+            bytes,
+            @ws.pages[1..],
+            |sources|::SourceRoots { .. },
+            @mutable ws.imports[..],
+            @mutable ws.entry_binding,
+            @mutable ws.bindings[..],
+            @mutable ws.typed_pages[..],
+            @mutable ws.facts[..],
+            @mutable ws.symbols,
+            @mutable ws.typed,
+            @mutable ws.prepared,
+            @mutable ws.program
+        ) {
+        |lower|::ImportedBatchResult::ImportUnmatched { import_ordinal } -> {
+            check(import_ordinal == 0);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

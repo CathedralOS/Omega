@@ -12,6 +12,8 @@ use {prepared_source}/prepared_syntax_side_table.omg as pside;
 use {lowered_program_names}/lowered_program_ir.omg as lpir;
 use {prepared_typed_trees_to_lowered_program}/lower/lower_syntax.omg as stage05;
 use source-syntax/source_syntax.omg as syntax;
+use {source_admission}/custody.omg;
+use {symbol_table}/source_selection.omg as selected;
 use driver/source_batch/parse_source_batch.omg as batch;
 use driver/source_batch/resolve_source_batch.omg as resolve;
 use driver/source_batch/type_source_batch.omg as typing;
@@ -586,6 +588,120 @@ machine lower_records(
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
                 false -> ModuleResult::Refused { source_id: id, refusal: program.refusal }
+            }
+        }
+    }
+}
+
+public data ImportedBatchResult [copy] {
+    case Complete(import_count: u64);
+    case ImportUnmatched(import_ordinal: u64);
+    case ImportAmbiguous(import_ordinal: u64);
+    case ImportCapacity;
+    case ResolveFailed(result: |resolve|::ModuleResult);
+    case TypeFailed(result: |typing|::ModuleResult);
+    case PrepareFailed(result: |prepare|::ModuleResult);
+    case LowerFailed(result: ModuleResult);
+}
+
+// Automatically binds all `use` imports across `entry` and `additional` parsed
+// files (including sibling `.omg`, transitive imports, `{omega}/...` toolchain
+// files, and `{pkg}/...` modules), then runs Stages 02-05 end-to-end into
+// `program`, failing closed at the first refusing stage.
+public machine lower_imported_batch(
+    source: @[u8],
+    entry_file: |custody|::SourceFile,
+    parsed: @|syntax|::ParsedText,
+    bytes: @[u8],
+    additional: @[|batch|::ParsedSource],
+    selection: |selected|::SourceRoots,
+    imports: @mutable [|selected|::SourceImportBinding],
+    entry_binding: @mutable |resolve|::ResolvedPage,
+    bindings: @mutable [|resolve|::ResolvedPage],
+    pages: @mutable [|typing|::TypedPage],
+    facts: @mutable [|prepare|::PreparedPage],
+    resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+    typed: @mutable |tside|::TypedSyntaxSideTable,
+    prepared: @mutable |pside|::PreparedSyntaxSideTable,
+    program: @mutable |lpir|::LoweredProgram
+) -> ImportedBatchResult {
+    let bound: |resolve|::ImportBindResult = |resolve|::bind_all_parsed_imports(source, entry_file.source_id.index, @parsed.roots, bytes, additional, imports);
+    transition bound {
+        |resolve|::ImportBindResult::Unmatched { import_ordinal } -> ImportedBatchResult::ImportUnmatched { import_ordinal: import_ordinal },
+        |resolve|::ImportBindResult::Ambiguous { import_ordinal } -> ImportedBatchResult::ImportAmbiguous { import_ordinal: import_ordinal },
+        |resolve|::ImportBindResult::Capacity -> ImportedBatchResult::ImportCapacity,
+        |resolve|::ImportBindResult::Complete { count } -> {
+            transition count <= imports.length {
+                false -> ImportedBatchResult::ImportCapacity,
+                true -> {
+                    let res02: |resolve|::ModuleResult = |resolve|::resolve_imported_with_entry(
+                        source,
+                        entry_file,
+                        @parsed.roots,
+                        bytes,
+                        additional,
+                        selection,
+                        @imports[..count],
+                        entry_binding,
+                        bindings,
+                        resolved
+                    );
+                    transition res02 in |resolve|::ModuleResult::Complete {
+                        false -> ImportedBatchResult::ResolveFailed { result: res02 },
+                        true -> {
+                            let res03: |typing|::ModuleResult = |typing|::type_with_entry(
+                                source,
+                                @parsed.roots,
+                                entry_binding,
+                                bytes,
+                                additional,
+                                bindings,
+                                resolved,
+                                typed,
+                                pages
+                            );
+                            transition res03 in |typing|::ModuleResult::Complete {
+                                false -> ImportedBatchResult::TypeFailed { result: res03 },
+                                true -> {
+                                    let res04: |prepare|::ModuleResult = |prepare|::prepare_with_entry(
+                                        @parsed.roots,
+                                        entry_binding,
+                                        additional,
+                                        bindings,
+                                        pages,
+                                        resolved,
+                                        typed,
+                                        prepared,
+                                        facts
+                                    );
+                                    transition res04 in |prepare|::ModuleResult::Complete {
+                                        false -> ImportedBatchResult::PrepareFailed { result: res04 },
+                                        true -> {
+                                            let res05: ModuleResult = lower_with_entry(
+                                                source,
+                                                parsed,
+                                                entry_binding,
+                                                bytes,
+                                                additional,
+                                                bindings,
+                                                pages,
+                                                facts,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                program
+                                            );
+                                            transition res05 in ModuleResult::Complete {
+                                                false -> ImportedBatchResult::LowerFailed { result: res05 },
+                                                true -> ImportedBatchResult::Complete { import_count: count }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
