@@ -323,7 +323,30 @@ impl CanonicalTerminalArtifact {
                     .saturating_mul(2),
             )
             .map_err(CanonicalTerminalArtifactError::Semantic)?;
-        let closed = ClosedTerminalModule::decode_within(semantic_bytes, &mut account)
+        // The semantic format marker takes precedence over errors in a
+        // companion encoded for a retired vocabulary. Borrow any available
+        // seals now and report companion errors in section order below.
+        let decoded_publication = publication
+            .map(|section| -> Result<_, CanonicalTerminalArtifactError> {
+                let mut fields = Cursor::new(section);
+                let metadata_len = section_len(&mut fields, "publication declarations")?;
+                let metadata = fields.take(metadata_len)?;
+                let evidence = if fields.remaining() == 0 {
+                    None
+                } else {
+                    let evidence =
+                        crate::decode_operation_evidence(fields.take(fields.remaining())?)
+                            .map_err(CanonicalTerminalArtifactError::Semantic)?;
+                    Some(std::sync::Arc::new(evidence))
+                };
+                Ok((section, metadata, evidence))
+            })
+            .transpose();
+        let seals = match &decoded_publication {
+            Ok(Some((_, _, Some(evidence)))) => evidence.seals.as_slice(),
+            _ => &[],
+        };
+        let closed = ClosedTerminalModule::decode_within(semantic_bytes, &mut account, seals)
             .map_err(CanonicalTerminalArtifactError::Semantic)?;
         let semantic_module = closed.module();
         let optimization = decode_psi_optimization_execution_record(optimization_bytes)
@@ -334,26 +357,9 @@ impl CanonicalTerminalArtifact {
             .map_err(CanonicalTerminalArtifactError::Debug)?;
         Self::require_portable_scope(&closed)?;
         let mut artifact = Self::from_validated_sections(closed, optimization, canonical_debug)?;
-        if let Some(section) = publication {
-            let mut fields = Cursor::new(section);
-            let metadata_len = section_len(&mut fields, "publication declarations")?;
-            let metadata = record_storage::decode(fields.take(metadata_len)?, Default::default())
-                .map_err(|error| {
-                CanonicalTerminalArtifactError::Publication(error.to_string())
-            })?;
-            let evidence = if fields.remaining() == 0 {
-                None
-            } else {
-                let evidence = crate::decode_operation_evidence(fields.take(fields.remaining())?)
-                    .map_err(CanonicalTerminalArtifactError::Semantic)?;
-                crate::EvidenceSealValidator::validate_all_seals(
-                    artifact.semantic_module(),
-                    &evidence.seals,
-                    false,
-                )
+        if let Some((section, metadata, evidence)) = decoded_publication? {
+            let metadata = record_storage::decode(metadata, Default::default())
                 .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
-                Some(std::sync::Arc::new(evidence))
-            };
             artifact = artifact.with_publication(std::sync::Arc::new(metadata), evidence)?;
             if artifact
                 .publication

@@ -274,6 +274,53 @@ machine entry() -> u64 {
     }
 
     #[test]
+    fn layout_arithmetic_proved_by_a_guard_needs_its_seal_on_receipt() {
+        use terminal_codec::{
+            CanonicalTerminalArtifact, CanonicalTerminalArtifactError, CodecError,
+        };
+        let program = accepted_source_with_publication(
+            r#"
+data Cell { value: u32; }
+machine entry(bytes: u64) -> u64 {
+    transition bytes <= size_of::<[Cell; 1]>() {
+        true -> size_of::<[Cell; 1]>() - bytes,
+        false -> 0u64
+    }
+}
+"#,
+            &[],
+            terminal_codec::TerminalPublication::Portable,
+        );
+        let artifact = program
+            .prepare_publication(None)
+            .unwrap()
+            .publish(&mut Default::default())
+            .unwrap()
+            .into_portable_publication()
+            .unwrap();
+        let bytes = artifact.to_bytes();
+        let recovered = CanonicalTerminalArtifact::from_bytes(&bytes).unwrap();
+        assert_eq!(recovered.to_bytes(), bytes);
+
+        let stripped = CanonicalTerminalArtifact::from_closed_parts(
+            recovered.closed_module().clone(),
+            recovered.optimization().clone(),
+            None,
+        )
+        .unwrap()
+        .with_publication(recovered.publication_metadata().cloned().unwrap(), None)
+        .unwrap();
+        assert!(matches!(
+            CanonicalTerminalArtifact::from_bytes(&stripped.to_bytes()),
+            Err(CanonicalTerminalArtifactError::Semantic(
+                CodecError::MalformedStructuralFoundation(
+                    "arithmetic operation lost its exact pending target range"
+                )
+            ))
+        ));
+    }
+
+    #[test]
     fn an_applied_record_keeps_its_value_for_both_binder_spellings() {
         let program = accepted_source_with_publication(
             r#"
