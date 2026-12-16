@@ -660,12 +660,18 @@ pub fn bind_numeric_import_slot(
 
 // Only the adapter that won installation can contribute a serial fact.
 // No caller or received file supplies these lists.
-#[derive(Default)]
 pub(super) struct InstalledAdapters {
+    storage: std::rc::Rc<allocation::AllocationStorage>,
     pub(super) descriptors: Vec<BoundaryMachineId>,
     pub(super) numeric: Vec<BoundaryMachineId>,
     pub(super) timers: Vec<BoundaryMachineId>,
     pub(super) synchronous: Vec<BoundaryMachineId>,
+}
+
+impl InstalledAdapters {
+    pub(super) fn storage(&self) -> &dyn terminal_interpreter::TerminalProviderStorageResolver {
+        self.storage.as_ref()
+    }
 }
 
 pub(super) fn bind<'host>(
@@ -675,7 +681,6 @@ pub(super) fn bind<'host>(
     imports: &[BoundaryMachineId],
     context: &HostContext<'host>,
 ) -> Result<InstalledAdapters, TerminalRuntimeError> {
-    let mut installed = InstalledAdapters::default();
     let output = context.output.clone();
     let input = &context.input;
     let clock = &context.clock;
@@ -708,9 +713,17 @@ pub(super) fn bind<'host>(
         context.guest_arguments.clone(),
         std::sync::Arc::clone(allocations),
     )));
-    instance.bind_storage_resolver(std::rc::Rc::new(allocation::AllocationStorage {
+    let storage = std::rc::Rc::new(allocation::AllocationStorage {
         values: std::sync::Arc::clone(allocations),
-    }))?;
+    });
+    instance.bind_storage_resolver(storage.clone())?;
+    let mut installed = InstalledAdapters {
+        storage,
+        descriptors: Vec::new(),
+        numeric: Vec::new(),
+        timers: Vec::new(),
+        synchronous: Vec::new(),
+    };
     let mut emulates_allocation = false;
     for provision in provisions.map_or(&[][..], TerminalRuntimeHostProvisions::host) {
         if imports.contains(&provision.boundary)
