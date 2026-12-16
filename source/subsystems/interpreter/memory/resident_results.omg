@@ -2,7 +2,7 @@
 // the immediately following root ReleaseReference. The embedding retains
 // the record. The program receives a mutable loan for exactly one operation.
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
-use {psi_wire_block_wire}/block_wire.omg as ops;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as ops;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
 use {psi_declaration_encoding}/error.omg as codec;
