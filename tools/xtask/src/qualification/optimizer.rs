@@ -283,7 +283,24 @@ fn counter(row: &str, key: &str) -> Result<usize, String> {
     }
 }
 
-fn complete_visits(row: &str) -> Result<usize, String> {
+// The retained totals measure the compiler output. Only the certified region
+// cost includes placement and copies. Proposal minima can be smaller.
+fn retained_cost(row: &str) -> Result<(usize, usize), String> {
+    let regions = counter(row, "regions=")?;
+    let retained = counter(row, "retained_bytes=")?;
+    if counter(row, "comparable=")? != regions
+        || counter(row, "larger=")? != 0
+        || counter(row, "missed_plans=")? != 0
+        || counter(row, "rewrites=")? > regions
+        || counter(row, "unique_with_choices=")? > regions
+        || retained > counter(row, "input_bytes=")?
+    {
+        return Err(format!("incomplete retained region costs: {row}"));
+    }
+    Ok((regions, retained))
+}
+
+fn complete_visits(row: &str) -> Result<(usize, usize), String> {
     let count = counter(row, "captured=")?;
     let minimum = counter(row, "minimum_bytes=")?;
     // A successful process alone can still report partial or suboptimal coverage.
@@ -293,7 +310,7 @@ fn complete_visits(row: &str) -> Result<usize, String> {
     if row != expected {
         return Err(format!("incomplete optimizer visits: {row}"));
     }
-    Ok(count)
+    Ok((count, minimum))
 }
 
 // The sealed dot-product captures have different instruction counts. Check the
@@ -403,14 +420,28 @@ fn check_reports(log: &str) -> Result<(), String> {
         }
         for kind in ["proposal", "region"] {
             let prefix = format!("DAG {kind} {isa} visits ");
-            let mut counts = log
+            let mut costs = log
                 .lines()
                 .filter_map(|line| line.strip_prefix(&prefix))
                 .map(complete_visits)
                 .collect::<Result<Vec<_>, _>>()?;
-            counts.sort_unstable();
-            if counts != [93, MATRIX_CASES] {
+            costs.sort_unstable();
+            if costs.iter().map(|&(count, _)| count).ne([93, MATRIX_CASES]) {
                 return Err(format!("missing or duplicate {kind} coverage for {isa}"));
+            }
+            if kind == "region" {
+                let prefix = format!("DAG retained {isa} ");
+                let mut retained = log
+                    .lines()
+                    .filter_map(|line| line.strip_prefix(&prefix))
+                    .map(retained_cost)
+                    .collect::<Result<Vec<_>, _>>()?;
+                retained.sort_unstable();
+                if retained != costs {
+                    return Err(format!(
+                        "retained costs for {isa} {retained:?} disagree with certified minima {costs:?}"
+                    ));
+                }
             }
         }
     }
@@ -676,9 +707,10 @@ mod tests {
                 "DAG matrix {isa} checked=990/1492992 pairs=932 triples=10904 elapsed=1s\n"
             ));
             log.push_str(&format!("DAG matrix {isa} replayed=990 elapsed=1s\n"));
-            for kind in ["proposal", "region"] {
-                for count in [93, 990] {
-                    log.push_str(&format!("DAG {kind} {isa} visits captured={count} uncaptured=0 solved={count}/{count} optimal={count}/{count} minimum_bytes=32 excess_bytes=0\n"));
+            for (count, retained) in [(93, 32), (MATRIX_CASES, 44)] {
+                log.push_str(&format!("DAG retained {isa} regions={count} rewrites=8 comparable={count} input_bytes=48 retained_bytes={retained} larger=0 unique_with_choices=7 missed_plans=0\n"));
+                for (kind, minimum) in [("proposal", retained - 8), ("region", retained)] {
+                    log.push_str(&format!("DAG {kind} {isa} visits captured={count} uncaptured=0 solved={count}/{count} optimal={count}/{count} minimum_bytes={minimum} excess_bytes=0\n"));
                 }
             }
         }
@@ -722,6 +754,30 @@ mod tests {
             log.replace("unsupported=0", "unsupported=1"),
             log.replace("rejected=0", "rejected=1"),
             log.replace("missing=0", "missing=1"),
+            log.replacen("retained_bytes=32", "retained_bytes=33", 1),
+            log.replacen("input_bytes=48", "input_bytes=31", 1),
+            log.replacen("rewrites=8", "rewrites=94", 1),
+            log.replacen("unique_with_choices=7", "unique_with_choices=94", 1),
+            log.replacen(
+                "retained_bytes=32",
+                "retained_bytes=32 retained_bytes=32",
+                1,
+            ),
+            log.replacen("comparable=93", "comparable=92", 1),
+            log.replacen("regions=990 rewrites", "regions=93 rewrites", 1),
+            log.replacen("missed_plans=0", "missed_plans=1", 1),
+            log.replacen("larger=0", "larger=1", 1),
+            log.replacen(
+                "DAG retained arm64 regions=93",
+                "DAG retained x86_64 regions=93",
+                1,
+            ),
+            log.replacen("minimum_bytes=32", "minimum_bytes=31", 1),
+            log.replace("retained_bytes=32", "retained_bytes=swap")
+                .replace("retained_bytes=44", "retained_bytes=32")
+                .replace("retained_bytes=swap", "retained_bytes=44"),
+            log.replace("DAG retained x86_64 ", "missing "),
+            log.replace("DAG retained arm64 ", "missing "),
             log.replacen("solved=93/93", "solved=93/94", 1),
             log.replacen("optimal=990/990", "optimal=990/989", 1),
             log.replacen("solved=93/93", "solved=92/93", 1),
