@@ -20,11 +20,12 @@ use semantic_vocabulary::{
     BlockId, ClosedScalarType, IntegerSign, IntegerType, IntegerValue, PlaceId, StructuralCaseId,
     StructuralFieldId, StructuralTypeId,
 };
-use target_vocabulary::NativeCallTarget;
+use target_vocabulary::{BoundaryExecutionBinding, NativeCallTarget};
 use terminal_psi::{
-    ByteSequenceCarrier, CrashCause, RecordFieldInitializer, RecordFieldValue,
-    StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
-    StructuralRecordStorage, StructuralTypeShape,
+    ByteSequenceCarrier, ByteSequencePredicate, CrashCause, RecordFieldInitializer,
+    RecordFieldValue, StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
+    StructuralPathSegment, StructuralRecordStorage, StructuralTypeShape,
+    control_flow::ByteSequenceOperand,
 };
 
 use super::{
@@ -70,6 +71,7 @@ struct CaseBranch<'a> {
 enum LocalByteSequence {
     Literal { length: u64 },
     BoundedOwned { capacity: u64 },
+    ViewSlot { writable: bool },
 }
 
 struct Selector {
@@ -557,6 +559,45 @@ pub(crate) fn select(function: &LegalizedScalarFunction) -> Result<SelectedFunct
                     },
                 ));
             }
+            Operation::ByteSequenceSubslice { result, .. } => {
+                reserve_words(result.place, 16)?;
+                let writable = structural_geometry.as_ref().is_some_and(|(resolver, _)| {
+                    resolver
+                        .declaration(result.structural_type)
+                        .ok()
+                        .is_some_and(|decl| {
+                            matches!(
+                                decl.shape,
+                                StructuralTypeShape::ByteSequence(
+                                    ByteSequenceCarrier::BorrowedView {
+                                        access: Some(StructuralAccess::MutableBorrow),
+                                    }
+                                )
+                            )
+                        })
+                });
+                byte_locals.push((result.place, LocalByteSequence::ViewSlot { writable }));
+            }
+            Operation::EstablishByteSequenceConcatenation { result, .. } => {
+                let (resolver, _) = structural_geometry
+                    .as_ref()
+                    .ok_or("missing structural contract for Alpha byte concatenation")?;
+                let shape = resolver
+                    .shape(result.structural_type)
+                    .map_err(|err| format!("invalid Alpha byte concatenation shape: {err:?}"))?;
+                let byte_size = usize::try_from(shape.byte_size)
+                    .map_err(|_| "Alpha byte concatenation exceeds frame geometry")?;
+                reserve_words(result.place, byte_size)?;
+                register_local_structural_metadata(
+                    result.place,
+                    result.structural_type,
+                    structural_geometry.as_ref(),
+                    &mut array_locals,
+                    &mut record_fields,
+                    &mut sum_cases,
+                    &mut byte_locals,
+                )?;
+            }
             _ => {}
         }
     }
@@ -948,6 +989,37 @@ impl Selector {
                 ..
             } => {
                 self.byte_sequence_store(*destination, *source, *length)?;
+            }
+            Operation::ByteSequenceSubslice {
+                result,
+                source,
+                indices,
+                start,
+                end,
+                ..
+            } if source.path.is_empty() && indices.is_empty() => {
+                self.byte_sequence_subslice(result.place, source.place, *start, *end)?;
+            }
+            Operation::EstablishByteSequenceConcatenation {
+                result,
+                left,
+                right,
+                ..
+            } => {
+                self.byte_sequence_concat(result.place, left, right)?;
+            }
+            Operation::ByteSequenceEqual { left, right } => {
+                self.byte_sequence_equal(left, right, result()?)?;
+            }
+            Operation::ByteSequencePredicate { operand, predicate } => {
+                self.byte_sequence_predicate(operand, *predicate, result()?)?;
+            }
+            Operation::HostedWriteByteI32 {
+                execution: BoundaryExecutionBinding::CompilerBuiltin(_),
+                source,
+                ..
+            } => {
+                self.hosted_write_byte_i32(instruction.result.is_some(), *source)?;
             }
             Operation::PrimitiveLocalStore { destination, value } => {
                 self.local_address(*destination)?;
@@ -1800,6 +1872,65 @@ impl Selector {
         Ok(())
     }
 
+    fn byte_sequence_backing_ptr(
+        &mut self,
+        place: PlaceId,
+        target: Register,
+    ) -> Result<LocalByteSequence, String> {
+        let kind = self.byte_sequence_kind(place)?;
+        self.local_address(place)?;
+        match kind {
+            LocalByteSequence::Literal { .. } => {
+                if target != SCRATCH {
+                    self.code.push(Instruction::Mov(target, SCRATCH));
+                }
+            }
+            LocalByteSequence::BoundedOwned { .. } => {
+                self.code.push(Instruction::Add(SCRATCH, STRIDE));
+                if target != SCRATCH {
+                    self.code.push(Instruction::Mov(target, SCRATCH));
+                }
+            }
+            LocalByteSequence::ViewSlot { .. } => {
+                self.code.push(Instruction::Load(target, SCRATCH));
+            }
+        }
+        Ok(kind)
+    }
+
+    fn whole_byte_operand(operand: &ByteSequenceOperand) -> Result<(PlaceId, ValueId), String> {
+        match operand {
+            ByteSequenceOperand::Whole { source, length } if source.path.is_empty() => {
+                Ok((source.place, *length))
+            }
+            _ => Err(format!(
+                "unsupported Alpha projected byte sequence operand {operand:?}"
+            )),
+        }
+    }
+
+    fn hosted_write_byte_i32(&mut self, has_result: bool, source: ValueId) -> Result<(), String> {
+        if has_result {
+            return Err("Alpha HostedWriteByteI32 must not produce a result".into());
+        }
+        let source_type = self
+            .value_types
+            .binary_search_by_key(&source, |&(id, _)| id)
+            .ok()
+            .map(|pos| self.value_types[pos].1);
+        if !matches!(
+            source_type,
+            Some(ClosedScalarType::Integer(integer))
+                if integer.bits() == 32 && integer.sign() == IntegerSign::Signed
+        ) {
+            return Err(format!(
+                "Alpha HostedWriteByteI32 expects an i32 source, found {source_type:?}"
+            ));
+        }
+        self.code.push(Instruction::Write(Value(source)));
+        Ok(())
+    }
+
     fn byte_sequence_length(
         &mut self,
         place: PlaceId,
@@ -1823,6 +1954,17 @@ impl Selector {
                     .push(Instruction::Load(Value(destination), SCRATCH));
                 Ok(())
             }
+            LocalByteSequence::ViewSlot { .. } => {
+                if length_byte_offset != 8 {
+                    return Err("Alpha byte view length offset mismatch".into());
+                }
+                self.local_address(place)?;
+                self.code.extend([
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Load(Value(destination), SCRATCH),
+                ]);
+                Ok(())
+            }
         }
     }
 
@@ -1834,11 +1976,7 @@ impl Selector {
         destination: ValueId,
     ) -> Result<(), String> {
         let width = byte_sequence_access_width(scalar_type)?;
-        let kind = self.byte_sequence_kind(place)?;
-        self.local_address(place)?;
-        if matches!(kind, LocalByteSequence::BoundedOwned { .. }) {
-            self.code.push(Instruction::Add(SCRATCH, STRIDE));
-        }
+        self.byte_sequence_backing_ptr(place, SCRATCH)?;
         self.code.push(Instruction::Add(SCRATCH, Value(index)));
         self.load_le_bytes(destination, width, scalar_type)
     }
@@ -1849,9 +1987,13 @@ impl Selector {
         index: ValueId,
         value: ValueId,
     ) -> Result<(), String> {
-        let LocalByteSequence::BoundedOwned { .. } = self.byte_sequence_kind(place)? else {
-            return Err("Alpha cannot write to an immutable byte sequence literal".into());
-        };
+        let kind = self.byte_sequence_kind(place)?;
+        if !matches!(
+            kind,
+            LocalByteSequence::BoundedOwned { .. } | LocalByteSequence::ViewSlot { writable: true }
+        ) {
+            return Err("Alpha cannot write to an immutable byte sequence".into());
+        }
         let value_type = self
             .value_types
             .binary_search_by_key(&value, |&(id, _)| id)
@@ -1859,12 +2001,27 @@ impl Selector {
             .map(|pos| self.value_types[pos].1)
             .ok_or_else(|| format!("missing Alpha byte sequence write value type {value:?}"))?;
         let width = byte_sequence_access_width(value_type)?;
-        self.local_address(place)?;
-        self.code.extend([
-            Instruction::Add(SCRATCH, STRIDE),
-            Instruction::Add(SCRATCH, Value(index)),
-        ]);
+        self.byte_sequence_backing_ptr(place, SCRATCH)?;
+        self.code.push(Instruction::Add(SCRATCH, Value(index)));
         self.store_le_bytes(Value(value), width)
+    }
+
+    fn emit_runtime_byte_copy_loop(&mut self, count: ValueId) {
+        let loop_label = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Mov(TEMP3, Value(count)),
+            Instruction::Imm(TEMP4, 1),
+            Instruction::Label(loop_label),
+            Instruction::JumpZero(TEMP3, done),
+            Instruction::LoadByte(RIGHT_SCRATCH, TEMP2),
+            Instruction::StoreByte(TEMP1, RIGHT_SCRATCH),
+            Instruction::Add(TEMP1, TEMP4),
+            Instruction::Add(TEMP2, TEMP4),
+            Instruction::Sub(TEMP3, TEMP4),
+            Instruction::Jump(loop_label),
+            Instruction::Label(done),
+        ]);
     }
 
     fn byte_sequence_store(
@@ -1878,34 +2035,324 @@ impl Selector {
                 "Alpha ByteSequenceStore requires a local bounded owned destination".into(),
             );
         };
-        let src_kind = self.byte_sequence_kind(source)?;
         self.local_address(destination)?;
         self.code.extend([
             Instruction::Store(SCRATCH, Value(length)),
             Instruction::Mov(TEMP1, SCRATCH),
             Instruction::Add(TEMP1, STRIDE),
         ]);
-        self.local_address(source)?;
-        self.code.push(Instruction::Mov(TEMP2, SCRATCH));
-        if matches!(src_kind, LocalByteSequence::BoundedOwned { .. }) {
-            self.code.push(Instruction::Add(TEMP2, STRIDE));
-        }
+        self.byte_sequence_backing_ptr(source, TEMP2)?;
+        self.emit_runtime_byte_copy_loop(length);
+        Ok(())
+    }
+
+    fn byte_sequence_subslice(
+        &mut self,
+        destination: PlaceId,
+        source: PlaceId,
+        start: ValueId,
+        end: ValueId,
+    ) -> Result<(), String> {
+        let LocalByteSequence::ViewSlot { .. } = self.byte_sequence_kind(destination)? else {
+            return Err("Alpha ByteSequenceSubslice requires a local view slot".into());
+        };
+        self.byte_sequence_backing_ptr(source, TEMP1)?;
+        self.code.extend([
+            Instruction::Add(TEMP1, Value(start)),
+            Instruction::Mov(TEMP2, Value(end)),
+            Instruction::Sub(TEMP2, Value(start)),
+        ]);
+        self.local_address(destination)?;
+        self.code.extend([
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Store(SCRATCH, TEMP2),
+        ]);
+        Ok(())
+    }
+
+    fn byte_sequence_concat(
+        &mut self,
+        destination: PlaceId,
+        left: &ByteSequenceOperand,
+        right: &ByteSequenceOperand,
+    ) -> Result<(), String> {
+        let LocalByteSequence::BoundedOwned { .. } = self.byte_sequence_kind(destination)? else {
+            return Err(
+                "Alpha EstablishByteSequenceConcatenation requires a local bounded owned destination"
+                    .into(),
+            );
+        };
+        let (left_place, left_len) = Self::whole_byte_operand(left)?;
+        let (right_place, right_len) = Self::whole_byte_operand(right)?;
+        self.local_address(destination)?;
+        self.code.extend([
+            Instruction::Mov(RIGHT_SCRATCH, Value(left_len)),
+            Instruction::Add(RIGHT_SCRATCH, Value(right_len)),
+            Instruction::Store(SCRATCH, RIGHT_SCRATCH),
+            Instruction::Mov(TEMP1, SCRATCH),
+            Instruction::Add(TEMP1, STRIDE),
+        ]);
+        self.byte_sequence_backing_ptr(left_place, TEMP2)?;
+        self.emit_runtime_byte_copy_loop(left_len);
+        self.byte_sequence_backing_ptr(right_place, TEMP2)?;
+        self.emit_runtime_byte_copy_loop(right_len);
+        Ok(())
+    }
+
+    fn byte_sequence_equal(
+        &mut self,
+        left: &ByteSequenceOperand,
+        right: &ByteSequenceOperand,
+        destination: ValueId,
+    ) -> Result<(), String> {
+        let (left_place, left_len) = Self::whole_byte_operand(left)?;
+        let (right_place, right_len) = Self::whole_byte_operand(right)?;
+        let same_len = self.label();
         let loop_label = self.label();
+        let next_byte = self.label();
+        let equal = self.label();
+        let not_equal = self.label();
         let done = self.label();
         self.code.extend([
-            Instruction::Mov(TEMP3, Value(length)),
+            Instruction::JumpEqual(Value(left_len), Value(right_len), same_len),
+            Instruction::Jump(not_equal),
+            Instruction::Label(same_len),
+        ]);
+        self.byte_sequence_backing_ptr(left_place, TEMP1)?;
+        self.byte_sequence_backing_ptr(right_place, TEMP2)?;
+        self.code.extend([
+            Instruction::Mov(TEMP3, Value(left_len)),
             Instruction::Imm(TEMP4, 1),
             Instruction::Label(loop_label),
-            Instruction::JumpZero(TEMP3, done),
-            Instruction::LoadByte(RIGHT_SCRATCH, TEMP2),
-            Instruction::StoreByte(TEMP1, RIGHT_SCRATCH),
+            Instruction::JumpZero(TEMP3, equal),
+            Instruction::LoadByte(RIGHT_SCRATCH, TEMP1),
+            Instruction::LoadByte(AUXILIARY, TEMP2),
+            Instruction::JumpEqual(RIGHT_SCRATCH, AUXILIARY, next_byte),
+            Instruction::Jump(not_equal),
+            Instruction::Label(next_byte),
             Instruction::Add(TEMP1, TEMP4),
             Instruction::Add(TEMP2, TEMP4),
             Instruction::Sub(TEMP3, TEMP4),
             Instruction::Jump(loop_label),
+            Instruction::Label(equal),
+            Instruction::Imm(Value(destination), 1),
+            Instruction::Jump(done),
+            Instruction::Label(not_equal),
+            Instruction::Imm(Value(destination), 0),
             Instruction::Label(done),
         ]);
         Ok(())
+    }
+
+    fn emit_byte_range_check(&mut self, reg: Register, lo: u64, hi_exclusive: u64, fail: Label) {
+        let ok = self.label();
+        self.code.extend([
+            Instruction::Imm(AUXILIARY, lo),
+            Instruction::JumpLess(reg, AUXILIARY, fail),
+            Instruction::Imm(AUXILIARY, hi_exclusive),
+            Instruction::JumpLess(reg, AUXILIARY, ok),
+            Instruction::Jump(fail),
+            Instruction::Label(ok),
+        ]);
+    }
+
+    fn byte_sequence_predicate(
+        &mut self,
+        operand: &ByteSequenceOperand,
+        predicate: ByteSequencePredicate,
+        destination: ValueId,
+    ) -> Result<(), String> {
+        let (place, length) = Self::whole_byte_operand(operand)?;
+        match predicate {
+            ByteSequencePredicate::NonEmpty => {
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::JumpZero(Value(length), done),
+                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            ByteSequencePredicate::NoNul => {
+                self.byte_sequence_backing_ptr(place, TEMP1)?;
+                let loop_label = self.label();
+                let fail = self.label();
+                let ok = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Mov(TEMP2, Value(length)),
+                    Instruction::Imm(TEMP4, 1),
+                    Instruction::Label(loop_label),
+                    Instruction::JumpZero(TEMP2, ok),
+                    Instruction::LoadByte(RIGHT_SCRATCH, TEMP1),
+                    Instruction::JumpZero(RIGHT_SCRATCH, fail),
+                    Instruction::Add(TEMP1, TEMP4),
+                    Instruction::Sub(TEMP2, TEMP4),
+                    Instruction::Jump(loop_label),
+                    Instruction::Label(ok),
+                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(fail),
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            ByteSequencePredicate::AsciiOnly => {
+                self.byte_sequence_backing_ptr(place, TEMP1)?;
+                let loop_label = self.label();
+                let next_byte = self.label();
+                let fail = self.label();
+                let ok = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Mov(TEMP2, Value(length)),
+                    Instruction::Imm(TEMP4, 1),
+                    Instruction::Imm(TEMP5, 128),
+                    Instruction::Label(loop_label),
+                    Instruction::JumpZero(TEMP2, ok),
+                    Instruction::LoadByte(RIGHT_SCRATCH, TEMP1),
+                    Instruction::JumpLess(RIGHT_SCRATCH, TEMP5, next_byte),
+                    Instruction::Jump(fail),
+                    Instruction::Label(next_byte),
+                    Instruction::Add(TEMP1, TEMP4),
+                    Instruction::Sub(TEMP2, TEMP4),
+                    Instruction::Jump(loop_label),
+                    Instruction::Label(ok),
+                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(fail),
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            ByteSequencePredicate::ValidUtf8 => {
+                self.byte_sequence_backing_ptr(place, TEMP1)?;
+                let loop_label = self.label();
+                let step1 = self.label();
+                let two_byte = self.label();
+                let three_byte = self.label();
+                let three_e0 = self.label();
+                let three_ed = self.label();
+                let three_b2 = self.label();
+                let four_byte = self.label();
+                let four_f0 = self.label();
+                let four_f4 = self.label();
+                let four_b2 = self.label();
+                let valid = self.label();
+                let invalid = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Mov(TEMP2, Value(length)),
+                    Instruction::Imm(TEMP5, 1),
+                    Instruction::Label(loop_label),
+                    Instruction::JumpZero(TEMP2, valid),
+                    Instruction::LoadByte(TEMP3, TEMP1),
+                    Instruction::Imm(AUXILIARY, 0x80),
+                    Instruction::JumpLess(TEMP3, AUXILIARY, step1),
+                    Instruction::Imm(AUXILIARY, 0xc2),
+                    Instruction::JumpLess(TEMP3, AUXILIARY, invalid),
+                    Instruction::Imm(AUXILIARY, 0xe0),
+                    Instruction::JumpLess(TEMP3, AUXILIARY, two_byte),
+                    Instruction::Imm(AUXILIARY, 0xf0),
+                    Instruction::JumpLess(TEMP3, AUXILIARY, three_byte),
+                    Instruction::Imm(AUXILIARY, 0xf5),
+                    Instruction::JumpLess(TEMP3, AUXILIARY, four_byte),
+                    Instruction::Jump(invalid),
+                    // 1-byte ASCII
+                    Instruction::Label(step1),
+                    Instruction::Add(TEMP1, TEMP5),
+                    Instruction::Sub(TEMP2, TEMP5),
+                    Instruction::Jump(loop_label),
+                    // 2-byte: C2..DF, 80..BF
+                    Instruction::Label(two_byte),
+                    Instruction::Imm(AUXILIARY, 2),
+                    Instruction::JumpLess(TEMP2, AUXILIARY, invalid),
+                    Instruction::Add(TEMP1, TEMP5),
+                    Instruction::LoadByte(TEMP4, TEMP1),
+                ]);
+                self.emit_byte_range_check(TEMP4, 0x80, 0xc0, invalid);
+                self.code.extend([
+                    Instruction::Add(TEMP1, TEMP5),
+                    Instruction::Imm(AUXILIARY, 2),
+                    Instruction::Sub(TEMP2, AUXILIARY),
+                    Instruction::Jump(loop_label),
+                    // 3-byte: E0..EF
+                    Instruction::Label(three_byte),
+                    Instruction::Imm(AUXILIARY, 3),
+                    Instruction::JumpLess(TEMP2, AUXILIARY, invalid),
+                    Instruction::Add(TEMP1, TEMP5),
+                    Instruction::LoadByte(TEMP4, TEMP1),
+                    Instruction::Imm(AUXILIARY, 0xe0),
+                    Instruction::JumpEqual(TEMP3, AUXILIARY, three_e0),
+                    Instruction::Imm(AUXILIARY, 0xed),
+                    Instruction::JumpEqual(TEMP3, AUXILIARY, three_ed),
+                ]);
+                self.emit_byte_range_check(TEMP4, 0x80, 0xc0, invalid);
+                self.code
+                    .extend([Instruction::Jump(three_b2), Instruction::Label(three_e0)]);
+                self.emit_byte_range_check(TEMP4, 0xa0, 0xc0, invalid);
+                self.code
+                    .extend([Instruction::Jump(three_b2), Instruction::Label(three_ed)]);
+                self.emit_byte_range_check(TEMP4, 0x80, 0xa0, invalid);
+                self.code.extend([
+                    Instruction::Label(three_b2),
+                    Instruction::Add(TEMP1, TEMP5),
+                    Instruction::LoadByte(TEMP4, TEMP1),
+                ]);
+                self.emit_byte_range_check(TEMP4, 0x80, 0xc0, invalid);
+                self.code.extend([
+                    Instruction::Add(TEMP1, TEMP5),
+                    Instruction::Imm(AUXILIARY, 3),
+                    Instruction::Sub(TEMP2, AUXILIARY),
+                    Instruction::Jump(loop_label),
+                    // 4-byte: F0..F4
+                    Instruction::Label(four_byte),
+                    Instruction::Imm(AUXILIARY, 4),
+                    Instruction::JumpLess(TEMP2, AUXILIARY, invalid),
+                    Instruction::Add(TEMP1, TEMP5),
+                    Instruction::LoadByte(TEMP4, TEMP1),
+                    Instruction::Imm(AUXILIARY, 0xf0),
+                    Instruction::JumpEqual(TEMP3, AUXILIARY, four_f0),
+                    Instruction::Imm(AUXILIARY, 0xf4),
+                    Instruction::JumpEqual(TEMP3, AUXILIARY, four_f4),
+                ]);
+                self.emit_byte_range_check(TEMP4, 0x80, 0xc0, invalid);
+                self.code
+                    .extend([Instruction::Jump(four_b2), Instruction::Label(four_f0)]);
+                self.emit_byte_range_check(TEMP4, 0x90, 0xc0, invalid);
+                self.code
+                    .extend([Instruction::Jump(four_b2), Instruction::Label(four_f4)]);
+                self.emit_byte_range_check(TEMP4, 0x80, 0x90, invalid);
+                self.code.extend([
+                    Instruction::Label(four_b2),
+                    Instruction::Add(TEMP1, TEMP5),
+                    Instruction::LoadByte(TEMP4, TEMP1),
+                ]);
+                self.emit_byte_range_check(TEMP4, 0x80, 0xc0, invalid);
+                self.code.extend([
+                    Instruction::Add(TEMP1, TEMP5),
+                    Instruction::LoadByte(TEMP4, TEMP1),
+                ]);
+                self.emit_byte_range_check(TEMP4, 0x80, 0xc0, invalid);
+                self.code.extend([
+                    Instruction::Add(TEMP1, TEMP5),
+                    Instruction::Imm(AUXILIARY, 4),
+                    Instruction::Sub(TEMP2, AUXILIARY),
+                    Instruction::Jump(loop_label),
+                    Instruction::Label(valid),
+                    Instruction::Imm(Value(destination), 1),
+                    Instruction::Jump(done),
+                    Instruction::Label(invalid),
+                    Instruction::Imm(Value(destination), 0),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+        }
     }
 
     fn sign_extend_scratch(&mut self, bits: u16) {

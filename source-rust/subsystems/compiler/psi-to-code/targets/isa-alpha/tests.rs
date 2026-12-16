@@ -267,3 +267,24 @@ fn load_byte_and_store_byte_bind_spills_and_encode_opcodes_08_09() {
     .unwrap();
     assert_eq!(tape.finish().unwrap(), [0x09, 6, 7, 0x08, 16, 7]);
 }
+
+#[test]
+fn write_binds_spills_and_encodes_opcode_12() {
+    let val = ValueId::new(1).unwrap();
+    let frame = ScalarFrame {
+        size_bytes: 16,
+        spill_offsets: vec![0],
+        ..empty_frame()
+    };
+    let bound = bind(
+        &[Instruction::Write(Value(val)), Instruction::Halt(Fixed(0))],
+        &[(val, ScalarHome::Spill(0))],
+        &frame,
+    )
+    .unwrap();
+    assert!(bound.contains(&Instruction::Write(Fixed(6))));
+    let mut tape = Tape::default();
+    tape.append(&[Instruction::Write(Fixed(6)), Instruction::Halt(Fixed(0))])
+        .unwrap();
+    assert_eq!(tape.finish().unwrap(), [0x12, 6, 0x00, 0]);
+}

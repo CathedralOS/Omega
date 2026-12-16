@@ -50,7 +50,9 @@ pub(super) fn block(
                 reads.extend(right.virtual_value());
                 None
             }
-            Instruction::JumpZero(condition, _) | Instruction::Halt(condition) => {
+            Instruction::JumpZero(condition, _)
+            | Instruction::Write(condition)
+            | Instruction::Halt(condition) => {
                 reads.extend(condition.virtual_value());
                 None
             }
