@@ -779,3 +779,234 @@ pub fn returned(machine: &TerminalMachine) -> ValueId {
     };
     *value
 }
+
+/// Zero-`TypedTrees` side-table counterpart to [`Program`], lowering through
+/// Stages `02 -> 03 -> 04 -> 05` (`lower_from_side_tables`) directly into
+/// Stage 06's [`PreparedCompilation`] without constructing legacy cloned ASTs.
+pub struct SideTableProgram {
+    pub lowered: PreparedCompilation,
+    files: Vec<(SourceId, String)>,
+}
+
+impl SideTableProgram {
+    /// Run `main` as `product/main.omg` through the additive side-table
+    /// pipeline (`Stages 02 -> 05`). Every stage must accept it.
+    pub fn of(main: &str) -> Self {
+        Self::try_of(&[("product/main.omg", main)]).unwrap_or_else(|refusal| panic!("{refusal:?}"))
+    }
+
+    /// Run `files` through the additive side-table pipeline without seeding
+    /// extra `core/` files (matching standalone side-table compilation).
+    pub fn try_of(files: &[(&str, &str)]) -> Result<Self, EarlierRefusal> {
+        Self::try_of_raw(files)
+    }
+
+    /// Run exactly `files` through `Stages 02 -> 05` via additive side tables.
+    pub fn try_of_raw(files: &[(&str, &str)]) -> Result<Self, EarlierRefusal> {
+        let package = PackageKeyIdentity::from_digest(PACKAGE).unwrap();
+        let mut sources = SourceMap::default();
+        let mut syntax = None;
+        let mut read = Vec::new();
+        for (path, text) in files {
+            let id = if path.starts_with("core/") {
+                sources
+                    .add_checked_instance(
+                        (*path).into(),
+                        *text,
+                        "core".into(),
+                        None,
+                        source_admission::SourceOrigin::Toolchain,
+                        source_admission::SourceResolutionStratum::Base,
+                        DependencyScope::Product,
+                    )
+                    .source_id
+            } else {
+                sources
+                    .add_checked_instance(
+                        (*path).into(),
+                        *text,
+                        "product".into(),
+                        Some(package),
+                        source_admission::SourceOrigin::User,
+                        source_admission::SourceResolutionStratum::Base,
+                        DependencyScope::Product,
+                    )
+                    .source_id
+            };
+            read.push((id, (*text).to_owned()));
+            let tokens = frontend::Lexer::new(text).tokenize().unwrap();
+            match &mut syntax {
+                Some(syntax) => {
+                    frontend::parse(syntax, id, &tokens)
+                        .unwrap_or_else(|error| panic!("{path} does not parse: {error:?}"));
+                }
+                None => {
+                    syntax = Some(
+                        frontend::parse_syntax_trees_with_id(id, &tokens)
+                            .unwrap_or_else(|error| panic!("{path} does not parse: {error:?}")),
+                    )
+                }
+            }
+        }
+        let mut request = resolution::ResolutionRequest::new(syntax.expect("at least one file"));
+        request.sources = Some(std::sync::Arc::new(sources));
+        let resolved_program = resolution::resolve_to_side_table(request);
+        if !resolved_program.is_ok() {
+            let first = resolved_program.side_table.refusals().first();
+            return Err(EarlierRefusal {
+                stage: "resolution",
+                message: format!("{:?}", resolved_program.side_table.refusals()),
+                at: written_in(&read, first.map(|refusal| refusal.span)),
+            });
+        }
+        let typed_program = typing::type_resolved_syntax_program(resolved_program);
+        if !typed_program.is_ok() {
+            let first = typed_program.refusals().first();
+            return Err(EarlierRefusal {
+                stage: "typing",
+                message: format!("{:?}", typed_program.refusals()),
+                at: written_in(&read, first.map(|refusal| refusal.span)),
+            });
+        }
+        let prepared = preparation::prepare_syntax_side_table(
+            &typed_program.ast,
+            &typed_program.dense_index,
+            &typed_program.resolved,
+            &typed_program.typed,
+        );
+        if !prepared.is_ok() {
+            return Err(EarlierRefusal {
+                stage: "preparation",
+                message: format!("{:?}", prepared.refusals()),
+                at: String::new(),
+            });
+        }
+        let elaboration = lowering::lower_from_side_tables(lowering::SideTableLoweringInput {
+            syntax: &typed_program.ast,
+            dense_index: &typed_program.dense_index,
+            resolved: &typed_program.resolved,
+            typed: &typed_program.typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+        .map_err(|refusal| EarlierRefusal {
+            stage: "lowering",
+            message: format!("{:?}: {}", refusal.reason, refusal.detail),
+            at: written_in(&read, refusal.source_span),
+        })?;
+        let lowered = PreparedCompilation {
+            root_purpose: terminal_check_tables::RootPurpose::Execution,
+            synchronization_providers: Vec::new(),
+            closure: Ok(elaboration),
+            further: Vec::new(),
+            arrivals: Vec::new(),
+            forms: Vec::new(),
+            witnesses: Vec::new(),
+            specializations: arena::IdTable::default(),
+            selection_witnesses: Vec::new(),
+            mathematics: Default::default(),
+        };
+        Ok(Self {
+            lowered,
+            files: read,
+        })
+    }
+
+    pub fn lower(&self) -> &Self {
+        self
+    }
+
+    pub fn elaboration(&self) -> &Elaboration {
+        self.lowered.closure.as_ref().unwrap()
+    }
+
+    pub fn position(&self, path: &str) -> usize {
+        let lowered = self.elaboration();
+        let short = path.rsplit('\\').next().unwrap_or(path);
+        let found: Vec<_> = lowered
+            .module
+            .machines
+            .iter()
+            .enumerate()
+            .filter(|(_, machine)| {
+                machine
+                    .contract
+                    .declaration
+                    .as_ref()
+                    .and_then(|decl| lowered.module.identities.text(decl.machine.identity()))
+                    .is_some_and(|identity| identity == path || identity == short)
+            })
+            .map(|(position, _)| position)
+            .collect();
+        let [position] = found.as_slice() else {
+            panic!(
+                "expected one lowered machine at `{path}`, found {}",
+                found.len()
+            )
+        };
+        *position
+    }
+
+    pub fn machine(&self, path: &str) -> &TerminalMachine {
+        &self.elaboration().module.machines[self.position(path)]
+    }
+
+    pub fn machine_id(&self, path: &str) -> MachineId {
+        self.machine(path).id
+    }
+
+    pub fn tables(&self, path: &str) -> &MachineTables {
+        self.elaboration()
+            .tables
+            .machines
+            .get(self.machine(path).id)
+            .unwrap()
+    }
+
+    pub fn written(&self, machine: &TerminalMachine, operation: OperationId) -> &str {
+        let Some(SourceOrigin::Authored(span)) = self
+            .elaboration()
+            .sources
+            .get(machine.id)
+            .and_then(|sources| sources.operations.get(operation))
+        else {
+            return "";
+        };
+        self.files
+            .iter()
+            .find(|(id, _)| *id == span.source_id)
+            .and_then(|(_, text)| text.get(span.span.start..span.span.end))
+            .unwrap_or_default()
+    }
+
+    pub fn operations(&self, path: &str) -> Vec<(&str, &Operation)> {
+        let machine = self.machine(path);
+        machine
+            .operations()
+            .map(|operation| (self.written(machine, operation.id), operation))
+            .collect()
+    }
+
+    pub fn judged(&self, change: impl FnOnce(&mut Elaboration)) -> Verdict {
+        let mut altered = self.lowered.clone();
+        change(altered.closure.as_mut().unwrap());
+        let mut verdicts = judge_compilation_with_policy(
+            TerminalCompilation::Prepared(altered),
+            ProofWorkPolicy::default(),
+        )
+        .into_iter()
+        .map(verdict);
+        let program = verdicts.next().expect("the program has a verdict");
+        match program {
+            Verdict::Accepted => verdicts
+                .find(|form| !matches!(form, Verdict::Accepted))
+                .unwrap_or(Verdict::Accepted),
+            other => other,
+        }
+    }
+
+    pub fn judged_in(&self, path: &str, change: impl FnOnce(&mut TerminalMachine)) -> Verdict {
+        let position = self.position(path);
+        self.judged(|lowered| change(&mut lowered.module.machines[position]))
+    }
+}
