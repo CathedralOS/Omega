@@ -1530,11 +1530,11 @@ machine classify_machine_cfg(
                         true -> {
                             mutable indeg: [u16; 512];
                             mutable peeled: [bool; 512];
-                            init_arrays(@mutable indeg, @mutable peeled, spec.block_count);
-                            match build_cfg_indegrees(input, spec, @mutable indeg, 0u64) {
+                            init_arrays(@mutable indeg[..], @mutable peeled[..], spec.block_count);
+                            match build_cfg_indegrees(input, spec, @mutable indeg[..], 0u64) {
                                 false -> invalid,
                                 true -> {
-                                    let acyclic: bool = peel_cfg(input, spec, @mutable indeg, @mutable peeled, spec.block_count);
+                                    let acyclic: bool = peel_cfg(input, spec, @mutable indeg[..], @mutable peeled[..], spec.block_count);
                                     |scalar|::ControlFlow { valid: true, cyclic: !acyclic }
                                 }
                             }
@@ -1571,11 +1571,11 @@ machine classify_machine_cfg(
     }
 
     machine init_arrays(
-        indeg: @mutable [u16; 512],
-        peeled: @mutable [bool; 512],
+        indeg: @mutable [u16],
+        peeled: @mutable [bool],
         count: u64
     )
-        requires count <= 512u64
+        requires count <= indeg.length, count <= peeled.length
         terminates by count
     {
         transition count > 0u64 {
@@ -1591,17 +1591,17 @@ machine classify_machine_cfg(
     machine inc_target(
         input: @CanonicalPublishInput,
         spec: PublishedMachineSpec,
-        indeg: @mutable [u16; 512],
+        indeg: @mutable [u16],
         dst: u64
     ) -> bool
         requires spec.first_block <= input.
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
     {
         let t: u64 = find_machine_block_by_id_top(input, spec.first_block, spec.block_count, dst, 0u64);
-        match t < spec.block_count && indeg[t] < 65535u16 {
+        match t < spec.block_count && t < indeg.length && indeg[t] < 65535u16 {
             false -> false,
             true -> {
                 indeg[t] = indeg[t] + 1u16;
@@ -1613,7 +1613,7 @@ machine classify_machine_cfg(
     machine inc_case_targets(
         input: @CanonicalPublishInput,
         spec: PublishedMachineSpec,
-        indeg: @mutable [u16; 512],
+        indeg: @mutable [u16],
         first_cs: u64,
         cnt_cs: u64,
         offset: u64
@@ -1624,7 +1624,7 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
         terminates by cnt_cs - offset
     {
         transition offset == cnt_cs {
@@ -1642,14 +1642,14 @@ machine classify_machine_cfg(
     machine build_cfg_indegrees(
         input: @CanonicalPublishInput,
         spec: PublishedMachineSpec,
-        indeg: @mutable [u16; 512],
+        indeg: @mutable [u16],
         idx: u64
     ) -> bool
         requires idx <= spec.block_count, spec.first_block <= input.
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
         terminates by spec.block_count - idx
     {
@@ -1694,17 +1694,17 @@ machine classify_machine_cfg(
     machine dec_target(
         input: @CanonicalPublishInput,
         spec: PublishedMachineSpec,
-        indeg: @mutable [u16; 512],
+        indeg: @mutable [u16],
         dst: u64
     )
         requires spec.first_block <= input.
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
     {
         let t: u64 = find_machine_block_by_id_top(input, spec.first_block, spec.block_count, dst, 0u64);
-        match t < spec.block_count && indeg[t] > 0u16 {
+        match t < spec.block_count && t < indeg.length && indeg[t] > 0u16 {
             true -> {
                 indeg[t] = indeg[t] - 1u16;
             },
@@ -1715,7 +1715,7 @@ machine classify_machine_cfg(
     machine dec_case_targets(
         input: @CanonicalPublishInput,
         spec: PublishedMachineSpec,
-        indeg: @mutable [u16; 512],
+        indeg: @mutable [u16],
         first_cs: u64,
         cnt_cs: u64,
         offset: u64
@@ -1726,7 +1726,7 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length
         terminates by cnt_cs - offset
     {
         transition offset < cnt_cs {
@@ -1740,12 +1740,12 @@ machine classify_machine_cfg(
     }
 
     machine find_zero(
-        indeg: @[u16; 512],
-        peeled: @[bool; 512],
+        indeg: @[u16],
+        peeled: @[bool],
         count: u64,
         idx: u64
     ) -> u64
-        requires idx <= count, count <= 512u64
+        requires idx <= count, count <= indeg.length, count <= peeled.length
         ensures result <= count
         terminates by count - idx
     {
@@ -1759,23 +1759,23 @@ machine classify_machine_cfg(
     machine peel_cfg(
         input: @CanonicalPublishInput,
         spec: PublishedMachineSpec,
-        indeg: @mutable [u16; 512],
-        peeled: @mutable [bool; 512],
+        indeg: @mutable [u16],
+        peeled: @mutable [bool],
         remaining: u64
     ) -> bool
         requires remaining <= spec.block_count, spec.first_block <= input.
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indeg.length, spec.block_count <= peeled.length
         requires input.block_ext_count <= CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= CANONICAL_MAX_CASE_SUCCS
         terminates by remaining
     {
         transition remaining == 0u64 {
             true -> true,
             _ -> {
-                let u: u64 = find_zero(indeg, peeled, spec.block_count, 0u64);
-                transition u == spec.block_count {
+                let u: u64 = find_zero(@indeg[..], @peeled[..], spec.block_count, 0u64);
+                transition u == spec.block_count || u >= peeled.length {
                     true -> false,
                     _ -> {
                         peeled[u] = true;
@@ -1890,11 +1890,11 @@ machine materialize_canonical_path(
     input: @CanonicalPublishInput,
     first: u64,
     count: u64,
-    out_segs: @mutable [|sfields|::CanonicalStructuralSegment; 16]
+    out_segs: @mutable [|sfields|::CanonicalStructuralSegment]
 ) -> bool
     requires input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
 {
-    transition count <= 16u64 && first <= input.path_seg_count && count <= input.path_seg_count - first {
+    transition count <= out_segs.length && first <= input.path_seg_count && count <= input.path_seg_count - first {
         false -> false,
         true -> fill(input, first, count, 0u64, out_segs)
     }
@@ -1904,9 +1904,9 @@ machine materialize_canonical_path(
         first: u64,
         count: u64,
         offset: u64,
-        out_segs: @mutable [|sfields|::CanonicalStructuralSegment; 16]
+        out_segs: @mutable [|sfields|::CanonicalStructuralSegment]
     ) -> bool
-        requires offset <= count, count <= 16u64
+        requires offset <= count, count <= out_segs.length
         requires first <= input.path_seg_count, count <= input.path_seg_count - first
         requires input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
         terminates by count - offset
@@ -1964,11 +1964,11 @@ machine materialize_struct_args(
     input: @CanonicalPublishInput,
     first: u64,
     count: u64,
-    out_args: @mutable [|spwire|::StructuralArgument; 16]
+    out_args: @mutable [|spwire|::StructuralArgument]
 ) -> bool
     requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
 {
-    transition count <= 16u64 && first <= input.struct_arg_count && count <= input.struct_arg_count - first {
+    transition count <= out_args.length && first <= input.struct_arg_count && count <= input.struct_arg_count - first {
         false -> false,
         true -> fill(input, first, count, 0u64, out_args)
     }
@@ -1978,9 +1978,9 @@ machine materialize_struct_args(
         first: u64,
         count: u64,
         offset: u64,
-        out_args: @mutable [|spwire|::StructuralArgument; 16]
+        out_args: @mutable [|spwire|::StructuralArgument]
     ) -> bool
-        requires offset <= count, count <= 16u64
+        requires offset <= count, count <= out_args.length
         requires first <= input.struct_arg_count, count <= input.struct_arg_count - first
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
         terminates by count - offset
@@ -2005,12 +2005,12 @@ machine materialize_path_quals(
     input: @CanonicalPublishInput,
     first: u64,
     count: u64,
-    out_quals: @mutable [|bwire|::PathQualificationWire; 16]
+    out_quals: @mutable [|bwire|::PathQualificationWire]
 ) -> bool
     requires input.path_qual_count <= CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
     requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
 {
-    transition count <= 16u64 && first <= input.path_qual_count && count <= input.path_qual_count - first {
+    transition count <= out_quals.length && first <= input.path_qual_count && count <= input.path_qual_count - first {
         false -> false,
         true -> fill(input, first, count, 0u64, out_quals)
     }
@@ -2020,9 +2020,9 @@ machine materialize_path_quals(
         first: u64,
         count: u64,
         offset: u64,
-        out_quals: @mutable [|bwire|::PathQualificationWire; 16]
+        out_quals: @mutable [|bwire|::PathQualificationWire]
     ) -> bool
-        requires offset <= count, count <= 16u64
+        requires offset <= count, count <= out_quals.length
         requires first <= input.path_qual_count, count <= input.path_qual_count - first
         requires input.path_qual_count <= CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
         requires input.structural_domain_count <= CANONICAL_MAX_STRUCTURAL_DOMAINS
@@ -2052,12 +2052,12 @@ machine materialize_record_field_inits(
     input: @CanonicalPublishInput,
     first: u64,
     count: u64,
-    out_inits: @mutable [|sop_enc|::RecordFieldInitializerWire; 16]
+    out_inits: @mutable [|sop_enc|::RecordFieldInitializerWire]
 ) -> bool
     requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
     requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
 {
-    transition count <= 16u64 && first <= input.record_field_init_count && count <= input.record_field_init_count - first {
+    transition count <= out_inits.length && first <= input.record_field_init_count && count <= input.record_field_init_count - first {
         false -> false,
         true -> fill(input, first, count, 0u64, out_inits)
     }
@@ -2067,9 +2067,9 @@ machine materialize_record_field_inits(
         first: u64,
         count: u64,
         offset: u64,
-        out_inits: @mutable [|sop_enc|::RecordFieldInitializerWire; 16]
+        out_inits: @mutable [|sop_enc|::RecordFieldInitializerWire]
     ) -> bool
-        requires offset <= count, count <= 16u64
+        requires offset <= count, count <= out_inits.length
         requires first <= input.record_field_init_count, count <= input.record_field_init_count - first
         requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
         requires input.struct_arg_count <= CANONICAL_MAX_STRUCT_ARGS, input.path_seg_count <= CANONICAL_MAX_PATH_SEGS
@@ -2111,11 +2111,11 @@ machine materialize_scalar_case_fields(
     input: @CanonicalPublishInput,
     first: u64,
     count: u64,
-    out_fields: @mutable [|sop_enc|::ScalarCaseFieldWire; 16]
+    out_fields: @mutable [|sop_enc|::ScalarCaseFieldWire]
 ) -> bool
     requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
 {
-    transition count <= 16u64 && first <= input.record_field_init_count && count <= input.record_field_init_count - first {
+    transition count <= out_fields.length && first <= input.record_field_init_count && count <= input.record_field_init_count - first {
         false -> false,
         true -> fill(input, first, count, 0u64, out_fields)
     }
@@ -2125,9 +2125,9 @@ machine materialize_scalar_case_fields(
         first: u64,
         count: u64,
         offset: u64,
-        out_fields: @mutable [|sop_enc|::ScalarCaseFieldWire; 16]
+        out_fields: @mutable [|sop_enc|::ScalarCaseFieldWire]
     ) -> bool
-        requires offset <= count, count <= 16u64
+        requires offset <= count, count <= out_fields.length
         requires first <= input.record_field_init_count, count <= input.record_field_init_count - first
         requires input.record_field_init_count <= CANONICAL_MAX_RECORD_FIELD_INITS
         terminates by count - offset
@@ -2156,8 +2156,9 @@ machine materialize_scalar_case_fields(
 
 machine materialize_crash_causes(
     mask: u8,
-    out_causes: @mutable [u8; 2]
+    out_causes: @mutable [u8]
 ) -> u64
+    requires out_causes.length >= 2u64
     ensures result <= 2u64
 {
     let has_trap: bool = (mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
@@ -2241,10 +2242,10 @@ machine collect_sorted_machine_service_idents(
     scratch: @CanonicalPublishScratch,
     fsr: u64,
     src: u64,
-    out_ids: @mutable [u32; 32]
+    out_ids: @mutable [u32]
 ) -> bool {
     match input.service_count <= CANONICAL_MAX_SERVICES && input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS && fsr <= input.machine_service_id_count
-            && src <= input.machine_service_id_count - fsr && src <= CANONICAL_MAX_SERVICES {
+            && src <= input.machine_service_id_count - fsr && src <= CANONICAL_MAX_SERVICES && src <= out_ids.length {
         false -> false,
         true -> collect_loop(input, scratch, fsr, src, 0u64, out_ids)
     }
@@ -2255,9 +2256,9 @@ machine collect_sorted_machine_service_idents(
         first: u64,
         count: u64,
         offset: u64,
-        out_ids: @mutable [u32; 32]
+        out_ids: @mutable [u32]
     ) -> bool
-        requires offset <= count, count <= CANONICAL_MAX_SERVICES
+        requires offset <= count, count <= CANONICAL_MAX_SERVICES, count <= out_ids.length
         requires input.service_count <= CANONICAL_MAX_SERVICES, input.machine_service_id_count <= CANONICAL_MAX_MACHINE_SERVICE_IDS
         requires first <= input.machine_service_id_count, count <= input.machine_service_id_count - first
         terminates by count - offset
@@ -2275,8 +2276,8 @@ machine collect_sorted_machine_service_idents(
                         transition ident != 0u32 && islot.start < islot.end && islot.end <= CANONICAL_MAX_ID_TEXT {
                             false -> false,
                             _ -> {
-                                let pos: u64 = find_ident_insert_pos(scratch, out_ids, offset, islot.start, islot.end, 0u64, offset);
-                                transition pos <= offset && pos < CANONICAL_MAX_SERVICES {
+                                let pos: u64 = find_ident_insert_pos(scratch, @out_ids[..], offset, islot.start, islot.end, 0u64, offset);
+                                transition pos <= offset && pos < out_ids.length {
                                     false -> false,
                                     true -> {
                                         shift_u32_right(out_ids, pos, offset);
@@ -2294,17 +2295,17 @@ machine collect_sorted_machine_service_idents(
 
     machine find_ident_insert_pos(
         scratch: @CanonicalPublishScratch,
-        out_ids: @[u32; 32],
+        out_ids: @[u32],
         filled: u64,
         ns: u64,
         ne: u64,
         idx: u64,
         remaining: u64
     ) -> u64
-        requires filled <= CANONICAL_MAX_SERVICES, idx <= filled, remaining <= filled - idx, ns < ne, ne <= CANONICAL_MAX_ID_TEXT
+        requires filled <= CANONICAL_MAX_SERVICES, filled <= out_ids.length, idx <= filled, remaining <= filled - idx, ns < ne, ne <= CANONICAL_MAX_ID_TEXT
         terminates by remaining
     {
-        transition remaining == 0u64 || idx >= CANONICAL_MAX_SERVICES {
+        transition remaining == 0u64 || idx >= filled || idx >= out_ids.length {
             true -> idx,
             false -> {
                 let cslot: |prefix|::IdentitySlot = identity_slot(scratch, out_ids[idx]);
@@ -2324,11 +2325,11 @@ machine collect_sorted_machine_service_idents(
     }
 
     machine shift_u32_right(
-        arr: @mutable [u32; 32],
+        arr: @mutable [u32],
         pos: u64,
         idx: u64
     )
-        requires pos <= idx, idx < CANONICAL_MAX_SERVICES
+        requires pos <= idx, idx < arr.length
         terminates by idx - pos
     {
         transition idx > pos {
@@ -6343,18 +6344,18 @@ machine validate_machine_effects_and_ranks(
     {
         mutable indegree: [u16; 512];
         mutable peeled: [bool; 512];
-        init_kahn(@mutable indegree, @mutable peeled, spec.block_count);
-        match build_indegrees(input, spec, @mutable indegree, 0u64) {
+        init_kahn(@mutable indegree[..], @mutable peeled[..], spec.block_count);
+        match build_indegrees(input, spec, @mutable indegree[..], 0u64) {
             false -> false,
-            true -> peel_kahn(input, spec, @mutable indegree, @mutable peeled, spec.block_count)
+            true -> peel_kahn(input, spec, @mutable indegree[..], @mutable peeled[..], spec.block_count)
         }
 
         machine init_kahn(
-            indegree: @mutable [u16; 512],
-            peeled: @mutable [bool; 512],
+            indegree: @mutable [u16],
+            peeled: @mutable [bool],
             count: u64
         )
-            requires count <= 512u64
+            requires count <= indegree.length, count <= peeled.length
             terminates by count
         {
             transition count > 0u64 {
@@ -6370,7 +6371,7 @@ machine validate_machine_effects_and_ranks(
         machine add_edge_indegree(
             input: @CanonicalPublishInput,
             spec: PublishedMachineSpec,
-            indegree: @mutable [u16; 512],
+            indegree: @mutable [u16],
             edge_id: u64,
             src_block: u64,
             dst_block: u64
@@ -6379,7 +6380,7 @@ machine validate_machine_effects_and_ranks(
             blocks.count, spec.block_count <= input.
             blocks.count - spec.first_block
             requires input.
-            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
             requires spec.first_ranked_component <= input.ranked_component_count
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
             requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
@@ -6388,7 +6389,7 @@ machine validate_machine_effects_and_ranks(
                 true -> true,
                 false -> {
                     let t: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, dst_block, 0u64);
-                    match t < spec.block_count && indegree[t] < 65535u16 {
+                    match t < spec.block_count && t < indegree.length && indegree[t] < 65535u16 {
                         false -> false,
                         true -> {
                             indegree[t] = indegree[t] + 1u16;
@@ -6402,7 +6403,7 @@ machine validate_machine_effects_and_ranks(
         machine add_case_indegrees(
             input: @CanonicalPublishInput,
             spec: PublishedMachineSpec,
-            indegree: @mutable [u16; 512],
+            indegree: @mutable [u16],
             src_block: u64,
             first_cs: u64,
             cnt_cs: u64,
@@ -6414,7 +6415,7 @@ machine validate_machine_effects_and_ranks(
             blocks.count, spec.block_count <= input.
             blocks.count - spec.first_block
             requires input.
-            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
             requires spec.first_ranked_component <= input.ranked_component_count
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
             requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
@@ -6435,14 +6436,14 @@ machine validate_machine_effects_and_ranks(
         machine build_indegrees(
             input: @CanonicalPublishInput,
             spec: PublishedMachineSpec,
-            indegree: @mutable [u16; 512],
+            indegree: @mutable [u16],
             idx: u64
         ) -> bool
             requires idx <= spec.block_count, spec.first_block <= input.
             blocks.count, spec.block_count <= input.
             blocks.count - spec.first_block
             requires input.
-            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
             requires spec.first_ranked_component <= input.ranked_component_count
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
             requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
@@ -6497,7 +6498,7 @@ machine validate_machine_effects_and_ranks(
         machine dec_edge_indegree(
             input: @CanonicalPublishInput,
             spec: PublishedMachineSpec,
-            indegree: @mutable [u16; 512],
+            indegree: @mutable [u16],
             edge_id: u64,
             src_block: u64,
             dst_block: u64
@@ -6506,7 +6507,7 @@ machine validate_machine_effects_and_ranks(
             blocks.count, spec.block_count <= input.
             blocks.count - spec.first_block
             requires input.
-            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
             requires spec.first_ranked_component <= input.ranked_component_count
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
             requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
@@ -6515,7 +6516,7 @@ machine validate_machine_effects_and_ranks(
                 true -> {},
                 false -> {
                     let t: u64 = find_machine_block_by_id(input, spec.first_block, spec.block_count, dst_block, 0u64);
-                    match t < spec.block_count && indegree[t] > 0u16 {
+                    match t < spec.block_count && t < indegree.length && indegree[t] > 0u16 {
                         true -> {
                             indegree[t] = indegree[t] - 1u16;
                         },
@@ -6528,7 +6529,7 @@ machine validate_machine_effects_and_ranks(
         machine dec_case_indegrees(
             input: @CanonicalPublishInput,
             spec: PublishedMachineSpec,
-            indegree: @mutable [u16; 512],
+            indegree: @mutable [u16],
             src_block: u64,
             first_cs: u64,
             cnt_cs: u64,
@@ -6540,7 +6541,7 @@ machine validate_machine_effects_and_ranks(
             blocks.count, spec.block_count <= input.
             blocks.count - spec.first_block
             requires input.
-            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length
             requires spec.first_ranked_component <= input.ranked_component_count
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
             requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
@@ -6557,12 +6558,12 @@ machine validate_machine_effects_and_ranks(
         }
 
         machine find_zero_indegree(
-            indegree: @[u16; 512],
-            peeled: @[bool; 512],
+            indegree: @[u16],
+            peeled: @[bool],
             count: u64,
             idx: u64
         ) -> u64
-            requires idx <= count, count <= 512u64
+            requires idx <= count, count <= indegree.length, count <= peeled.length
             ensures result <= count
             terminates by count - idx
         {
@@ -6576,15 +6577,15 @@ machine validate_machine_effects_and_ranks(
         machine peel_kahn(
             input: @CanonicalPublishInput,
             spec: PublishedMachineSpec,
-            indegree: @mutable [u16; 512],
-            peeled: @mutable [bool; 512],
+            indegree: @mutable [u16],
+            peeled: @mutable [bool],
             remaining: u64
         ) -> bool
             requires remaining <= spec.block_count, spec.first_block <= input.
             blocks.count, spec.block_count <= input.
             blocks.count - spec.first_block
             requires input.
-            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64
+            blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= 512u64, spec.block_count <= indegree.length, spec.block_count <= peeled.length
             requires spec.first_ranked_component <= input.ranked_component_count
             requires spec.ranked_component_count <= input.ranked_component_count - spec.first_ranked_component
             requires input.ranked_component_count <= CANONICAL_MAX_RANKED_COMPONENTS, input.ranked_edge_count <= CANONICAL_MAX_RANKED_EDGES
@@ -6594,8 +6595,8 @@ machine validate_machine_effects_and_ranks(
             transition remaining == 0u64 {
                 true -> true,
                 _ -> {
-                    let u: u64 = find_zero_indegree(indegree, peeled, spec.block_count, 0u64);
-                    transition u == spec.block_count {
+                    let u: u64 = find_zero_indegree(@indegree[..], @peeled[..], spec.block_count, 0u64);
+                    transition u == spec.block_count || u >= peeled.length {
                         true -> false,
                         _ -> {
                             peeled[u] = true;
@@ -6755,7 +6756,7 @@ machine validate_machine_effects_and_ranks(
                 ) && (sp.position as u64) == offset && find_structural_type_slot_top(input, sp.structural_type, 0u64) < input.structural_type_count
                     && |decl_tags|::decode_multiplicity_tag(sp.multiplicity).status == |decl_err|::CODEC_OK && |decl_tags|::decode_structural_access_tag(sp.access).status == |decl_err|::CODEC_OK
                     && qf <= input.struct_id_count && qc <= input.struct_id_count - qf && validate_sorted_domain_ids(input, qf, qc, 0u64, 0u64)
-                    && materialize_path_quals(input, pqf, pqc, @mutable pqs);
+                    && materialize_path_quals(input, pqf, pqc, @mutable pqs[..]);
                 transition ok {
                     true -> validate_structural_param_slice(input, first, count, offset + 1u64),
                     false -> false
@@ -6920,7 +6921,7 @@ machine validate_machine_effects_and_ranks(
                 mutable sargs: [|spwire|::StructuralArgument; 16];
                 let ok: bool = cs.edge_id != 0u64 && find_machine_block_by_id_top(input, spec.first_block, spec.block_count, cs.target_block, 0u64) < spec.block_count
                     && find_structural_case_slot_top(input, cs.case_id, 0u64) < input.structural_case_count && pff <= input.struct_id_count && pfc <= input.struct_id_count - pff
-                    && validate_nonzero_struct_ids(input, pff, pfc, 0u64) && materialize_struct_args(input, saf, sac, @mutable sargs) && cf <= input.cleanup_action_count
+                    && validate_nonzero_struct_ids(input, pff, pfc, 0u64) && materialize_struct_args(input, saf, sac, @mutable sargs[..]) && cf <= input.cleanup_action_count
                     && cc <= input.cleanup_action_count - cf && validate_cleanup_actions_slice(input, cf, cc, 0u64);
                 transition ok {
                     true -> validate_case_succs_slice(input, spec, first, count, offset + 1u64),
@@ -7016,10 +7017,10 @@ machine validate_machine_effects_and_ranks(
                                     true -> {
                                         let scalar_ok: bool = match row.exit {
                                             |scalar|::ScalarExit::Jump { successor as _ } ->
-                                                false_zero && materialize_struct_args(input, saf, sac, @mutable sargs),
+                                                false_zero && materialize_struct_args(input, saf, sac, @mutable sargs[..]),
                                             |scalar|::ScalarExit::Conditional { condition as _, when_true as _, when_false as _ } -> {
-                                                let t_args_ok: bool = materialize_struct_args(input, saf, sac, @mutable sargs);
-                                                let f_args_ok: bool = t_args_ok && materialize_struct_args(input, saf_f, sac_f, @mutable sargs);
+                                                let t_args_ok: bool = materialize_struct_args(input, saf, sac, @mutable sargs[..]);
+                                                let f_args_ok: bool = t_args_ok && materialize_struct_args(input, saf_f, sac_f, @mutable sargs[..]);
                                                 f_args_ok && cf_f <= input.cleanup_action_count && cc_f <= input.cleanup_action_count - cf_f && validate_cleanup_actions_slice(
                                                     input,
                                                     cf_f,
@@ -7083,7 +7084,7 @@ machine validate_machine_effects_and_ranks(
                         mutable pqs: [|bwire|::PathQualificationWire; 16];
                         r.place_id != 0u64 && find_structural_type_slot_top(input, r.structural_type, 0u64) < input.structural_type_count && |decl_tags|::decode_multiplicity_tag(r.multiplicity).status == |decl_err|::CODEC_OK
                             && qf <= input.struct_id_count && qc <= input.struct_id_count - qf && validate_sorted_domain_ids(input, qf, qc, 0u64, 0u64)
-                            && materialize_path_quals(input, pqf, pqc, @mutable pqs)
+                            && materialize_path_quals(input, pqf, pqc, @mutable pqs[..])
                     }
                 }
             },
@@ -7446,19 +7447,19 @@ machine validate_machine_effects_and_ranks(
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_ARRAY || sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
                                 validate_fixed_array(input, input.machines[m_idx], op, sop, first_op, preceding),
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD ->
-                                sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && materialize_record_field_inits(input, fa, ca, @mutable rec_inits),
+                                sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && materialize_record_field_inits(input, fa, ca, @mutable rec_inits[..]),
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_CASE ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && find_structural_case_slot_top(input, sop.id_a, 0u64) < input.structural_case_count
-                                    && materialize_scalar_case_fields(input, fa, ca, @mutable case_fields),
+                                    && materialize_scalar_case_fields(input, fa, ca, @mutable case_fields[..]),
                             sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_CASE ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && find_structural_case_slot_top(input, sop.id_a, 0u64) < input.structural_case_count
-                                    && materialize_record_field_inits(input, fa, ca, @mutable rec_inits),
+                                    && materialize_record_field_inits(input, fa, ca, @mutable rec_inits[..]),
                             sop.op_tag == |sop_enc|::OP_BOOLEAN_STRUCTURAL_FIELD || sop.op_tag == |sop_enc|::OP_SCALAR_STRUCTURAL_FIELD ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && sop.id_a != 0u64 && sop.id_b != 0u64 && materialize_canonical_path(
                                     input,
                                     fa,
                                     ca,
-                                    @mutable canon_path
+                                    @mutable canon_path[..]
                                 ),
                             sop.op_tag == |sop_enc|::OP_STRUCTURAL_CASE_MEMBERSHIP ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR && |scalar|::is_boolean(op.result.scalar_type) && sop.id_a != 0u64
@@ -7477,7 +7478,7 @@ machine validate_machine_effects_and_ranks(
                                     input,
                                     fa,
                                     ca,
-                                    @mutable canon_path
+                                    @mutable canon_path[..]
                                 ),
                             sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED ->
                                 sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT && sop.id_a != 0u64 && sop.id_b != 0u64 && sop.id_c != 0u64 && (sop.op_tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE
@@ -7561,15 +7562,15 @@ machine validate_machine_effects_and_ranks(
                                 let scalar_ok: bool = sop.op_tag != |sop_enc|::OP_CALL_STRUCTURAL || op.argument_count == 0u64;
                                 let struct_ok: bool = match sop.op_tag == |sop_enc|::OP_CALL_SCALAR {
                                     true -> ca == 0u64,
-                                    false -> materialize_struct_args(input, fa, ca, @mutable sargs)
+                                    false -> materialize_struct_args(input, fa, ca, @mutable sargs[..])
                                 };
                                 res_kind_ok && scalar_ok && struct_ok && sop.id_a >= 1u64 && sop.id_a <= input.machine_count && (sop.sub_tag & 252u8) == 0u8
                                     && fb <= input.struct_id_count && cb <= input.struct_id_count - fb && validate_nonzero_struct_ids(input, fb, cb, 0u64)
                             },
                             sop.op_tag == |sop_enc|::OP_BOUNDARY_CALL -> {
                                 let bm_slot: u64 = find_boundary_by_id_top(input, sop.id_a, 0u64);
-                                transition bm_slot < input.boundary_machine_count && materialize_struct_args(input, fa, ca, @mutable sargs) && fb <= input.struct_id_count
-                                        && cb <= input.struct_id_count - fb && validate_nonzero_struct_ids(input, fb, cb, 0u64) {
+                                transition bm_slot < input.boundary_machine_count && materialize_struct_args(input, fa, ca, @mutable sargs[..])
+                                        && fb <= input.struct_id_count && cb <= input.struct_id_count - fb && validate_nonzero_struct_ids(input, fb, cb, 0u64) {
                                     false -> false,
                                     true -> {
                                         let bm: PublishedBoundaryMachineSpec = input.boundary_machines[bm_slot];
@@ -8328,7 +8329,7 @@ machine compute_contract_digest(
         mutable ids: [u32; 32];
         transition {
             count == 0 -> true,
-            count > CANONICAL_MAX_SERVICES || !collect_sorted_machine_service_idents(input, scratch, first, count, @mutable ids) -> false,
+            count > CANONICAL_MAX_SERVICES || !collect_sorted_machine_service_idents(input, scratch, first, count, @mutable ids[..]) -> false,
             _ -> {
                 match synchronous {
                     true -> {
@@ -8338,19 +8339,19 @@ machine compute_contract_digest(
                     false -> {}
                 };
                 |digest|::dde_len(enc, count);
-                commit_service_idents(scratch, @ids, count, 0, enc)
+                commit_service_idents(scratch, @ids[..], count, 0, enc)
             }
         }
     }
 
     machine commit_service_idents(
         scratch: @CanonicalPublishScratch,
-        ids: @[u32; 32],
+        ids: @[u32],
         count: u64,
         idx: u64,
         enc: @mutable |digest|::DomainDigestEncoder
     ) -> bool
-        requires idx <= count, count <= CANONICAL_MAX_SERVICES
+        requires idx <= count, count <= ids.length
         terminates by count - idx
     {
         transition {
@@ -8616,7 +8617,7 @@ machine encode_semantic_module(
                                     0u64,
                                     0u64,
                                     0u64,
-                                    @mutable mixed_types
+                                    @mutable mixed_types[..]
                                 );
                                 match filled {
                                     false -> |machine_decl|::EncodeResult {
@@ -8654,9 +8655,9 @@ machine encode_semantic_module(
             order_off: u64,
             scalar_off: u64,
             struct_off: u64,
-            out_types: @mutable [u32; 64]
+            out_types: @mutable [u32]
         ) -> bool
-            requires order_off <= order_count, order_count <= CANONICAL_MAX_DECL_MIXED_PARAMS
+            requires order_off <= order_count, order_count <= out_types.length
             requires order_first <= input.machine_param_order_count, order_count <= input.machine_param_order_count - order_first
             requires input.machine_param_order_count <= CANONICAL_MAX_MACHINE_PARAM_ORDER
             requires spec.first_param <= CANONICAL_MAX_PARAMS, spec.param_count <= CANONICAL_MAX_PARAMS - spec.first_param
@@ -8722,14 +8723,14 @@ machine encode_semantic_module(
     machine write_service_string_items(
         scratch: @mutable CanonicalPublishScratch,
         offset: u64,
-        ids: @[u32; 32],
+        ids: @[u32],
         idx: u64,
         remaining: u64
     ) -> |codec_bytes|::WriteResult
-        requires idx <= CANONICAL_MAX_SERVICES, remaining <= CANONICAL_MAX_SERVICES - idx
+        requires idx <= ids.length, remaining <= ids.length - idx
         terminates by remaining
     {
-        transition remaining == 0u64 || idx >= CANONICAL_MAX_SERVICES {
+        transition remaining == 0u64 || idx >= ids.length {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             false -> {
                 let slot: |prefix|::IdentitySlot = identity_slot(scratch, ids[idx]);
@@ -8770,13 +8771,13 @@ machine encode_semantic_module(
                         scratch,
                         spec.first_service_reach,
                         svc_count,
-                        @mutable sorted_svcs
+                        @mutable sorted_svcs[..]
                     ) {
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     true -> {
                         let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(@mutable scratch.semantic_bytes[..], offset, svc_count as u32);
                         match w0.ok {
-                            true -> write_service_string_items(scratch, w0.next_pos, @sorted_svcs, 0u64, svc_count),
+                            true -> write_service_string_items(scratch, w0.next_pos, @sorted_svcs[..], 0u64, svc_count),
                             false -> w0
                         }
                     }
@@ -10176,9 +10177,9 @@ machine encode_semantic_module(
             first: u64,
             count: u64,
             offset: u64,
-            dest: @mutable [|mwire|::RankValueEntry; 8]
+            dest: @mutable [|mwire|::RankValueEntry]
         )
-            requires offset <= count, count <= CANONICAL_MAX_RANK_TUPLE_WIDTH
+            requires offset <= count, count <= dest.length
             requires first <= input.rank_value_count, count <= input.rank_value_count - first
             requires input.rank_value_count <= CANONICAL_MAX_RANK_VALUES
             terminates by count - offset
@@ -10218,7 +10219,7 @@ machine encode_semantic_module(
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                         true -> {
                             mutable entries: [|mwire|::RankValueEntry; 8];
-                            fill_rank_entries(input, fv, vc, 0u64, @mutable entries);
+                            fill_rank_entries(input, fv, vc, 0u64, @mutable entries[..]);
                             let cur: |mwire|::WireCursor = |mwire|::encode_ranked_block_rank(out, offset, rb.block_id, @entries[0u64..vc]);
                             transition cur.code == |mwire|::OK {
                                 true -> write_ranked_blocks_out(input, out, cur.offset, first, count, idx + 1u64),
@@ -10252,7 +10253,7 @@ machine encode_semantic_module(
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                         true -> {
                             mutable entries: [|mwire|::RankValueEntry; 8];
-                            fill_rank_entries(input, fv, vc, 0u64, @mutable entries);
+                            fill_rank_entries(input, fv, vc, 0u64, @mutable entries[..]);
                             let ehdr: |mwire|::RankedEdgeHeader = |mwire|::RankedEdgeHeader {
                                 edge_id: re.edge_id,
                                 source_block: re.source_block,
@@ -10414,7 +10415,7 @@ machine encode_semantic_module(
                     mutable pqs: [|bwire|::PathQualificationWire; 16];
                     let empty_pqs: [|bwire|::PathQualificationWire; 0] = [];
                     transition qf <= input.struct_id_count && qc <= input.struct_id_count - qf && qf <= CANONICAL_MAX_STRUCT_IDS && qc <= CANONICAL_MAX_STRUCT_IDS - qf
-                            && pqc <= 16u64 && materialize_path_quals(input, pqf, pqc, @mutable pqs) {
+                            && pqc <= 16u64 && materialize_path_quals(input, pqf, pqc, @mutable pqs[..]) {
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                         true -> {
                             let hdr: |bwire|::BlockStructuralParamHeader = |bwire|::BlockStructuralParamHeader {
@@ -10866,22 +10867,22 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_ESTABLISH_RECORD ->
-                match ca <= 16u64 && materialize_record_field_inits(input, fa, ca, @mutable rec_inits) {
+                match ca <= 16u64 && materialize_record_field_inits(input, fa, ca, @mutable rec_inits[..]) {
                     true -> |sop_enc|::encode_establish_record(w, out, @rec_inits[0u64..ca]),
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_ESTABLISH_SCALAR_CASE ->
-                match ca <= 16u64 && materialize_scalar_case_fields(input, fa, ca, @mutable case_fields) {
+                match ca <= 16u64 && materialize_scalar_case_fields(input, fa, ca, @mutable case_fields[..]) {
                     true -> |sop_enc|::encode_establish_scalar_case(w, out, sop.id_a, @case_fields[0u64..ca]),
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_CASE ->
-                match ca <= 16u64 && materialize_record_field_inits(input, fa, ca, @mutable rec_inits) {
+                match ca <= 16u64 && materialize_record_field_inits(input, fa, ca, @mutable rec_inits[..]) {
                     true -> |sop_enc|::encode_establish_structural_case(w, out, sop.id_a, @rec_inits[0u64..ca]),
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_BOOLEAN_STRUCTURAL_FIELD || sop.op_tag == |sop_enc|::OP_SCALAR_STRUCTURAL_FIELD ->
-                match ca <= 16u64 && materialize_canonical_path(input, fa, ca, @mutable canon_path) {
+                match ca <= 16u64 && materialize_canonical_path(input, fa, ca, @mutable canon_path[..]) {
                     true ->
                         |sop_enc|::encode_structural_scalar_field_read(
                             w,
@@ -10904,7 +10905,7 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_STRUCTURAL_CASE_LEAF_COPY ->
-                match ca <= 16u64 && materialize_canonical_path(input, fa, ca, @mutable canon_path) {
+                match ca <= 16u64 && materialize_canonical_path(input, fa, ca, @mutable canon_path[..]) {
                     true -> |sop_enc|::encode_structural_case_leaf_copy(w, out, sop.id_a, @canon_path[0u64..ca]),
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
@@ -11090,7 +11091,7 @@ machine encode_semantic_module(
                 match astart <= input.arg_count && acnt <= input.arg_count - astart && astart <= CANONICAL_MAX_ARGS && acnt <= CANONICAL_MAX_ARGS - astart
                         && fb <= input.struct_id_count && cb <= input.struct_id_count - fb && fb <= CANONICAL_MAX_STRUCT_IDS && cb <= CANONICAL_MAX_STRUCT_IDS - fb {
                     true -> {
-                        let cc_len: u64 = materialize_crash_causes(sop.sub_tag, @mutable crash_causes);
+                        let cc_len: u64 = materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                         |sop_enc|::encode_call_scalar(
                             w,
                             out,
@@ -11103,11 +11104,11 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_CALL_UNIT ->
-                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs) && astart <= input.arg_count && acnt <= input.arg_count - astart
+                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
                         && astart <= CANONICAL_MAX_ARGS && acnt <= CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
                         && fb <= CANONICAL_MAX_STRUCT_IDS && cb <= CANONICAL_MAX_STRUCT_IDS - fb {
                     true -> {
-                        let cc_len: u64 = materialize_crash_causes(sop.sub_tag, @mutable crash_causes);
+                        let cc_len: u64 = materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                         |sop_enc|::encode_call_unit(
                             w,
                             out,
@@ -11122,11 +11123,11 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_SCALAR ->
-                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs) && astart <= input.arg_count && acnt <= input.arg_count - astart
+                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
                         && astart <= CANONICAL_MAX_ARGS && acnt <= CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
                         && fb <= CANONICAL_MAX_STRUCT_IDS && cb <= CANONICAL_MAX_STRUCT_IDS - fb {
                     true -> {
-                        let cc_len: u64 = materialize_crash_causes(sop.sub_tag, @mutable crash_causes);
+                        let cc_len: u64 = materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                         |sop_enc|::encode_call_structural_scalar(
                             w,
                             out,
@@ -11141,10 +11142,10 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL ->
-                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs) && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
+                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
                         && fb <= CANONICAL_MAX_STRUCT_IDS && cb <= CANONICAL_MAX_STRUCT_IDS - fb {
                     true -> {
-                        let cc_len: u64 = materialize_crash_causes(sop.sub_tag, @mutable crash_causes);
+                        let cc_len: u64 = materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                         |sop_enc|::encode_call_structural(
                             w,
                             out,
@@ -11158,11 +11159,11 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS ->
-                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs) && astart <= input.arg_count && acnt <= input.arg_count - astart
+                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
                         && astart <= CANONICAL_MAX_ARGS && acnt <= CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
                         && fb <= CANONICAL_MAX_STRUCT_IDS && cb <= CANONICAL_MAX_STRUCT_IDS - fb {
                     true -> {
-                        let cc_len: u64 = materialize_crash_causes(sop.sub_tag, @mutable crash_causes);
+                        let cc_len: u64 = materialize_crash_causes(sop.sub_tag, @mutable crash_causes[..]);
                         |sop_enc|::encode_call_structural_with_scalars(
                             w,
                             out,
@@ -11177,7 +11178,7 @@ machine encode_semantic_module(
                     false -> |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL
                 },
             sop.op_tag == |sop_enc|::OP_BOUNDARY_CALL ->
-                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs) && astart <= input.arg_count && acnt <= input.arg_count - astart
+                match ca <= 16u64 && materialize_struct_args(input, fa, ca, @mutable sargs[..]) && astart <= input.arg_count && acnt <= input.arg_count - astart
                         && astart <= CANONICAL_MAX_ARGS && acnt <= CANONICAL_MAX_ARGS - astart && fb <= input.struct_id_count && cb <= input.struct_id_count - fb
                         && fb <= CANONICAL_MAX_STRUCT_IDS && cb <= CANONICAL_MAX_STRUCT_IDS - fb {
                     true ->
@@ -11307,7 +11308,7 @@ machine encode_semantic_module(
                                 let empty_est: [|bwire|::QualificationEstablishmentWire; 0] = [];
                                 let empty_clm: [|bwire|::ClaimBindingWire; 0] = [];
                                 match qf <= input.struct_id_count && qc <= input.struct_id_count - qf && qf <= CANONICAL_MAX_STRUCT_IDS && qc <= CANONICAL_MAX_STRUCT_IDS - qf
-                                        && pqc <= 16u64 && materialize_path_quals(input, pqf, pqc, @mutable pqs) {
+                                        && pqc <= 16u64 && materialize_path_quals(input, pqf, pqc, @mutable pqs[..]) {
                                     false -> fail,
                                     true -> {
                                         let rh: |bwire|::StructuralResultHeader = |bwire|::StructuralResultHeader {

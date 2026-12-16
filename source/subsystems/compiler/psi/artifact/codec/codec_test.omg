@@ -814,20 +814,20 @@ public machine test_public_contracts(
     {
         let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
         require_ok(result.ok && bufs.scratch.decl_start[0] <= 65472);
-        same(@bufs.scratch.semantic_bytes, bufs.scratch.decl_start[0] + header, expected, 0)
+        same(@bufs.scratch.semantic_bytes[..], bufs.scratch.decl_start[0] + header, expected, 0)
     }
     machine same(
-        encoded: @[u8; 524288],
+        encoded: @[u8],
         start: u64,
         expected: @[u8; 32],
         offset: u64
     ) -> bool
-        requires start <= 65504, offset <= 32
+        requires start <= 65504, 65536 <= encoded.length, offset <= 32
         terminates by 32 - offset
     {
         transition {
             offset == 32 -> true,
-            offset < 32 && encoded[start + offset] == expected[offset] -> same(encoded, start, expected, offset + 1),
+            offset < 32 && start + offset < encoded.length && encoded[start + offset] == expected[offset] -> same(encoded, start, expected, offset + 1),
             _ -> false
         }
     }
@@ -4858,7 +4858,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     require_ok(pub_res.ok && art_len > 35u64 && art_len <= 16384u64 && bufs.scratch.decl_start[0] <= 65472u64);
 
     mutable base_digest: [u8; 32];
-    copy_digest_32(@mutable base_digest, @bufs.scratch.semantic_bytes, bufs.scratch.decl_start[0] + 24u64, 0u64);
+    copy_digest_32(@mutable base_digest, @bufs.scratch.semantic_bytes[..], bufs.scratch.decl_start[0] + 24u64, 0u64);
 
     let decoded_env: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[0u64..art_len], |cm|::default_load_limits());
     require_ok(decoded_env.status == |env|::ENV_OK);
@@ -4892,8 +4892,8 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     mutable inferred_digest: [u8; 32];
     match inferred <= 65472u64 {
         true -> {
-            require_ok(!digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes, inferred + 24, 0));
-            copy_digest_32(@mutable inferred_digest, @bufs.scratch.semantic_bytes, inferred + 24, 0);
+            require_ok(!digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes[..], inferred + 24, 0));
+            copy_digest_32(@mutable inferred_digest, @bufs.scratch.semantic_bytes[..], inferred + 24, 0);
         },
         _ -> require_ok(false)
     };
@@ -4903,7 +4903,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     let authored: u64 = bufs.scratch.decl_start[0];
     match authored <= 65472u64 {
         true -> {
-            require_ok(!digest_eq_32(@inferred_digest, @bufs.scratch.semantic_bytes, authored + 24, 0));
+            require_ok(!digest_eq_32(@inferred_digest, @bufs.scratch.semantic_bytes[..], authored + 24, 0));
         },
         _ -> require_ok(false)
     };
@@ -4914,7 +4914,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     mutable entries_digest: [u8; 32];
     match both <= 65472u64 {
         true -> {
-            copy_digest_32(@mutable entries_digest, @bufs.scratch.semantic_bytes, both + 24, 0);
+            copy_digest_32(@mutable entries_digest, @bufs.scratch.semantic_bytes[..], both + 24, 0);
         },
         _ -> require_ok(false)
     };
@@ -4926,7 +4926,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     let d_susp: u64 = bufs.scratch.decl_start[0];
     match d_susp <= 65472u64 {
-        true -> require_ok(!digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes, d_susp + 24u64, 0u64)),
+        true -> require_ok(!digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes[..], d_susp + 24u64, 0u64)),
         _ -> require_ok(false)
     };
     bufs.input.machines[0].may_suspend = true;
@@ -4935,7 +4935,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     let d_blk: u64 = bufs.scratch.decl_start[0];
     match d_blk <= 65472u64 {
-        true -> require_ok(!digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes, d_blk + 24u64, 0u64)),
+        true -> require_ok(!digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes[..], d_blk + 24u64, 0u64)),
         _ -> require_ok(false)
     };
     bufs.input.machines[0].may_block = true;
@@ -4960,7 +4960,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     let d_swap: u64 = bufs.scratch.decl_start[0];
     match d_swap <= 65472u64 {
-        true -> require_ok(digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes, d_swap + 24u64, 0u64)),
+        true -> require_ok(digest_eq_32(@base_digest, @bufs.scratch.semantic_bytes[..], d_swap + 24u64, 0u64)),
         _ -> require_ok(false)
     };
 
@@ -4970,7 +4970,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     let swapped: u64 = bufs.scratch.decl_start[0];
     match swapped <= 65472u64 {
         true -> {
-            require_ok(digest_eq_32(@entries_digest, @bufs.scratch.semantic_bytes, swapped + 24, 0));
+            require_ok(digest_eq_32(@entries_digest, @bufs.scratch.semantic_bytes[..], swapped + 24, 0));
         },
         _ -> require_ok(false)
     };
@@ -5061,11 +5061,11 @@ public machine test_canonical_publish_machine_effects_and_reaches(
 
     machine copy_digest_32(
         dst: @mutable [u8; 32],
-        src: @[u8; 524288],
+        src: @[u8],
         start: u64,
         idx: u64
     )
-        requires start <= 65504u64, idx <= 32u64
+        requires start <= 65504u64, 65536u64 <= src.length, idx <= 32u64
         terminates by 32u64 - idx
     {
         transition idx < 32u64 {
@@ -5079,11 +5079,11 @@ public machine test_canonical_publish_machine_effects_and_reaches(
 
     machine digest_eq_32(
         expected: @[u8; 32],
-        src: @[u8; 524288],
+        src: @[u8],
         start: u64,
         idx: u64
     ) -> bool
-        requires start <= 65504u64, idx <= 32u64
+        requires start <= 65504u64, 65536u64 <= src.length, idx <= 32u64
         terminates by 32u64 - idx
     {
         transition {
