@@ -122,7 +122,8 @@ pub use compilation::{
     RosterConcreteWitnessLowering, RosterLowering, lower,
 };
 pub use side_table_lowering::{
-    SideTableCallSite, SideTableLoweringInput, SideTableScratchStats, lower_from_side_tables,
+    SideTableCallSite, SideTableEntryContractInput, SideTableLoweringInput, SideTableScratchStats,
+    attach_side_table_program_entry_contracts, lower_from_side_tables,
     lower_from_side_tables_with_calls, lower_from_side_tables_with_metrics,
     lower_from_side_tables_with_metrics_and_publication, lower_from_side_tables_with_publication,
 };

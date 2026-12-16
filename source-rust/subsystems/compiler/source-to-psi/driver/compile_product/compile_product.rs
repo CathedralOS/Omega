@@ -525,7 +525,7 @@ pub fn compile_product_via_side_tables(
             .map(|(slot_index, _)| prepared_source::side_table::SpecId::from_zero_based(slot_index))
     });
 
-    let elaboration = timings.record_result(stages::LOWER, || {
+    let mut elaboration = timings.record_result(stages::LOWER, || {
         prepared_typed_trees_to_lowered_program::lower_from_side_tables(
             prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
                 syntax: &typed.ast,
@@ -544,6 +544,38 @@ pub fn compile_product_via_side_tables(
         })
     })?;
     stats.record_lowered_elaboration(&elaboration);
+
+    let mut entry_contract_inputs = Vec::new();
+    for binding in &prepared_product.root_bindings {
+        let Some((target_name, _)) = binding.slot.split_once("::") else {
+            continue;
+        };
+        let Some(profile) = source
+            .product
+            .targets
+            .iter()
+            .find(|profile| profile.name == target_name)
+        else {
+            continue;
+        };
+        if let Some(contract) = profile.entry_contract.as_ref()
+            && let Some(boundary_schema) = profile.boundary_schema
+        {
+            entry_contract_inputs.push(
+                prepared_typed_trees_to_lowered_program::SideTableEntryContractInput {
+                    target_name: profile.name,
+                    boundary_schema,
+                    semantic_arrival_requirement: "ProgramStorageEntry::enter",
+                    physical_arrival_requirement: None,
+                    physical_source_digest: contract.source_digest,
+                },
+            );
+        }
+    }
+    prepared_typed_trees_to_lowered_program::attach_side_table_program_entry_contracts(
+        &mut elaboration,
+        &entry_contract_inputs,
+    );
 
     let authored_grants: Vec<_> = prepared_product
         .policy

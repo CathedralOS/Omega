@@ -50,6 +50,120 @@ pub struct SideTableLoweringInput<'a> {
     pub entry_specialization: Option<SpecId>,
 }
 
+/// Target entry-contract metadata attached to a side-table [`Elaboration`] so
+/// `TerminalModule::program_entry_contract` and `TerminalModule::service_schema`
+/// resolve the bound entry schema without reopening `TypedTrees`.
+pub struct SideTableEntryContractInput<'a> {
+    pub target_name: &'a str,
+    pub boundary_schema: &'a str,
+    pub semantic_arrival_requirement: &'a str,
+    pub physical_arrival_requirement: Option<&'a str>,
+    pub physical_source_digest: [u8; 32],
+}
+
+/// Attach canonical [`terminal_psi::TerminalProgramEntryContract`] and matching
+/// [`terminal_psi::TerminalServiceSchema`] rows to a side-table [`Elaboration`]
+/// for each bound target deployment.
+pub fn attach_side_table_program_entry_contracts(
+    elaboration: &mut Elaboration,
+    entries: &[SideTableEntryContractInput<'_>],
+) {
+    let Some(terminal_psi::TargetMachineCallable::Machine(entry_machine)) =
+        elaboration.module.entry
+    else {
+        return;
+    };
+    if entries.is_empty()
+        || !elaboration
+            .module
+            .interfaces
+            .program_entry_contracts
+            .is_empty()
+    {
+        return;
+    }
+
+    let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
+    let mut seen_targets: Vec<&str> = Vec::new();
+    for entry in entries {
+        if entry.boundary_schema.is_empty()
+            || entry.physical_source_digest == [0; 32]
+            || seen_targets.contains(&entry.target_name)
+        {
+            continue;
+        }
+        let declaration_id = identities.intern(entry.boundary_schema);
+        let application_id = identities.intern(entry.boundary_schema);
+        if !elaboration
+            .module
+            .interfaces
+            .service_schemas
+            .iter()
+            .any(|row| row.declaration == declaration_id && row.application == application_id)
+        {
+            let mut surface = service_surface::ServiceSurface::default();
+            let trait_name = surface.identities.intern(entry.boundary_schema);
+            surface.trait_name = trait_name;
+            let mut requirement_identities = Vec::new();
+            let mut push_requirement = |requirement: &str| {
+                let Some((owner, name)) = requirement.rsplit_once("::") else {
+                    return;
+                };
+                if owner.is_empty() || name.is_empty() {
+                    return;
+                }
+                let req_id = surface.identities.intern(requirement);
+                if requirement_identities.contains(&req_id) {
+                    return;
+                }
+                let declared_type_signature =
+                    service_surface::declared_type_signature(std::iter::empty::<&str>(), "")
+                        .unwrap_or([0; 32]);
+                surface.methods.push(service_surface::ServiceMethod {
+                    name: name.to_owned(),
+                    requirement_owner: owner.to_owned(),
+                    requirement_identity: req_id,
+                    declared_type_signature,
+                    ..Default::default()
+                });
+                requirement_identities.push(req_id);
+            };
+            push_requirement(entry.semantic_arrival_requirement);
+            if let Some(physical) = entry.physical_arrival_requirement {
+                push_requirement(physical);
+            }
+            surface
+                .receiver_applications
+                .push(service_surface::ServiceReceiverApplication {
+                    application: trait_name,
+                    trait_name,
+                    trait_package_identity: None,
+                    argument_identities: Vec::new(),
+                    lifetime_argument_identities: Vec::new(),
+                    requirement_identities,
+                });
+            elaboration.module.interfaces.service_schemas.push(
+                terminal_psi::TerminalServiceSchema {
+                    declaration: declaration_id,
+                    application: application_id,
+                    surface: std::sync::Arc::new(surface),
+                },
+            );
+        }
+        elaboration.module.interfaces.program_entry_contracts.push(
+            terminal_psi::TerminalProgramEntryContract {
+                target: entry.target_name.to_owned(),
+                entry: entry_machine,
+                schema_declaration: declaration_id,
+                schema_application: application_id,
+                physical_source_digest: entry.physical_source_digest,
+            },
+        );
+        seen_targets.push(entry.target_name);
+    }
+    elaboration.module.identities = identities.build();
+}
+
 /// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
 /// canonical Terminal Psi ([`Elaboration`]).
 pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elaboration> {
