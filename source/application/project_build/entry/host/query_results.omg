@@ -92,12 +92,13 @@ machine copy_fields(
     transition index < cells.length {
         false -> {},
         true -> {
-            let value: |aggregate|::Value = match cells[index].contents {
+            let cell: |contents|::Cell = cells[index];
+            let value: |aggregate|::Value = match cell.contents {
                 |contents|::Contents::Bytes { span } -> |aggregate|::Value::Bytes { offset: span.start, length: span.len },
                 |contents|::Contents::Word { value as word } -> |aggregate|::Value::Word { value: word },
                 |contents|::Contents::Boolean { value as flag } -> |aggregate|::Value::Boolean { value: flag }
             };
-            fields[index] = |aggregate|::Field { id: cells[index].id, value: value };
+            fields[index] = |aggregate|::Field { id: cell.id, value: value };
             copy_fields(cells, fields, index + 1)
         }
     }
