@@ -290,8 +290,9 @@ machine parse_children(
         _ -> {
             let keyword: |input|::ParserCursor = |input|::skip_public(stream, cursor, |tokens|::COMPACT_MAX_TOKENS);
             let visible: bool = keyword.pos != cursor.pos;
-            let boundary: bool = |input|::cursor_code(stream, keyword) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
-            let introducer: |input|::ParserCursor = match boundary {
+            let assembly_body: bool = |bodies|::assembly_prefix(source, stream, @stream.kinds[0..cursor.end], keyword.pos);
+            let boundary: bool = !assembly_body && |input|::cursor_code(stream, keyword) != |tokens|::KEYWORD_BASE + |keywords|::KW_MACHINE;
+            let introducer: |input|::ParserCursor = match boundary || assembly_body {
                 true -> |input|::cursor_advance(stream, keyword),
                 false -> keyword
             };
@@ -305,7 +306,7 @@ machine parse_children(
                         head,
                         visible,
                         boundary,
-                        false,
+                        assembly_body,
                         |ids|::ident_missing(),
                         generation,
                         members,
@@ -319,10 +320,11 @@ machine parse_children(
                         Result::Parsed { declaration, rest, next_member } -> {
                             transition {
                                 rest.pos <= cursor.pos -> Result::Incomplete,
-                                visible && declaration.bodyless -> refuse(stream, cursor, |expected|::MemberError::Export),
+                                assembly_body && declaration.service_reach_is_installation_bound -> invalid_bound(stream, rest, declaration.boundary),
+                                visible && (declaration.bodyless || assembly_body) -> refuse(stream, cursor, |expected|::MemberError::Export),
                                 _ -> {
                                     stack.frames[limit] = Frame { item: declaration, parent: current, site: cursor };
-                                    let open: u64 = match declaration.bodyless {
+                                    let open: u64 = match declaration.bodyless || assembly_body {
                                         true -> current,
                                         false -> limit
                                     };

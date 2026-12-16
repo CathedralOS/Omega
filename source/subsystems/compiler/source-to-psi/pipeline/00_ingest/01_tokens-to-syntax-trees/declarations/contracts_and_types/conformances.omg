@@ -206,7 +206,8 @@ machine members(
                 false -> cursor
             };
             let boundary: bool = word(source, stream, marker, "boundary");
-            let head: |input|::ParserCursor = match boundary {
+            let assembly_body: bool = word(source, stream, marker, "asm");
+            let head: |input|::ParserCursor = match boundary || assembly_body {
                 true -> |input|::cursor_advance(stream, marker),
                 false -> marker
             };
@@ -219,7 +220,7 @@ machine members(
                         |input|::cursor_advance(stream, head),
                         visible,
                         boundary,
-                        false,
+                        assembly_body,
                         |ids|::ident_missing(),
                         generation,
                         names,

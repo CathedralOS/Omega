@@ -120,7 +120,7 @@ pub(crate) fn starts_machine_member(input: Input<'_, '_>) -> bool {
     }
     match input.current_word_spelling() {
         Some("public" | "machine") => true,
-        Some("boundary") => starts_machine_declaration(input),
+        Some("boundary" | "asm") => starts_machine_declaration(input),
         Some("entry") => starts_retired_entry_member(input),
         Some("state") => starts_state_member(input),
         Some("invariant") => starts_retired_invariant_member(input),

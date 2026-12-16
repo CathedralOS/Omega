@@ -310,7 +310,7 @@ use {omega}/language/core/hardware/x86_64.omg as x86_64;
 asm machine add_i32x8_avx2(left: @[i32; 8], right: @[i32; 8], output: @mutable [i32; 8])
 requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
-    vpaddd_i32x8 output, left, right;
+    vpaddd_i32x8 $output, left, right;
     ret;
 }
 
@@ -326,7 +326,7 @@ machine add_i32x8(left: @[i32; 8], right: @[i32; 8], output: @mutable [i32; 8]) 
 asm machine add_i32x8_or_trap(left: @[i32; 8], right: @[i32; 8], output: @mutable [i32; 8])
 crashes? Trap !|x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
 {
-    vpaddd_i32x8 output, left, right;
+    vpaddd_i32x8 $output, left, right;
     ret;
 }
 ```
