@@ -1310,8 +1310,10 @@ CLI_DEPENDENCIES = {
     'build_evaluation_host_product_queries': (),
     'build_evaluation_host_test_groups': (),
     'build_host_requests': ('compiler_foundation', 'omega_source_text', 'source_admission',),
-    'build_evaluation_host_results': ('build_host_requests', 'compiler_foundation',),
-    'build_evaluation_result': ('omega_record_storage', 'build_evaluation_host_results', 'symbol_table',),
+    'build_evaluation_host_results': ('build_host_requests', 'compiler_foundation', 'psi_artifact_wire',),
+    'build_evaluation_result': (
+        'omega_record_storage', 'build_evaluation_host_results', 'symbol_table', 'psi_artifact_wire',
+    ),
     'build_inputs_build_execution_inputs': (
         'bundled_declarations',
         'build_inputs', 'build_inputs_declarations_and_library', 'build_inputs_import_resolution',

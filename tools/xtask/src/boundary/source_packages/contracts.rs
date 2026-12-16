@@ -6,6 +6,8 @@
 const COMPILER: &str = "source/subsystems/compiler/";
 const EXECUTION_INPUTS: &str = "build/inputs/build_execution/build-execution-inputs";
 const SYMBOLS: &str = "source-to-psi/representations/symbol-resolved-trees/symbol-table";
+const HOST_RESULTS: &str = "build/evaluation/host/results";
+const SERVICES: &str = "codecs/sections/contracts/service_reach_catalog.omg";
 const BUILD_RESULT: &str = "build/evaluation/result";
 const DEMANDS: &str = "source-to-psi/compile_time_invocations/demands_and_frontier";
 const HANDOFF: &str = "source-to-psi/driver/registered_tests_and_package_handoff";
@@ -82,6 +84,21 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         // descriptors. Only the integration test runs schema selection.
         (SELECTION, "source-to-psi/driver/compile_product/entries/entry_targets_and_contracts") => {
             reads(&["source_targets.omg"]) || fixture(&["entry_contracts.omg"])
+        }
+
+        // The host maps checked service IDs to issued identities. Executed
+        // bindings consume its result and only their tests build a catalog.
+        (HOST_RESULTS, WIRE) => {
+            imported.is_none()
+                || (matches!(
+                    file.strip_prefix(owner),
+                    Some("/service_catalog.omg" | "/binding_tickets_test.omg")
+                ) && reads(&[SERVICES]))
+        }
+        (BUILD_RESULT, WIRE) => {
+            imported.is_none()
+                || (file.strip_prefix(owner) == Some("/executed_bindings_test.omg")
+                    && fixture(&[SERVICES]))
         }
 
         // Activation reads the argument layout from the published artifact.
@@ -171,6 +188,29 @@ mod tests {
     use super::*;
     use crate::boundary::{build_fixture, source_subsystem_violations};
     use std::fs;
+
+    #[test]
+    fn service_catalog_stays_with_host_resolution_and_binding_fixtures() {
+        let wire = format!("{COMPILER}{WIRE}");
+        for (owner, file, allowed) in [
+            (HOST_RESULTS, "service_catalog.omg", true),
+            (HOST_RESULTS, "binding_tickets_test.omg", true),
+            (HOST_RESULTS, "binding_tickets.omg", false),
+            (BUILD_RESULT, "executed_bindings_test.omg", true),
+            (BUILD_RESULT, "executed_bindings.omg", false),
+            (BUILD_RESULT, "other_test.omg", false),
+        ] {
+            let owner = format!("{COMPILER}{owner}");
+            let file = format!("{owner}/{file}");
+            assert_eq!(permits(&owner, &wire, &file, Some(SERVICES)), allowed);
+            assert!(!permits(
+                &owner,
+                &wire,
+                &file,
+                Some("codecs/values/semantic_prefix.omg")
+            ));
+        }
+    }
 
     #[test]
     fn executed_bindings_can_copy_names_but_cannot_select_roots() {
