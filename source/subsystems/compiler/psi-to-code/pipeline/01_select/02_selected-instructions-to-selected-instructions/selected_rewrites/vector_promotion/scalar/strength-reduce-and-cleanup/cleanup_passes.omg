@@ -180,6 +180,32 @@ public machine fuse_packed_reg_ops_in_block(
                         };
                         walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
                     },
+                    4u8 ->
+                        match is_aarch64 && row.op0 != row.op1 && p0_valid && p1_valid && p0.tag == 4u8 && p1.tag == 4u8 {
+                            true -> {
+                                insts[pos] = PackedInstRow {
+                                    kind: 22u8,
+                                    op0: p0.src0,
+                                    op1: p1.src0,
+                                    op2: row.op2,
+                                    dst: row.dst,
+                                    shift_count: 0u8,
+                                    has_edges: row.has_edges,
+                                    single_use_dst: row.single_use_dst,
+                                    multi_def_any: row.multi_def_any
+                                };
+                                let nf: u32 = match fused < 4294967295u32 {
+                                    true -> fused + 1u32,
+                                    false -> fused
+                                };
+                                let nt: u32 = match transfers <= 4294967293u32 {
+                                    true -> transfers + 2u32,
+                                    false -> 4294967295u32
+                                };
+                                walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
+                            },
+                            false -> walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                        },
                     5u8 -> {
                         match is_aarch64 && can_record {
                             true -> {
@@ -457,6 +483,32 @@ public machine fuse_packed_reg_ops_in_block(
                             },
                             false -> walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
                         },
+                    13u8 ->
+                        match is_aarch64 && p0_valid && p0.tag == 6u8 {
+                            true -> {
+                                insts[pos] = PackedInstRow {
+                                    kind: 32u8,
+                                    op0: p0.src0,
+                                    op1: 0u32,
+                                    op2: 0u32,
+                                    dst: row.dst,
+                                    shift_count: p0.shift_count,
+                                    has_edges: row.has_edges,
+                                    single_use_dst: row.single_use_dst,
+                                    multi_def_any: row.multi_def_any
+                                };
+                                let nf: u32 = match fused < 4294967295u32 {
+                                    true -> fused + 1u32,
+                                    false -> fused
+                                };
+                                let nt: u32 = match transfers < 4294967295u32 {
+                                    true -> transfers + 1u32,
+                                    false -> transfers
+                                };
+                                walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
+                            },
+                            false -> walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
+                        },
                     _ -> walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
                 }
             },
@@ -470,6 +522,9 @@ public machine fuse_packed_reg_ops_in_block(
 // Returns: 0 = NoFuse, 1 = BranchIfNonZeroI64 (`cbnz`), 2 = BranchIfZeroI64 (`cbz`)
 public data CompareZeroBranchInput [copy] {
     is_compare_zero: bool;
+    flags_dead_into_successors: bool;
+    has_pinned_or_tied_operand: bool;
+    has_origin_dep: bool;
     has_obligations: bool;
     has_edges: bool;
     has_op_continuation: bool;
@@ -484,8 +539,9 @@ public data CompareZeroBranchInput [copy] {
 public machine plan_compare_zero_branch_fusion(
     inp: CompareZeroBranchInput
 ) -> u8 {
-    let eligible: bool = inp.is_compare_zero && !inp.has_obligations && !inp.has_edges && !(inp.has_op_continuation && inp.has_work) && !inp.is_mem_access
-        && !inp.blocked_by_settlement && inp.reg_matches_class && !inp.term_has_operands;
+    let eligible: bool = inp.is_compare_zero && inp.flags_dead_into_successors && !inp.has_pinned_or_tied_operand && !inp.has_origin_dep && !inp.has_obligations
+        && !inp.has_edges && !(inp.has_op_continuation && inp.has_work) && !inp.is_mem_access && !inp.blocked_by_settlement && inp.reg_matches_class
+        && !inp.term_has_operands;
     match eligible {
         false -> 0u8,
         true ->

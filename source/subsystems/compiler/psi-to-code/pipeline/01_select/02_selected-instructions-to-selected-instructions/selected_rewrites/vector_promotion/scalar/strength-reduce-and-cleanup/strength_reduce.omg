@@ -119,13 +119,7 @@ machine wrap_add_u64(
     let rem: u64 = 18446744073709551615u64 - a;
     match b <= rem {
         true -> a + b,
-        false -> {
-            let excess: u64 = b - rem;
-            match excess >= 1u64 {
-                true -> excess - 1u64,
-                false -> 0u64
-            }
-        }
+        false -> (b - rem) - 1u64
     }
 }
 
@@ -135,13 +129,7 @@ machine wrap_sub_u64(
 ) -> u64 {
     match a >= b {
         true -> a - b,
-        false -> {
-            let diff: u64 = b - a;
-            match diff >= 1u64 {
-                true -> (18446744073709551615u64 - diff) + 1u64,
-                false -> 0u64
-            }
-        }
+        false -> (18446744073709551615u64 - (b - a)) + 1u64
     }
 }
 
