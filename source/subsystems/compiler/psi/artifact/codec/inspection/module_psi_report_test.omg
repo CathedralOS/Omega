@@ -484,6 +484,22 @@ machine put_machine_body(
     put_u8(writer, target, width);
     put_bytes(writer, target, "\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0");
     match fixture {
+        ReportFixture::Membership { variant } -> {
+            put_id(writer, target, 2u64);
+            put_bool(writer, target, false);
+            put_bool(writer, target, false);
+            put_u8(writer, target, 1u8);
+            put_id(writer, target, 4u64);
+            put_u8(writer, target, |places|::SCALAR_BOOLEAN);
+            put_u64(writer, target, 0u64);
+            put_u8(writer, target, 66u8);
+            put_id(writer, target, 7u64);
+            put_u32(writer, target, 1u32);
+            put_u8(writer, target, |places|::SEG_FIELD);
+            put_u32(writer, target, 2u32);
+            put_u64(writer, target, variant);
+            put_bool(writer, target, false); // suspension_crossing = None
+        },
         ReportFixture::Trapping { primitive } -> {
             put_id(writer, target, 2u64);
             put_bool(writer, target, false);
@@ -541,6 +557,7 @@ data ReportFixture [copy] {
     case Crash(cause: u8);
     case Conditional(nested: bool);
     case Trapping(primitive: u8);
+    case Membership(variant: u64);
     case Boundary;
     case ContentAndCalls;
     case MachineBodies;
@@ -941,6 +958,12 @@ machine verify_populated_report_with_header(
     expect_segment(actual, @mutable pos, "block_signature machine=machine:1 block=block:1 runtime_scalars=[] erased_scalars=[] erased_proofs=[]\n");
     expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:1 kind=IntegerConstant { value: Unsigned(1) }\n");
     match fixture {
+        ReportFixture::Membership { .. } ->
+            expect_segment(
+                actual,
+                @mutable pos,
+                "operation machine=machine:1 block=block:1 id=operation:2 kind=StructuralCaseMembership { source: PlaceId(7), path: [Field(TerminalIdentityIndex(2))], case: StructuralCaseId(5) }\n"
+            ),
         ReportFixture::Trapping { primitive } -> {
             expect_segment(actual, @mutable pos, "operation machine=machine:1 block=block:1 id=operation:2 kind=TrappingInteger { operation: ");
             match primitive {
@@ -1066,6 +1089,16 @@ machine check_operation_report(
             crash Trap;
         }
     }
+}
+
+public machine test_module_report_structural_case_membership(
+    bufs: @mutable ModuleReportTestBufs
+)
+    satisfies ModuleReportTests::run
+    crashes? Trap
+{
+    check_operation_report(bufs, ReportFixture::Membership { variant: 5 }, true);
+    check_operation_report(bufs, ReportFixture::Membership { variant: 0 }, false);
 }
 
 public machine test_module_report_trapping_arithmetic(

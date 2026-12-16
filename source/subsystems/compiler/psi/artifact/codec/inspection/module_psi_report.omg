@@ -8287,6 +8287,47 @@ machine write_element_view_op(
     write_slice(cursor, out, " }");
 }
 
+machine write_place_read(
+    cursor: @mutable ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    membership: bool
+) {
+    let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+    match src.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            match membership {
+                true -> write_slice(cursor, out, "StructuralCaseMembership { source: PlaceId("),
+                false -> write_slice(cursor, out, "StructuralLeafCopy { source: PlaceId(")
+            };
+            write_u64(cursor, out, src.value);
+            write_slice(cursor, out, "), path: ");
+            write_structural_path_debug(cursor, out, reader, bytes, PATH_MODE_OPERAND);
+            match membership && cursor.ok {
+                true -> {
+                    let selected: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    match selected.status == |codec|::CODEC_OK {
+                        true -> {
+                            write_slice(cursor, out, ", case: StructuralCaseId(");
+                            write_u64(cursor, out, selected.value);
+                            write_byte(cursor, out, 41u8);
+                        },
+                        false -> {
+                            cursor.ok = false;
+                        }
+                    };
+                },
+                false -> {}
+            };
+            write_slice(cursor, out, " }");
+        }
+    }
+}
+
 machine write_structural_op_kind(
     cursor: @mutable ReportCursor,
     out: @mutable [u8],
@@ -8396,6 +8437,7 @@ machine write_structural_op_kind(
                 }
             };
         },
+        66u8 -> write_place_read(cursor, out, reader, bytes, true),
         68u8 -> {
             write_slice(cursor, out, "EstablishRecord { fields: ");
             write_record_fields_debug(cursor, out, reader, bytes);
@@ -8487,21 +8529,7 @@ machine write_structural_op_kind(
                 }
             };
         },
-        84u8 -> {
-            let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            match src.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    write_slice(cursor, out, "StructuralLeafCopy { source: PlaceId(");
-                    write_u64(cursor, out, src.value);
-                    write_slice(cursor, out, "), path: ");
-                    write_structural_path_debug(cursor, out, reader, bytes, PATH_MODE_OPERAND);
-                    write_slice(cursor, out, " }");
-                }
-            };
-        },
+        84u8 -> write_place_read(cursor, out, reader, bytes, false),
         85u8 -> {
             let src: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
             match src.status == |codec|::CODEC_OK {
