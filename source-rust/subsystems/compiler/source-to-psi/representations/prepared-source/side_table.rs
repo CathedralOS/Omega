@@ -157,6 +157,25 @@ impl DenseSliceRange {
     }
 }
 
+/// Tag bit identifying a [`ConstValueId`] carried inside a specialization's `spec_type_args`
+/// slice (disjoint from `0x0000_0000..0x3fff_ffff` `TypeId`/small-literal entries and
+/// `0x4000_0000..0x7fff_ffff` FNV-1a symbol/slot hash tags).
+pub const SPEC_ARG_CONST_VALUE_TAG: u32 = 0x8000_0000;
+
+/// Encodes a 1-based [`ConstValueId`] for storage in a specialization's `spec_type_args` slice.
+#[inline]
+pub const fn encode_spec_const_value(value_id: ConstValueId) -> u32 {
+    SPEC_ARG_CONST_VALUE_TAG | (value_id.raw() & 0x3fff_ffff)
+}
+
+/// Decodes a [`ConstValueId`] previously encoded with [`encode_spec_const_value`].
+#[inline]
+pub fn decode_spec_const_value(raw_arg: u32) -> Option<ConstValueId> {
+    ((raw_arg & 0xc000_0000) == SPEC_ARG_CONST_VALUE_TAG)
+        .then(|| ConstValueId::new(raw_arg & 0x3fff_ffff))
+        .flatten()
+}
+
 /// Compact evaluated compile-time constant value stored in [`PreparedSideTable::const_values`].
 ///
 /// Primitive scalars and nullary sum constructors are stored inline (`Copy`);
@@ -574,8 +593,26 @@ impl PreparedSideTable {
     }
 
     /// Interns a rich [`EvaluatedConstant`] into [`Self::evaluated_constants`]
+    /// (deduplicating identical constants so specialization keys remain canonical)
     /// and returns a 1-based [`ConstValueId`] referencing it.
     pub fn push_evaluated_constant(&mut self, constant: EvaluatedConstant) -> ConstValueId {
+        if let Some(existing_index) = self
+            .evaluated_constants
+            .iter()
+            .position(|existing| existing == &constant)
+        {
+            let target = PreparedConstValue::EvaluatedRef {
+                index: existing_index as u32,
+            };
+            if let Some(existing_slot) = self
+                .const_values
+                .iter()
+                .position(|existing| *existing == target)
+            {
+                return ConstValueId::from_zero_based(existing_slot);
+            }
+            return self.push_const_value(target);
+        }
         let index = u32::try_from(self.evaluated_constants.len())
             .expect("evaluated constant index exceeds u32");
         self.evaluated_constants.push(constant);
@@ -597,6 +634,65 @@ impl PreparedSideTable {
             }
             _ => None,
         }
+    }
+
+    /// Compares two [`ConstValueId`]s for structural value equality, resolving
+    /// [`PreparedConstValue::EvaluatedRef`] entries through [`Self::evaluated_constants`].
+    pub fn const_values_equal(&self, left: ConstValueId, right: ConstValueId) -> bool {
+        if left == right {
+            return true;
+        }
+        match (self.const_value(left), self.const_value(right)) {
+            (
+                Some(PreparedConstValue::EvaluatedRef { index: left_idx }),
+                Some(PreparedConstValue::EvaluatedRef { index: right_idx }),
+            ) => {
+                self.evaluated_constants.get(left_idx as usize)
+                    == self.evaluated_constants.get(right_idx as usize)
+            }
+            (Some(left_val), Some(right_val)) => left_val == right_val,
+            _ => false,
+        }
+    }
+
+    /// Extracts the `element_index`-th scalar element from a composite encoded array
+    /// constant (`EvaluatedConstant::Encoded("array:[u:3,u:7]")`).
+    pub fn const_array_element(
+        &self,
+        value_id: ConstValueId,
+        element_index: usize,
+    ) -> Option<PreparedConstValue> {
+        let EvaluatedConstant::Encoded(encoded) = self.evaluated_constant(value_id)? else {
+            return None;
+        };
+        let inner = encoded.strip_prefix("array:[")?.strip_suffix(']')?;
+        let token = nth_top_level_csv_item(inner, element_index)?;
+        parse_encoded_prepared_const(token)
+    }
+
+    /// Extracts the named scalar field from a composite encoded record constant
+    /// (`EvaluatedConstant::Encoded("record:Configuration{minimum=u:7}")`).
+    pub fn const_record_field(
+        &self,
+        value_id: ConstValueId,
+        field_name: &str,
+    ) -> Option<PreparedConstValue> {
+        let EvaluatedConstant::Encoded(encoded) = self.evaluated_constant(value_id)? else {
+            return None;
+        };
+        let rest = encoded.strip_prefix("record:")?;
+        let open_brace = rest.find('{')?;
+        let inner = rest.get(open_brace + 1..)?.strip_suffix('}')?;
+        let mut cursor = 0usize;
+        while let Some((item, next_cursor)) = next_top_level_csv_item(inner, cursor) {
+            if let Some((key, value)) = item.split_once('=')
+                && key == field_name
+            {
+                return parse_encoded_prepared_const(value);
+            }
+            cursor = next_cursor;
+        }
+        None
     }
 
     /// Records or updates the evaluated constant bound to declaration `symbol_id` in O(1)
@@ -1325,6 +1421,74 @@ const fn hash_closed_call_key(key: (SpecId, u32)) -> usize {
     let mixed = (key.0.raw() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
         ^ (key.1 as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     (mixed ^ (mixed >> 30)) as usize
+}
+
+fn next_top_level_csv_item(text: &str, start: usize) -> Option<(&str, usize)> {
+    if start > text.len() || (start == text.len() && text.is_empty()) {
+        return None;
+    }
+    if start == text.len() {
+        return None;
+    }
+    let bytes = text.as_bytes();
+    let mut depth_bracket: usize = 0;
+    let mut depth_brace: usize = 0;
+    let mut index = start;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'[' => depth_bracket += 1,
+            b']' => depth_bracket = depth_bracket.saturating_sub(1),
+            b'{' => depth_brace += 1,
+            b'}' => depth_brace = depth_brace.saturating_sub(1),
+            b',' if depth_bracket == 0 && depth_brace == 0 => {
+                return Some((&text[start..index], index + 1));
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    Some((&text[start..], text.len()))
+}
+
+fn nth_top_level_csv_item(text: &str, target_index: usize) -> Option<&str> {
+    let mut cursor = 0usize;
+    let mut current = 0usize;
+    while let Some((item, next_cursor)) = next_top_level_csv_item(text, cursor) {
+        if current == target_index {
+            return Some(item);
+        }
+        current += 1;
+        cursor = next_cursor;
+    }
+    None
+}
+
+fn parse_encoded_prepared_const(token: &str) -> Option<PreparedConstValue> {
+    if let Some(rest) = token.strip_prefix("u:") {
+        return rest.parse::<u64>().ok().map(PreparedConstValue::Uint);
+    }
+    if let Some(rest) = token.strip_prefix("i:") {
+        return rest.parse::<i64>().ok().map(PreparedConstValue::Int);
+    }
+    if let Some(rest) = token.strip_prefix("b:") {
+        return match rest {
+            "true" => Some(PreparedConstValue::Bool(true)),
+            "false" => Some(PreparedConstValue::Bool(false)),
+            _ => None,
+        };
+    }
+    if let Some(rest) = token.strip_prefix("f:") {
+        return u64::from_str_radix(rest, 16)
+            .ok()
+            .map(PreparedConstValue::FloatBits);
+    }
+    if let Some(rest) = token.strip_prefix("c:") {
+        return rest
+            .parse::<u32>()
+            .ok()
+            .map(|symbol_id| PreparedConstValue::NullaryCase { symbol_id });
+    }
+    None
 }
 
 #[cfg(test)]
