@@ -51,6 +51,7 @@ public machine test_root_path_commits_the_installed_requirement()
     crashes? Trap
 {
     verify("machine f(b: @mutable Plan) { Build::bind(b, Slot, main); }", true, "bind", 0);
+    verify("machine f(b: @mutable Plan) { Build::bind(b, linux_x86_64 :: ProgramEntry, |app|::main); }", true, "bind", 0);
 }
 
 public machine test_runtime_description_uses_the_declared_type()
@@ -358,6 +359,25 @@ machine verify_pages(
                             check(typed.boundary_applications[(row.commit - 1) as u64].symbol == picked);
                             check(row.builder.generation == 1 && row.builder.arena_index > 0);
                             check(row.names.count > 0 && row.names.start.generation == 1);
+                            match row.route.kind != |side|::CALL_PRODUCT {
+                                true -> {
+                                    let at: u64 = row.root.source_span.span.start;
+                                    let end: u64 = row.root.source_span.span.end;
+                                    check(at < end && end <= entry.length);
+                                    check(|side|::name_equals(@symbols.names, |side|::lookup_name_id(@symbols.names, "bind"), @entry[at..end]));
+                                    match row.route.kind == |side|::CALL_ROOT_DESCRIPTION {
+                                        true -> check(row.root.implementation == 0 && |side|::name_equals(@typed.selection_names, row.root.slot, "Slot")),
+                                        false ->
+                                            match |side|::name_equals(@typed.selection_names, row.root.slot, "Slot") {
+                                                true -> check(|side|::name_equals(@typed.selection_names, row.root.implementation, "main")),
+                                                false ->
+                                                    check(|side|::name_equals(@typed.selection_names, row.root.slot, "linux_x86_64::ProgramEntry")
+                                                        && |side|::name_equals(@typed.selection_names, row.root.implementation, "|app|::main"))
+                                            }
+                                    };
+                                },
+                                false -> check(row.root.slot == 0 && row.root.implementation == 0)
+                            };
                             match row.route.kind {
                                 |side|::CALL_ROOT_PATH -> check(row.names.count == 2 && row.values.count == 0),
                                 |side|::CALL_ROOT_DESCRIPTION -> check(row.names.count == 1 && row.values.count == 1),
