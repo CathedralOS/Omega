@@ -54,6 +54,7 @@ public machine test_lattices_ptr_origins_and_local_store_invalidation()
     // resolve_ptr_deref_8 distinguishes PTR_ORIGIN_INCOMING (direct stack slot) from PTR_ORIGIN_INCOMING_DEREF.
     let ext_flags: [bool; 1] = [false];
     let safe_masks: [u64; 1] = [0u64];
+    let no_mutated_1: [|ess|::ParamMutatedMasks; 1] = [|ess|::empty_param_mutated_masks()];
     let no_qwords: [|ess|::LocalQwordEntry; 0] = [];
     let no_params: [|ess|::ParamLatticeEntry; 0] = [];
     let in_direct: [|ess|::ParamLatticeEntry; 1] = [|ess|::ParamLatticeEntry { active: true, function_index: 0u32, key_id: 0u32, lattice: c4 }];
@@ -63,6 +64,7 @@ public machine test_lattices_ptr_origins_and_local_store_invalidation()
         |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_INCOMING, id: 0u32, offset: 0u32 },
         @ext_flags[..],
         @safe_masks[..],
+        @no_mutated_1[..],
         @no_qwords[..],
         @no_params[..],
         @no_params[..],
@@ -78,6 +80,7 @@ public machine test_lattices_ptr_origins_and_local_store_invalidation()
         },
         @ext_flags[..],
         @safe_masks[..],
+        @no_mutated_1[..],
         @no_qwords[..],
         @no_params[..],
         @no_params[..],
@@ -327,11 +330,15 @@ public machine test_interprocedural_codec_fixpoint_and_external_guards()
     mutable incoming_direct_8: [|ess|::ParamLatticeEntry; 4] = [blank_param, blank_param, blank_param, blank_param];
     mutable incoming_deref_8: [|ess|::ParamLatticeEntry; 4] = [blank_param, blank_param, blank_param, blank_param];
 
+    let no_mut_0: |ess|::ParamMutatedMasks = |ess|::empty_param_mutated_masks();
+    let no_mutated_4: [|ess|::ParamMutatedMasks; 4] = [no_mut_0, no_mut_0, no_mut_0, no_mut_0];
+
     let rounds: u32 = |ess|::run_interprocedural_codec_fixpoint(
         @reg_transfers[..],
         @outgoing_transfers[..],
         @externally_callable[..],
         @local_safe_masks[..],
+        @no_mutated_4[..],
         @local_qwords[..],
         @mutable param_direct[..],
         @mutable param_deref_8[..],
@@ -351,6 +358,7 @@ public machine test_interprocedural_codec_fixpoint_and_external_guards()
         },
         @externally_callable[..],
         @local_safe_masks[..],
+        @no_mutated_4[..],
         @local_qwords[..],
         @param_direct[..],
         @param_deref_8[..],
@@ -371,6 +379,7 @@ public machine test_interprocedural_codec_fixpoint_and_external_guards()
         },
         @externally_callable[..],
         @local_safe_masks[..],
+        @no_mutated_4[..],
         @local_qwords[..],
         @param_direct[..],
         @param_deref_8[..],
@@ -388,6 +397,7 @@ public machine test_interprocedural_codec_fixpoint_and_external_guards()
         },
         @externally_callable[..],
         @local_safe_masks[..],
+        @no_mutated_4[..],
         @local_qwords[..],
         @param_direct[..],
         @param_deref_8[..],
@@ -409,6 +419,7 @@ public machine test_interprocedural_codec_fixpoint_and_external_guards()
         },
         @externally_callable[..],
         @local_safe_masks[..],
+        @no_mutated_4[..],
         @local_qwords[..],
         @param_direct[..],
         @param_deref_8[..],
@@ -595,6 +606,8 @@ public machine test_encoded_scalar_fail_closed_guards()
     // 6. Unknown QwordSource kind fails closed to Top.
     let ext2: [bool; 2] = [false, false];
     let safe2: [u64; 2] = [1u64, 1u64];
+    let no_mut_2_item: |ess|::ParamMutatedMasks = |ess|::empty_param_mutated_masks();
+    let no_mut2: [|ess|::ParamMutatedMasks; 2] = [no_mut_2_item, no_mut_2_item];
     let empty_params: [|ess|::ParamLatticeEntry; 0] = [];
     let unk_res: |ess|::ConstLattice = |ess|::resolve_qword_source(
         0u32,
@@ -606,6 +619,7 @@ public machine test_encoded_scalar_fail_closed_guards()
         },
         @ext2[..],
         @safe2[..],
+        @no_mut2[..],
         @entries[..],
         @empty_params[..],
         @empty_params[..],
@@ -676,11 +690,13 @@ public machine test_interprocedural_fixpoint_overflow_and_round_limit_fail_close
     let blank_origin: |ess|::PtrOrigin = |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_NONE, id: 0u32, offset: 0u32 };
     let empty_qwords: [|ess|::LocalQwordEntry; 0] = [];
     let empty_outgoing: [|ess|::OutgoingArgTransfer; 0] = [];
+    let no_mut: |ess|::ParamMutatedMasks = |ess|::empty_param_mutated_masks();
 
     // 1. Table capacity overflow in param_direct must poison all active entries to Top
     //    instead of silently dropping a second callee/view transfer.
     let ext_ov: [bool; 3] = [true, false, false];
     let safe_ov: [u64; 3] = [0u64, 0u64, 0u64];
+    let no_mut_ov: [|ess|::ParamMutatedMasks; 3] = [no_mut, no_mut, no_mut];
     let ov_transfers: [|ess|::DirectCallArgTransfer; 2] = [
         |ess|::DirectCallArgTransfer {
             caller_function: 0u32,
@@ -721,6 +737,7 @@ public machine test_interprocedural_fixpoint_overflow_and_round_limit_fail_close
         @empty_outgoing[..],
         @ext_ov[..],
         @safe_ov[..],
+        @no_mut_ov[..],
         @empty_qwords[..],
         @mutable tiny_direct[..],
         @mutable tiny_deref[..],
@@ -744,6 +761,18 @@ public machine test_interprocedural_fixpoint_overflow_and_round_limit_fail_close
         false
     ];
     let safe_chain: [u64; 10] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let no_mut_chain: [|ess|::ParamMutatedMasks; 10] = [
+        no_mut,
+        no_mut,
+        no_mut,
+        no_mut,
+        no_mut,
+        no_mut,
+        no_mut,
+        no_mut,
+        no_mut,
+        no_mut
+    ];
     let fwd_src: |ess|::QwordSource = |ess|::QwordSource {
         kind: |ess|::QWORD_SOURCE_ENTRY_DIRECT,
         primary_id: 1u32,
@@ -873,6 +902,7 @@ public machine test_interprocedural_fixpoint_overflow_and_round_limit_fail_close
         @empty_outgoing[..],
         @ext_chain[..],
         @safe_chain[..],
+        @no_mut_chain[..],
         @empty_qwords[..],
         @mutable chain_direct[..],
         @mutable chain_deref[..],
@@ -885,6 +915,7 @@ public machine test_interprocedural_fixpoint_overflow_and_round_limit_fail_close
         fwd_src,
         @ext_chain[..],
         @safe_chain[..],
+        @no_mut_chain[..],
         @empty_qwords[..],
         @chain_direct[..],
         @chain_deref[..],
@@ -893,4 +924,226 @@ public machine test_interprocedural_fixpoint_overflow_and_round_limit_fail_close
         |ess|::DEFAULT_RESOLVE_DEPTH
     );
     require_true(fn1_after.state == |ess|::LATTICE_TOP);
+}
+
+public machine test_pointer_escapes_and_mutated_param_descriptors_fail_closed()
+    satisfies EncodedScalarSpecializationTests::run
+    crashes? Trap
+{
+    // 1. Outgoing stack-argument pointer passes:
+    //    - site 100 uniquely matches internal callee 1 -> records LocalParamPassEdge(slot 0 -> (1, IncomingDeref(2))).
+    //    - site 200 is an unknown/external call site -> escapes local slot 1 immediately.
+    //    - site 300 is ambiguous (matches 2 direct calls) -> escapes local slot 2 immediately.
+    //    - site 400 is unmatched -> escapes EntryView(3).
+    //    - site 100 with nonzero-offset local pointer (&slot3 + 8) -> escapes local slot 3 immediately!
+    let direct_sites: [|ess|::DirectCallSite; 3] = [
+        |ess|::DirectCallSite { site_id: 100u64, callee_function: 1u32 },
+        |ess|::DirectCallSite { site_id: 300u64, callee_function: 1u32 },
+        |ess|::DirectCallSite { site_id: 300u64, callee_function: 2u32 }
+    ];
+    let unknown_sites: [u64; 1] = [200u64];
+    let outgoing_passes: [|ess|::OutgoingPtrPass; 5] = [
+        |ess|::OutgoingPtrPass {
+            site_id: 100u64,
+            argument_index: 2u32,
+            origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 0u32, offset: 0u32 }
+        },
+        |ess|::OutgoingPtrPass {
+            site_id: 200u64,
+            argument_index: 0u32,
+            origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 1u32, offset: 0u32 }
+        },
+        |ess|::OutgoingPtrPass {
+            site_id: 300u64,
+            argument_index: 0u32,
+            origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 2u32, offset: 0u32 }
+        },
+        |ess|::OutgoingPtrPass {
+            site_id: 400u64,
+            argument_index: 0u32,
+            origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_ENTRY_VIEW, id: 3u32, offset: 0u32 }
+        },
+        |ess|::OutgoingPtrPass {
+            site_id: 100u64,
+            argument_index: 3u32,
+            origin: |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_LOCAL, id: 3u32, offset: 8u32 }
+        }
+    ];
+    let blank_lpass: |ess|::LocalParamPassEdge = |ess|::LocalParamPassEdge {
+        function_index: 0u32,
+        slot_id: 0u32,
+        callee_function: 0u32,
+        callee_node: |ess|::ParamPtrNode { kind: |ess|::PARAM_NODE_ENTRY_VIEW, id: 0u32 }
+    };
+    let blank_pfwd: |ess|::ForwardedParamEdge = |ess|::ForwardedParamEdge {
+        caller_function: 0u32,
+        caller_node: |ess|::ParamPtrNode { kind: |ess|::PARAM_NODE_ENTRY_VIEW, id: 0u32 },
+        callee_function: 0u32,
+        callee_node: |ess|::ParamPtrNode { kind: |ess|::PARAM_NODE_ENTRY_VIEW, id: 0u32 }
+    };
+    mutable lpasses: [|ess|::LocalParamPassEdge; 4] = [blank_lpass, blank_lpass, blank_lpass, blank_lpass];
+    mutable pfwds: [|ess|::ForwardedParamEdge; 4] = [blank_pfwd, blank_pfwd, blank_pfwd, blank_pfwd];
+    let init_esc: |ess|::PtrEscapeState = |ess|::PtrEscapeState {
+        escaped_local_mask: 0u64,
+        param_mutated: |ess|::empty_param_mutated_masks(),
+        local_pass_count: 0u64,
+        param_forward_count: 0u64
+    };
+    let esc_after: |ess|::PtrEscapeState = |ess|::resolve_outgoing_ptr_passes(
+        0u32,
+        @outgoing_passes[..],
+        @direct_sites[..],
+        @unknown_sites[..],
+        init_esc,
+        @mutable lpasses[..],
+        @mutable pfwds[..]
+    );
+    // Only slot 0 was cleanly recorded; slots 1, 2, 3 escaped (bits 1,2,3 => 14); EntryView(3) mutated (bit 3 => 8).
+    require_true(esc_after.local_pass_count == 1u64);
+    require_true(lpasses[0u64].slot_id == 0u32 && lpasses[0u64].callee_function == 1u32 && lpasses[0u64].callee_node.kind == |ess|::PARAM_NODE_INCOMING_DEREF
+        && lpasses[0u64].callee_node.id == 2u32);
+    require_true(esc_after.escaped_local_mask == 14u64);
+    require_true(esc_after.param_mutated.entry_view == 8u64);
+
+    // 2. Passing `&incoming[p]` at offset 0 unconditionally marks IncomingDeref(p) mutated while forwarding IncomingDirect(p).
+    let esc_in: |ess|::PtrEscapeState = |ess|::record_direct_pass(
+        0u32,
+        |ess|::PtrOrigin { kind: |ess|::PTR_ORIGIN_INCOMING, id: 1u32, offset: 0u32 },
+        1u32,
+        |ess|::ParamPtrNode { kind: |ess|::PARAM_NODE_ENTRY_VIEW, id: 0u32 },
+        esc_after,
+        @mutable lpasses[..],
+        @mutable pfwds[..]
+    );
+    require_true((esc_in.param_mutated.incoming_deref & 2u64) != 0u64);
+    require_true((esc_in.param_mutated.incoming_direct & 2u64) == 0u64);
+    require_true(esc_in.param_forward_count == 1u64);
+
+    // 3. Incoming frame store & pointer store overlap mutation tracking.
+    let m_in_0: |ess|::ParamMutatedMasks = |ess|::record_incoming_frame_store_mutation(4u32, 0u32, 8u64, |ess|::empty_param_mutated_masks());
+    require_true((m_in_0.incoming_deref & 16u64) != 0u64 && (m_in_0.incoming_direct & 16u64) == 0u64);
+    let m_in_8: |ess|::ParamMutatedMasks = |ess|::record_incoming_frame_store_mutation(4u32, 8u32, 8u64, |ess|::empty_param_mutated_masks());
+    require_true((m_in_8.incoming_direct & 16u64) != 0u64 && (m_in_8.incoming_deref & 16u64) == 0u64);
+    // Pointer store through IncomingDeref(2) at offset 8 mutates IncomingDeref(2).
+    let m_deref: |ess|::ParamMutatedMasks = |ess|::record_ptr_store_mutation(
+        |ess|::PtrOrigin {
+            kind: |ess|::PTR_ORIGIN_INCOMING_DEREF,
+            id: 2u32,
+            offset: 0u32
+        },
+        8u32,
+        8u64,
+        |ess|::empty_param_mutated_masks()
+    );
+    require_true((m_deref.incoming_deref & 4u64) != 0u64);
+
+    // 4. Unified ParamPtrNode backward mutation propagation across EntryView / IncomingDirect / IncomingDeref
+    //    and local-slot safety check.
+    //    fn 0 passes slot 0 -> (fn 1, IncomingDeref(2)); fn 1 forwards IncomingDeref(2) -> (fn 2, EntryView(1));
+    //    fn 2 mutates EntryView(1) at offset 8 -> propagates back to fn 1 IncomingDeref(2) -> slot 0 becomes unsafe!
+    let fwd_chain: [|ess|::ForwardedParamEdge; 1] = [|ess|::ForwardedParamEdge { caller_function: 1u32, caller_node: |ess|::ParamPtrNode { kind: |ess|::PARAM_NODE_INCOMING_DEREF, id: 2u32 }, callee_function: 2u32, callee_node: |ess|::ParamPtrNode { kind: |ess|::PARAM_NODE_ENTRY_VIEW, id: 1u32 } }];
+    let fn2_mut: |ess|::ParamMutatedMasks = |ess|::mark_param_node_mutated(
+        |ess|::empty_param_mutated_masks(),
+        |ess|::ParamPtrNode { kind: |ess|::PARAM_NODE_ENTRY_VIEW, id: 1u32 }
+    );
+    mutable prop_masks: [|ess|::ParamMutatedMasks; 3] = [
+        |ess|::empty_param_mutated_masks(),
+        |ess|::empty_param_mutated_masks(),
+        fn2_mut
+    ];
+    |ess|::propagate_param_mutated_at_8(@fwd_chain[..], @mutable prop_masks[..]);
+    require_true(|ess|::is_param_node_mutated(@prop_masks[..], 1u32, |ess|::ParamPtrNode { kind: |ess|::PARAM_NODE_INCOMING_DEREF, id: 2u32 }));
+    // Slot 0 passed to (fn 1, IncomingDeref(2)) must now be unsafe; slot 4 (unpassed, unescaped) remains safe.
+    require_true(!|ess|::is_local_slot_safe_with_params(0u32, 0u32, esc_after.escaped_local_mask, @lpasses[..], @prop_masks[..]));
+    require_true(|ess|::is_local_slot_safe_with_params(0u32, 4u32, esc_after.escaped_local_mask, @lpasses[..], @prop_masks[..]));
+
+    // 5. resolve_qword_source poisons mutated EntryDeref8, IncomingDirect8, and IncomingDeref8 to Top,
+    //    even when caller-propagated lattice tables hold Known(4), while keeping unmutated EntryDirect Known.
+    let ext_3: [bool; 3] = [false, false, false];
+    let safe_3: [u64; 3] = [0u64, 0u64, 0u64];
+    let empty_q: [|ess|::LocalQwordEntry; 0] = [];
+    let c4: |ess|::ConstLattice = |ess|::const_known(4u64);
+    let p_direct: [|ess|::ParamLatticeEntry; 1] = [|ess|::ParamLatticeEntry { active: true, function_index: 2u32, key_id: 1u32, lattice: c4 }];
+    let p_deref: [|ess|::ParamLatticeEntry; 1] = [|ess|::ParamLatticeEntry { active: true, function_index: 2u32, key_id: 1u32, lattice: c4 }];
+    let in_dir: [|ess|::ParamLatticeEntry; 1] = [|ess|::ParamLatticeEntry { active: true, function_index: 1u32, key_id: 2u32, lattice: c4 }];
+    let in_deref: [|ess|::ParamLatticeEntry; 1] = [|ess|::ParamLatticeEntry { active: true, function_index: 1u32, key_id: 2u32, lattice: c4 }];
+
+    // Mutated fn 2 EntryDeref8(1) -> Top; unmutated fn 2 EntryDirect(1) -> Known(4).
+    let r_ed8: |ess|::ConstLattice = |ess|::resolve_qword_source(
+        2u32,
+        |ess|::QwordSource {
+            kind: |ess|::QWORD_SOURCE_ENTRY_DEREF_8,
+            primary_id: 1u32,
+            offset: 0u32,
+            const_value: 0u64
+        },
+        @ext_3[..],
+        @safe_3[..],
+        @prop_masks[..],
+        @empty_q[..],
+        @p_direct[..],
+        @p_deref[..],
+        @in_dir[..],
+        @in_deref[..],
+        |ess|::DEFAULT_RESOLVE_DEPTH
+    );
+    let r_edir: |ess|::ConstLattice = |ess|::resolve_qword_source(
+        2u32,
+        |ess|::QwordSource {
+            kind: |ess|::QWORD_SOURCE_ENTRY_DIRECT,
+            primary_id: 1u32,
+            offset: 0u32,
+            const_value: 0u64
+        },
+        @ext_3[..],
+        @safe_3[..],
+        @prop_masks[..],
+        @empty_q[..],
+        @p_direct[..],
+        @p_deref[..],
+        @in_dir[..],
+        @in_deref[..],
+        |ess|::DEFAULT_RESOLVE_DEPTH
+    );
+    // Mutated fn 1 IncomingDeref8(2) -> Top; unmutated fn 1 IncomingDirect8(2) -> Known(4).
+    let r_ideref8: |ess|::ConstLattice = |ess|::resolve_qword_source(
+        1u32,
+        |ess|::QwordSource {
+            kind: |ess|::QWORD_SOURCE_INCOMING_DEREF_8,
+            primary_id: 2u32,
+            offset: 0u32,
+            const_value: 0u64
+        },
+        @ext_3[..],
+        @safe_3[..],
+        @prop_masks[..],
+        @empty_q[..],
+        @p_direct[..],
+        @p_deref[..],
+        @in_dir[..],
+        @in_deref[..],
+        |ess|::DEFAULT_RESOLVE_DEPTH
+    );
+    let r_idir8: |ess|::ConstLattice = |ess|::resolve_qword_source(
+        1u32,
+        |ess|::QwordSource {
+            kind: |ess|::QWORD_SOURCE_INCOMING_DIRECT_8,
+            primary_id: 2u32,
+            offset: 0u32,
+            const_value: 0u64
+        },
+        @ext_3[..],
+        @safe_3[..],
+        @prop_masks[..],
+        @empty_q[..],
+        @p_direct[..],
+        @p_deref[..],
+        @in_dir[..],
+        @in_deref[..],
+        |ess|::DEFAULT_RESOLVE_DEPTH
+    );
+    require_true(r_ed8.state == |ess|::LATTICE_TOP);
+    require_true(|ess|::const_lattice_equal(r_edir, c4));
+    require_true(r_ideref8.state == |ess|::LATTICE_TOP);
+    require_true(|ess|::const_lattice_equal(r_idir8, c4));
 }
