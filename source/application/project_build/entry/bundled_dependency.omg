@@ -1,0 +1,101 @@
+// Resolve a returned Build's dependency against the installed library
+// snapshot. Acquiring the source leaves the registration unprepared until
+// a child Build returns the requested package and the coordinator joins it.
+use dependency_requests.omg as requests;
+use {build_host_requests}/registrations.omg;
+use {pm_bundled_build_store}/catalog.omg;
+use {pm_bundled_build_store}/member.omg;
+use {wire}/record_views.omg as views;
+
+// name and alias refer to the issuing host's text. The entry and member
+// rows refer to bytes in the original library capture.
+public data Selection [copy] {
+    case InvalidRegistration;
+    case InvalidRequest;
+    case OtherSource;
+    case Refused(reason: |member|::Result);
+    case MissingEntry;
+    case Captured(slot: u64, name: |views|::FieldSpan, alias: |views|::FieldSpan, directory: u64, count: u64, content: [u8; 32], entry: |member|::EntryPath);
+}
+
+public machine acquire(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    ordinal: u64,
+    library: @[u8; 32],
+    bytes: @[u8],
+    entries: @[|member|::Entry],
+    limits: |member|::Limits,
+    scratch: @mutable [|catalog|::Entry],
+    output: @mutable [|member|::Entry]
+) -> Selection {
+    let slot: u64 = registration_slot(host, identity, structural_type, ordinal);
+    transition slot < host.dependencies.length {
+        false -> Selection::InvalidRegistration,
+        true -> {
+            let row: |requests|::Dependency = host.dependencies[slot];
+            let start: u64 = row.locator.offset;
+            let size: u64 = row.locator.length;
+            transition {
+                row.source in |requests|::Source::Unknown -> Selection::InvalidRequest,
+                !(row.source in |requests|::Source::Bundled) -> Selection::OtherSource,
+                row.revision.length != 0 || row.package_name.length != 0 -> Selection::InvalidRequest,
+                row.alias.offset > start || row.alias.length != start - row.alias.offset -> Selection::InvalidRequest,
+                host.used > host.text.length || start > host.used || size == 0 || size > host.used - start -> Selection::InvalidRequest,
+                _ -> {
+                    let name: @[u8] = @host.text[start..start + size];
+                    let result: |member|::Result = |member|::acquire(library, bytes, entries, name, limits, scratch, output);
+                    selection(row, slot, result)
+                }
+            }
+        }
+    }
+}
+
+machine registration_slot(
+    host: @|requests|::Host,
+    identity: u64,
+    structural_type: u64,
+    ordinal: u64
+) -> u64 {
+    let missing: u64 = host.dependencies.length;
+    let registered: |registrations|::Lookup = |registrations|::lookup(@host.registrations, @host.issued[..], identity, structural_type);
+    match registered {
+        |registrations|::Lookup::Unknown -> missing,
+        |registrations|::Lookup::Registered { slot, dependency,.. } -> {
+            match {
+                !(dependency.purpose in |registrations|::Purpose::Product) || dependency.request_ordinal != ordinal -> missing,
+                ordinal >= host.registrations.product_count || host.registrations.product_count > host.registrations.count -> missing,
+                _ -> slot
+            }
+        }
+    }
+}
+
+machine selection(
+    row: |requests|::Dependency,
+    slot: u64,
+    result: |member|::Result
+) -> Selection {
+    let alias: |views|::FieldSpan = match row.alias.length == 0 {
+        true -> row.locator,
+        false -> row.alias
+    };
+    match result {
+        |member|::Result::Acquired { directory, count, content, entry,.. } ->
+            match entry {
+                |member|::EntryPath::Missing -> Selection::MissingEntry,
+                _ -> Selection::Captured {
+                        slot: slot,
+                        name: row.locator,
+                        alias: alias,
+                        directory: directory,
+                        count: count,
+                        content: content,
+                        entry: entry
+                    }
+            },
+        _ -> Selection::Refused { reason: result }
+    }
+}

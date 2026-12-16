@@ -1,0 +1,143 @@
+use bundled_dependency.omg as bundled;
+use dependency_requests.omg as requests;
+use {build_host_requests}/activation_handles.omg as handles;
+use {build_host_requests}/registrations.omg;
+use {pm_bundled_build_store}/catalog.omg;
+use {pm_bundled_build_store}/member.omg;
+use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as tree;
+use {wire}/codec_bytes.omg as codec;
+use {wire}/record_views.omg as views;
+
+public trait BundledRequestTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine check(
+    ok: bool
+)
+    crashes? Trap
+{
+    transition ok {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine issue(
+    host: @mutable |requests|::Host
+) -> |handles|::MintedMarker
+    crashes? Trap
+{
+    host.registrations.owner.activation_id = 41;
+    let marker: |handles|::MintedMarker = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 17);
+    let saved: |codec|::WriteResult = |codec|::write_bytes(@mutable host.text[..], 0, "iosystem");
+    check(marker.status == |handles|::HANDLE_OK && saved.ok);
+    host.used = saved.next_pos;
+    host.dependencies[0] = |requests|::Dependency {
+        source: |requests|::Source::Bundled,
+        alias: |views|::FieldSpan { offset: 0, length: 2 },
+        locator: |views|::FieldSpan { offset: 2, length: 6 },
+        ..
+    };
+    marker
+}
+
+machine select(
+    host: @|requests|::Host,
+    marker: |handles|::MintedMarker,
+    ordinal: u64,
+    changed: bool
+) -> |bundled|::Selection {
+    let bytes: @[u8] = "kitkit/build.omgplanpackages.tsvsystem\tkit\n";
+    mutable rows: [|member|::Entry; 3];
+    rows[0] = |member|::Entry { start: 0, end: 3, directory: true, .. };
+    rows[1] = |member|::Entry { start: 3, end: 16, body: 16, limit: 20, .. };
+    rows[2] = |member|::Entry { start: 20, end: 32, body: 32, limit: 43, .. };
+    mutable state: |tree|::TreeIdentity;
+    |tree|::begin(@mutable state, 3);
+    |tree|::add_directory(@mutable state, "kit");
+    |tree|::add_file(@mutable state, "kit/build.omg", false, "plan");
+    |tree|::add_file(@mutable state, "packages.tsv", false, "system\tkit\n");
+    let library: [u8; 32] = |tree|::finish(@state);
+    rows[1].executable = changed;
+    mutable scratch: [|catalog|::Entry; 1];
+    mutable output: [|member|::Entry; 1];
+    let limits: |member|::Limits = |member|::Limits { entries: 1, bytes: 4, depth: 1 };
+    |bundled|::acquire(
+        host,
+        marker.opaque_identity,
+        marker.structural_type,
+        ordinal,
+        @library,
+        bytes,
+        @rows[..],
+        limits,
+        @mutable scratch[..],
+        @mutable output[..]
+    )
+}
+
+machine test_acquisition_uses_the_issued_name_and_preserves_the_alias()
+    satisfies BundledRequestTests::run
+    crashes? Trap
+{
+    mutable host: |requests|::Host;
+    let marker: |handles|::MintedMarker = issue(@mutable host);
+    match select(@host, marker, 0, false) {
+        |bundled|::Selection::Captured { slot, name, alias, directory, count, entry,.. } -> {
+            check(slot == 0 && directory == 0 && count == 1);
+            check(|views|::view_bytes_equal(@host.text[..], name, "system"));
+            check(|views|::view_bytes_equal(@host.text[..], alias, "io"));
+            match entry {
+                |member|::EntryPath::Build { file } -> {
+                    check(file.body == 16 && file.limit == 20);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    host.dependencies[0].alias = |views|::FieldSpan { offset: 2, length: 0 };
+    match select(@host, marker, 0, false) {
+        |bundled|::Selection::Captured { alias,.. } -> {
+            check(|views|::view_bytes_equal(@host.text[..], alias, "system"));
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(!host.issued[0].prepared && !host.registrations.awaiting.found);
+}
+
+machine test_refuse_stale_foreign_or_truncated_dependency_inputs()
+    satisfies BundledRequestTests::run
+    crashes? Trap
+{
+    mutable host: |requests|::Host;
+    let marker: |handles|::MintedMarker = issue(@mutable host);
+    check(select(@host, marker, 1, false) in |bundled|::Selection::InvalidRegistration);
+    match select(@host, marker, 0, true) {
+        |bundled|::Selection::Refused { reason } -> {
+            check(reason in |member|::Result::InvalidLibrary);
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    host.dependencies[0].source = |requests|::Source::Path;
+    check(select(@host, marker, 0, false) in |bundled|::Selection::OtherSource);
+    host.dependencies[0].source = |requests|::Source::Bundled;
+    host.used = 7;
+    check(select(@host, marker, 0, false) in |bundled|::Selection::InvalidRequest);
+    host.used = 8;
+    host.registrations.owner.activation_id = 42;
+    check(select(@host, marker, 0, false) in |bundled|::Selection::InvalidRegistration);
+    check(!host.issued[0].prepared);
+}
