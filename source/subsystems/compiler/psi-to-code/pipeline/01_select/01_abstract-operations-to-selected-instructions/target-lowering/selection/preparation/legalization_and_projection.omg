@@ -261,24 +261,27 @@ public machine project_arithmetic_operation(
         wrapping_div && physical_trapping_carrier(scalar.sign, scalar.bits) == CARRIER_NONE ->
             ProjectionStatus { error_code: PROJECTION_ERR_INVALID_CARRIER_OR_TYPE, .. },
         !needs -> ProjectionStatus { ok: true, error_code: PROJECTION_OK, .. },
-        _ -> {
-            let lookup: |proof|::ObligationLookup = |proof|::retained_fact(
-                facts,
-                machine_identifier,
-                |proof|::OWNER_OPERATION,
-                psi_operation,
-                arithmetic.obligation
-            );
-            match lookup.found {
-                true -> ProjectionStatus {
-                        ok: true,
-                        error_code: PROJECTION_OK,
-                        accepted_fact: lookup.identity,
-                        ..
-                    },
-                false -> ProjectionStatus { error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT, .. }
-            }
-        }
+        _ -> project_operation_obligation(facts, machine_identifier, psi_operation, arithmetic.obligation)
+    }
+}
+
+// Arithmetic and shifts refer to the original machine-local operation,
+// even when lowering inserts auxiliary operations before it.
+public machine project_operation_obligation(
+    facts: @[|proof|::AcceptedObligationFactRecord],
+    machine_identifier: u64,
+    psi_operation: u64,
+    obligation: u64
+) -> ProjectionStatus {
+    let lookup: |proof|::ObligationLookup = |proof|::retained_fact(facts, machine_identifier, |proof|::OWNER_OPERATION, psi_operation, obligation);
+    match lookup.found {
+        true -> ProjectionStatus {
+                ok: true,
+                error_code: PROJECTION_OK,
+                accepted_fact: lookup.identity,
+                ..
+            },
+        false -> ProjectionStatus { error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT, .. }
     }
 }
 

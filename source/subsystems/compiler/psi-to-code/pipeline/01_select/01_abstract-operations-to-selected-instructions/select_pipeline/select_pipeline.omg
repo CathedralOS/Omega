@@ -3,6 +3,8 @@
 // and `slp_vectorize` to lower `representations/abstract-operations` into
 // `representations/selected-instructions` for register targets.
 
+use {backend_target_lowering_preparation}/legalization_and_projection.omg as legal;
+use {backend_target_lowering_preparation}/native_geometry_and_bindings.omg as geometry;
 use {operation_operands}/integer_arithmetic.omg as integer;
 use {target_vocabulary}/arithmetic.omg;
 use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith_policy;
@@ -23,6 +25,7 @@ const MAX_TRACKED_VREGS: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS;
 const X86_IMM32_MAX: u64 = 2147483647u64;
 
 data BlockSelectionState {
+    machine_id: u64;
     // Zero means unused, one-based slot means used only there, and
     // MAX_ABSTRACT_BLOCKS + 1 means used in more than one block.
     use_owner: [u64; MAX_TRACKED_VREGS];
@@ -379,6 +382,46 @@ machine valid_integer_operands(
     arithmetic_valid && |integer|::shift_policy_valid(shift) && site_valid
 }
 
+machine project_integer(
+    operation: @|abstract_ir|::AbstractOperationEntry,
+    machine_id: u64,
+    facts: @|abstract_ir|::OperationFacts
+) -> u32 {
+    let count: u64 = facts.count;
+    transition {
+        count > facts.rows.length -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
+        operation.operation_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC -> {
+            let ty: u8 = operation.result_scalar_type;
+            let scalar: |geometry|::ClosedScalarEntry = |geometry|::ClosedScalarEntry {
+                kind: |geometry|::SCALAR_KIND_INTEGER,
+                sign: match |abstract_ir|::signed_integer(ty) {
+                    true -> |geometry|::INTEGER_SIGN_SIGNED,
+                    false -> |geometry|::INTEGER_SIGN_UNSIGNED
+                },
+                bits: |abstract_ir|::integer_bits(ty)
+            };
+            let projected: |legal|::ProjectionStatus = |legal|::project_arithmetic_operation(
+                operation.arithmetic,
+                scalar,
+                @facts.rows[..count],
+                machine_id,
+                operation.psi_operation
+            );
+            match {
+                projected.ok -> |selected_ir|::SELECT_OK,
+                projected.error_code == |legal|::PROJECTION_ERR_MISSING_OBLIGATION_FACT -> |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION,
+                _ -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP
+            }
+        },
+        operation.shift.kind == |integer|::SHIFT_POLICY_EXACT ->
+            match |legal|::project_operation_obligation(@facts.rows[..count], machine_id, operation.psi_operation, operation.shift.obligation).ok {
+                true -> |selected_ir|::SELECT_OK,
+                false -> |selected_ir|::SELECT_REFUSAL_MISSING_OBLIGATION
+            },
+        _ -> |selected_ir|::SELECT_OK
+    }
+}
+
 // Validate the count in its own source type before reducing it to
 // the value width. For signed counts the negative endpoint is inclusive.
 machine count_fits(
@@ -566,9 +609,13 @@ machine select_single_operation(
     let operation: |abstract_ir|::AbstractOperationEntry = abstract_program.operations[operation_index];
     let target_arch: u8 = abstract_program.target_arch;
     let imm_arch: u8 = to_imm_fold_arch(target_arch);
+    let projection: u32 = match valid_integer_operands(@operation) {
+        true -> project_integer(@operation, state.machine_id, @abstract_program.facts),
+        false -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP
+    };
     match {
         !register_class_valid(operation.register_class) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
-        !valid_integer_operands(@operation) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
+        projection != |selected_ir|::SELECT_OK -> record_select_refusal(out_selected, projection, operation_index),
         operation.operation_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER ->
             select_trapping_integer(@operation, target_arch, block_id, operation_index, state, out_selected),
         _ -> {
@@ -1955,6 +2002,7 @@ machine select_functions_loop(
                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_FUNCTION_TABLE, function_cursor),
                         true -> {
                             init_block_state(state, fn_entry.parameter_count);
+                            state.machine_id = fn_entry.row.machine_id;
                             collect_use_owners(abstract_program, state, blocks_start, blocks_start + blocks_len);
                             let block_status: u32 = select_function_blocks_loop(
                                 abstract_program,

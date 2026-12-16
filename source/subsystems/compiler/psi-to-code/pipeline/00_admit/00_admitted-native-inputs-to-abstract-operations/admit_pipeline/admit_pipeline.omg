@@ -3,6 +3,7 @@
 // `calling-policy-selection`, `machine-and-scalar-lowering`, `storage-lowering`,
 // `abstract-lowering`, `target-supply`) into `representations/abstract-operations`.
 
+use {native_optimization_unit}/proof_and_graph.omg as proof;
 use {function_identity}/function_identity.omg as fi;
 use {target_vocabulary}/publication.omg;
 use {operation_operands}/integer_arithmetic.omg as integer;
@@ -66,6 +67,7 @@ machine record_refusal(
     out_program.function_count = 0u64;
     out_program.block_count = 0u64;
     out_program.operation_count = 0u64;
+    out_program.facts.count = 0;
     refusal_code
 }
 
@@ -337,7 +339,46 @@ machine lower_operation_entry(
     }
 }
 
+machine retain_operation_fact(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    machine_id: u64,
+    index: u64,
+    facts: @mutable |abstract_ir|::OperationFacts
+) -> bool
+    requires index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+{
+    let obligation: u64 = input.operations[index].obligation;
+    let dest: u64 = facts.count;
+    transition {
+        obligation == 0 -> true,
+        dest >= facts.rows.length || machine_id == 0 -> false,
+        _ ->
+            match input.entry {
+                |abstract_ir|::EntryInput::Declared { .. } -> false,
+                |abstract_ir|::EntryInput::Published { entry } -> {
+                    let evidence: |abstract_ir|::IntegerEvidence = input.evidence[index];
+                    let fact: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(
+                        entry.terminal,
+                        evidence.proof_bundle_fp,
+                        machine_id,
+                        input.operations[index].psi_operation,
+                        obligation
+                    );
+                    match |proof|::bytes32_eq(evidence.identity, fact.identity) {
+                        false -> false,
+                        true -> {
+                            facts.rows[dest] = fact;
+                            facts.count = dest + 1;
+                            true
+                        }
+                    }
+                }
+            }
+    }
+}
+
 machine lower_block_operations_loop(
+    machine_id: u64,
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     operation_cursor: u64,
     operation_end: u64,
@@ -349,9 +390,11 @@ machine lower_block_operations_loop(
     transition operation_cursor < operation_end {
         true -> {
             let status: u32 = lower_operation_entry(input, operation_cursor, out_program);
-            match status != |abstract_ir|::ADMIT_OK {
-                true -> status,
-                false -> lower_block_operations_loop(input, operation_cursor + 1u64, operation_end, out_program)
+            transition {
+                status != |abstract_ir|::ADMIT_OK -> status,
+                !retain_operation_fact(input, machine_id, operation_cursor, @mutable out_program.facts) ->
+                    record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_OBLIGATION, operation_cursor),
+                _ -> lower_block_operations_loop(machine_id, input, operation_cursor + 1u64, operation_end, out_program)
             }
         },
         false -> |abstract_ir|::ADMIT_OK
@@ -517,6 +560,7 @@ machine validate_and_lower_terminator(
 }
 
 machine lower_function_blocks_loop(
+    machine_id: u64,
     index: @BlockIndex,
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_result_kind: u8,
@@ -542,7 +586,7 @@ machine lower_function_blocks_loop(
             transition ops_start <= total_op_count && ops_len <= total_op_count - ops_start {
                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, block_cursor),
                 true -> {
-                    let ops_status: u32 = lower_block_operations_loop(input, ops_start, ops_start + ops_len, out_program);
+                    let ops_status: u32 = lower_block_operations_loop(machine_id, input, ops_start, ops_start + ops_len, out_program);
                     match ops_status != |abstract_ir|::ADMIT_OK {
                         true -> ops_status,
                         false -> {
@@ -571,6 +615,7 @@ machine lower_function_blocks_loop(
                                 true -> term_status,
                                 false ->
                                     lower_function_blocks_loop(
+                                        machine_id,
                                         index,
                                         input,
                                         function_result_kind,
@@ -627,6 +672,7 @@ machine lower_functions_loop(
                                         true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, function_cursor),
                                         false -> {
                                             let block_status: u32 = lower_function_blocks_loop(
+                                                function_input.machine_id,
                                                 @index,
                                                 input,
                                                 function_input.result_kind,
@@ -782,6 +828,7 @@ machine admit_entry(
     policy_arch: u8,
     out_program: @mutable |abstract_ir|::AbstractOperationProgram
 ) -> u32 {
+    out_program.facts.count = 0;
     match input.entry {
         |abstract_ir|::EntryInput::Declared { custody, policy } -> resolve_declaration(custody, policy, input.target_arch, policy_arch, out_program),
         |abstract_ir|::EntryInput::Published { entry } -> {
@@ -826,9 +873,13 @@ public machine admit_native_inputs_to_abstract_operations(
                 true -> status,
                 false -> {
                     let functions: u32 = lower_functions_loop(input, scope_arch, 0, function_limit, block_limit, operation_limit, out_program);
-                    match functions == |abstract_ir|::ADMIT_OK {
-                        false -> functions,
-                        true -> {
+                    let count: u64 = out_program.facts.count;
+                    transition {
+                        functions != |abstract_ir|::ADMIT_OK -> functions,
+                        count > out_program.facts.rows.length -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, count),
+                        |proof|::order_accepted_facts(@mutable out_program.facts.rows[..count]) != |proof|::ATTACH_OK ->
+                            record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_OBLIGATION, input.entry_machine_id),
+                        _ -> {
                             out_program.admitted = true;
                             out_program.refusal_code = |abstract_ir|::ADMIT_OK;
                             out_program.refusal_site = 0;

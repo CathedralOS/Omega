@@ -1,3 +1,7 @@
+use {function_identity}/function_identity.omg as fi;
+use {native_optimization_unit}/proof_and_graph.omg as proof;
+use {target_vocabulary}/publication.omg;
+use {operation_operands}/integer_arithmetic.omg as integer;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use front_half_pipeline.omg as driver;
@@ -419,6 +423,53 @@ public machine test_positive_scalar_arithmetic_and_bitwise_for_x86_64_and_aarch6
     require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_MUL_ADD_SHIFTED));
     require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_ZEXT_U8));
     require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_SHIFTED_ALU_RR));
+}
+
+public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
+    bufs: @mutable FrontHalfTestBufs
+)
+    satisfies FrontHalfPipelineTests::run
+    crashes? Trap
+{
+    seed_shifted_alu_and_logical_imm_program(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_AARCH64);
+    mutable entry: |publication|::PublishedEntry = |publication|::PublishedEntry { target_profile: 2, .. };
+    entry.terminal = |fi|::TerminalPsiIdentity { vocabulary_marker: 143, .. };
+    entry.terminal.program_fingerprint[31] = 91;
+    bufs.input_program.entry = |abstract_ir|::EntryInput::Published { entry: entry };
+    // Both sites have the same low word, in descending order in the source.
+    mutable bundle: [u8; 32];
+    bundle[31] = 87;
+    let shift: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(entry.terminal, bundle, 1, 4294967303, 83);
+    let add: |proof|::AcceptedObligationFactRecord = |proof|::checked_integer_fact(entry.terminal, bundle, 1, 7, 4294967379);
+    bufs.input_program.operations[0].psi_operation = shift.owner_id;
+    bufs.input_program.operations[0].overflow_policy = |integer|::SHIFT_POLICY_EXACT;
+    bufs.input_program.operations[0].obligation = shift.obligation;
+    bufs.input_program.evidence[0] = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: shift.identity };
+    bufs.input_program.operations[1].psi_operation = add.owner_id;
+    bufs.input_program.operations[1].overflow_policy = |integer|::OVERFLOW_EXACT;
+    bufs.input_program.operations[1].obligation = add.obligation;
+    bufs.input_program.evidence[1] = |abstract_ir|::IntegerEvidence { proof_bundle_fp: bundle, identity: add.identity };
+    let result: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(result.admitted && result.shifted_alu_fusions == 1);
+    require_ok(bufs.abstract_program.facts.count == 2);
+    require_ok(|proof|::bytes32_eq(bufs.abstract_program.facts.rows[0].identity, add.identity));
+    require_ok(|proof|::bytes32_eq(bufs.abstract_program.facts.rows[1].identity, shift.identity));
+    require_ok(|selected_ir|::selected_program_has_opcode(@bufs.selected_program, |selected_ir|::SEL_OP_SHIFTED_ALU_RR));
+
+    bufs.input_program.evidence[0].identity = add.identity;
+    bufs.input_program.evidence[1].identity = shift.identity;
+    let swapped: |driver|::FrontHalfPipelineResult = |driver|::run_front_half_pipeline(
+        @bufs.input_program,
+        @mutable bufs.abstract_program,
+        @mutable bufs.selected_program
+    );
+    require_ok(!swapped.admitted && swapped.failed_stage == |driver|::FRONT_HALF_STAGE_ADMIT);
+    require_ok(swapped.status_code == |abstract_ir|::ADMIT_REFUSAL_OBLIGATION && swapped.refusal_site == 0);
+    require_ok(bufs.abstract_program.facts.count == 0 && !bufs.selected_program.admitted);
 }
 
 public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
