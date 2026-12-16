@@ -34,6 +34,7 @@ struct ClauseScope<'a> {
     spec_type_args: &'a [u32],
     formal_names: Vec<String>,
     formal_types: Vec<ValueType>,
+    formal_domains: Vec<Option<String>>,
     formal_values: Vec<Option<ValueId>>,
     formal_places: Vec<Option<PlaceId>>,
     formal_is_borrowed: Vec<bool>,
@@ -45,6 +46,7 @@ struct ClauseScope<'a> {
         Vec<CanonicalStructuralPathSegment>,
         StructuralTypeId,
     )>,
+    self_data_definition: Option<&'a DataDefinition>,
     self_scalar: Option<(ScalarTerm, ScalarType)>,
     const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
     composite_const_bindings: Vec<(String, prepared_source::side_table::ConstValueId)>,
@@ -69,6 +71,7 @@ impl<'a> ClauseScope<'a> {
     ) -> Self {
         let mut formal_names = Vec::with_capacity(signature.parameters.len());
         let mut formal_types = signature.parameters.clone();
+        let mut formal_domains = Vec::with_capacity(signature.parameters.len());
         let mut result_policy_from_syntax = None;
         if let Some(state_node) = state {
             for (position, &param_handle) in context
@@ -80,6 +83,8 @@ impl<'a> ClauseScope<'a> {
             {
                 let param = context.syntax.items.state_parameter(param_handle);
                 formal_names.push(param.name.as_str(context.syntax).to_owned());
+                formal_domains
+                    .push(context.semantic_domain_for_type_reference(param.type_reference));
                 if let Some(ValueType::Scalar(_, qual)) = formal_types.get_mut(position)
                     && qual.policy.is_none()
                     && let Some(policy) = super::declarations::policy_for_type_reference_qualified(
@@ -151,6 +156,7 @@ impl<'a> ClauseScope<'a> {
             spec_type_args,
             formal_names,
             formal_types,
+            formal_domains,
             formal_values,
             formal_places,
             formal_is_borrowed,
@@ -158,6 +164,7 @@ impl<'a> ClauseScope<'a> {
             result_policy: result_policy.or(result_policy_from_syntax),
             result_place,
             self_structural: None,
+            self_data_definition: None,
             self_scalar: None,
             const_bindings: Vec::new(),
             composite_const_bindings: Vec::new(),
@@ -212,6 +219,7 @@ impl<'a> ClauseScope<'a> {
             spec_type_args,
             formal_names: Vec::new(),
             formal_types: Vec::new(),
+            formal_domains: Vec::new(),
             formal_values: Vec::new(),
             formal_places: Vec::new(),
             formal_is_borrowed: Vec::new(),
@@ -223,6 +231,7 @@ impl<'a> ClauseScope<'a> {
                 Vec::new(),
                 record_id,
             )),
+            self_data_definition: None,
             self_scalar: None,
             const_bindings: Vec::new(),
             composite_const_bindings: Vec::new(),
@@ -248,6 +257,7 @@ impl<'a> ClauseScope<'a> {
             spec_type_args,
             formal_names: Vec::new(),
             formal_types: Vec::new(),
+            formal_domains: Vec::new(),
             formal_values: Vec::new(),
             formal_places: Vec::new(),
             formal_is_borrowed: Vec::new(),
@@ -255,6 +265,7 @@ impl<'a> ClauseScope<'a> {
             result_policy: None,
             result_place: None,
             self_structural: None,
+            self_data_definition: None,
             self_scalar: Some((
                 ScalarTerm::value(ValueId::new(1).expect("val1"), scalar_type),
                 scalar_type,
@@ -887,6 +898,7 @@ pub(crate) fn lower_data_requires(
         .proof_facts(definition.requires_facts)
         .to_vec();
     let mut scope = ClauseScope::for_data_record(machine_id, spec_type_args, record_id);
+    scope.self_data_definition = Some(definition);
     scope.const_bindings.extend(const_bindings_from_type_params(
         context,
         definition.type_parameters,
@@ -5653,6 +5665,131 @@ fn resolve_inline_callable_body(
     Some((params, body_expr))
 }
 
+fn carrier_name_for_type_reference(
+    context: &SideTableContext<'_>,
+    mut type_reference: syntax_trees::types::TypeReferenceHandle,
+) -> Option<String> {
+    while type_reference.is_valid() {
+        match context
+            .syntax
+            .type_references
+            .type_reference(type_reference)
+        {
+            syntax_trees::types::TypeReferenceNode::Reference { referee, .. } => {
+                type_reference = *referee;
+            }
+            syntax_trees::types::TypeReferenceNode::Constrained { base_type, .. } => {
+                type_reference = *base_type;
+            }
+            syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                let raw = ident.as_str(context.syntax);
+                return Some(raw.rsplit("::").next().unwrap_or(raw).to_owned());
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn inlined_argument_semantic_domain(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    expr_handle: ExpressionHandle,
+) -> Option<String> {
+    match context.syntax.expressions.expression(expr_handle) {
+        ExpressionNode::Cast(cast) => {
+            if !cast.semantic_domain.is_empty()
+                && matches!(
+                    cast.form,
+                    language_core::cast_form::CastForm::Entry(entry)
+                        if entry.kind == language_core::cast_form::CastEntryKind::Add
+                )
+            {
+                let raw = context
+                    .syntax
+                    .expressions
+                    .identifier_path_members(cast.semantic_domain)
+                    .last()
+                    .map(|ident| ident.as_str(context.syntax))
+                    .unwrap_or("");
+                let leaf = raw.rsplit("::").next().unwrap_or(raw);
+                if !matches!(leaf, "Wrapping" | "Saturating" | "Trapping" | "") {
+                    return Some(leaf.to_owned());
+                }
+            }
+            None
+        }
+        ExpressionNode::Name { members, .. } => {
+            let idents = context.syntax.expressions.identifier_path_members(*members);
+            if idents.len() == 1 {
+                let name = idents[0].as_str(context.syntax);
+                if let Some((substituted, caller_scope)) = scope.resolve_arg_substitution(name) {
+                    return inlined_argument_semantic_domain(context, &caller_scope, substituted);
+                }
+                if let Some(pos) = scope.formal_names.iter().position(|n| n == name) {
+                    return scope.formal_domains.get(pos).cloned().flatten();
+                }
+            } else if idents.len() == 2
+                && idents[0].as_str(context.syntax) == "self"
+                && let Some(data_def) = scope.self_data_definition
+            {
+                let field_name = idents[1].as_str(context.syntax);
+                for member in context.syntax.items.data_members(data_def.members) {
+                    if let syntax_trees::item::DataMember::Field(field) = member
+                        && field.name.as_str(context.syntax) == field_name
+                    {
+                        return context.semantic_domain_for_type_reference(field.type_reference);
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn check_inlined_machine_argument_domains(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    machine: &Machine,
+    args: &[ExpressionHandle],
+) -> Checked<()> {
+    let state_handles = context.syntax.items.state_handles(machine.states);
+    let Some(&entry_state) = state_handles.first() else {
+        return Ok(());
+    };
+    let state = context.syntax.items.state(entry_state);
+    let params = context.syntax.items.state_parameters(state.parameters);
+    for (&param_handle, &arg_expr) in params.iter().zip(args.iter()) {
+        let param = context.syntax.items.state_parameter(param_handle);
+        let Some(expected_domain) =
+            context.semantic_domain_for_type_reference(param.type_reference)
+        else {
+            continue;
+        };
+        let actual_domain = inlined_argument_semantic_domain(context, scope, arg_expr);
+        if actual_domain.as_deref() == Some(expected_domain.as_str()) {
+            continue;
+        }
+        let carrier = carrier_name_for_type_reference(context, param.type_reference)
+            .unwrap_or_else(|| "value".to_owned());
+        let detail = match actual_domain {
+            None => format!(
+                "this value's type carries no domain and the parameter it is passed for declares `{carrier}::{expected_domain}`"
+            ),
+            Some(found) => format!(
+                "this value's type carries `{carrier}::{found}` and the parameter it is passed for declares `{carrier}::{expected_domain}`"
+            ),
+        };
+        return Err(crate::reject(
+            scope.machine_id,
+            crate::SourceOrigin::of(context.syntax.expressions.source_span(arg_expr)),
+            detail,
+        ));
+    }
+    Ok(())
+}
+
 fn try_inline_proposition_call(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -5665,6 +5802,9 @@ fn try_inline_proposition_call(
             .expressions
             .expression_handles(call.arguments);
         if params.len() == args.len() {
+            if let Some(machine) = find_inline_machine_by_name(context, call_expr, call) {
+                check_inlined_machine_argument_domains(context, scope, machine, args)?;
+            }
             let bindings: Vec<(String, ExpressionHandle)> =
                 params.into_iter().zip(args.iter().copied()).collect();
             if let Some(inlined_scope) = scope.push_arg_substitutions(bindings) {
@@ -5677,6 +5817,7 @@ fn try_inline_proposition_call(
             .syntax
             .expressions
             .expression_handles(call.arguments);
+        check_inlined_machine_argument_domains(context, scope, machine, args)?;
         return lower_inlined_machine_proposition(context, scope, machine, args);
     }
     Ok(None)
@@ -5698,6 +5839,9 @@ fn try_inline_scalar_call(
         .expression_handles(call.arguments);
     if params.len() != args.len() {
         return Ok(None);
+    }
+    if let Some(machine) = find_inline_machine_by_name(context, call_expr, call) {
+        check_inlined_machine_argument_domains(context, scope, machine, args)?;
     }
     let bindings: Vec<(String, ExpressionHandle)> =
         params.into_iter().zip(args.iter().copied()).collect();
@@ -8820,6 +8964,162 @@ mod contract_tests {
                 CrashCause::Abort
             ),
             "aborting callback declaring crashes? Abort must fail closed and preserve crashes? Abort"
+        );
+    }
+
+    #[test]
+    fn inlined_predicate_helper_checks_qualified_formal_domain_twins() {
+        use semantic_vocabulary::StructuralTypeId;
+        use syntax_trees::item::{
+            DataDefinition, DataField, DataMember, DataProperties, StateParameterNode,
+        };
+        use syntax_trees::types::{DomainConstraint, TypeReferenceNode};
+
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let i32_ref = syntax
+            .type_references
+            .insert(TypeReferenceNode::Named(ident("i32", 1)));
+        let nonneg_constraints = syntax
+            .type_references
+            .insert_constraints([DomainConstraint {
+                name: ident("Nonnegative", 2),
+                arguments: HandleSpan::empty(),
+            }]);
+        let i32_nonneg_ref = syntax
+            .type_references
+            .insert(TypeReferenceNode::Constrained {
+                base_type: i32_ref,
+                constraints: nonneg_constraints,
+            });
+        let bool_ref = syntax
+            .type_references
+            .insert(TypeReferenceNode::Named(ident("bool", 3)));
+
+        let helper_param = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: ident("value", 4),
+                type_reference: i32_nonneg_ref,
+                ..Default::default()
+            });
+        let helper_params = push_params(&mut syntax, &[helper_param]);
+        let true_expr = syntax.expressions.insert(ExpressionNode::Boolean(true));
+        let helper_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(true_expr));
+        let helper_stmts = push_statements(&mut syntax, &[helper_stmt]);
+        let helper_state = syntax.items.insert_state(&State {
+            name: ident("bounded", 5),
+            parameters: helper_params,
+            return_type: bool_ref,
+            statements: helper_stmts,
+            ..Default::default()
+        });
+        let helper_states = push_states(&mut syntax, &[helper_state]);
+        let helper_machine = Machine {
+            name: ident("bounded", 5),
+            states: helper_states,
+            ..Default::default()
+        };
+
+        let plain_field = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                name: ident("value", 10),
+                type_reference: i32_ref,
+                ..Default::default()
+            }));
+        let plain_data = DataDefinition {
+            name: ident("PlainCounter", 11),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: DataProperties {
+                multiplicity: language_core::Multiplicity::Unrestricted,
+            },
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: HandleSpan::from_parts(plain_field, 1),
+        };
+
+        let qualified_field = syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                name: ident("value", 20),
+                type_reference: i32_nonneg_ref,
+                ..Default::default()
+            }));
+        let qualified_data = DataDefinition {
+            name: ident("QualifiedCounter", 21),
+            is_public: true,
+            supply_mode: Default::default(),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            generic_instance: None,
+            conformance_bounds: Vec::new(),
+            properties: DataProperties {
+                multiplicity: language_core::Multiplicity::Unrestricted,
+            },
+            quotient: None,
+            cleanup_selection: None,
+            requires_facts: Default::default(),
+            members: HandleSpan::from_parts(qualified_field, 1),
+        };
+
+        let self_member = syntax
+            .expressions
+            .append_identifier_path_member(ident("self", 30));
+        let _value_member = syntax
+            .expressions
+            .append_identifier_path_member(ident("value", 35));
+        let self_value_expr = syntax.expressions.insert(ExpressionNode::Name {
+            members: HandleSpan::from_parts(self_member, 2),
+            application: None,
+        });
+
+        let (dense_index, resolved, typed, prepared) = build_tables(&syntax);
+        let context =
+            super::SideTableContext::new(&syntax, &dense_index, &resolved, &typed, &prepared);
+
+        // Positive twin: qualified field `i32 in Nonnegative` matches `bounded(value: i32 in Nonnegative)`.
+        let mut positive_scope = super::ClauseScope::for_data_record(
+            MachineId::new(1).unwrap(),
+            &[],
+            StructuralTypeId::new(1).unwrap(),
+        );
+        positive_scope.self_data_definition = Some(&qualified_data);
+        super::check_inlined_machine_argument_domains(
+            &context,
+            &positive_scope,
+            &helper_machine,
+            &[self_value_expr],
+        )
+        .expect("qualified field must satisfy qualified predicate-helper formal");
+
+        // Fail-closed negative twin: plain `i32` field must be rejected.
+        let mut negative_scope = super::ClauseScope::for_data_record(
+            MachineId::new(1).unwrap(),
+            &[],
+            StructuralTypeId::new(2).unwrap(),
+        );
+        negative_scope.self_data_definition = Some(&plain_data);
+        let err = super::check_inlined_machine_argument_domains(
+            &context,
+            &negative_scope,
+            &helper_machine,
+            &[self_value_expr],
+        )
+        .expect_err("plain i32 field must be rejected for i32 in Nonnegative formal");
+        assert!(
+            err.detail.contains(
+                "this value's type carries no domain and the parameter it is passed for declares `i32::Nonnegative`"
+            ),
+            "unexpected rejection detail: {}",
+            err.detail
         );
     }
 }
