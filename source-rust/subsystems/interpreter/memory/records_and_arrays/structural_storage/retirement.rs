@@ -5,8 +5,15 @@ use crate::engine::execution::{CleanupContinuation, SuspendedCallResult, Termina
 use crate::engine::terminators::block_bindings::BlockBindings;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use terminal_psi::{ReferenceOriginProjection, StructuralPathSegment};
+
+type IdentityHashMap<K, V> = HashMap<K, V, arena::BuildIndexHasher>;
+type IdentityHashSet<K> = HashSet<K, arena::BuildIndexHasher>;
+
+const BUCKET_SET_THRESHOLD: usize = 8;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Region {
@@ -20,6 +27,33 @@ enum Region {
         window: Range<usize>,
         path: Vec<ReferenceOriginProjection>,
     },
+}
+
+impl Hash for Region {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Self::Subtree(root) => {
+                root.opaque_identity.hash(state);
+                root.path.hash(state);
+            }
+            Self::Projection { root, path } => {
+                root.opaque_identity.hash(state);
+                root.path.hash(state);
+                path.hash(state);
+            }
+            Self::Elements {
+                collection,
+                window,
+                path,
+            } => {
+                collection.opaque_identity.hash(state);
+                collection.path.hash(state);
+                window.hash(state);
+                path.hash(state);
+            }
+        }
+    }
 }
 
 impl Region {
@@ -81,19 +115,34 @@ impl Region {
             storage = suffix;
         }
     }
+    fn is_whole_identity(&self) -> bool {
+        matches!(self, Self::Subtree(root) if root.path.is_empty())
+    }
+}
+
+#[derive(Default)]
+struct IdentityRegions {
+    whole_identity: bool,
+    indices: Vec<usize>,
+    seen: Option<IdentityHashSet<Region>>,
 }
 
 #[derive(Default)]
 pub(crate) struct RetainedStorage {
     regions: Vec<Region>,
-    frame_arrays: Vec<(usize, semantic_vocabulary::PlaceId)>,
+    by_identity: IdentityHashMap<u64, IdentityRegions>,
+    frame_arrays: IdentityHashSet<(usize, semantic_vocabulary::PlaceId)>,
 }
 
 impl RetainedStorage {
+    fn is_whole_identity_retained(&self, opaque_identity: u64) -> bool {
+        self.by_identity
+            .get(&opaque_identity)
+            .is_some_and(|bucket| bucket.whole_identity)
+    }
+
     pub(crate) fn frame_array(&mut self, depth: usize, place: semantic_vocabulary::PlaceId) {
-        if !self.frame_arrays.contains(&(depth, place)) {
-            self.frame_arrays.push((depth, place));
-        }
+        self.frame_arrays.insert((depth, place));
     }
 
     pub(crate) fn primitive_home(
@@ -108,7 +157,7 @@ impl RetainedStorage {
         if let ArrayStorageHome::Frame { depth, place, .. } = array.home {
             self.frame_array(depth, place);
         }
-        self.place(array.referent.clone());
+        self.place_ref(&array.referent);
     }
 
     pub(crate) fn primitive_endpoint(&mut self, endpoint: &PrimitiveStorageEndpoint) {
@@ -121,8 +170,8 @@ impl RetainedStorage {
                 }
             }
             PrimitiveStorageEndpoint::Scalar(home)
-            | PrimitiveStorageEndpoint::CaseTagByte { home, .. } => self.place(home.clone()),
-            PrimitiveStorageEndpoint::ScalarField(field) => self.place(field.parent.clone()),
+            | PrimitiveStorageEndpoint::CaseTagByte { home, .. } => self.place_ref(home),
+            PrimitiveStorageEndpoint::ScalarField(field) => self.place_ref(&field.parent),
             PrimitiveStorageEndpoint::OwnedArrayElement { home, .. } => self.primitive_home(*home),
             PrimitiveStorageEndpoint::ArrayElement { array, .. } => self.array_storage(array),
             _ => {}
@@ -144,13 +193,60 @@ impl RetainedStorage {
     }
 
     fn insert(&mut self, region: Region) {
-        if !self.regions.contains(&region) {
-            self.regions.push(region);
+        let identity = region.root().opaque_identity;
+        let is_whole_identity = region.is_whole_identity();
+        let bucket = self.by_identity.entry(identity).or_default();
+        if bucket.whole_identity {
+            return;
         }
+        if is_whole_identity {
+            bucket.whole_identity = true;
+            bucket.indices.clear();
+            bucket.seen = None;
+            self.regions.push(region);
+            return;
+        }
+        if let Some(seen) = &mut bucket.seen {
+            if !seen.insert(region.clone()) {
+                return;
+            }
+        } else {
+            if bucket
+                .indices
+                .iter()
+                .any(|&existing| self.regions[existing] == region)
+            {
+                return;
+            }
+            if bucket.indices.len() >= BUCKET_SET_THRESHOLD {
+                let mut seen = IdentityHashSet::with_capacity_and_hasher(
+                    bucket.indices.len() + 1,
+                    arena::BuildIndexHasher,
+                );
+                for &existing in &bucket.indices {
+                    seen.insert(self.regions[existing].clone());
+                }
+                seen.insert(region.clone());
+                bucket.seen = Some(seen);
+            }
+        }
+        let index = self.regions.len();
+        self.regions.push(region);
+        bucket.indices.push(index);
     }
 
     pub(crate) fn value(&mut self, value: &TerminalStructuralValue) {
+        if self.is_whole_identity_retained(value.opaque_identity) {
+            return;
+        }
         self.place(StructuralRuntimePlace::from(value));
+    }
+
+    fn place_ref(&mut self, place: &StructuralRuntimePlace) {
+        if self.is_whole_identity_retained(place.opaque_identity) {
+            return;
+        }
+        self.place(place.clone());
     }
 
     fn place(&mut self, place: StructuralRuntimePlace) {
@@ -162,6 +258,9 @@ impl RetainedStorage {
         value: &TerminalStructuralValue,
         path: &[ReferenceOriginProjection],
     ) {
+        if self.is_whole_identity_retained(value.opaque_identity) {
+            return;
+        }
         if path.is_empty() {
             self.value(value);
         } else {
@@ -178,6 +277,9 @@ impl RetainedStorage {
         window: Range<usize>,
         path: &[ReferenceOriginProjection],
     ) {
+        if self.is_whole_identity_retained(collection.opaque_identity) {
+            return;
+        }
         self.insert(Region::Elements {
             collection: StructuralRuntimePlace::from(collection),
             window,
@@ -235,32 +337,49 @@ impl RetainedStorage {
     }
 
     pub(crate) fn retained_identities(&self) -> crate::SortedIdSet<u64> {
-        self.regions
-            .iter()
-            .map(|region| region.root().opaque_identity)
-            .collect()
+        self.by_identity.keys().copied().collect()
+    }
+
+    fn retains_identity(&self, opaque_identity: u64) -> bool {
+        self.by_identity.contains_key(&opaque_identity)
     }
 
     fn reference_is_retained(&self, place: &StructuralRuntimePlace) -> bool {
-        self.regions
-            .iter()
-            .any(|region| region.selected_suffix(place).is_some_and(<[_]>::is_empty))
+        let Some(bucket) = self.by_identity.get(&place.opaque_identity) else {
+            return false;
+        };
+        if bucket.whole_identity {
+            return true;
+        }
+        bucket.indices.iter().any(|&index| {
+            self.regions[index]
+                .selected_suffix(place)
+                .is_some_and(<[_]>::is_empty)
+        })
     }
 
     fn view_is_retained(&self, place: &StructuralRuntimePlace) -> bool {
-        self.regions.iter().any(|region| {
-            region.selected_suffix(place).is_some_and(|suffix| {
-                suffix.is_empty()
-                    || matches!(
-                        suffix.first(),
-                        Some(
-                            ReferenceOriginProjection::Element
-                                | ReferenceOriginProjection::Exact(
-                                    StructuralPathSegment::FixedIndex(_)
-                                )
+        let Some(bucket) = self.by_identity.get(&place.opaque_identity) else {
+            return false;
+        };
+        if bucket.whole_identity {
+            return true;
+        }
+        bucket.indices.iter().any(|&index| {
+            self.regions[index]
+                .selected_suffix(place)
+                .is_some_and(|suffix| {
+                    suffix.is_empty()
+                        || matches!(
+                            suffix.first(),
+                            Some(
+                                ReferenceOriginProjection::Element
+                                    | ReferenceOriginProjection::Exact(
+                                        StructuralPathSegment::FixedIndex(_)
+                                    )
+                            )
                         )
-                    )
-            })
+                })
         })
     }
 }
@@ -336,7 +455,7 @@ impl TerminalExecution<'_> {
                     }
                 }
                 for occurrence in $frame.access_view_occurrences.values() {
-                    $retained.place(occurrence.referent.clone());
+                    $retained.place_ref(&occurrence.referent);
                 }
                 for (place, view) in &$frame.element_view_values {
                     if $frame.structural_values.contains_key(place) {
@@ -399,13 +518,18 @@ impl TerminalExecution<'_> {
         if let Some(TerminalExecutionResult::Structural(value)) = &self.result {
             retained.value(&value.value);
             if let Some(home) = &value.observation_home {
-                retained.place(home.clone());
+                retained.place_ref(home);
             }
         }
 
         let mut cursor = 0;
         while let Some(region) = retained.regions.get(cursor).cloned() {
             cursor += 1;
+            if !region.is_whole_identity()
+                && retained.is_whole_identity_retained(region.root().opaque_identity)
+            {
+                continue;
+            }
             if !self.reference_referents.is_empty() {
                 for (carrier, reference) in super::cells(&self.reference_referents, region.root()) {
                     if region.selected_suffix(carrier).is_some_and(<[_]>::is_empty) {
@@ -513,7 +637,6 @@ impl TerminalExecution<'_> {
             }
         }
         let candidates = std::mem::take(&mut self.retired_descriptor_homes);
-        let retained_identities = (!candidates.is_empty()).then(|| retained.retained_identities());
         for root in candidates {
             if !self.reference_referents.is_empty() {
                 for carrier in matching_keys(&self.reference_referents, &root, |carrier, _| {
@@ -534,10 +657,7 @@ impl TerminalExecution<'_> {
             // A materialized resident referent owns its cells even
             // though it has no local place. Keep the occurrence while
             // any carrier, reborrow or continuation reaches its identity.
-            if !retained_identities
-                .as_ref()
-                .is_some_and(|ids| ids.contains(&root.opaque_identity))
-            {
+            if !retained.retains_identity(root.opaque_identity) {
                 let is_resident = |cell: &crate::storage::scalar_storage::ScalarCell| {
                     matches!(
                         cell,
@@ -573,5 +693,75 @@ impl TerminalExecution<'_> {
             }
         }
         self.retired_storage_dirty = false;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(opaque_identity: u64, indices: &[u64]) -> StructuralRuntimePlace {
+        StructuralRuntimePlace {
+            opaque_identity,
+            path: indices
+                .iter()
+                .copied()
+                .map(StructuralPathSegment::FixedIndex)
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn whole_identity_subsumes_subpaths_and_projections_in_both_orders() {
+        let mut retained = RetainedStorage::default();
+        retained.place(place(7, &[0]));
+        retained.insert(Region::Projection {
+            root: place(7, &[]),
+            path: vec![ReferenceOriginProjection::Exact(
+                StructuralPathSegment::FixedIndex(1),
+            )],
+        });
+        assert!(retained.reference_is_retained(&place(7, &[0])));
+        assert!(retained.reference_is_retained(&place(7, &[1])));
+        assert!(!retained.reference_is_retained(&place(7, &[2])));
+        assert!(!retained.reference_is_retained(&place(8, &[0])));
+
+        retained.place(place(7, &[]));
+        let len_after_whole = retained.regions.len();
+        retained.place(place(7, &[3]));
+        retained.insert(Region::Elements {
+            collection: place(7, &[]),
+            window: 0..4,
+            path: vec![ReferenceOriginProjection::Element],
+        });
+        assert_eq!(retained.regions.len(), len_after_whole);
+        assert!(retained.reference_is_retained(&place(7, &[2])));
+        assert!(retained.view_is_retained(&place(7, &[99])));
+        assert!(retained.retains_identity(7));
+        assert!(!retained.retains_identity(8));
+        assert_eq!(
+            retained
+                .retained_identities()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![7]
+        );
+    }
+
+    #[test]
+    fn identity_bucket_deduplicates_across_inline_and_promoted_set() {
+        let mut retained = RetainedStorage::default();
+        for index in 0..16u64 {
+            retained.place(place(42, &[index]));
+            retained.place(place(42, &[index]));
+        }
+        assert_eq!(retained.regions.len(), 16);
+        assert!(retained.by_identity[&42].seen.is_some());
+        for index in 0..16u64 {
+            assert!(retained.reference_is_retained(&place(42, &[index])));
+        }
+        assert!(!retained.reference_is_retained(&place(42, &[16])));
+        assert!(!retained.reference_is_retained(&place(43, &[0])));
     }
 }
