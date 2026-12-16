@@ -1252,9 +1252,7 @@ machine build(builder: @mutable BuildPlan) {
     Build::bind(builder, wasm32_wasi::ProgramEntry, |app|::entry);
 }
 "#;
-    let asm_main = r#"public machine entry() {
-    asm { mfence }
-}
+    let asm_main = r#"public asm machine entry() { mfence; ret; }
 "#;
     let dir_asm = TemporaryDirectory::create("wasm-neg-asm", false).unwrap();
     std::fs::write(dir_asm.path().join("build.omg"), asm_build).unwrap();

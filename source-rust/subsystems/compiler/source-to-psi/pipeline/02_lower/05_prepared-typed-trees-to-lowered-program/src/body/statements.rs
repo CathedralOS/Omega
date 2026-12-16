@@ -69,7 +69,7 @@ pub enum Statement {
         label: String,
         source: SourceOrigin,
     },
-    /// Checked assembly CFG (`asm { ... }` or general `asm machine`). Block
+    /// Checked assembly CFG (`asm machine`). Block
     /// `requires` and `ensures` propositions use `scalar_clause_slots`
     /// (`ValueId(k + 1)`) and `structural_clause_slots` (`PlaceId(k + 1)`).
     AssemblyGraph {

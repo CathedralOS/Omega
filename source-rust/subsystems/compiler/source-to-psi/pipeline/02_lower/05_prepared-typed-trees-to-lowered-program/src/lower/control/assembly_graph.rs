@@ -1,5 +1,5 @@
 /*
-Lower an inline checked assembly CFG (`asm { ... }`) into ordinary Terminal Psi
+Lower a checked assembly machine CFG into ordinary Terminal Psi
 blocks, edges, block parameters, and `ScalarBlockInvariant` checks.
 */
 

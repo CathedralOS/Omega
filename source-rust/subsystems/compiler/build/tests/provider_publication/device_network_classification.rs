@@ -22,18 +22,16 @@ public RecordedLink satisfies PacketLink {
 }
 
 public DeviceNicLink satisfies PacketLink {
-    machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo {
-        asm {
-            out 0x0300u16, byte;
-        }
+    asm machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo {
+        out 0x0300u16, byte;
+        ret;
     }
 }
 
 public DeviceDoorbellLink satisfies PacketLink {
-    machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo {
-        asm {
-            out 0x0300u16, 0x01u8
-        }
+    asm machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo {
+        out 0x0300u16, 0x01u8;
+        ret;
     }
 }
 

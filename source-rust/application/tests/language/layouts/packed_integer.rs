@@ -611,7 +611,7 @@ public machine main() {}
     let (output, report) = observations::run(&project_source(source), &["run"], &["build.omg"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead"),
+        report.contains("cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm machine` instead"),
         "{report}"
     );
 }
@@ -1499,6 +1499,36 @@ fn packed_f32x8_arithmetic_fma_splat_and_hsum_agree_across_engines_and_targets()
 
     let source = format!(
         r#"
+asm machine compute_splat_f32x8(dst: @write [f32; 8], v0: @[f32; 1]) {{
+    splat_f32x8 $dst, v0;
+    ret;
+}}
+
+asm machine compute_add_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+    add_f32x8 $dst, v0, v1;
+    ret;
+}}
+
+asm machine compute_sub_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+    sub_f32x8 $dst, v0, v1;
+    ret;
+}}
+
+asm machine compute_mul_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+    mul_f32x8 $dst, v0, v1;
+    ret;
+}}
+
+asm machine compute_fma_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8], v2: @[f32; 8]) {{
+    fma_f32x8 $dst, v0, v1, v2;
+    ret;
+}}
+
+asm machine compute_hsum_f32x8(dst: @write [f32; 1], v0: @[f32; 8]) {{
+    hsum_f32x8 $dst, v0;
+    ret;
+}}
+
 public machine main() crashes? Trap terminates? {{
     let a: [f32; 8] = {a_lit};
     let b: [f32; 8] = {b_lit};
@@ -1514,23 +1544,23 @@ public machine main() crashes? Trap terminates? {{
     mutable v_fma: [f32; 8];
     mutable v_hsum: [f32; 1];
 
-    asm {{ splat_f32x8 v_splat, s_in }}
-    asm {{ add_f32x8 v_add, a, b }}
-    asm {{ sub_f32x8 v_sub, a, b }}
-    asm {{ mul_f32x8 v_mul, a, b }}
-    asm {{ fma_f32x8 v_fma, c, a, b }}
-    asm {{ hsum_f32x8 v_hsum, a }}
+    compute_splat_f32x8(@write v_splat, @s_in);
+    compute_add_f32x8(@write v_add, @a, @b);
+    compute_sub_f32x8(@write v_sub, @a, @b);
+    compute_mul_f32x8(@write v_mul, @a, @b);
+    compute_fma_f32x8(@write v_fma, @c, @a, @b);
+    compute_hsum_f32x8(@write v_hsum, @a);
 
     mutable acc0: [f32; 8];
     mutable step: [f32; 8];
     let cur_a0: [f32; 8] = {a_lit};
-    asm {{ splat_f32x8 acc0, zero_in }}
-    asm {{ splat_f32x8 step, half_in }}
+    compute_splat_f32x8(@write acc0, @zero_in);
+    compute_splat_f32x8(@write step, @half_in);
 
     let acc: [f32; 8] = dot_loop(acc0, cur_a0, b, step);
 
     mutable loop_hsum: [f32; 1];
-    asm {{ hsum_f32x8 loop_hsum, acc }}
+    compute_hsum_f32x8(@write loop_hsum, @acc);
 
     let ok_splat: bool =
         v_splat[0] == {splat_val:?}f32 && v_splat[1] == {splat_val:?}f32 &&
@@ -1586,8 +1616,8 @@ machine dot_loop(acc0: [f32; 8], cur_a0: [f32; 8], b: [f32; 8], step: [f32; 8]) 
         {{
             mutable next_acc: [f32; 8];
             mutable next_a: [f32; 8];
-            asm {{ fma_f32x8 next_acc, acc_cur, a_cur, b_in }}
-            asm {{ add_f32x8 next_a, a_cur, step_in }}
+            compute_fma_f32x8(@write next_acc, @acc_cur, @a_cur, @b_in);
+            compute_add_f32x8(@write next_a, @a_cur, @step_in);
             transition {{ _ -> iter(k + 1u64, next_acc, next_a, b_in, step_in) }}
         }}
         machine finish(acc_cur: [f32; 8]) -> [f32; 8] {{
@@ -1720,6 +1750,36 @@ fn packed_f32x8_vec256_promotion_loop_and_chain_pass_every_validator() {
 
     let source = format!(
         r#"
+asm machine compute_splat_f32x8(dst: @write [f32; 8], v0: @[f32; 1]) {{
+    splat_f32x8 $dst, v0;
+    ret;
+}}
+
+asm machine compute_mul_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+    mul_f32x8 $dst, v0, v1;
+    ret;
+}}
+
+asm machine compute_sub_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+    sub_f32x8 $dst, v0, v1;
+    ret;
+}}
+
+asm machine compute_fma_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8], v2: @[f32; 8]) {{
+    fma_f32x8 $dst, v0, v1, v2;
+    ret;
+}}
+
+asm machine compute_hsum_f32x8(dst: @write [f32; 1], v0: @[f32; 8]) {{
+    hsum_f32x8 $dst, v0;
+    ret;
+}}
+
+asm machine compute_add_f32x8(dst: @write [f32; 8], v0: @[f32; 8], v1: @[f32; 8]) {{
+    add_f32x8 $dst, v0, v1;
+    ret;
+}}
+
 public machine main() crashes? Trap terminates? {{
     let a: [f32; 8] = {a_lit};
     let b: [f32; 8] = {b_lit};
@@ -1735,21 +1795,21 @@ public machine main() crashes? Trap terminates? {{
     mutable f: [f32; 8];
     mutable chain_hsum: [f32; 1];
 
-    asm {{ splat_f32x8 g, gain_in }}
-    asm {{ splat_f32x8 bi, bias_in }}
-    asm {{ mul_f32x8 m, a, g }}
-    asm {{ sub_f32x8 s, m, bi }}
-    asm {{ fma_f32x8 f, s, b, g }}
-    asm {{ hsum_f32x8 chain_hsum, f }}
+    compute_splat_f32x8(@write g, @gain_in);
+    compute_splat_f32x8(@write bi, @bias_in);
+    compute_mul_f32x8(@write m, @a, @g);
+    compute_sub_f32x8(@write s, @m, @bi);
+    compute_fma_f32x8(@write f, @s, @b, @g);
+    compute_hsum_f32x8(@write chain_hsum, @f);
 
     mutable z: [f32; 8];
     mutable step: [f32; 8];
-    asm {{ splat_f32x8 z, zero_in }}
-    asm {{ splat_f32x8 step, step_in }}
+    compute_splat_f32x8(@write z, @zero_in);
+    compute_splat_f32x8(@write step, @step_in);
 
     let combined: [f32; 8] = dual_fma_loop(z, z, a, b, step);
     mutable loop_hsum: [f32; 1];
-    asm {{ hsum_f32x8 loop_hsum, combined }}
+    compute_hsum_f32x8(@write loop_hsum, @combined);
 
     let ok_chain: bool = chain_hsum[0] == {exp_chain:?}f32;
     let ok_loop: bool = loop_hsum[0] == {exp_loop:?}f32;
@@ -1800,14 +1860,14 @@ machine dual_fma_loop(
             mutable next0: [f32; 8];
             mutable next1: [f32; 8];
             mutable next_cur: [f32; 8];
-            asm {{ fma_f32x8 next0, acc0, cur, b_in }}
-            asm {{ fma_f32x8 next1, acc1, b_in, step_in }}
-            asm {{ add_f32x8 next_cur, cur, step_in }}
+            compute_fma_f32x8(@write next0, @acc0, @cur, @b_in);
+            compute_fma_f32x8(@write next1, @acc1, @b_in, @step_in);
+            compute_add_f32x8(@write next_cur, @cur, @step_in);
             transition {{ _ -> iter(k + 1u64, next0, next1, next_cur, b_in, step_in) }}
         }}
         machine finish(acc0: [f32; 8], acc1: [f32; 8]) -> [f32; 8] crashes? Trap {{
             mutable out: [f32; 8];
-            asm {{ sub_f32x8 out, acc0, acc1 }}
+            compute_sub_f32x8(@write out, @acc0, @acc1);
             out
         }}
     }}
@@ -2230,6 +2290,14 @@ public machine main() crashes? Trap {
 #[test]
 fn deinterleave3_and_interleave3_preserve_all_three_channels_and_pointer_registers() {
     let source = r#"
+asm machine separate(dst: @write [u8; 48], src: @[u8; 48]) {
+    vdeinterleave3_u8x16 $dst, src;
+    ret;
+}
+asm machine combine(dst: @write [u8; 48], src: @[u8; 48]) {
+    vinterleave3_u8x16 $dst, src;
+    ret;
+}
 public machine main() crashes? Trap {
     let rgb_in: [u8; 48] = [
         1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8,
@@ -2238,9 +2306,9 @@ public machine main() crashes? Trap {
         37u8, 38u8, 39u8, 40u8, 41u8, 42u8, 43u8, 44u8, 45u8, 46u8, 47u8, 48u8
     ];
     mutable planar: [u8; 48];
-    asm { vdeinterleave3_u8x16 planar, rgb_in }
+    separate(@write planar, @rgb_in);
     mutable round_trip: [u8; 48];
-    asm { vinterleave3_u8x16 round_trip, planar }
+    combine(@write round_trip, @planar);
 
     // Channel 0 = 1, 4, ..., 46; Channel 1 = 2, 5, ..., 47; Channel 2 = 3, 6, ..., 48.
     // Check middle-slice elements (indices 5..10 of channel 2 = planar[37..42]) and
@@ -2269,9 +2337,13 @@ fn vector_promotion_flushes_pending_slot_before_cross_block_scalar_read() {
     let source = r#"
 use {omega}/language/core/float/float.omg as flt;
 
+asm machine perform_vload_le_u32x4(dst: @write [u32; 4], bytes: @[u8; 16]) {
+    vload_le_u32x4 $dst, $bytes;
+    ret;
+}
 machine load_u32x4(bytes: @[u8; 16]) -> [u32; 4] {
     mutable out: [u32; 4];
-    asm { vload_le_u32x4 out, $bytes }
+    perform_vload_le_u32x4(@write out, bytes);
     out
 }
 
@@ -5529,9 +5601,13 @@ public machine main() crashes? Trap {
 #[test]
 fn packed_vcvtdq2ps_rejects_unsigned_lane_type() {
     let source = r#"
+asm machine perform_vcvtdq2ps(dst: @write [f32; 4], src: @[u32; 4]) {
+    vcvtdq2ps $dst, src;
+    ret;
+}
 public machine bad(src: @[u32; 4]) -> [f32; 4] {
     mutable dst: [f32; 4];
-    asm { vcvtdq2ps dst, src }
+    perform_vcvtdq2ps(@write dst, src);
     dst
 }
 public machine main() {}
@@ -5656,9 +5732,13 @@ public machine main() crashes? Trap {
 #[test]
 fn packed_vpalignr_rejects_out_of_range_count() {
     let source = r#"
+asm machine perform_vpalignr(dst: @write [u8; 16], hi: @[u8; 16], lo: @[u8; 16]) {
+    vpalignr $dst, hi, lo, 16;
+    ret;
+}
 public machine bad(hi: @[u8; 16], lo: @[u8; 16]) -> [u8; 16] {
     mutable dst: [u8; 16];
-    asm { vpalignr dst, hi, lo, 16 }
+    perform_vpalignr(@write dst, hi, lo);
     dst
 }
 public machine main() {}
@@ -5783,9 +5863,13 @@ public machine main() crashes? Trap {
 #[test]
 fn packed_vpshufd_rejects_out_of_range_control() {
     let source = r#"
+asm machine perform_vpshufd(dst: @write [u32; 4], src: @[u32; 4]) {
+    vpshufd $dst, src, 256;
+    ret;
+}
 public machine bad(src: @[u32; 4]) -> [u32; 4] {
     mutable dst: [u32; 4];
-    asm { vpshufd dst, src, 256 }
+    perform_vpshufd(@write dst, src);
     dst
 }
 public machine main() {}

@@ -1,5 +1,5 @@
 // Operand contracts for the checked x86-64 packed-integer instructions. Library
-// code spells these instructions in `asm { ... }`; the assembly desugar is the
+// code spells these instructions in `asm machine` bodies. The compiler is the
 // only importer of this file, under an alias source code cannot name. Each
 // declaration is named by its mnemonic and states the typed places the
 // instruction reads and the fresh array it writes. Each input names its own

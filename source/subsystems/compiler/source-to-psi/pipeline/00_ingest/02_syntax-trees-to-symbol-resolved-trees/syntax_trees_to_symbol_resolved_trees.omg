@@ -51,7 +51,7 @@ public machine validate_stage02_resolve_envelope(
             }
         },
         false -> {
-            _ = |s2_00|::validate_asm_block_adjacent_and_exit(false, 0u32, 0u32, 0u8, false, 0u32, false, false, 0u32, 0u32);
+            _ = |s2_00|::validate_asm_block_adjacent_and_exit(0u32, 0u32, 0u8, false, 0u32, false, false, 0u32, 0u32);
             _ = |s2_01|::plan_static_argument_candidate_scan(0u64, false, false);
             _ = |s2_02|::visible_prefix_count_in_block(0u32, 0u32);
             _ = |s2_04|::validate_match_arm_pattern_arity(0u32, 0u32);

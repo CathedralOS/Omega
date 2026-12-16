@@ -102,13 +102,6 @@ fn expand(
     let mut entry_register_inits = Vec::with_capacity(contract.registers.len());
     let mut entry_register_writes = Vec::with_capacity(contract.registers.len());
     if !contract.registers.is_empty() {
-        if !contract.is_machine_body {
-            return Err(error(
-                span,
-                ResolutionRefusalKind::InvalidAssemblyOperand,
-                "assembly `registers` initialization is only permitted on an independently entered `asm machine`",
-            ));
-        }
         let mut bound_registers: Vec<&str> = Vec::with_capacity(contract.registers.len());
         for (binding_index, (register, expression)) in contract.registers.iter().enumerate() {
             let reg_name = register.as_str(source);
@@ -161,8 +154,6 @@ fn expand(
             )));
         }
     }
-    // Whether every instruction only moves or computes typed Omega places.
-    let mut place_forms_only = true;
 
     for (index, authored) in contract.blocks.iter().enumerate() {
         block_clobbers.clear();
@@ -209,13 +200,11 @@ fn expand(
                 ));
             }
             let catalog_entry = asm_catalog_entry(instruction.mnemonic.as_str(source));
-            if contract.is_machine_body
-                && matches!(
-                    catalog_entry,
-                    Some(AsmCatalogEntry::Contract(entry))
-                        if entry.shape == AsmInstructionShape::CheckedReturn
-                )
-            {
+            if matches!(
+                catalog_entry,
+                Some(AsmCatalogEntry::Contract(entry))
+                    if entry.shape == AsmInstructionShape::CheckedReturn
+            ) {
                 if !matches!(&instruction.operands, AssemblyOperands::Expressions(values) if values.is_empty())
                 {
                     return Err(error(
@@ -260,12 +249,6 @@ fn expand(
             let mut instruction = instruction.clone();
             syntax_trees.copy_assembly_operands_from(source, &mut instruction.operands);
             let instruction = prepare_instruction(syntax_trees, &instruction)?;
-            place_forms_only &= matches!(
-                instruction.contract.shape,
-                AsmInstructionShape::RegisterMove
-                    | AsmInstructionShape::MemoryTransfer(_)
-                    | AsmInstructionShape::PackedInteger(_)
-            ) && instruction.arithmetic.is_none();
             target_requirement = target_requirement
                 .intersect(instruction.contract.target)
                 .ok_or_else(|| {
@@ -358,10 +341,8 @@ fn expand(
                 block.exit = AssemblyExit::Adjacent;
             }
         }
-        if contract.is_machine_body
-            && (matches!(block.exit, AssemblyExit::Fallthrough)
-                || (matches!(block.exit, AssemblyExit::ZeroFlag(..))
-                    && authored.adjacent.is_none()))
+        if matches!(block.exit, AssemblyExit::Fallthrough)
+            || (matches!(block.exit, AssemblyExit::ZeroFlag(..)) && authored.adjacent.is_none())
         {
             return Err(error(
                 span,
@@ -385,8 +366,7 @@ fn expand(
         let block_label = block.label.as_str(syntax_trees);
         if blocks[..index].iter().enumerate().any(|(previous, prior)| {
             prior.label.as_str(syntax_trees) == block_label
-                && (!contract.is_machine_body
-                    || contract.blocks[index].parent == contract.blocks[previous].parent)
+                && contract.blocks[index].parent == contract.blocks[previous].parent
         }) {
             return Err(error(
                 span,
@@ -478,30 +458,6 @@ fn expand(
         ));
     }
     last.ensures.extend(body_ensures);
-    // Place instructions run as ordinary assignments. Only an earlier write
-    // in this region can supply a working register's value.
-    if !contract.is_machine_body
-        && place_forms_only
-        && primitives.is_empty()
-        && !flags.observes()
-        && !flags.restores
-        && body_requires.is_empty()
-        && let [block] = blocks.as_slice()
-        && contract.blocks.len() == 1
-        && contract.blocks[0].label.is_none()
-        && matches!(block.exit, AssemblyExit::Fallthrough)
-        && block.requires.is_empty()
-        && block.ensures.is_empty()
-        && block.ranking.is_empty()
-    {
-        let block = blocks.pop().expect("single block");
-        if uses_scratch {
-            let (_, mut statements) = generated_statements::bind(syntax_trees, scope);
-            statements.extend(block.instructions);
-            return Ok((statements, target_requirement));
-        }
-        return Ok((block.instructions, target_requirement));
-    }
     flags.materialize(syntax_trees, &mut blocks, body_requires, &mut primitives);
     let (scratch, bindings) = generated_statements::bind(syntax_trees, scope);
     let blocks: Vec<_> = blocks
@@ -532,7 +488,6 @@ fn expand(
             .statements
             .insert_assembly(syntax_trees::statement::AssemblyControlFlow {
                 realized_clobbers: realized_clobbers.into_iter().map(str::to_owned).collect(),
-                is_machine_body: contract.is_machine_body,
                 target_requirement,
                 blocks,
                 scratch,

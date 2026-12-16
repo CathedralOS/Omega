@@ -2034,12 +2034,16 @@ machine main() crashes? Trap {
     let a: [i16; 8] = [32767i16, -32768i16, 1i16, 2i16, 3i16, 4i16, 5i16, 6i16];
     let b: [i16; 8] = [1i16, -1i16, 0i16, 0i16, 0i16, 0i16, 0i16, 2i16];
     mutable c: [i16; 8];
-    asm { vpaddw c, a, b }
+    add(@write c, @a, @b);
     transition c[0] == -32768i16 && c[1] == 32767i16 && c[7] == 8i16 {
         true -> done(), false -> wrong()
     }
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
+    asm machine add(dst: @write [i16; 8], a: @[i16; 8], b: @[i16; 8]) {
+        vpaddw $dst, a, b;
+        ret;
+    }
 }"#,
         "machine build_entry() {}",
         source_provenance::DependencyScope::Product,
@@ -2073,10 +2077,23 @@ machine main() crashes? Trap {
 fn packed_integer_instruction_contracts_lower_check_and_execute_on_psi() {
     let typed = crate::tests::build_purpose::frontier_with_core(
         r#"
+asm machine shift<const Count: u64>(dst: @write [i16; 8], x: @[i16; 8])
+requires Count < 16u64 {
+    vpsraw $dst, x, Count;
+    ret;
+}
+
+asm machine sum(dst: @write [i16; 8], a: @[i16; 8], b: @[i16; 8]) { vpaddw $dst, a, b; ret; }
+asm machine difference(dst: @write [i16; 8], a: @[i16; 8], b: @[i16; 8]) { vpsubw $dst, a, b; ret; }
+asm machine shuffle(dst: @write [i16; 8], a: @[i16; 8], b: @[i16; 8]) { vpunpcklwd $dst, a, b; ret; }
+asm machine widen(dst: @write [i16; 8], a: @[u8; 8]) crashes? Trap { vpmovzxbw $dst, a; ret; }
+asm machine narrow(dst: @write [u8; 8], a: @[i16; 8]) { vpackuswb $dst, a; ret; }
+asm machine load_quad(dst: @write [i16; 8], a: @[i16; 4]) { vmovq $dst, a; ret; }
+
 machine shift_wrapper<const Count: u64>(x: @[i16; 8]) -> [i16; 8]
 requires Count < 16u64 {
     mutable shifted: [i16; 8];
-    asm { vpsraw shifted, x, Count }
+    shift::<Count>(@write shifted, x);
     shifted
 }
 
@@ -2085,10 +2102,8 @@ machine main() crashes? Trap {
     let b: [i16; 8] = [1i16, 1i16, 0i16, 0i16, 3i16, 4i16, 5i16, 6i16];
     mutable added: [i16; 8];
     mutable subbed: [i16; 8];
-    asm {
-        vpaddw added, a, b;
-        vpsubw subbed, added, b
-    }
+    sum(@write added, @a, @b);
+    difference(@write subbed, @added, @b);
     let shifted: [i16; 8] = shift_wrapper::<1>(@subbed);
     let bytes_in: [u8; 8] = [0u8, 128u8, 255u8, 1u8, 2u8, 3u8, 4u8, 5u8];
     let to_clip: [i16; 8] = [-1i16, 0i16, 127i16, 255i16, 256i16, 32767i16, -32768i16, 42i16];
@@ -2097,12 +2112,10 @@ machine main() crashes? Trap {
     mutable widened: [i16; 8];
     mutable narrowed: [u8; 8];
     mutable quad_loaded: [i16; 8];
-    asm {
-        vpunpcklwd shuffled, shifted, b;
-        vpmovzxbw widened, bytes_in;
-        vpackuswb narrowed, to_clip;
-        vmovq quad_loaded, quad_in
-    }
+    shuffle(@write shuffled, @shifted, @b);
+    widen(@write widened, @bytes_in);
+    narrow(@write narrowed, @to_clip);
+    load_quad(@write quad_loaded, @quad_in);
     transition subbed[0] == 32767i16 && subbed[1] == -32768i16
         && shifted[2] == -33i16 && shifted[3] == 64i16
         && shuffled[0] == 16383i16 && shuffled[1] == 1i16 && shuffled[2] == -16384i16 && shuffled[3] == 1i16
@@ -2601,24 +2614,32 @@ machine main() -> u64
 reaches |assembly|::PortIo + |assembly|::MachineControl
 {
     mutable status: u8 = 0;
-    asm { out 1019, 128 }
-    asm { in status, 1021 }
+    port_io(@write status);
     mutable cr0: u64 = 0;
     mutable cr3: u64 = 0;
     mutable efer: u64 = 0;
     mutable saved: u64 = 0;
-    let msr: u32 = 3221225600;
-    asm { cli }
-    asm { read_cr0 cr0 }
-    asm { read_cr3 cr3 }
-    asm { write_cr3 cr3 }
-    asm { rdmsr efer, msr }
-    asm { pushfq saved }
     mutable gdtr: [u8; 10];
-    asm { sgdt @write gdtr }
-    asm { lgdt @gdtr }
-    asm { hlt }
+    control(@write cr0, @mutable cr3, @write efer, @write saved, @mutable gdtr);
     cr0 ^ cr3 ^ efer ^ saved ^ (status as u64)
+    asm machine control(cr0: @write u64, cr3: @mutable u64, efer: @write u64, saved: @write u64, gdtr: @mutable [u8; 10])
+    reaches |assembly|::MachineControl {
+        cli;
+        read_cr0 $cr0;
+        read_cr3 $cr3;
+        write_cr3 $cr3;
+        rdmsr $efer, 3221225600u32;
+        pushfq $saved;
+        sgdt @write $gdtr;
+        lgdt @$gdtr;
+        hlt;
+        ret;
+    }
+    asm machine port_io(status: @write u8) reaches |assembly|::PortIo + |assembly|::MachineControl {
+        out 1019, 128;
+        in $status, 1021;
+        ret;
+    }
 }
 "#;
     let verdicts = check_source(positive);
@@ -2632,7 +2653,7 @@ reaches |assembly|::PortIo + |assembly|::MachineControl
             .expect("published module with RegisterAccess and GlobalDescriptorTable must validate");
     }
 
-    // Negative twin 1: missing `PortIo` reach on `asm { in ... }` must reject.
+    // Negative twin 1: missing `PortIo` reach on `in` must reject.
     let missing_port = positive.replace(
         "reaches |assembly|::PortIo + |assembly|::MachineControl",
         "reaches |assembly|::MachineControl",
@@ -2652,7 +2673,8 @@ machine main()
 reaches |assembly|::PortIo
 {
     mutable gdtr: [u8; 10];
-    asm { sgdt @write gdtr }
+    save_table(@write gdtr);
+    asm machine save_table(gdtr: @write [u8; 10]) reaches |assembly|::PortIo { sgdt @write $gdtr; ret; }
 }
 "#;
     let verdicts = check_source(missing_machine_control);
@@ -2736,10 +2758,16 @@ requires (root & 4095u64) == 0u64 && root <= 4503599627366400u64
 reaches |assembly|::MachineControl
 {
     mutable cur: u64 = 0;
-    asm { mov cur, cr3 }
-    asm { mov cr3, cur }
-    asm { mov cr3, root }
+    update(@mutable cur, root);
     cur
+    asm machine update(cur: @mutable u64, root: u64)
+    requires (root & 4095u64) == 0u64 && root <= 4503599627366400u64
+    reaches |assembly|::MachineControl {
+        mov $cur, cr3;
+        mov cr3, $cur;
+        mov cr3, root;
+        ret;
+    }
 }
 "#,
     );
@@ -2747,11 +2775,11 @@ reaches |assembly|::MachineControl
         "mov cr3 unaligned root",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine main()
+asm machine main()
 reaches |assembly|::MachineControl
 {
-    let bad: u64 = 4097;
-    asm { mov cr3, bad }
+    mov cr3, 4097u64;
+    ret;
 }
 "#,
         Check::Cr3RootAddress,
@@ -2760,11 +2788,11 @@ reaches |assembly|::MachineControl
         "mov cr3 out-of-range physical root",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine main()
+asm machine main()
 reaches |assembly|::MachineControl
 {
-    let bad: u64 = 18446603336221196288;
-    asm { mov cr3, bad }
+    mov cr3, 18446603336221196288u64;
+    ret;
 }
 "#,
         Check::Cr3RootAddress,
@@ -2773,11 +2801,11 @@ reaches |assembly|::MachineControl
         "mov cr3 without MachineControl reach",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine main()
+asm machine main()
 reaches |assembly|::PortIo
 {
-    let root: u64 = 4096;
-    asm { mov cr3, root }
+    mov cr3, 4096u64;
+    ret;
 }
 "#,
     );
@@ -2787,12 +2815,11 @@ reaches |assembly|::PortIo
         "mov reg, cr2 under MachineControl reach",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine main() -> u64
+asm machine main(address: @write u64)
 reaches |assembly|::MachineControl
 {
-    mutable fault_addr: u64 = 0;
-    asm { mov fault_addr, cr2 }
-    fault_addr
+    mov $address, cr2;
+    ret;
 }
 "#,
     );
@@ -2800,12 +2827,11 @@ reaches |assembly|::MachineControl
         "mov reg, cr2 without MachineControl reach",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine main() -> u64
+asm machine main(address: @write u64)
 reaches |assembly|::PortIo
 {
-    mutable fault_addr: u64 = 0;
-    asm { mov fault_addr, cr2 }
-    fault_addr
+    mov $address, cr2;
+    ret;
 }
 "#,
     );
@@ -2815,13 +2841,12 @@ reaches |assembly|::PortIo
         "paired swapgs restores kernel GS.base before normal return",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine main()
+asm machine main()
 reaches |assembly|::MachineControl
 {
-    asm {
-        swapgs;
-        swapgs;
-    }
+    swapgs;
+    swapgs;
+    ret;
 }
 "#,
     );
@@ -2832,17 +2857,12 @@ reaches |assembly|::MachineControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star_val: u64 = 5348058917240832;
-    let lstar_val: u64 = 18446603336221196288;
-    let user_rip: u64 = 4194304;
-    let user_flags: u64 = 514;
-    asm { wrmsr star_msr, star_val }
-    asm { wrmsr lstar_msr, lstar_val }
-    asm {
+    leave();
+    asm machine leave() reaches |assembly|::MachineControl + |assembly|::InterruptControl ensures false {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, 18446603336221196288u64;
         swapgs;
-        sysretq user_rip, user_flags;
+        sysretq 4194304u64, 514u64;
     }
 }
 "#,
@@ -2851,30 +2871,23 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         "conditional swapgs joining kernel and user GS.base before sysretq must reject",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine main(flag: bool)
+machine main(flag: u32)
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star_val: u64 = 5348058917240832;
-    let lstar_val: u64 = 18446603336221196288;
-    let user_rip: u64 = 4194304;
-    let user_flags: u64 = 514;
-    asm { wrmsr star_msr, star_val }
-    asm { wrmsr lstar_msr, lstar_val }
-    transition flag {
-        true -> swapped(user_rip, user_flags),
-        false -> exit(user_rip, user_flags),
-    }
-    machine swapped(target_rip: u64, target_flags: u64) {
-        asm { swapgs }
-        transition true {
-            true -> exit(target_rip, target_flags),
-            false -> exit(target_rip, target_flags),
-        }
-    }
-    machine exit(target_rip: u64, target_flags: u64) {
-        asm { sysretq target_rip, target_flags }
+    conditional(flag);
+
+    asm machine conditional(flag: u32)
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, 18446603336221196288u64;
+        mov ebx, flag;
+        test ebx, ebx;
+        jz done;
+        transition -> swapped;
+        asm machine swapped { swapgs; jmp done; }
+        asm machine done { sysretq 4194304u64, 514u64; }
     }
 }
 "#,
@@ -2886,7 +2899,8 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl
 {
-    asm { swapgs }
+    exchange();
+    asm machine exchange() { swapgs; ret; }
 }
 "#,
     );
@@ -2899,9 +2913,10 @@ machine helper() {}
 machine main()
 reaches |assembly|::MachineControl
 {
-    asm { swapgs }
+    exchange();
     helper();
-    asm { swapgs }
+    exchange();
+    asm machine exchange() { swapgs; ret; }
 }
 "#,
     );
@@ -2909,21 +2924,21 @@ reaches |assembly|::MachineControl
         "conditional swapgs joining kernel and user GS.base regimes must reject",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine main(flag: bool)
+machine main(flag: u32)
 reaches |assembly|::MachineControl
 {
-    transition flag {
-        true -> swapped(),
-        false -> done(),
+    conditional(flag);
+
+    asm machine conditional(flag: u32)
+    reaches |assembly|::MachineControl
+    {
+        mov ebx, flag;
+        test ebx, ebx;
+        jz done;
+        transition -> swapped;
+        asm machine swapped { swapgs; jmp done; }
+        asm machine done { ret; }
     }
-    machine swapped() {
-        asm { swapgs }
-        transition true {
-            true -> done(),
-            false -> done(),
-        }
-    }
-    machine done() {}
 }
 "#,
     );
@@ -2931,13 +2946,12 @@ reaches |assembly|::MachineControl
         "swapgs without MachineControl reach must reject",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine main()
+asm machine main()
 reaches |assembly|::PortIo
 {
-    asm {
-        swapgs;
-        swapgs;
-    }
+    swapgs;
+    swapgs;
+    ret;
 }
 "#,
     );
@@ -2974,12 +2988,13 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let target_rip: u64 = 18446603336221196288;
-    let code_sel: u64 = 8;
-    let rflags_val: u64 = 514;
-    let stack_ptr: u64 = 18446603336221200384;
-    let stack_sel: u64 = 16;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq 18446603336221196288u64, 8u64, 514u64, 18446603336221200384u64, 16u64;
+    }
 }
 "#,
     );
@@ -2991,7 +3006,14 @@ machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
     let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
-    asm { iretq @frame }
+    leave(@frame);
+    asm machine leave(frame: @[u64; 5])
+    requires frame[0] == 4096u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] == 65536u64 && frame[4] == 35u64
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq @frame;
+    }
 }
 "#,
     );
@@ -3002,12 +3024,13 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let target_rip: u64 = 140737488355328;
-    let code_sel: u64 = 8;
-    let rflags_val: u64 = 514;
-    let stack_ptr: u64 = 4096;
-    let stack_sel: u64 = 16;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq 140737488355328u64, 8u64, 514u64, 4096u64, 16u64;
+    }
 }
 "#,
         Check::IretCanonicalRip,
@@ -3019,12 +3042,13 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let target_rip: u64 = 4096;
-    let code_sel: u64 = 8;
-    let rflags_val: u64 = 514;
-    let stack_ptr: u64 = 140737488355328;
-    let stack_sel: u64 = 16;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq 4096u64, 8u64, 514u64, 140737488355328u64, 16u64;
+    }
 }
 "#,
         Check::IretCanonicalRsp,
@@ -3036,12 +3060,13 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let target_rip: u64 = 4096;
-    let code_sel: u64 = 9;
-    let rflags_val: u64 = 514;
-    let stack_ptr: u64 = 8192;
-    let stack_sel: u64 = 17;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq 4096u64, 9u64, 514u64, 8192u64, 17u64;
+    }
 }
 "#,
         Check::IretSelectors,
@@ -3053,12 +3078,13 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let target_rip: u64 = 4096;
-    let code_sel: u64 = 12;
-    let rflags_val: u64 = 514;
-    let stack_ptr: u64 = 8192;
-    let stack_sel: u64 = 20;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq 4096u64, 12u64, 514u64, 8192u64, 20u64;
+    }
 }
 "#,
         Check::IretSelectors,
@@ -3070,12 +3096,13 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let target_rip: u64 = 18446603336221196288;
-    let code_sel: u64 = 27;
-    let rflags_val: u64 = 514;
-    let stack_ptr: u64 = 8192;
-    let stack_sel: u64 = 35;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq 18446603336221196288u64, 27u64, 514u64, 8192u64, 35u64;
+    }
 }
 "#,
         Check::IretSelectors,
@@ -3087,12 +3114,13 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let target_rip: u64 = 4096;
-    let code_sel: u64 = 8;
-    let rflags_val: u64 = 12802;
-    let stack_ptr: u64 = 8192;
-    let stack_sel: u64 = 16;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq 4096u64, 8u64, 12802u64, 8192u64, 16u64;
+    }
 }
 "#,
         Check::TrapSafeRflags,
@@ -3104,12 +3132,13 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl
 {
-    let target_rip: u64 = 4096;
-    let code_sel: u64 = 8;
-    let rflags_val: u64 = 514;
-    let stack_ptr: u64 = 8192;
-    let stack_sel: u64 = 16;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl
+    ensures false
+    {
+        iretq 4096u64, 8u64, 514u64, 8192u64, 16u64;
+    }
 }
 "#,
     );
@@ -3128,32 +3157,50 @@ machine main(ack: IrqAck)
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
     let _: u8 = finish_ack(ack);
-    let target_rip: u64 = 4096;
-    let code_sel: u64 = 8;
-    let rflags_val: u64 = 514;
-    let stack_ptr: u64 = 8192;
-    let stack_sel: u64 = 16;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq 4096u64, 8u64, 514u64, 8192u64, 16u64;
+    }
 }
 "#,
     );
-    assert_rejected(
-        "iretq rejects unconsumed linear interrupt acknowledgement",
-        r#"use {omega}/language/core/hardware/assembly.omg;
+    let pending_ack = r#"use {omega}/language/core/hardware/assembly.omg;
 
 data IrqAck [linear] { vector: u8; }
 
 machine main(ack: IrqAck)
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let target_rip: u64 = 4096;
-    let code_sel: u64 = 8;
-    let rflags_val: u64 = 514;
-    let stack_ptr: u64 = 8192;
-    let stack_sel: u64 = 16;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq 4096u64, 8u64, 514u64, 8192u64, 16u64;
+    }
 }
-"#,
+"#;
+    assert_rejected(
+        "iretq rejects unconsumed linear interrupt acknowledgement",
+        pending_ack,
+    );
+    let wrapped = pending_ack.replace(
+        "    leave();",
+        "    transfer();
+    machine transfer()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        leave();
+    }",
+    );
+    assert_rejected("wrapping iretq cannot abandon an acknowledgement", &wrapped);
+    assert_accepted(
+        "the same wrapped transfer without an outstanding acknowledgement",
+        &wrapped.replace("main(ack: IrqAck)", "main()"),
     );
 
     // 3. `sysret` / `sysretq`: positive and negative twins.
@@ -3166,15 +3213,15 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star: u64 = 5348058917240832;
-    let lstar: u64 = 18446603336221196288;
-    asm { wrmsr star_msr, star }
-    asm { wrmsr lstar_msr, lstar }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    asm { sysretq user_rip, user_flags }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, 18446603336221196288u64;
+        sysretq 4096u64, 514u64;
+    }
 }
 "#,
     );
@@ -3185,15 +3232,15 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star: u64 = 5348058917240832;
-    let lstar: u64 = 18446603336221196288;
-    asm { wrmsr star_msr, star }
-    asm { wrmsr lstar_msr, lstar }
-    let user_rip: u64 = 18446603336221196288;
-    let user_flags: u64 = 514;
-    asm { sysret user_rip, user_flags }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, 18446603336221196288u64;
+        sysret 18446603336221196288u64, 514u64;
+    }
 }
 "#,
         Check::SysretCanonicalUserRip,
@@ -3205,15 +3252,15 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star: u64 = 5348058917240832;
-    let lstar: u64 = 18446603336221196288;
-    asm { wrmsr star_msr, star }
-    asm { wrmsr lstar_msr, lstar }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 512;
-    asm { sysretq user_rip, user_flags }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, 18446603336221196288u64;
+        sysretq 4096u64, 512u64;
+    }
 }
 "#,
         Check::TrapSafeRflags,
@@ -3225,12 +3272,14 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let lstar_msr: u32 = 3221225602;
-    let lstar: u64 = 18446603336221196288;
-    asm { wrmsr lstar_msr, lstar }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    asm { sysretq user_rip, user_flags }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225602u32, 18446603336221196288u64;
+        sysretq 4096u64, 514u64;
+    }
 }
 "#,
         Check::SysretStarConfiguration,
@@ -3242,12 +3291,14 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let star: u64 = 5348058917240832;
-    asm { wrmsr star_msr, star }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    asm { sysretq user_rip, user_flags }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        sysretq 4096u64, 514u64;
+    }
 }
 "#,
         Check::SysretLstarConfiguration,
@@ -3259,17 +3310,16 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let good_star: u64 = 5348058917240832;
-    let bad_star: u64 = 0;
-    let lstar: u64 = 18446603336221196288;
-    asm { wrmsr star_msr, good_star }
-    asm { wrmsr lstar_msr, lstar }
-    asm { wrmsr star_msr, bad_star }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    asm { sysretq user_rip, user_flags }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, 18446603336221196288u64;
+        wrmsr 3221225601u32, 0u64;
+        sysretq 4096u64, 514u64;
+    }
 }
 "#,
         Check::SysretStarConfiguration,
@@ -3280,23 +3330,25 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         "wrmsr sealed entry-stub identity to IA32_LSTAR satisfies sysret without numeric code addresses",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine syscall_entry()
+asm machine syscall_entry()
 reaches |assembly|::MachineControl
 {
-    asm { hlt }
+    hlt;
+    ret;
 }
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star: u64 = 5348058917240832;
-    asm { wrmsr star_msr, star }
-    asm { wrmsr lstar_msr, syscall_entry }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    asm { sysretq user_rip, user_flags }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, syscall_entry;
+        sysretq 4096u64, 514u64;
+    }
 }
 "#,
     );
@@ -3311,11 +3363,12 @@ reaches |assembly|::MachineControl
     ret;
 }
 
-machine main(msr: u32)
+asm machine main(msr: u32)
 requires msr == 3221225602u32
 reaches |assembly|::MachineControl
 {
-    asm { wrmsr msr, syscall_stub }
+    wrmsr msr, syscall_stub;
+    ret;
 }
 "#,
     );
@@ -3323,25 +3376,26 @@ reaches |assembly|::MachineControl
         "wrmsr sealed entry-stub write to IA32_LSTAR overrides earlier invalid numeric write",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine syscall_entry()
+asm machine syscall_entry()
 reaches |assembly|::MachineControl
 {
-    asm { hlt }
+    hlt;
+    ret;
 }
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star: u64 = 5348058917240832;
-    let zero_val: u64 = 0;
-    asm { wrmsr star_msr, star }
-    asm { wrmsr lstar_msr, zero_val }
-    asm { wrmsr lstar_msr, syscall_entry }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    asm { sysretq user_rip, user_flags }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, 0u64;
+        wrmsr 3221225602u32, syscall_entry;
+        sysretq 4096u64, 514u64;
+    }
 }
 "#,
     );
@@ -3349,17 +3403,18 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         "wrmsr sealed entry-stub identity to IA32_STAR (non-LSTAR MSR) rejected",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine syscall_entry()
+asm machine syscall_entry()
 reaches |assembly|::MachineControl
 {
-    asm { hlt }
+    hlt;
+    ret;
 }
 
-machine main()
+asm machine main()
 reaches |assembly|::MachineControl
 {
-    let star_msr: u32 = 3221225601;
-    asm { wrmsr star_msr, syscall_entry }
+    wrmsr 3221225601u32, syscall_entry;
+    ret;
 }
 "#,
         Check::MsrSealedEntryIndex,
@@ -3368,16 +3423,18 @@ reaches |assembly|::MachineControl
         "wrmsr sealed entry-stub identity to unconstrained MSR index rejected",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine syscall_entry()
+asm machine syscall_entry()
 reaches |assembly|::MachineControl
 {
-    asm { hlt }
+    hlt;
+    ret;
 }
 
-machine main(msr: u32)
+asm machine main(msr: u32)
 reaches |assembly|::MachineControl
 {
-    asm { wrmsr msr, syscall_entry }
+    wrmsr msr, syscall_entry;
+    ret;
 }
 "#,
         Check::MsrSealedEntryIndex,
@@ -3386,25 +3443,26 @@ reaches |assembly|::MachineControl
         "sysret rejects sealed IA32_LSTAR overwritten by later invalid numeric write",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine syscall_entry()
+asm machine syscall_entry()
 reaches |assembly|::MachineControl
 {
-    asm { hlt }
+    hlt;
+    ret;
 }
 
 machine main()
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star: u64 = 5348058917240832;
-    let zero_val: u64 = 0;
-    asm { wrmsr star_msr, star }
-    asm { wrmsr lstar_msr, syscall_entry }
-    asm { wrmsr lstar_msr, zero_val }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    asm { sysretq user_rip, user_flags }
+    leave();
+    asm machine leave()
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, syscall_entry;
+        wrmsr 3221225602u32, 0u64;
+        sysretq 4096u64, 514u64;
+    }
 }
 "#,
         Check::SysretLstarConfiguration,
@@ -3413,17 +3471,18 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         "wrmsr sealed entry-stub identity without MachineControl reach rejected",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine syscall_entry()
+asm machine syscall_entry()
 reaches |assembly|::MachineControl
 {
-    asm { hlt }
+    hlt;
+    ret;
 }
 
-machine main()
+asm machine main()
 reaches none
 {
-    let lstar_msr: u32 = 3221225602;
-    asm { wrmsr lstar_msr, syscall_entry }
+    wrmsr 3221225602u32, syscall_entry;
+    ret;
 }
 "#,
     );
@@ -3433,11 +3492,11 @@ reaches none
 
 data NotAnEntry { word: u64; }
 
-machine main()
+asm machine main()
 reaches |assembly|::MachineControl
 {
-    let lstar_msr: u32 = 3221225602;
-    asm { wrmsr lstar_msr, NotAnEntry }
+    wrmsr 3221225602u32, NotAnEntry;
+    ret;
 }
 "#,
     );
@@ -3451,7 +3510,14 @@ machine main(frame: @[u64; 5], regs: @[u64; 15])
 requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    asm { iretq @frame, @regs }
+    leave(frame, regs);
+    asm machine leave(frame: @[u64; 5], regs: @[u64; 15])
+    requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq @frame, @regs;
+    }
 }
 "#,
     );
@@ -3462,12 +3528,13 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main(regs: @[u64; 15])
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let target_rip: u64 = 4096;
-    let code_sel: u64 = 8;
-    let rflags_val: u64 = 514;
-    let stack_ptr: u64 = 8192;
-    let stack_sel: u64 = 16;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel, @regs }
+    leave(regs);
+    asm machine leave(regs: @[u64; 15])
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq 4096u64, 8u64, 514u64, 8192u64, 16u64, @regs;
+    }
 }
 "#,
     );
@@ -3479,7 +3546,14 @@ machine main(frame: @[u64; 5], regs: @[u64; 14])
 requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    asm { iretq @frame, @regs }
+    leave(frame, regs);
+    asm machine leave(frame: @[u64; 5], regs: @[u64; 14])
+    requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq @frame, @regs;
+    }
 }
 "#,
     );
@@ -3491,7 +3565,14 @@ machine main(frame: @[u64; 5], regs: @write [u64; 15])
 requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    asm { iretq @frame, @write regs }
+    leave(frame, regs);
+    asm machine leave(frame: @[u64; 5], regs: @write [u64; 15])
+    requires frame[0] <= 140737488355327u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] <= 140737488355327u64 && frame[4] == 35u64
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq @frame, @write regs;
+    }
 }
 "#,
     );
@@ -3499,25 +3580,26 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         "full-context sysretq with canonical user RIP, user RSP, sealed LSTAR, swapgs, and @regs",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine syscall_entry()
+asm machine syscall_entry()
 reaches |assembly|::MachineControl
 {
-    asm { hlt }
+    hlt;
+    ret;
 }
 
 machine main(regs: @[u64; 15])
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star: u64 = 5348058917240832;
-    asm { wrmsr star_msr, star }
-    asm { wrmsr lstar_msr, syscall_entry }
-    asm { swapgs }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    let user_rsp: u64 = 16384;
-    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+    leave(regs);
+    asm machine leave(regs: @[u64; 15])
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, syscall_entry;
+        swapgs;
+        sysretq 4096u64, 514u64, 16384u64, @regs;
+    }
 }
 "#,
     );
@@ -3525,24 +3607,25 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         "full-context sysretq kernel-half user_rsp rejected",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine syscall_entry()
+asm machine syscall_entry()
 reaches |assembly|::MachineControl
 {
-    asm { hlt }
+    hlt;
+    ret;
 }
 
 machine main(regs: @[u64; 15])
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star: u64 = 5348058917240832;
-    asm { wrmsr star_msr, star }
-    asm { wrmsr lstar_msr, syscall_entry }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    let user_rsp: u64 = 18446603336221196288;
-    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+    leave(regs);
+    asm machine leave(regs: @[u64; 15])
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, syscall_entry;
+        sysretq 4096u64, 514u64, 18446603336221196288u64, @regs;
+    }
 }
 "#,
         Check::SysretCanonicalUserRsp,
@@ -3551,24 +3634,25 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         "full-context sysretq wrong register-block length rejected",
         r#"use {omega}/language/core/hardware/assembly.omg;
 
-machine syscall_entry()
+asm machine syscall_entry()
 reaches |assembly|::MachineControl
 {
-    asm { hlt }
+    hlt;
+    ret;
 }
 
 machine main(regs: @[u64; 16])
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star: u64 = 5348058917240832;
-    asm { wrmsr star_msr, star }
-    asm { wrmsr lstar_msr, syscall_entry }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    let user_rsp: u64 = 16384;
-    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+    leave(regs);
+    asm machine leave(regs: @[u64; 16])
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, syscall_entry;
+        sysretq 4096u64, 514u64, 16384u64, @regs;
+    }
 }
 "#,
     );
@@ -3578,24 +3662,25 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 
 data IrqAck [linear] { vector: u8; }
 
-machine syscall_entry()
+asm machine syscall_entry()
 reaches |assembly|::MachineControl
 {
-    asm { hlt }
+    hlt;
+    ret;
 }
 
 machine main(ack: IrqAck, regs: @[u64; 15])
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star: u64 = 5348058917240832;
-    asm { wrmsr star_msr, star }
-    asm { wrmsr lstar_msr, syscall_entry }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    let user_rsp: u64 = 16384;
-    asm { sysretq user_rip, user_flags, user_rsp, @regs }
+    leave(regs);
+    asm machine leave(regs: @[u64; 15])
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, syscall_entry;
+        sysretq 4096u64, 514u64, 16384u64, @regs;
+    }
 }
 "#,
     );
@@ -3603,13 +3688,14 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     // 4. `fxsave64` / `fxrstor64`: unprivileged (`reaches none`), 16-byte alignment, and control restoration.
     assert_accepted(
         "fxsave64/fxrstor64 canonical round-trip under reaches none",
-        r#"machine main(saved: @mutable [u8; 512], user: @[u8; 512])
+        r#"asm machine main(saved: @mutable [u8; 512], user: @[u8; 512])
 requires align_of(saved) >= 16u64 && align_of(user) >= 16u64
 reaches none
 {
-    asm { fxsave64 @mutable saved }
-    asm { fxrstor64 @user }
-    asm { fxrstor64 @saved }
+    fxsave64 @mutable saved;
+    fxrstor64 @user;
+    fxrstor64 @saved;
+    ret;
 }
 "#,
     );
@@ -3621,22 +3707,25 @@ machine main(user: @[u8; 512])
 requires align_of(user) >= 16u64
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    asm { fxrstor64 @user }
-    let target_rip: u64 = 4096;
-    let code_sel: u64 = 27;
-    let rflags_val: u64 = 514;
-    let stack_ptr: u64 = 65536;
-    let stack_sel: u64 = 35;
-    asm { iretq target_rip, code_sel, rflags_val, stack_ptr, stack_sel }
+    leave(user);
+    asm machine leave(user: @[u8; 512])
+    requires align_of(user) >= 16u64
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        fxrstor64 @user;
+        iretq 4096u64, 27u64, 514u64, 65536u64, 35u64;
+    }
 }
 "#,
     );
     assert_unproved_check(
         "fxsave64 unaligned buffer rejected",
-        r#"machine main(buf: @mutable [u8; 512])
+        r#"asm machine main(buf: @mutable [u8; 512])
 reaches none
 {
-    asm { fxsave64 @mutable buf }
+    fxsave64 @mutable buf;
+    ret;
 }
 "#,
         Check::FxStateBufferAlignment,
@@ -3647,31 +3736,39 @@ reaches none
 reaches none
 {
     mutable buf: [u8; 512];
-    asm { fxsave64 @mutable buf }
+    save(@mutable buf);
+    asm machine save(buf: @mutable [u8; 512])
+    reaches none
+    {
+        fxsave64 @mutable buf;
+        ret;
+    }
 }
 "#,
         Check::FxStateBufferAlignment,
     );
     assert_rejected(
         "fxrstor64 arbitrary controls resuming ordinary return rejected",
-        r#"machine main(user: @[u8; 512])
+        r#"asm machine main(user: @[u8; 512])
 requires align_of(user) >= 16u64
 reaches none
 {
-    asm { fxrstor64 @user }
+    fxrstor64 @user;
+    ret;
 }
 "#,
     );
     assert_rejected(
         "fxsave64 mutated before fxrstor64 cannot re-establish canonical controls",
-        r#"machine main(saved: @mutable [u8; 512], user: @[u8; 512])
+        r#"asm machine main(saved: @mutable [u8; 512], user: @[u8; 512])
 requires align_of(saved) >= 16u64 && align_of(user) >= 16u64
 reaches none
 {
-    asm { fxsave64 @mutable saved }
-    asm { fxrstor64 @user }
-    saved[0u64] = 0u8;
-    asm { fxrstor64 @saved }
+    fxsave64 @mutable saved;
+    fxrstor64 @user;
+    mov saved[0u64], 0u8;
+    fxrstor64 @saved;
+    ret;
 }
 "#,
     );
@@ -3684,7 +3781,14 @@ machine main(gprs: @mutable [u64; 15])
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
     let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
-    asm { iretq @frame, @gprs }
+    leave(gprs, @frame);
+    asm machine leave(gprs: @mutable [u64; 15], frame: @[u64; 5])
+    requires frame[0] == 4096u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] == 65536u64 && frame[4] == 35u64
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq @frame, @gprs;
+    }
 }
 "#,
     );
@@ -3696,17 +3800,25 @@ machine main(gprs: @write [u64; 15])
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
     let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
-    asm { iretq @frame, @gprs }
+    leave(gprs, @frame);
+    asm machine leave(gprs: @write [u64; 15], frame: @[u64; 5])
+    requires frame[0] == 4096u64 && frame[1] == 27u64 && frame[2] == 514u64 && frame[3] == 65536u64 && frame[4] == 35u64
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false
+    {
+        iretq @frame, @gprs;
+    }
 }
 "#,
     );
     assert_rejected(
         "fxsave64 rejects forging a @mutable borrow from a shared @[u8; 512] parameter",
-        r#"machine main(buf: @[u8; 512])
+        r#"asm machine main(buf: @[u8; 512])
 requires align_of(buf) >= 16u64
 reaches none
 {
-    asm { fxsave64 @mutable buf }
+    fxsave64 @mutable buf;
+    ret;
 }
 "#,
     );
@@ -4162,8 +4274,8 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
 machine main()
 reaches |assembly|::MachineControl
 {
-    let lstar_msr: u32 = 3221225602;
-    asm { wrmsr lstar_msr, syscall_entry }
+    install();
+    asm machine install() reaches |assembly|::MachineControl { wrmsr 3221225602u32, syscall_entry; ret; }
 }
 "#;
     assert_accepted_entry(

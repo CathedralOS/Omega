@@ -4,7 +4,6 @@ use arena::{Handle, HandleSpan};
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct AssemblyControlFlow {
-    pub is_machine_body: bool,
     pub target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     pub primitives: HandleSpan<crate::source_state::expression::ExpressionHandle>,
     pub scratch: [crate::source_state::expression::ExpressionHandle;
@@ -15,7 +14,6 @@ pub struct AssemblyControlFlow {
 impl Default for AssemblyControlFlow {
     fn default() -> Self {
         Self {
-            is_machine_body: false,
             target_requirement: Default::default(),
             primitives: Default::default(),
             scratch: [crate::source_state::expression::ExpressionHandle::invalid();
@@ -123,7 +121,6 @@ impl StatementTable {
             blocks
         };
         self.insert_assembly(AssemblyControlFlow {
-            is_machine_body: graph.is_machine_body,
             target_requirement: graph.target_requirement,
             blocks,
             statement_count: graph.statement_count,

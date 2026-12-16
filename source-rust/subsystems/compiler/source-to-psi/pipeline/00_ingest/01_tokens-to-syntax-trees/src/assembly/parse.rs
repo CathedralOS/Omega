@@ -15,113 +15,8 @@ use syntax_trees::statement::{
 };
 use tokens::{KeywordKind, PunctuationKind};
 
-pub(crate) fn parse_asm_block_statement_handles<'tokens, 'source>(
-    syntax: &mut SyntaxTrees,
-    start: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, HandleSpan<StatementHandle>> {
-    let (contract, input) = parse_asm_contract(syntax, start.take_contextual("asm")?, false)?;
-    refuse_root_ranking(&contract, start)?;
-    let mut input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
-    let mut blocks = Vec::new();
-    loop {
-        let mut requires = Vec::new();
-        let mut ensures = Vec::new();
-        let label = if assembly_label_starts(input) {
-            let (name, rest) = input.take_identifier()?;
-            input = rest;
-            while let Some(clause_word @ ("requires" | "ensures")) = input.current_word_spelling() {
-                let is_requires = clause_word == "requires";
-                input = input.take_contextual(clause_word)?;
-                let (expression, rest) = parse_expression_handle(syntax, input)?;
-                if is_requires {
-                    requires.push(expression);
-                } else {
-                    ensures.push(expression);
-                }
-                input = rest;
-            }
-            input = input.take_punctuation(PunctuationKind::Colon, ":")?;
-            Some(name)
-        } else {
-            None
-        };
-        let mut instructions = Vec::new();
-        let mut adjacent = None;
-        while !input.at_punctuation(PunctuationKind::RightBrace) && !assembly_label_starts(input) {
-            if label.is_none() && input.at_contextual("asm") {
-                break;
-            }
-            if label.is_none() && input.at_contextual("transition") {
-                let rest = input
-                    .take_contextual("transition")?
-                    .take_punctuation(PunctuationKind::Arrow, "->")?;
-                let (target, rest) = rest.take_identifier()?;
-                adjacent = Some(target);
-                input = rest.take_punctuation(PunctuationKind::Semicolon, ";")?;
-                break;
-            }
-            let (instruction, rest) = parse_instruction(syntax, input)?;
-            instructions.push(instruction);
-            input = rest;
-        }
-        if instructions.is_empty() && adjacent.is_none() {
-            return Err(input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::InvalidAssembly,
-                "an asm block must contain at least one instruction",
-            ));
-        }
-        let block_index = u32::try_from(blocks.len()).map_err(|_| {
-            input.error_here_with_kind(
-                diagnostics::ParseRefusalKind::InvalidAssembly,
-                "assembly block count exceeds u32",
-            )
-        })?;
-        blocks.push(AuthoredAssemblyBlock {
-            parent: None,
-            adjacent,
-            label,
-            requires: requires.into(),
-            ensures: ensures.into(),
-            ranking: None,
-            instructions: instructions.into(),
-        });
-        if blocks[block_index as usize].label.is_none() {
-            while input.at_contextual("asm") {
-                let rest = input
-                    .take_contextual("asm")?
-                    .take_keyword(KeywordKind::Machine, "machine")?;
-                let (name, rest) = rest.take_identifier()?;
-                let (nested_contract, rest) = parse_asm_contract(syntax, rest, false)?;
-                input = parse_machine_block(
-                    syntax,
-                    rest,
-                    &mut blocks,
-                    Some(block_index),
-                    Some(name),
-                    nested_contract,
-                )?;
-            }
-        }
-        if input.at_punctuation(PunctuationKind::RightBrace) {
-            break;
-        }
-    }
-    let rest = input.take_punctuation(PunctuationKind::RightBrace, "}")?;
-    Ok((
-        store(
-            syntax,
-            false,
-            start.source_span_until(rest),
-            contract,
-            blocks,
-        ),
-        rest,
-    ))
-}
-
 fn store(
     syntax: &mut SyntaxTrees,
-    is_machine_body: bool,
     source_span: source_text::SourceSpan,
     contract: ParsedAsmContract,
     blocks: Vec<AuthoredAssemblyBlock>,
@@ -129,7 +24,6 @@ fn store(
     let graph = syntax
         .statements
         .insert_authored_assembly(AuthoredAssembly {
-            is_machine_body,
             source_span,
             requires: contract.requires.into(),
             ensures: contract.ensures.into(),
@@ -155,13 +49,7 @@ pub(crate) fn parse_machine_body<'tokens, 'source>(
     Ok((
         syntax_trees::item::MachineBody {
             assembly_target_requirement: Default::default(),
-            statements: store(
-                syntax,
-                true,
-                start.source_span_until(rest),
-                contract,
-                blocks,
-            ),
+            statements: store(syntax, start.source_span_until(rest), contract, blocks),
             nested_machines: HandleSpan::empty(),
         },
         rest,

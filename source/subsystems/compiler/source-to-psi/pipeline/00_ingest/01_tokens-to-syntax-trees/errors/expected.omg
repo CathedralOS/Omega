@@ -1090,7 +1090,7 @@ public machine error_message(
         Reason::StableIdentity -> expected_token(source, error, out),
         Reason::Data { issue } -> data_message(source, issue, out),
         Reason::Packed ->
-            |src|::append_bytes(out, 0, "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm { ... }` block instead"),
+            |src|::append_bytes(out, 0, "cannot import `assembly_packed_integer.omg`; write checked assembly instructions in an `asm machine` instead"),
         Reason::RetiredAbi ->
             |src|::append_bytes(
                 out,
@@ -1309,7 +1309,8 @@ public machine error_message(
                     |src|::append_bytes(out, 0, "an `asm machine` block ranks its loop with `terminates by <register> -> |nat|::Nat::Descending`"),
                 |assembly|::Issue::LocalMachine -> |src|::append_bytes(out, 0, "a local assembly block must be declared with `asm machine`"),
                 |assembly|::Issue::LocalLabel -> |src|::append_bytes(out, 0, "declare an assembly block with `asm machine` and transfer to it explicitly"),
-                |assembly|::Issue::Empty -> |src|::append_bytes(out, 0, "an asm block must contain at least one instruction"),
+                |assembly|::Issue::RetiredStatement ->
+                    |src|::append_bytes(out, 0, "assembly statements have been retired. Declare an `asm machine` and call it with explicit arguments"),
                 |assembly|::Issue::Separator -> |src|::append_bytes(out, 0, "multiple asm instructions must be separated by `;`"),
                 |assembly|::Issue::RetiredClobbers ->
                     |src|::append_bytes(out, 0, "assembly clobbers are inferred from the instructions and register bindings; remove the `clobbers` clause"),

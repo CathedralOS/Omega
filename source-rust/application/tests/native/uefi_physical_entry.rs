@@ -1750,13 +1750,17 @@ public machine efi_main(
 ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn {
     let _bs: u64 = system_table.boot_services;
     mutable saved: FxSaveStorage;
-    asm { fxsave64 @mutable saved.bytes }
-    asm { fxrstor64 @saved.bytes }
+    round_trip(@mutable saved);
     let status: u64 = match saved.bytes[0] != 0u8 || saved.bytes[1] != 0u8 {
         true -> 0u64,
         false -> 1u64,
     };
     |firmware|::return_to_firmware(session, status)
+    asm machine round_trip(saved: @mutable FxSaveStorage) {
+        fxsave64 @mutable saved.bytes;
+        fxrstor64 @saved.bytes;
+        ret;
+    }
 }
 "#;
 
@@ -1820,27 +1824,32 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     sysretq user_rip, user_flags;
 }
 
-machine exit_trap_full_context() -> |never|::Never
+machine exit_trap_full_context()
+ensures false
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let frame: [u64; 5] = [4096, 27, 514, 65536, 35];
     let gprs: [u64; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
-    asm { iretq @frame, @gprs }
+    resume(@gprs);
+    asm machine resume(values: @[u64; 15])
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false {
+        iretq 4096u64, 27u64, 514u64, 65536u64, 35u64, @values;
+    }
 }
 
-machine exit_syscall_full_context() -> |never|::Never
+machine exit_syscall_full_context()
+ensures false
 reaches |assembly|::MachineControl + |assembly|::InterruptControl
 {
-    let star_msr: u32 = 3221225601;
-    let lstar_msr: u32 = 3221225602;
-    let star: u64 = 5348058917240832;
-    asm { wrmsr star_msr, star }
-    asm { wrmsr lstar_msr, syscall_entry_stub }
-    let user_rip: u64 = 4096;
-    let user_flags: u64 = 514;
-    let user_rsp: u64 = 65536;
     let gprs: [u64; 15] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
-    asm { sysretq user_rip, user_flags, user_rsp, @gprs }
+    resume(@gprs);
+    asm machine resume(values: @[u64; 15])
+    reaches |assembly|::MachineControl + |assembly|::InterruptControl
+    ensures false {
+        wrmsr 3221225601u32, 5348058917240832u64;
+        wrmsr 3221225602u32, syscall_entry_stub;
+        sysretq 4096u64, 514u64, 65536u64, @values;
+    }
 }
 
 public machine efi_main(
@@ -1862,7 +1871,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
     ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
     reaches |assembly|::MachineControl + |assembly|::InterruptControl
     {
-        let _n: |never|::Never = exit_trap_full_context();
+        exit_trap_full_context();
         ret
     }
 
@@ -1882,7 +1891,7 @@ reaches |assembly|::MachineControl + |assembly|::InterruptControl
         ) -> |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn
         reaches |assembly|::MachineControl + |assembly|::InterruptControl
         {
-            let _n: |never|::Never = exit_syscall_full_context();
+            exit_syscall_full_context();
             ret
         }
 

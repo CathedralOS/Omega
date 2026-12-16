@@ -54,8 +54,9 @@ use {omega}/language/core/memory/extent.omg as memory;
 use {system}/targets/uefi_x86_64/entry.omg as firmware;
 use {system}/targets/uefi_x86_64/handoff.omg as boot;
 
-machine mask_interrupts() reaches |assembly|::MachineControl + |assembly|::InterruptControl {
-    asm { cli; }
+asm machine mask_interrupts() reaches |assembly|::MachineControl + |assembly|::InterruptControl {
+    cli;
+    ret;
 }
 
 FirmwareBoot satisfies |firmware|::UefiPhysicalEntry {
@@ -188,22 +189,21 @@ machine semantic_entry(
 ) reaches |assembly|::MachineControl + |assembly|::InterruptControl + |assembly|::PortIo
 crashes? Abort {
     mutable masked_flags: u64 = 0u64;
-    asm {
-        cli;
-        pushfq masked_flags;
-    }
     mutable unmasked_flags: u64 = 0u64;
-    asm {
-        sti;
-        pushfq unmasked_flags;
-        cli;
-    }
-    let port: u16 = 0x3f8u16;
-    let byte: u8 = 79u8;
-    asm {
-        out port, byte;
-    }
+    exercise(@write masked_flags, @write unmasked_flags, 0x3f8u16, 79u8);
     crash Abort;
+
+    asm machine exercise(masked: @write u64, unmasked: @write u64, port: u16, byte: u8)
+        reaches |assembly|::MachineControl + |assembly|::InterruptControl + |assembly|::PortIo
+    {
+        cli;
+        pushfq $masked;
+        sti;
+        pushfq $unmasked;
+        cli;
+        out port, byte;
+        ret;
+    }
 }
 "#;
 
@@ -317,8 +317,9 @@ fn build_importing_assembly_for_dependency_reach_keeps_product_asm_unambiguous()
 "#;
     let dep_main = r#"use {omega}/language/core/hardware/assembly.omg;
 
-public machine halt_once() reaches |assembly|::MachineControl {
-    asm { hlt; }
+public asm machine halt_once() reaches |assembly|::MachineControl {
+    hlt;
+    ret;
 }
 "#;
     let root_build = |reach_lines: &str| {
@@ -366,8 +367,9 @@ machine firmware_entry(
     storage: |memory|::Extent in |memory|::Extent::Granted
 ) reaches |assembly|::MachineControl crashes Abort {
     |dep|::halt_once();
-    asm { hlt; }
+    halt_here();
     crash Abort;
+    asm machine halt_here() reaches |assembly|::MachineControl { hlt; ret; }
 }
 "#;
 

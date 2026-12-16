@@ -4,7 +4,6 @@ use names/identifiers.omg as ids;
 use storage/relocation.omg as rel;
 
 public data AuthoredAssembly [copy] {
-    is_machine_body: bool;
     source_span: |rel|::SyntaxSourceSpan;
     contract: Contract;
     registers: |rel|::PageHandleSpan;

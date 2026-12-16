@@ -468,13 +468,16 @@ machine work_stays_masked(ctx: @Context) terminates? {
 }
 
 machine work_unmasked_lock(ctx: @Context) reaches MachineControl + |assembly|::InterruptControl terminates? {
-    asm { sti; }
+    enable();
     acquire(ctx);
     release(ctx);
 }
 
+asm machine enable() reaches MachineControl + |assembly|::InterruptControl { sti; ret; }
+asm machine mask() reaches MachineControl + |assembly|::InterruptControl { cli; ret; }
+
 machine enable_helper() reaches MachineControl + |assembly|::InterruptControl terminates? {
-    asm { sti; }
+    enable();
 }
 
 machine work_unmasked_via_helper(ctx: @Context) reaches MachineControl + |assembly|::InterruptControl terminates? {
@@ -484,11 +487,11 @@ machine work_unmasked_via_helper(ctx: @Context) reaches MachineControl + |assemb
 }
 
 machine work_masks_around_lock(ctx: @Context) reaches MachineControl + |assembly|::InterruptControl terminates? {
-    asm { sti; }
-    asm { cli; }
+    enable();
+    mask();
     acquire(ctx);
     release(ctx);
-    asm { sti; }
+    enable();
 }
 
 machine build_entry() reaches MachineControl + |assembly|::InterruptControl terminates? {
@@ -3077,12 +3080,13 @@ TimerHandler satisfies TimerVector {{
 }}
 
 Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {{
-    machine complete(
+    asm machine complete(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::PortIo
     {{
-        asm {{ out 0x20, 0x20 }}
+        out 0x20, 0x20;
+        ret;
     }}
 }}
 
@@ -3121,17 +3125,20 @@ terminates? {{
 
     machine wait(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never
     terminates? {{
-        asm {{ cli }}
+        mask();
         transition claim_pending({claim_target}) {{
             WakeClaim::Idle -> sleep(context, local_wake, previous),
             WakeClaim::Claimed {{ observed_time }} -> wait(context, local_wake, observed_time)
         }}
+        asm machine mask() {{ cli; ret; }}
     }}
 
     machine sleep(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never
     terminates? {{
         {sleep_asm}
         transition {{ _ -> wait(context, local_wake, previous) }}
+        asm machine wait_masked() {{ hlt; ret; }}
+        asm machine unmask_and_wait() {{ sti; hlt; ret; }}
     }}
 }}
 
@@ -3298,7 +3305,7 @@ terminates?
     // its event-loop sleep block while holding no locks.
     let positive = make_program(
         "record_and_publish(@context.wake, 1u64);",
-        "asm { sti; hlt }",
+        "unmask_and_wait();",
         "@context.wake",
     );
     let verdicts = lower_and_judge(&positive);
@@ -3310,7 +3317,7 @@ terminates?
     );
 
     // Negative twin 1: installed handler does not write `@context.wake`.
-    let missing_handler_write = make_program("", "asm { sti; hlt }", "@context.wake");
+    let missing_handler_write = make_program("", "unmask_and_wait();", "@context.wake");
     let v_no_write = lower_and_judge(&missing_handler_write);
     assert_sync_rejected(
         "StaticInterruptWork waiting on wake cell that no handler writes",
@@ -3320,7 +3327,7 @@ terminates?
     // Negative twin 2: work never unmasks interrupts inside the event-loop cycle.
     let masked_sleep = make_program(
         "record_and_publish(@context.wake, 1u64);",
-        "asm { hlt }",
+        "wait_masked();",
         "@context.wake",
     );
     let v_masked = lower_and_judge(&masked_sleep);
@@ -3332,7 +3339,7 @@ terminates?
     // Negative twin 3: work waits on a local atomic that no handler can reach.
     let local_wait = make_program(
         "record_and_publish(@context.wake, 1u64);",
-        "asm { sti; hlt }",
+        "unmask_and_wait();",
         "local_wake",
     );
     let v_local = lower_and_judge(&local_wait);
@@ -3345,7 +3352,7 @@ terminates?
     // (`fetch_or(2)`) while `claim_pending` tests `(prior & 1) == 1`.
     let wrong_bitmask = make_program(
         "context.wake.observed_time.store(1u64, NoOrdering); let _prior: u32 = context.wake.wake_pending.fetch_or(2, Publish);",
-        "asm { sti; hlt }",
+        "unmask_and_wait();",
         "@context.wake",
     );
     let v_wrong_mask = lower_and_judge(&wrong_bitmask);
@@ -3374,8 +3381,8 @@ terminates?
     // interrupts on one branch (`previous == 0`), so the other path stays
     // masked across the cycle.
     let conditional_unmask_helper = positive.replace(
-        "machine sleep(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never\n    terminates? {\n        asm { sti; hlt }",
-        "machine do_unmask() reaches |assembly|::MachineControl {\n        asm { sti; hlt }\n    }\n\n    machine maybe_unmask(previous: u64) reaches |assembly|::MachineControl {\n        transition previous == 0u64 {\n            true -> do_unmask(),\n            false -> {}\n        }\n    }\n\n    machine sleep(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never\n    terminates? {\n        maybe_unmask(previous);",
+        "machine sleep(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never\n    terminates? {\n        unmask_and_wait();",
+        "asm machine do_unmask() reaches |assembly|::MachineControl {\n        sti; hlt; ret;\n    }\n\n    machine maybe_unmask(previous: u64) reaches |assembly|::MachineControl {\n        transition previous == 0u64 {\n            true -> do_unmask(),\n            false -> {}\n        }\n    }\n\n    machine sleep(context: @InterruptContext, local_wake: @WakeState, previous: u64) -> |never|::Never\n    terminates? {\n        maybe_unmask(previous);",
     );
     let v_cond_unmask = lower_and_judge(&conditional_unmask_helper);
     assert_sync_rejected(
@@ -3387,7 +3394,7 @@ terminates?
     // branch (conditional write, not a Must-write).
     let conditional_handler_write = make_program(
         "match context.wake.observed_time.load(NoOrdering) == 0u64 { true -> { record_and_publish(@context.wake, 1u64); }, false -> {} };",
-        "asm { sti; hlt }",
+        "unmask_and_wait();",
         "@context.wake",
     );
     let v_cond_write = lower_and_judge(&conditional_handler_write);
@@ -3400,7 +3407,7 @@ terminates?
     // `fetch_or(1, Publish)`, which can toggle bit 0 back to 0 on a second IRQ.
     let xor_handler_write = make_program(
         "context.wake.observed_time.store(1u64, NoOrdering); let _prior: u32 = context.wake.wake_pending.fetch_xor(1, Publish);",
-        "asm { sti; hlt }",
+        "unmask_and_wait();",
         "@context.wake",
     );
     let v_xor_write = lower_and_judge(&xor_handler_write);
@@ -3413,7 +3420,7 @@ terminates?
     // `(prior & 3) == 3`, while handler only sets bit 0 (`fetch_or(1)`).
     let two_bit_partial = make_program(
         "context.wake.observed_time.store(1u64, NoOrdering); let _prior: u32 = context.wake.wake_pending.fetch_or(1, Publish);",
-        "asm { sti; hlt }",
+        "unmask_and_wait();",
         "@context.wake",
     )
     .replace("(prior & 1) == 1", "(prior & 3) == 3");
@@ -3427,7 +3434,7 @@ terminates?
     // `(prior & 3) == 3`, and handler sets both bits (`fetch_or(3)`).
     let two_bit_complete = make_program(
         "context.wake.observed_time.store(1u64, NoOrdering); let _prior: u32 = context.wake.wake_pending.fetch_or(3, Publish);",
-        "asm { sti; hlt }",
+        "unmask_and_wait();",
         "@context.wake",
     )
     .replace("(prior & 1) == 1", "(prior & 3) == 3");

@@ -6,13 +6,12 @@ use syntax_trees::statement::{AssemblyOperands, StatementNode};
 fn preserves_authored_mnemonics_operands_and_facts() {
     let source = r#"
         data Main { port: u16; value: u8; ready: bool; }
-        machine Main::main(main: @mutable Main) {
-            asm requires main.ready ensures main.ready {
-                first requires main.ready:
+        asm machine Main::main(main: @mutable Main) registers eax = 1 requires main.ready ensures main.ready {
+            transition -> first;
+            asm machine first requires main.ready {
                 vendor.op main.port, main.value;
                 jmp done()
             }
-            machine done() {}
         }
     "#;
     let tree = parse_source(source);
@@ -31,8 +30,8 @@ fn preserves_authored_mnemonics_operands_and_facts() {
         panic!("authored assembly");
     };
     let authored = tree.statements.authored_assembly(*handle);
-    let [block] = authored.blocks.as_ref() else {
-        panic!("one labeled block");
+    let [_, block] = authored.blocks.as_ref() else {
+        panic!("entry and one labeled block");
     };
     assert_eq!(block.label.as_ref().unwrap().as_str(&tree), "first");
     assert_eq!(block.requires.len(), 1);
@@ -70,36 +69,47 @@ fn preserves_authored_mnemonics_operands_and_facts() {
 }
 
 #[test]
+fn assembly_statements_require_a_machine_declaration() {
+    for statement in [
+        "asm { nop }",
+        "asm requires true ensures true { nop }",
+        "asm clobbers none { nop }",
+        "asm { entry: nop }",
+    ] {
+        let error = parse_error(&format!("machine f() {{ {statement} }}"));
+        assert!(
+            error.message.contains("Declare an `asm machine`"),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn rejects_malformed_asm_syntax_at_the_parser_boundary() {
     for (block, expected) in [
         (
-            "asm { out main.port, main.value hlt }",
+            "asm machine f() { out main.port, main.value hlt }",
             "multiple asm instructions must be separated by `;`",
         ),
-        ("asm {}", "an asm block must contain at least one"),
+        ("asm machine f() clobbers { hlt }", "clobbers are inferred"),
         (
-            "asm requires true {}",
-            "an asm block must contain at least one",
+            "asm machine f() clobbers none { hlt }",
+            "clobbers are inferred",
         ),
-        ("asm clobbers { hlt }", "clobbers are inferred"),
-        ("asm clobbers none { hlt }", "clobbers are inferred"),
         (
-            "asm terminates by eax -> |nat|::Nat::Descending { hlt }",
+            "asm machine f() registers eax = 1 terminates by eax -> |nat|::Nat::Descending { hlt }",
             "put `terminates by` on the cyclic nested `asm machine` block",
         ),
         (
-            "asm { jmp loop; asm machine loop terminates by eax -> Nat::Ascending { jmp loop; } }",
+            "asm machine f() { jmp loop; asm machine loop terminates by eax -> Nat::Ascending { jmp loop; } }",
             "an assembly loop rank uses the view `|nat|::Nat::Descending`",
         ),
         (
-            "asm { jmp loop; asm machine loop terminates eax { jmp loop; } }",
+            "asm machine f() { jmp loop; asm machine loop terminates eax { jmp loop; } }",
             "ranks its loop with `terminates by <register>",
         ),
     ] {
-        let source = format!(
-            "data Main {{ port: u16; value: u8; }} machine Main::main(main: @mutable Main) {{ {block} }}"
-        );
-        let error = parse_error(&source);
+        let error = parse_error(block);
         assert!(error.message.contains(expected), "{block}: {error:?}");
     }
 }
@@ -121,7 +131,6 @@ fn an_assembly_machine_declares_scoped_blocks_and_an_explicit_adjacent_edge() {
     let [entry, finish] = &*body.blocks else {
         panic!("two local blocks");
     };
-    assert!(body.is_machine_body);
     assert!(entry.parent.is_none());
     assert_eq!(entry.adjacent.as_ref().unwrap().as_str(&tree), "finish");
     assert_eq!(finish.parent, Some(0));
@@ -177,7 +186,7 @@ fn assembly_helpers_are_lexical_children_with_private_control_flow() {
         let StatementNode::AuthoredAssembly(body) = tree.statements.statement(*statement) else {
             panic!("expected assembly");
         };
-        assert!(tree.statements.authored_assembly(*body).is_machine_body);
+        assert!(!tree.statements.authored_assembly(*body).blocks.is_empty());
     }
     assert!(
         parse_error("machine outer() { public asm machine fence() { ret; } }")

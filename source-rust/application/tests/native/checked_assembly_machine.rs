@@ -63,13 +63,16 @@ fn a_working_register_has_no_default_incoming_value() {
 }
 
 #[test]
-fn inline_moves_can_only_read_registers_initialized_in_the_same_region() {
-    let source = "machine main() { mutable result: u32 = 0; asm { mov eax, 37; mov result, eax } }";
+fn moves_can_only_read_registers_initialized_in_the_same_machine() {
+    let source = "asm machine main() { mov eax, 37; mov ecx, eax; ret; }";
     let (status, report) = check_x86_source(source);
     assert!(status.status.success(), "{report}");
-    for moves in ["mov result, eax", "mov eax, 37 } asm { mov result, eax"] {
+    for moves in [
+        "mov ecx, eax",
+        "mov eax, 37; ret; } asm machine other() { mov ecx, eax",
+    ] {
         let (status, report) =
-            check_x86_source(&source.replace("mov eax, 37; mov result, eax", moves));
+            check_x86_source(&source.replace("mov eax, 37; mov ecx, eax", moves));
         assert!(!status.status.success(), "{report}");
         assert!(report.contains("reads a register before"), "{report}");
     }
@@ -83,15 +86,17 @@ fn inline_moves_can_only_read_registers_initialized_in_the_same_region() {
 fn a_generic_machine_keeps_its_assembly_block_at_each_application() {
     const SPECIALIZED: &str = r#"
 use {omega}/language/core/proof/foundation.omg as proof;
-let bounded(value: i32): |proof|::Strict<0> = value >= 0 && value <= 10;
-machine specialized<const Instance: u64>() -> i32 {
-    mutable value: i32 = 7;
-    asm requires bounded(value) ensures bounded(value + 0) { mov value, 9 }
-    value
+let bounded(value: u32): |proof|::Strict<0> = value >= 0 && value <= 10;
+asm machine specialized<const Instance: u64>() -> u32
+requires bounded(7)
+ensures bounded(result + 0) && result == 9
+{
+    mov eax, 9;
+    ret;
 }
 machine main() crashes? Trap {
-    let first: i32 = specialized::<1>();
-    let second: i32 = specialized::<2>();
+    let first: u32 = specialized::<1>();
+    let second: u32 = specialized::<2>();
     transition first == 9 && second == 9 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
@@ -99,10 +104,10 @@ machine main() crashes? Trap {
 "#;
     let (status, report) = check_x86_source(SPECIALIZED);
     assert!(status.status.success(), "{report}");
-    let (status, report) = check_x86_source(&SPECIALIZED.replace("mov value, 9", "mov value, 11"));
+    let (status, report) = check_x86_source(&SPECIALIZED.replace("mov eax, 9", "mov eax, 11"));
     assert!(!status.status.success(), "{report}");
     assert!(
-        report.contains("assembly block") && report.contains("machine `specialized`"),
+        report.contains("ensures") && report.contains("specialized"),
         "{report}"
     );
 }
@@ -272,16 +277,17 @@ fn a_register_overwritten_after_a_local_edge_retains_both_versions() {
 
 const PORT_WRITES: &str = r#"
 use {omega}/language/core/hardware/assembly.omg;
-machine send(port: u16, byte: u8) reaches |assembly|::PortIo {
-    asm {
-        out 0x0040u16, byte;
-        out port, byte
-    }
+asm machine send(port: u16, byte: u8) reaches |assembly|::PortIo {
+    out 0x0040u16, byte;
+    out port, byte;
+    ret;
+}
+asm machine slave() reaches |assembly|::PortIo {
+    out 0x00a0u16, 0x31u8;
+    ret;
 }
 public machine acknowledge() reaches |assembly|::PortIo {
-    asm {
-        out 0x00a0u16, 0x31u8
-    }
+    slave();
     send(0x0020u16, 0x20u8);
 }
 "#;
@@ -434,7 +440,7 @@ fn port_writes_require_the_catalog_operand_width() {
 }
 
 #[test]
-fn an_inline_port_write_infers_its_service_when_the_ceiling_is_omitted() {
+fn a_port_write_infers_its_service_when_the_ceiling_is_omitted() {
     let source = PORT_WRITES.replace(" reaches |assembly|::PortIo", "");
     let (_, output, report) = inspect_port_writes(&source, "uefi_x86_64");
     assert!(output.status.success(), "{report}");
@@ -463,8 +469,9 @@ fn an_unrelated_service_cannot_authorize_a_port_write() {
 fn a_port_operand_cannot_read_an_uninitialized_register() {
     let source = r#"
 use {omega}/language/core/hardware/assembly.omg;
-public machine acknowledge() reaches |assembly|::PortIo {
-    asm { out 0x20u16, (eax as u8) }
+public asm machine acknowledge() reaches |assembly|::PortIo {
+    out 0x20u16, (eax as u8);
+    ret;
 }
 "#;
     let (_, result, report) = inspect_port_writes(source, "uefi_x86_64");
@@ -478,8 +485,9 @@ public machine acknowledge() reaches |assembly|::PortIo {
 fn only_clobbered_register_values_expire_after_the_port_write() {
     let source = r#"
 use {omega}/language/core/hardware/assembly.omg;
-public machine acknowledge() reaches |assembly|::PortIo {
-    asm { mov ebx, 7; out 0x20u16, 0x20u8; mov ecx, ebx }
+public asm machine acknowledge() reaches |assembly|::PortIo {
+    mov ebx, 7; out 0x20u16, 0x20u8; mov ecx, ebx;
+    ret;
 }
 "#;
     let (_, accepted, report) = inspect_port_writes(source, "uefi_x86_64");
@@ -492,21 +500,19 @@ public machine acknowledge() reaches |assembly|::PortIo {
 }
 
 #[test]
-fn inline_assembly_cfg_carries_working_registers_and_zero_flag_branches() {
+fn assembly_machine_cfg_carries_working_registers_and_zero_flag_branches() {
     let positive = r#"
-machine countdown(seed: u32) -> u32 requires seed == 2 ensures result == 0 terminates? {
-    mutable output: u32 = 99;
-    asm {
-    entry:
-        mov eax, seed;
-        jmp loop;
-    loop requires eax > 0:
+asm machine countdown(seed: u32) -> u32 requires seed == 2 ensures result == 0 terminates? {
+    mov eax, seed;
+    transition -> loop;
+    asm machine loop requires eax > 0 {
         sub eax, 1;
         jnz loop;
-    done requires eax == 0 ensures output == 0:
-        mov output, eax
+        transition -> done;
+        asm machine done requires eax == 0 ensures eax == 0 {
+            ret;
+        }
     }
-    output
 }
 
 machine main() terminates? crashes? Trap {
@@ -523,7 +529,7 @@ machine main() terminates? crashes? Trap {
     );
     assert!(run.status.success() && run.stdout.is_empty(), "{report}");
 
-    let uninitialized = positive.replace("mov eax, seed;\n        ", "");
+    let uninitialized = positive.replace("mov eax, seed;\n    ", "");
     let (refused, refused_report) = check_x86_source(&uninitialized);
     assert!(
         !refused.status.success()
@@ -533,24 +539,26 @@ machine main() terminates? crashes? Trap {
 }
 
 #[test]
-fn inline_assembly_explicit_control_flow_and_structural_field_contracts() {
+fn assembly_machine_explicit_control_flow_and_structural_field_contracts() {
     let positive = r#"
 const SEVEN: u64 = 7u64;
 data Counted [copy] requires length == 7 { length: u64; }
 machine main() crashes? Trap {
     let selected: Counted = Counted { length: 7 };
     mutable output: u64 = 99;
-    asm {
-        mov output, selected.length;
-        transition -> done;
-
-        asm machine done requires output == SEVEN ensures output == selected.length && output == 7 {
-            nop
-        }
-    }
+    copy(@mutable output, selected);
     transition output == 7 { true -> ok(), false -> bad() }
     machine ok() {}
     machine bad() crashes Trap { crash Trap; }
+    asm machine copy(output: @mutable u64, selected: Counted)
+    ensures $output == 7 {
+        mov $output, selected.length;
+        transition -> done;
+        asm machine done requires $output == SEVEN ensures $output == selected.length && $output == 7 {
+            nop;
+            ret;
+        }
+    }
 }
 "#;
     let (run, report) = observations::run(
@@ -568,7 +576,7 @@ machine main() crashes? Trap {
         "{bad_edge_report}"
     );
 
-    let wrong_fact = positive.replace("requires output == SEVEN", "requires output == 9");
+    let wrong_fact = positive.replace("requires $output == SEVEN", "requires $output == 9");
     let (bad_fact, bad_fact_report) = check_x86_source(&wrong_fact);
     assert!(
         !bad_fact.status.success()
@@ -780,21 +788,23 @@ public machine exercise() reaches MachineControl crashes? Trap {
     mutable cr0: u64 = 0u64;
     mutable msr_val: u64 = 0u64;
     mutable gdtr: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-    asm {
-        read_cr0 cr0;
-        write_cr0 cr0;
-        rdmsr msr_val, 3221225600u32;
-        wrmsr 3221225600u32, msr_val;
-        cli;
-        sgdt @mutable gdtr;
-        lgdt @gdtr;
-    }
+    inspect_registers(@mutable cr0, @mutable msr_val, @mutable gdtr);
     transition gdtr[0] == 39u8 && gdtr[1] == 0u8 && cr0 == 2147811379u64 && msr_val == 1281u64 {
         true -> ok(),
         false -> bad()
     }
     machine ok() {}
     machine bad() crashes Trap { crash Trap; }
+    asm machine inspect_registers(cr0: @mutable u64, msr_val: @mutable u64, gdtr: @mutable [u8; 10]) reaches MachineControl {
+        read_cr0 $cr0;
+        write_cr0 $cr0;
+        rdmsr $msr_val, 3221225600u32;
+        wrmsr 3221225600u32, $msr_val;
+        cli;
+        sgdt @mutable $gdtr;
+        lgdt @$gdtr;
+        ret;
+    }
 }
 "#;
     let directory = stage_source(x86_source);
@@ -905,17 +915,19 @@ public machine exercise() reaches MachineControl crashes? Trap {
 public machine exercise() reaches MachineControl crashes? Trap {
     mutable sctlr: u64 = 0u64;
     mutable esr: u64 = 0u64;
-    asm {
-        read_sctlr_el1 sctlr;
-        write_sctlr_el1 77u64;
-        read_esr_el1 esr;
-    }
+    read_system(@write sctlr, @write esr);
     transition sctlr == 42u64 && esr == 99u64 {
         true -> ok(),
         false -> bad()
     }
     machine ok() {}
     machine bad() crashes Trap { crash Trap; }
+    asm machine read_system(sctlr: @write u64, esr: @write u64) reaches MachineControl {
+        read_sctlr_el1 $sctlr;
+        write_sctlr_el1 77u64;
+        read_esr_el1 $esr;
+        ret;
+    }
 }
 "#;
     let arm_dir = stage_source(arm_source);
@@ -1038,9 +1050,9 @@ public machine efi_main(
 reaches |assembly|::MachineControl
 {
     let _table: u64 = system_table.boot_services;
-    let lstar_msr: u32 = 3221225602;
-    asm { wrmsr lstar_msr, syscall_entry }
+    install();
     |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS)
+    asm machine install() reaches |assembly|::MachineControl { wrmsr 3221225602u32, syscall_entry; ret; }
 }
 "#;
 
@@ -1138,9 +1150,10 @@ fn software_interrupt_requires_constant_u8_vector_and_dual_authority() {
     let positive = r#"
 use {omega}/language/core/hardware/assembly.omg as assembly;
 
-machine raise_vector(v: u8)
+asm machine raise_vector(v: u8)
 reaches |assembly|::MachineControl + |assembly|::InterruptControl {
-    asm { int 48 }
+    int 48;
+    ret;
 }
 
 public machine main() {}
@@ -1158,7 +1171,7 @@ public machine main() {}
     );
     assert!(
         psi_out.status.success(),
-        "emit-psi for asm {{ int 48 }} failed:\nstdout:\n{}\nstderr:\n{}",
+        "emit-psi for int 48 failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&psi_out.stdout),
         String::from_utf8_lossy(&psi_out.stderr),
     );
@@ -1226,28 +1239,42 @@ use {omega}/language/core/hardware/assembly.omg as assembly;
 
 machine read_port16(port: u16) -> u16 reaches |assembly|::PortIo {
     mutable v: u16 = 0u16;
-    asm { inw v, port }
+    read(@write v, port);
     v
+    asm machine read(dst: @write u16, port: u16) {
+        inw $dst, port;
+        ret;
+    }
 }
 
-machine write_port16(port: u16, val: u16) reaches |assembly|::PortIo {
-    asm { outw port, val }
+asm machine write_port16(port: u16, val: u16) reaches |assembly|::PortIo {
+    outw port, val;
+    ret;
 }
 
 machine read_port32(port: u16) -> u32 reaches |assembly|::PortIo {
     mutable v: u32 = 0u32;
-    asm { inl v, port }
+    read(@write v, port);
     v
+    asm machine read(dst: @write u32, port: u16) {
+        inl $dst, port;
+        ret;
+    }
 }
 
-machine write_port32(port: u16, val: u32) reaches |assembly|::PortIo {
-    asm { outl port, val }
+asm machine write_port32(port: u16, val: u32) reaches |assembly|::PortIo {
+    outl port, val;
+    ret;
 }
 
 machine read_tsc() -> u64 reaches none {
     mutable t: u64 = 0u64;
-    asm { rdtsc t }
+    read(@write t);
     t
+    asm machine read(dst: @write u64) {
+        rdtsc $dst;
+        ret;
+    }
 }
 
 machine ok() reaches none {}
@@ -1353,8 +1380,12 @@ use {omega}/language/core/hardware/assembly.omg as assembly;
 
 machine bad_inw(port: u16) -> u16 reaches none {
     mutable v: u16 = 0u16;
-    asm { inw v, port }
+    read(@write v, port);
     v
+    asm machine read(dst: @write u16, port: u16) {
+        inw $dst, port;
+        ret;
+    }
 }
 
 public machine main() {}
@@ -1369,8 +1400,9 @@ public machine main() {}
     let no_port_outl = r#"
 use {omega}/language/core/hardware/assembly.omg as assembly;
 
-machine bad_outl(port: u16, val: u32) reaches none {
-    asm { outl port, val }
+asm machine bad_outl(port: u16, val: u32) reaches none {
+    outl port, val;
+    ret;
 }
 
 public machine main() {}

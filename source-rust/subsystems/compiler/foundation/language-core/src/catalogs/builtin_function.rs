@@ -13,7 +13,7 @@ pub enum BuiltinFunction {
     FloatMinimum,
     FloatSquareRoot,
     /*
-        `asm { hlt }`: the x86 privileged halt instruction as a known-contract
+        `hlt`: the x86 privileged halt instruction as a known-contract
         asm intrinsic (wiki/spec/build/permissions.md). Reaches the
         canonical `MachineControl` service. The `#` in the symbol name is not an
         identifier character, so the intrinsic is UNNAMEABLE from source --
@@ -21,12 +21,12 @@ pub enum BuiltinFunction {
     */
     AsmHlt,
     /*
-        `asm { out <port>, <value> }`: x86 port write (`out dx, al`). Reaches
+        `out <port>, <value>`: x86 port write (`out dx, al`). Reaches
         the canonical `PortIo` service. Unnameable from source (see AsmHlt).
     */
     AsmPortOut,
     /*
-        `asm { in <destination>, <port> }`: x86 port read (`in al, dx`).
+        `in <destination>, <port>`: x86 port read (`in al, dx`).
         Reaches the canonical `PortIo` service. Unnameable from source (see AsmHlt).
     */
     AsmPortIn,
@@ -94,8 +94,8 @@ pub enum BuiltinFunction {
     AsmInvalidate,
     AsmWriteBackNoInvalidate,
     /*
-        AArch64 system-register access (`asm { read_sctlr_el1 dst }` /
-        `asm { write_sctlr_el1 src }` lowers to `mrs`/`msr`): each reaches the
+        AArch64 system-register access (`read_sctlr_el1 dst` /
+        `write_sctlr_el1 src` lowers to `mrs`/`msr`): each reaches the
         canonical `MachineControl` service and requires machine-owner
         authority. Syndrome registers (ESR/FAR) are read-only in the catalog.
         Unnameable from source (see AsmHlt).
@@ -215,19 +215,19 @@ pub enum BuiltinFunction {
     AsmSystemReturn,
     AsmFxSave64,
     AsmFxRstor64,
-    /// `asm { swapgs }`: exchanges active `GS.base` and `IA32_KERNEL_GS_BASE`
+    /// `swapgs`: exchanges active `GS.base` and `IA32_KERNEL_GS_BASE`
     /// on x86-64 privilege boundaries under `MachineControl`. Unnameable from source.
     AsmSwapGs,
-    /// `asm { int N }`: invokes an admitted x86-64 software interrupt vector (`CD ib`)
+    /// `int N`: invokes an admitted x86-64 software interrupt vector (`CD ib`)
     /// under `MachineControl + InterruptControl`. Unnameable from source.
     AsmSoftwareInterrupt,
-    /// `asm { inw dst, port }`, `asm { outw port, val }`, `asm { inl dst, port }`,
-    /// `asm { outl port, val }`: 16-bit and 32-bit x86-64 port I/O under `PortIo`.
+    /// `inw dst, port`, `outw port, val`, `inl dst, port`,
+    /// `outl port, val`: 16-bit and 32-bit x86-64 port I/O under `PortIo`.
     AsmPortIn16,
     AsmPortOut16,
     AsmPortIn32,
     AsmPortOut32,
-    /// `asm { rdtsc dst }`: reads the unprivileged 64-bit x86-64 timestamp counter.
+    /// `rdtsc dst`: reads the unprivileged 64-bit x86-64 timestamp counter.
     AsmReadTsc,
     CpuPause,
     PrefetchReadT0,

@@ -14,7 +14,6 @@ use arena::{Handle, HandleSpan};
     record_storage::Record,
 )]
 pub struct AuthoredAssembly {
-    pub is_machine_body: bool,
     pub source_span: source_text::SourceSpan,
     pub requires: Box<[ExpressionHandle]>,
     pub ensures: Box<[ExpressionHandle]>,
@@ -122,7 +121,6 @@ pub enum AssemblyOperands {
 pub struct AssemblyControlFlow {
     /// Sorted register writes inferred from entry bindings and the instruction catalog.
     pub realized_clobbers: Box<[String]>,
-    pub is_machine_body: bool,
     pub target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     pub primitives: HandleSpan<ExpressionHandle>,
     pub scratch: [ExpressionHandle; language_core::inline_assembly::ASM_SCRATCH_SLOT_COUNT],
@@ -132,7 +130,6 @@ impl Default for AssemblyControlFlow {
     fn default() -> Self {
         Self {
             realized_clobbers: Box::default(),
-            is_machine_body: false,
             target_requirement: Default::default(),
             primitives: Default::default(),
             scratch: [ExpressionHandle::invalid();
