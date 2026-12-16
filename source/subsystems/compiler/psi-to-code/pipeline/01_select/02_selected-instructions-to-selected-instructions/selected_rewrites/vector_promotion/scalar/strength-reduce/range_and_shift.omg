@@ -312,6 +312,171 @@ public machine can_assign_folded_fallthrough(
     }
 }
 
+// Mirrors `strength_reduce.rs` settlement skip gate (`#19205`):
+// `strength_reduce_constant_multiplies`, `div_rem_magic::fold`, and
+// `fold_select_range_checks` skip blocks that carry boundary settlements.
+public machine can_strength_reduce_in_block(
+    block_has_settlement: bool
+) -> bool {
+    !block_has_settlement
+}
+
+// Mirrors `strength_reduce.rs::fold_branch_range_checks` (`#19205`, `#19232`):
+// uses ISA-agnostic `cmp_row.implicit_defs` (so AArch64 `"nzcv"` stays enabled
+// alongside x86-64 `"condition_flags"`), skips settled `b1`/`b2`, rejects
+// pinned/tied/side-effecting `cmp2`, and refuses folding when `shared1` or
+// `other2` reads condition flags on entry.
+public data BranchRangeFoldGuardInput [copy] {
+    cmp_has_implicit_flag_defs: bool;
+    b1_has_settlement: bool;
+    b2_has_settlement: bool;
+    cmp2_has_fixed_or_tied_operand: bool;
+    cmp2_has_obligation_or_mem_or_origin_dep: bool;
+    shared1_flags_live_on_entry: bool;
+    other2_flags_live_on_entry: bool;
+}
+
+public machine can_fold_branch_range_check(
+    input: BranchRangeFoldGuardInput
+) -> bool {
+    input.cmp_has_implicit_flag_defs && !input.b1_has_settlement && !input.b2_has_settlement && !input.cmp2_has_fixed_or_tied_operand && !input.cmp2_has_obligation_or_mem_or_origin_dep
+        && !input.shared1_flags_live_on_entry && !input.other2_flags_live_on_entry
+}
+
+// Dense block summary for `compute_flags_live_on_entry_into` (`#19205`):
+// unlike `shifted_flags`, any condition flag read (including EQ/NE) makes
+// flags live on entry. Non-dense block IDs or >2 successors fail closed (`true`).
+public data FlagsLiveBlock [copy] {
+    block_id: u32;
+    reads_flags_before_write: bool;
+    passes_through: bool;
+    successor_count: u8;
+    successor_0: u32;
+    successor_1: u32;
+}
+
+public machine compute_flags_live_on_entry_into(
+    blocks: @[FlagsLiveBlock],
+    live_on_entry: @mutable [bool]
+) {
+    match live_on_entry.length < blocks.length || !dense_block_ids(blocks, 0u64) {
+        true -> {
+            fill_bool_all(live_on_entry, 0u64, true);
+        },
+        false -> {
+            seed_live(blocks, live_on_entry, 0u64);
+            propagate_live_loop(blocks, live_on_entry, blocks.length);
+        }
+    }
+
+    machine dense_block_ids(
+        bs: @[FlagsLiveBlock],
+        idx: u64
+    ) -> bool
+        requires idx <= bs.length
+        terminates by bs.length - idx
+    {
+        transition idx < bs.length {
+            false -> true,
+            true ->
+                match (bs[idx].block_id as u64) != idx {
+                    true -> false,
+                    false -> dense_block_ids(bs, idx + 1u64)
+                }
+        }
+    }
+
+    machine fill_bool_all(
+        buf: @mutable [bool],
+        idx: u64,
+        val: bool
+    )
+        requires idx <= buf.length
+        terminates by buf.length - idx
+    {
+        transition idx < buf.length {
+            false -> {},
+            true -> {
+                buf[idx] = val;
+                fill_bool_all(buf, idx + 1u64, val)
+            }
+        }
+    }
+
+    machine seed_live(
+        bs: @[FlagsLiveBlock],
+        live: @mutable [bool],
+        idx: u64
+    )
+        requires idx <= bs.length && bs.length <= live.length
+        terminates by bs.length - idx
+    {
+        transition idx < bs.length {
+            false -> {},
+            true -> {
+                let blk: FlagsLiveBlock = bs[idx];
+                let oob_succ: bool = blk.passes_through && (blk.successor_count > 2u8 || (blk.successor_count >= 1u8 && (blk.successor_0 as u64) >= bs.length)
+                    || (blk.successor_count >= 2u8 && (blk.successor_1 as u64) >= bs.length));
+                live[idx] = blk.reads_flags_before_write || oob_succ;
+                seed_live(bs, live, idx + 1u64)
+            }
+        }
+    }
+
+    machine propagate_round(
+        bs: @[FlagsLiveBlock],
+        live: @mutable [bool],
+        idx: u64,
+        changed: bool
+    ) -> bool
+        requires idx <= bs.length && bs.length <= live.length
+        terminates by bs.length - idx
+    {
+        transition idx < bs.length {
+            false -> changed,
+            true -> {
+                let blk: FlagsLiveBlock = bs[idx];
+                mutable next_changed: bool = changed;
+                match blk.passes_through && !live[idx] {
+                    true -> {
+                        let s0: u64 = blk.successor_0 as u64;
+                        let s1: u64 = blk.successor_1 as u64;
+                        let live0: bool = blk.successor_count >= 1u8 && s0 < bs.length && live[s0];
+                        let live1: bool = blk.successor_count >= 2u8 && s1 < bs.length && live[s1];
+                        match live0 || live1 {
+                            true -> {
+                                live[idx] = true;
+                                next_changed = true;
+                            },
+                            false -> {}
+                        };
+                    },
+                    false -> {}
+                };
+                propagate_round(bs, live, idx + 1u64, next_changed)
+            }
+        }
+    }
+
+    machine propagate_live_loop(
+        bs: @[FlagsLiveBlock],
+        live: @mutable [bool],
+        rem: u64
+    )
+        requires bs.length <= live.length
+        terminates by rem
+    {
+        transition rem > 0u64 {
+            false -> {},
+            true ->
+                match propagate_round(bs, live, 0u64, false) {
+                    false -> {},
+                    true -> propagate_live_loop(bs, live, rem - 1u64)
+                }
+        }
+    }
+}
+
 public machine immediate_shift_dir(
     kind: u8,
     shift: u8
