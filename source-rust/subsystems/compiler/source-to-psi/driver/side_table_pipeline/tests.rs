@@ -2408,3 +2408,29 @@ fn side_table_boundary_mutable_slice_reference_outputs_cover_slice_programs() {
         );
     }
 }
+
+#[test]
+fn primary_source_id_prefers_entry_file_and_keeps_entryless_invalid_refused() {
+    let root = repo_root();
+    let library_root = root.join("source/library");
+    for rel in [
+        "samples/programs/algorithms/binary_search_viz/main.omg",
+        "samples/programs/algorithms/bubble_sort/main.omg",
+        "samples/spec/language/domain_membership_test/local/main.omg",
+    ] {
+        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        assert!(
+            res.is_ok(),
+            "expected `{rel}` to select its entry primary_source_id and publish cleanly, got: {:?}",
+            res.err()
+                .and_then(|errs| errs.first().map(|diag| diag.message.clone()))
+        );
+    }
+
+    let neg_rel = "samples/programs/interpreters/calculator_rpn/controls/past_top/main.omg";
+    let neg_res = publish_sample_entry_with_imports(&root, neg_rel, &library_root);
+    assert!(
+        neg_res.is_err(),
+        "entryless intended-invalid `{neg_rel}` must remain refused fail-closed"
+    );
+}

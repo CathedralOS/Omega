@@ -99,13 +99,25 @@ pub(crate) fn lower_declarations_and_signatures(
         .and_then(|source| context.machine_decl(source))
         .map(|decl| decl.name.source_span().source_id)
         .or_else(|| {
-            root_items
+            let syntax_source_id = context.syntax.source_id;
+            let syntax_owns_root = root_items
                 .iter()
-                .find_map(|&h| match context.syntax.items.item(h) {
-                    Item::Machine(m) => Some(m.name.source_span().source_id),
-                    Item::Data(d) => Some(d.name.source_span().source_id),
-                    _ => None,
-                })
+                .any(|&h| match context.syntax.items.item(h) {
+                    Item::Machine(m) => m.name.source_span().source_id == syntax_source_id,
+                    Item::Data(d) => d.name.source_span().source_id == syntax_source_id,
+                    _ => false,
+                });
+            if syntax_owns_root {
+                Some(syntax_source_id)
+            } else {
+                root_items
+                    .iter()
+                    .find_map(|&h| match context.syntax.items.item(h) {
+                        Item::Machine(m) => Some(m.name.source_span().source_id),
+                        Item::Data(d) => Some(d.name.source_span().source_id),
+                        _ => None,
+                    })
+            }
         });
     let effective_entry = if context.prepared.specialization_count() > 0 {
         entry_specialization.or_else(|| {

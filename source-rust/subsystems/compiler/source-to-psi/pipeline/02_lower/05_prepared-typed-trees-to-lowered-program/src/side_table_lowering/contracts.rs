@@ -8066,7 +8066,7 @@ mod contract_tests {
 
         assert_eq!(
             build_case(true, false),
-            (crate::body::Termination::Promised, None),
+            (crate::body::Termination::Promised, Some(false)),
             "terminating, non-suspending callback must promote wrapper termination and clear suspension"
         );
         assert_eq!(
