@@ -1,12 +1,80 @@
 //! Run independent optimizer checks before qualifying samples. Keep the
 //! deliberately incomplete negative fixtures out of the strict positive run.
 use crate::execution;
+use optimization_selections::{Optimization, OptimizationExecutionPhase};
 use serde_json::json;
 use std::{
     collections::BTreeSet,
     path::Path,
     process::{Command, Stdio},
 };
+
+// Require one named regression for each Build rule routed to Psi, in
+// addition to the full module roster. Keep the mapping in the evidence.
+const PSI_MODULE: &str = "tests::control_flow::optimization::";
+const PSI_TESTS: &str = include_str!("psi-tests.txt");
+const PSI_RULES: &[(Optimization, &str)] = &[
+    (
+        Optimization::ControlFlowCleanup,
+        "control_flow_cleanup_swaps_negated_conditional_and_preserves_proofs",
+    ),
+    (
+        Optimization::SparseConditionalConstantPropagation,
+        "sccp_folds_absorbing_constants_and_reflexive_ops_without_folding_signed_saturation",
+    ),
+    (
+        Optimization::CopyPropagation,
+        "copy_propagation_reads_the_mutated_place_after_an_indirect_call",
+    ),
+    (
+        Optimization::GlobalValueNumbering,
+        "global_value_numbering_deduplicates_across_dominated_blocks_without_leaking_to_siblings",
+    ),
+    (
+        Optimization::DeadPureScalarElimination,
+        "dead_pure_scalar_elimination_collapses_unused_comparison",
+    ),
+    (
+        Optimization::ProofCheckElision,
+        "proof_check_elision_rewrites_negated_integer_ordering_and_preserves_equality",
+    ),
+    (
+        Optimization::StateSpecialization,
+        "state_specialization_needs_agreement_on_every_arrival",
+    ),
+    (
+        Optimization::RepresentationSpecialization,
+        "representation_specialization_uses_the_original_carrier_for_a_total_widening",
+    ),
+    (
+        Optimization::LoopInvariantScalarMotion,
+        "loop_invariant_scalar_motion_leaves_variant_and_obligated_ops_in_loop",
+    ),
+];
+
+fn psi_regressions(
+    rules: &[(Optimization, &str)],
+    passed: &BTreeSet<&str>,
+) -> Result<serde_json::Value, String> {
+    let expected = Optimization::ALL
+        .into_iter()
+        .filter(|rule| rule.execution_phase() == OptimizationExecutionPhase::Psi);
+    if !expected.eq(rules.iter().map(|&(rule, _)| rule)) {
+        return Err("Psi regression roster differs from the Build catalog".into());
+    }
+    let mut evidence = serde_json::Map::new();
+    let mut seen = BTreeSet::new();
+    for &(rule, name) in rules {
+        let test = format!("{PSI_MODULE}{name}");
+        if !seen.insert(name) || !passed.contains(test.as_str()) {
+            return Err(format!(
+                "missing or repeated Psi regression for {rule:?}: {test}"
+            ));
+        }
+        evidence.insert(rule.build_case_name().to_owned(), json!(test));
+    }
+    Ok(evidence.into())
+}
 
 // Require each existing regression by name. Run the full library so added
 // tests are included before they are added to this minimum roster.
@@ -293,32 +361,43 @@ fn check_reports(log: &str) -> Result<(), String> {
 pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Suite {
+        Psi,
         Published,
         Selector,
         Optimizer,
         Minima,
     }
     let selector_tests: Vec<_> = SELECTOR_TESTS.lines().collect();
+    let psi_tests: Vec<_> = PSI_TESTS.lines().collect();
     for suite in [
+        Suite::Psi,
         Suite::Published,
         Suite::Selector,
         Suite::Optimizer,
         Suite::Minima,
     ] {
         let (label, required) = match suite {
+            Suite::Psi => ("optimizer-rust-psi", psi_tests.as_slice()),
             Suite::Published => ("optimizer-published-objects", PUBLISHED_OBJECTS),
             Suite::Selector => ("optimizer-rust-selector", selector_tests.as_slice()),
             Suite::Optimizer => ("optimizer-tests", REQUIRED),
             Suite::Minima => ("optimizer-minima", POSITIVE),
         };
         let strict = suite == Suite::Minima;
-        let filtered = matches!(suite, Suite::Optimizer | Suite::Minima);
+        let filtered = matches!(suite, Suite::Psi | Suite::Optimizer | Suite::Minima);
         let mut command = Command::new("mbx");
         command
             .current_dir(root)
             .stdin(Stdio::null())
             .args(["test", "--locked", "-p"]);
-        if suite == Suite::Selector {
+        if suite == Suite::Psi {
+            command.args([
+                "lowered-program-to-checked-program",
+                "--lib",
+                "--",
+                PSI_MODULE,
+            ]);
+        } else if suite == Suite::Selector {
             command.args(["target-operations-to-selected-instructions", "--lib", "--"]);
         } else if suite == Suite::Published {
             command.args(["published-object-verification", "--lib", "--"]);
@@ -372,13 +451,14 @@ pub(super) fn verify(root: &Path, directory: &Path) -> Result<(), String> {
         };
         let output = read("stdout")?;
         let tests = passing(&output, required, filtered)?;
+        let mut evidence = json!({"tests":tests,"strict":strict});
+        if suite == Suite::Psi {
+            evidence["regressions_by_rule"] = psi_regressions(PSI_RULES, &tests)?;
+        }
         if strict {
             check_reports(&read("stderr")?)?;
         }
-        execution::write_json(
-            &directory.join(format!("{label}-passed.json")),
-            &json!({"tests":tests,"strict":strict}),
-        )?;
+        execution::write_json(&directory.join(format!("{label}-passed.json")), &evidence)?;
     }
     Ok(())
 }
@@ -408,6 +488,25 @@ mod tests {
                 .any(|name| name.contains("::shifted_alu_fusion::"))
         );
         check_roster(&required, false);
+    }
+
+    #[test]
+    fn psi_qualification_requires_distinct_passing_tests_for_every_rule() {
+        let required: Vec<_> = PSI_TESTS.lines().collect();
+        assert!(required.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(required.iter().all(|name| name.starts_with(PSI_MODULE)));
+        check_roster(&required, true);
+        let passed = required.into_iter().collect::<BTreeSet<_>>();
+        assert!(psi_regressions(PSI_RULES, &passed).is_ok());
+        assert!(psi_regressions(&PSI_RULES[1..], &passed).is_err());
+        let mut duplicate = PSI_RULES.to_vec();
+        duplicate[0].1 = duplicate[1].1;
+        assert!(psi_regressions(&duplicate, &passed).is_err());
+        for &(_, name) in PSI_RULES {
+            let mut missing = passed.clone();
+            missing.remove(format!("{PSI_MODULE}{name}").as_str());
+            assert!(psi_regressions(PSI_RULES, &missing).is_err());
+        }
     }
 
     fn check_roster(required: &[&str], filtered: bool) {
