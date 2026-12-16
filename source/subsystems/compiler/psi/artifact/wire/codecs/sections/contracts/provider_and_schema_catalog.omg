@@ -74,6 +74,8 @@ public data ServiceSchemaRow [copy] {
     has_trait_package: bool;
     receiver_count: u64;
     root_application: |schema_wire|::ByteSpan;
+    first_requirement: |schema_wire|::ByteSpan;
+    second_requirement: |schema_wire|::ByteSpan;
     method_count: u64;
 }
 
@@ -701,6 +703,8 @@ machine decode_service_schema_row(
             row.has_trait_package = read.header.value.has_trait_package;
             row.receiver_count = read.header.value.receiver_count as u64;
             row.root_application = read.root_application;
+            row.first_requirement = read.first_requirement;
+            row.second_requirement = read.second_requirement;
             row.method_count = read.method_count as u64;
             |codec|::CODEC_OK
         }

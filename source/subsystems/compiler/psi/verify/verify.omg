@@ -392,7 +392,14 @@ machine verify_entry_and_bodies(
             match entry_machine_id != 0 && length > 0 && length <= name.length && start <= artifact_bytes.length && size <= artifact_bytes.length - start {
                 false -> false,
                 true ->
-                    |contracts|::entry_for_execution(@artifact_bytes[start..start + size], @summary.counts, @workspace.catalog_tables, @name[..length]) == entry_machine_id
+                    |contracts|::entry_for_execution(
+                        @artifact_bytes[start..start + size],
+                        @summary.counts,
+                        @workspace.catalog_tables,
+                        @workspace.identity_slots[..],
+                        summary.identity_count,
+                        @name[..length]
+                    ) == entry_machine_id
             }
         }
     };

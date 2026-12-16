@@ -1902,6 +1902,8 @@ public machine test_canonical_entry_contracts(
                             @bufs.artifact[start..start + size],
                             @summary.counts,
                             @tables,
+                            @bufs.scratch.identity_slots[..],
+                            summary.identity_count,
                             "linux_x86_64"
                         ) == 1
                     },
