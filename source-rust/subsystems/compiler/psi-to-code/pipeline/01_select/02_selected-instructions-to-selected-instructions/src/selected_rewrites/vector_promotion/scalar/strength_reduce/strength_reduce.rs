@@ -392,17 +392,20 @@ fn collect_vreg_gpr_and_uses(
         .unwrap_or(0);
     let mut is_gpr64 = vec![false; vreg_count];
     let mut pinned_or_tied = vec![false; vreg_count];
+    let mut defs = vec![0u32; vreg_count];
+    let mut uses = vec![0u32; vreg_count];
     for vr in &function.virtual_registers {
         let idx = vr.id.0 as usize;
         if vr.class == gpr64_class {
             is_gpr64[idx] = true;
         }
+        if vr.origin.is_entry_defined() || vr.entry_fixed_view.is_some() {
+            defs[idx] = defs[idx].saturating_add(1);
+        }
         if vr.entry_fixed_view.is_some() {
             pinned_or_tied[idx] = true;
         }
     }
-    let mut defs = vec![0u32; vreg_count];
-    let mut uses = vec![0u32; vreg_count];
     for block in &function.blocks {
         for inst in &block.instructions {
             for op in &inst.operands {
@@ -3185,4 +3188,128 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     }
 
     any_fused
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collect_vreg_gpr_and_uses;
+    use register_environment::baseline_target_register_environment;
+    use register_model::RegisterOperandAccess;
+    use selected_instructions::*;
+    use semantic_vocabulary::{BlockId, EdgeId, MachineId};
+    use target::NativeTarget;
+
+    #[test]
+    fn collect_vreg_gpr_and_uses_counts_entry_defined_vregs() {
+        let env = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
+        let keys = env.selected_keys();
+        let gpr_class = env.constraint(keys.materialize_i64).unwrap().operands[0].class;
+
+        let def_op = |vreg: u32| SelectedOperand {
+            operand: 0,
+            virtual_register: VirtualRegisterId(vreg),
+            access: RegisterOperandAccess::Def,
+            class: gpr_class,
+            fixed_view: None,
+            tied_to: None,
+            early_clobber: false,
+        };
+        let mk_inst = |id: u32,
+                       key: register_model::RegisterConstraintKey,
+                       kind: SelectedInstructionKind,
+                       operands: Vec<SelectedOperand>| SelectedInstruction {
+            id: SelectedInstructionId(id),
+            kind,
+            constraint: key,
+            operands,
+            implicit_uses: vec![],
+            implicit_defs: vec![],
+            clobbers: vec![],
+            provenance: SelectedInstructionProvenance::default(),
+        };
+
+        let u64_ty = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap(),
+        );
+        let func = SelectedFunction {
+            contracts: std::sync::Arc::new(SelectedFunctionContracts {
+                structural_block_parameters: vec![],
+                machine: MachineId::new(1).unwrap(),
+                attachment: None,
+                provenance: target_vocabulary::TerminalPsiProvenance {
+                    operations: vec![],
+                    edges: vec![],
+                },
+                structural: None,
+                local_storage_slots: vec![],
+                outgoing_arguments: vec![],
+                calls: vec![],
+                normalized_foreign_calls: vec![],
+                memory_accesses: vec![],
+                boundary_settlements: vec![],
+                virtual_registers: vec![
+                    VirtualRegister {
+                        id: VirtualRegisterId(0),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::ActivationOwner,
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                    VirtualRegister {
+                        id: VirtualRegisterId(1),
+                        scalar_type: u64_ty,
+                        class: gpr_class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: SelectedInstructionId(1),
+                            operand: 0,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    },
+                ],
+            }),
+            entry_block: SelectedBlockId(0),
+            blocks: vec![SelectedBlock {
+                id: SelectedBlockId(0),
+                origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+                instructions: vec![
+                    mk_inst(
+                        0,
+                        keys.materialize_i64,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(1),
+                        },
+                        vec![def_op(0)],
+                    ),
+                    mk_inst(
+                        1,
+                        keys.materialize_i64,
+                        SelectedInstructionKind::MaterializeI64 {
+                            value: semantic_vocabulary::IntegerValue::Unsigned(2),
+                        },
+                        vec![def_op(1)],
+                    ),
+                ],
+                terminator: SelectedTerminator::Return {
+                    instruction: mk_inst(
+                        2,
+                        keys.return_unit,
+                        SelectedInstructionKind::ReturnUnit,
+                        vec![],
+                    ),
+                    psi_return_edge: EdgeId::new(1).unwrap(),
+                },
+            }]
+            .into(),
+        };
+
+        let (_is_gpr, defs, _uses, _pinned) = collect_vreg_gpr_and_uses(&func, gpr_class);
+        assert_eq!(defs[0], 2, "ActivationOwner written once must have 2 defs");
+        assert_eq!(
+            defs[1], 1,
+            "plain InstructionScratch written once has 1 def"
+        );
+    }
 }
