@@ -224,6 +224,7 @@ machine build(
     _ = builder.tests.group::<|imported_calls_test|::ImportedCallsTests::run>();
     _ = builder.tests.group::<|module_namespaces_test|::ModuleNamespaceTests::run>();
     _ = builder.tests.group::<|build_selection_protocol_test|::BuildSelectionProtocolTests::run>();
+    _ = builder.tests.group::<|build_selection_protocol_test|::RegisteredGroupOperandsTests::run>();
     _ = builder.tests.group::<|overloads_test|::OverloadTests::run>();
     _ = builder.tests.group::<|qualified_patterns_test|::QualifiedPatternTests::run>();
     _ = builder.tests.group::<|qualified_machines_test|::QualifiedMachineTests::run>();

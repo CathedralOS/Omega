@@ -1796,11 +1796,9 @@ machine valid_selection(
                                 |tside|::SelectionReceiver::Helper { symbol } -> helper(program, input, symbol),
                                 |tside|::SelectionReceiver::Tests { shared } -> {
                                     let field: u64 = slot(input.arg_a);
-                                    input.op == |lpir|::OP_BORROW && input.type_id == shared && input.arg_b == |tside|::REF_ACCESS_SHARED && field < source
-                                        && field < program.insts.length && program.insts[field].op == |lpir|::OP_FIELD_READ && program.insts[field].type_id == |tside|::type_data_a(
-                                        @typed.pool,
-                                        shared
-                                    )
+                                    |tside|::valid_test_group(typed, row) && input.op == |lpir|::OP_BORROW && input.type_id == shared && input.arg_b == |tside|::REF_ACCESS_SHARED
+                                        && field < source && field < program.insts.length && program.insts[field].op == |lpir|::OP_FIELD_READ
+                                        && program.insts[field].type_id == |tside|::type_data_a(@typed.pool, shared)
                                 }
                             },
                         inst.arg_a == row.commit -> {

@@ -2476,12 +2476,14 @@ machine type_build_selection(
                     };
                     let selecting: bool = !root && route.operation == |build_ops|::BUILD_OP_PROVIDER_SELECTION;
                     let service: bool = !root && route.operation == |build_ops|::BUILD_OP_SERVICE_DESCRIPTION;
-                    let operands: |tside|::ProductOperands = match selecting || service {
-                        true -> |build_root_operands|::retain_product(source, expressions, site, selecting, @mutable typed.selection_names),
+                    let paired: bool = selecting || (facet && site.machine_arguments.count == 2);
+                    let designated: bool = selecting || service || facet;
+                    let operands: |tside|::ProductOperands = match designated {
+                        true -> |build_root_operands|::retain_product(source, expressions, site, paired, @mutable typed.selection_names),
                         false -> |tside|::ProductOperands { .. }
                     };
-                    transition (root && (request_row.slot == 0 || (!description && request_row.implementation == 0))) || ((selecting || service)
-                            && operands.subject.name == 0) || (selecting && operands.provider.name == 0) {
+                    transition (root && (request_row.slot == 0 || (!description && request_row.implementation == 0))) || (designated && operands.subject.name == 0)
+                            || (paired && operands.provider.name == 0) {
                         true -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                         false -> {
                             typed.selections[index] = |tside|::BuildSelection {
@@ -2608,6 +2610,9 @@ machine type_build_selection(
                             transition {
                                 limit > expressions.path_members.length || at == 0 || at > limit || length == 0 || length > limit - at + 1 -> false,
                                 path.start.generation != generation || !role.found || (|exprs|::has_application(application) && !nominal) -> false,
+                                role.role == |build_ops|::ROLE_TEST_REQUIREMENT && !|build_root_operands|::test_requirement(expressions, application, generation, base + index) ->
+                                    false,
+                                role.role == |build_ops|::ROLE_CHECKED_MACHINE && application.member.arena_index != 0 -> false,
                                 _ -> names(expressions, operation, generation, base, index + 1, count)
                             }
                         },

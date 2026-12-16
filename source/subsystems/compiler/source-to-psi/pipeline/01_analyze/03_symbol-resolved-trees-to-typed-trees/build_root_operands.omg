@@ -155,6 +155,27 @@ public machine retain_product(
     }
 }
 
+// product_selections.rs admits Tests<Fixture>::run only when the
+// application selects exactly one concrete machine requirement.
+public machine test_requirement(
+    table: @|exprs|::ExpressionTable,
+    application: |exprs|::StaticSymbolApplication,
+    generation: u32,
+    index: u64
+) -> bool {
+    let member: u64 = application.member.arena_index as u64;
+    transition {
+        !|exprs|::has_application(application) -> member == 0,
+        member == 0 || member > index || member > table.static_arguments.length || application.member.generation != generation -> false,
+        _ ->
+            match table.static_arguments[member - 1] {
+                |exprs|::StaticMachineArgument::Name { path, application as tail } ->
+                    path.count == 1 && path.start.generation == generation && tail.member.arena_index == 0 && !|exprs|::has_application(tail),
+                _ -> false
+            }
+    }
+}
+
 machine intern_path(
     source: @[u8],
     arena: @|ids|::IdentifierTextArena,
