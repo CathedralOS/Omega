@@ -53,7 +53,7 @@ impl Projection {
                         if module
                             .boundary_machine(boundary)
                             .is_some_and(|declaration| {
-                                TerminalInstance::is_sealed_byte_run(module, declaration)
+                                TerminalInstance::is_sealed_storage_run(module, declaration)
                             }) =>
                     {
                         if fact != 253
@@ -216,7 +216,7 @@ impl Projection {
                             && !module.boundary_machine(boundary_id).is_some_and(|boundary| {
                                 match &boundary.declaration {
                                     Some(callable) => callable.execution.placement_operation().is_some()
-                                        || TerminalInstance::is_sealed_byte_run(module, boundary),
+                                        || TerminalInstance::is_sealed_storage_run(module, boundary),
                                     None => terminal_semantics::static_reach::is_generated_accessor_boundary(module, boundary_id),
                                 }
                             })

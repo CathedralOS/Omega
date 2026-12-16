@@ -139,6 +139,28 @@ fn format_raw_fd_cstr(raw_fd: i32, buffer: &mut [u8; 16]) -> io::Result<*const l
     Ok(buffer.as_ptr().cast())
 }
 
+impl LinuxFilesystem {
+    /// Resolve in the same guest namespace as openat(AT_FDCWD). The mount
+    /// resolver accepts only canonical components and walks retained parents
+    /// without following links. Check the leaf too, then return only guest bytes.
+    pub fn mapped_realpath(&self, path: &CStr) -> Result<Vec<u8>, i64> {
+        let mounts = self.mapped.as_ref().ok_or(i64::from(libc::EACCES))?;
+        let entry = mounts.entry(self, LINUX_AT_FDCWD, path).map_err(errno)?;
+        entry.pinned(0).map_err(errno)?;
+        Ok(entry.guest_path)
+    }
+}
+
+fn errno(error: io::Error) -> i64 {
+    i64::from(error.raw_os_error().unwrap_or(match error.kind() {
+        io::ErrorKind::PermissionDenied => libc::EACCES,
+        io::ErrorKind::NotFound => libc::ENOENT,
+        io::ErrorKind::InvalidInput => libc::EINVAL,
+        io::ErrorKind::Unsupported => libc::EOPNOTSUPP,
+        _ => libc::EIO,
+    }))
+}
+
 impl Filesystem {
     pub(super) fn new(roots: DirectoryMappings) -> io::Result<Self> {
         Ok(Self {
@@ -260,16 +282,8 @@ impl Filesystem {
         operands: &mut [Arg<'_>],
     ) -> io::Result<i64> {
         // Errors in the filesystem domain are ordinary negative Linux errno.
-        self.perform(fs, number, operands).or_else(|error| {
-            let errno = error.raw_os_error().unwrap_or(match error.kind() {
-                io::ErrorKind::PermissionDenied => libc::EACCES,
-                io::ErrorKind::NotFound => libc::ENOENT,
-                io::ErrorKind::InvalidInput => libc::EINVAL,
-                io::ErrorKind::Unsupported => libc::EOPNOTSUPP,
-                _ => libc::EIO,
-            });
-            Ok(-i64::from(errno))
-        })
+        self.perform(fs, number, operands)
+            .or_else(|error| Ok(-errno(error)))
     }
 
     fn write_allowed(&self, fd: i32) -> io::Result<()> {
@@ -469,6 +483,39 @@ fn status(value: i32) -> io::Result<i64> {
 mod tests {
     use super::*;
     use platform_custody::temporary_directory::TemporaryDirectory;
+
+    #[test]
+    fn mapped_realpath_checks_the_leaf_and_returns_only_the_guest_name() {
+        let temp = TemporaryDirectory::create("mapped-realpath", false).unwrap();
+        let directory = temp.path().join("backing");
+        std::fs::create_dir(&directory).unwrap();
+        std::fs::write(directory.join("file"), b"data").unwrap();
+        std::os::unix::fs::symlink("file", directory.join("link")).unwrap();
+        std::os::unix::fs::symlink(temp.path(), directory.join("escape")).unwrap();
+        let mut grants = DirectoryMappings::default();
+        grants
+            .grant(&directory, "/view", DirectoryAccess::ReadOnly)
+            .unwrap();
+        let fs = LinuxFilesystem::mapped(grants).unwrap();
+        assert_eq!(fs.mapped_realpath(c"/view").unwrap(), b"/view");
+        assert_eq!(fs.mapped_realpath(c"view/file").unwrap(), b"/view/file");
+        assert_eq!(fs.mapped_realpath(c"/view/file").unwrap(), b"/view/file");
+        assert_eq!(
+            fs.mapped_realpath(c"/view/missing"),
+            Err(i64::from(libc::ENOENT))
+        );
+        for path in [
+            c"/view/link",
+            c"/view/escape/backing/file",
+            c"/view/../backing/file",
+            c"/backing/file",
+            c"/",
+            c"",
+        ] {
+            assert!(fs.mapped_realpath(path).is_err(), "{path:?}");
+        }
+        assert!(LinuxFilesystem::default().mapped_realpath(c"/").is_err());
+    }
 
     #[test]
     fn a_readonly_fd_does_not_authorize_metadata_writes_or_symlink_escape() {

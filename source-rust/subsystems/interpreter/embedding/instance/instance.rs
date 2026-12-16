@@ -325,10 +325,11 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             .unwrap_or_default()
     }
 
-    /// The interpreter dispatches these sealed operations before provider
-    /// lookup. Use its exact contracts, including the byte carrier for views.
-    /// A plain run, a user-named method or a generic element view does not count.
-    pub fn is_sealed_byte_run(
+    /// These operations execute before provider lookup. Check the same
+    /// sealed declarations and contracts used by the interpreter. A name or
+    /// a result shaped like a run is insufficient. The host must separately
+    /// establish that this instance owns the storage resolver.
+    pub fn is_sealed_storage_run(
         module: &terminal_psi::TerminalModule,
         boundary: &terminal_psi::BoundaryMachineDeclaration,
     ) -> bool {
@@ -344,15 +345,18 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
             Some(CheckedBoundaryExecution::ByteRun(ByteRunOperation::InitializeZeroedBytes)) => {
                 terminal_semantics::byte_run_initialize_contract(types, boundary).is_ok()
             }
-            Some(CheckedBoundaryExecution::ByteRun(ByteRunOperation::RetireByteRun)) => {
-                terminal_semantics::byte_run_retire_contract(types, boundary).is_ok()
+            Some(CheckedBoundaryExecution::ZeroedRun { .. }) => {
+                // Validates the element recursively, including linearity and
+                // zero-initializability, as well as custody of the extent.
+                terminal_semantics::zeroed_run_initialize_contract(types, boundary).is_ok()
             }
+            Some(CheckedBoundaryExecution::ByteRun(
+                ByteRunOperation::RetireByteRun | ByteRunOperation::RetirePlainRun,
+            )) => terminal_semantics::byte_run_retire_contract(types, boundary).is_ok(),
             Some(CheckedBoundaryExecution::RunSlice(_)) => {
-                terminal_semantics::run_slice_contract(types, boundary).is_ok_and(|contract| {
-                    module
-                        .structural_type(contract.result.structural_type)
-                        .is_some_and(|descriptor| descriptor.shape.is_borrowed_byte_view())
-                })
+                // The contract accepts only borrowed byte or element views
+                // with the operation's access and result multiplicity.
+                terminal_semantics::run_slice_contract(types, boundary).is_ok()
             }
             _ => false,
         }

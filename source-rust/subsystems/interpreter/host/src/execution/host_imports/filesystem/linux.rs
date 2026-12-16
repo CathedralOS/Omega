@@ -144,7 +144,7 @@ impl LinuxFilesystemWrite {
         if let Some(private) = self.context.private() {
             let status = private.borrow_mut().write(descriptor, bytes);
             if self.darwin && status < 0 {
-                if let Some(errno) = self.context.private_errno() {
+                if let Some(errno) = self.context.posix_errno() {
                     errno.set(
                         native_provider_runtime::PrivateLinuxFilesystem::darwin_errno(-status),
                     );
@@ -160,7 +160,7 @@ impl LinuxFilesystemWrite {
             return match darwin.borrow().write(descriptor, bytes) {
                 Ok(count) => Ok(count as i128),
                 Err(error) => {
-                    if let Some(errno) = self.context.darwin_errno() {
+                    if let Some(errno) = self.context.posix_errno() {
                         errno.set(native_provider_runtime::DarwinFilesystem::errno_code(
                             &error,
                         ));
@@ -206,7 +206,7 @@ impl LinuxFilesystemWrite {
         if let Some(private) = self.context.private() {
             let status = private.borrow_mut().read(descriptor, bytes);
             if self.darwin && status < 0 {
-                if let Some(errno) = self.context.private_errno() {
+                if let Some(errno) = self.context.posix_errno() {
                     errno.set(
                         native_provider_runtime::PrivateLinuxFilesystem::darwin_errno(-status),
                     );
@@ -222,7 +222,7 @@ impl LinuxFilesystemWrite {
             return match darwin.borrow().read(descriptor, bytes) {
                 Ok(count) => Ok(count as i128),
                 Err(error) => {
-                    if let Some(errno) = self.context.darwin_errno() {
+                    if let Some(errno) = self.context.posix_errno() {
                         errno.set(native_provider_runtime::DarwinFilesystem::errno_code(
                             &error,
                         ));

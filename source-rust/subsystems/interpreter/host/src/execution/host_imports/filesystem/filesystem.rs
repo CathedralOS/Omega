@@ -52,8 +52,8 @@ pub(super) struct FilesystemContext {
     windows_mapped: Option<Rc<RefCell<native_provider_runtime::WindowsFilesystem>>>,
     #[cfg(target_os = "macos")]
     darwin_mapped: Option<Rc<RefCell<native_provider_runtime::DarwinFilesystem>>>,
-    #[cfg(target_os = "macos")]
-    darwin_errno: Option<Rc<std::cell::Cell<i32>>>,
+    /// One guest errno cell per invocation, shared by its libc adapters.
+    posix_errno: Option<Rc<std::cell::Cell<i32>>>,
     linux: Rc<RefCell<native_provider_runtime::LinuxFilesystem>>,
     /// The runner's private namespace; when present it answers every Linux
     /// kernel filesystem call instead of `linux`.
@@ -63,7 +63,6 @@ pub(super) struct FilesystemContext {
 
 struct PrivateFilesystem {
     state: RefCell<native_provider_runtime::PrivateLinuxFilesystem>,
-    errno: Rc<std::cell::Cell<i32>>,
     output_paths: Vec<Vec<u8>>,
     capture_bytes: usize,
 }
@@ -289,8 +288,6 @@ impl FilesystemContext {
         let mut windows_mapped = None;
         #[cfg(target_os = "macos")]
         let mut darwin_mapped = None;
-        #[cfg(target_os = "macos")]
-        let mut darwin_errno = None;
         let (supplied, rooted, linux) = match delegation {
             TerminalFilesystemDelegation::Unprovided
             | TerminalFilesystemDelegation::StandardStreamsOnly => {
@@ -307,7 +304,6 @@ impl FilesystemContext {
                 .map_err(TerminalRuntimeError::PrivateFilesystemSetup)?;
                 private = Some(Rc::new(PrivateFilesystem {
                     state: RefCell::new(state),
-                    errno: Rc::new(std::cell::Cell::new(0)),
                     output_paths,
                     capture_bytes,
                 }));
@@ -339,7 +335,6 @@ impl FilesystemContext {
                     darwin_mapped = Some(Rc::new(RefCell::new(
                         native_provider_runtime::DarwinFilesystem::mapped(mappings),
                     )));
-                    darwin_errno = Some(Rc::new(std::cell::Cell::new(0)));
                     (true, false, Default::default())
                 }
                 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
@@ -374,15 +369,15 @@ impl FilesystemContext {
             windows_mapped,
             #[cfg(target_os = "macos")]
             darwin_mapped,
-            #[cfg(target_os = "macos")]
-            darwin_errno,
+            posix_errno: (private.is_some()
+                || (mapped && cfg!(any(target_os = "linux", target_os = "macos"))))
+            .then(|| Rc::new(std::cell::Cell::new(0))),
             descriptors: Rc::new(RefCell::new(GuestDescriptorTable::default())),
             linux: Rc::new(RefCell::new(linux)),
             private,
         })
     }
 
-    /// The private namespace, when this execution's runner supplies one.
     /// Whether no call through this namespace reaches the host outside what it
     /// grants: only standard streams, the runner's private namespace, or
     /// directory mappings whose paths resolve beneath their retained handles
@@ -402,19 +397,14 @@ impl FilesystemContext {
         self.darwin_mapped.as_deref()
     }
 
-    #[cfg(target_os = "macos")]
-    pub(super) fn darwin_errno(&self) -> Option<&Rc<std::cell::Cell<i32>>> {
-        self.darwin_errno.as_ref()
+    pub(super) fn posix_errno(&self) -> Option<&Rc<std::cell::Cell<i32>>> {
+        self.posix_errno.as_ref()
     }
 
     pub(super) fn private(
         &self,
     ) -> Option<&RefCell<native_provider_runtime::PrivateLinuxFilesystem>> {
         self.private.as_ref().map(|private| &private.state)
-    }
-
-    pub(super) fn private_errno(&self) -> Option<&Rc<std::cell::Cell<i32>>> {
-        self.private.as_ref().map(|private| &private.errno)
     }
 
     pub(super) fn declared_files(&self) -> Result<crate::ObservedFiles, TerminalRuntimeError> {
@@ -449,8 +439,8 @@ impl FilesystemContext {
         binding: &NormalizedForeignCallBinding,
         layouts: &[NativeBorrowedStorageLayout],
     ) -> Result<Option<FilesystemCall>, TerminalRuntimeError> {
-        // A private namespace answers only kernel calls; no libc or Windows
-        // filesystem import may reach the host in its place.
+        // Private and mapped namespaces have confined adapters. Never
+        // substitute the native sponsor's process namespace for them.
         if self.private.is_some() || self.mapped {
             return Ok(None);
         }
@@ -1099,6 +1089,33 @@ impl LibcFilesystemCall {
 mod tests {
     use super::*;
     use semantic_vocabulary::IntegerType;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mapped_errno_is_shared_only_within_the_invocation() {
+        let mapped = || {
+            FilesystemContext::new(TerminalFilesystemDelegation::Mapped(Default::default()))
+                .unwrap()
+        };
+        let first = mapped();
+        let slot = first.clone();
+        let second = mapped();
+        first.posix_errno().unwrap().set(13);
+        assert_eq!(slot.posix_errno().unwrap().get(), 13);
+        assert_eq!(second.posix_errno().unwrap().get(), 0);
+        for delegation in [
+            TerminalFilesystemDelegation::Unprovided,
+            TerminalFilesystemDelegation::StandardStreamsOnly,
+            TerminalFilesystemDelegation::HostNamespace,
+        ] {
+            assert!(
+                FilesystemContext::new(delegation)
+                    .unwrap()
+                    .posix_errno()
+                    .is_none()
+            );
+        }
+    }
 
     fn canonical_filesystem_module() -> terminal_psi::TerminalModule {
         use application_identity::type_identity::encoding::{

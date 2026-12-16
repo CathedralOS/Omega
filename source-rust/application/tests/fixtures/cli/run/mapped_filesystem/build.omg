@@ -1,11 +1,14 @@
 use main.omg as app;
+use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/process/external_binding.omg as native;
 
 machine build(plan: @mutable BuildPlan) {
     plan.product = BuildProduct::Application { name: "mapped_kernel_read" };
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let allowed: [BoundaryServiceReference; 0] = [];
+    let allowed: [BoundaryServiceReference; 1] = [
+        Build::service::<|authority|::FilesystemMetadataQuery>(plan)
+    ];
     _ = |dependency|::add(plan, system, @allowed[..]);
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
     Build::select_provider::<|app|::Files, |app|::LinuxX86FilesProvider>(plan, linux_x86_64);

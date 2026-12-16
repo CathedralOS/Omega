@@ -870,7 +870,7 @@ pub(super) fn bind<'host>(
                 );
                 bind_reviewed!(
                     descriptors,
-                    filesystem::private_posix::PrivatePosixLibcImport::admit(
+                    filesystem::private_posix::ConfinedPosixLibcImport::admit(
                         &context.filesystem,
                         program,
                         declaration,
