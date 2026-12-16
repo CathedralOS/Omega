@@ -140,7 +140,8 @@ machine discard_case(
             let row: |codec|::PublishedStructOp = input.struct_ops[index];
             let result: u64 = row.result_idx as u64;
             transition {
-                row.op_tag != |structural|::OP_ESTABLISH_SCALAR_CASE && row.op_tag != |structural|::OP_ESTABLISH_STRUCTURAL_CASE -> true,
+                row.op_tag != |structural|::OP_ESTABLISH_SCALAR_CASE && row.op_tag != |structural|::OP_ESTABLISH_STRUCTURAL_CASE && row.op_tag != |structural|::OP_MOVE_STRUCTURAL_VALUE ->
+                    true,
                 result >= input.struct_op_result_count || result >= input.struct_op_results.length -> false,
                 _ -> {
                     let home: |codec|::PublishedStructOpResult = input.struct_op_results[result];
@@ -233,7 +234,10 @@ machine settle(
                         input.struct_args[at].place_id != param.place_id -> settle(input, param, first, end - 1),
                         _ -> {
                             let moved: |codec|::PublishedStructArg = input.struct_args[at];
-                            complement(input, param, moved)
+                            match moved.seg_count == 0 {
+                                true -> moved.access == |tags|::ACCESS_OWNED && param.multiplicity == |tags|::MULTIPLICITY_AFFINE,
+                                false -> complement(input, param, moved)
+                            }
                         }
                     }
                 }

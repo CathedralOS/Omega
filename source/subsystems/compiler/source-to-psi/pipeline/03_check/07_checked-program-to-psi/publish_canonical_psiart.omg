@@ -856,6 +856,46 @@ machine mark_value_uses(
     }
 }
 
+// A whole affine transfer moves the resident out of its former home.
+// Only the checked store can bind the operation's result.
+machine move_local(
+    ty: u32,
+    source: u64,
+    original: |projection|::Place,
+    state: MachineBlockState,
+    workspace: @mutable CanonicalPsiPublishWorkspace
+) -> MachineBlockState
+    requires source < |lowered_ir|::MAX_LOWERED_INSTS
+{
+    let key: u64 = (ty as u64) -| 1;
+    let first: u64 = workspace.input.path_seg_count;
+    transition {
+        ty == 0 || key >= workspace.storage_types.ids.length || workspace.storage_types.ids[key] != original.storage ->
+            block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+        _ -> {
+            let place: u64 = |canonical_publish|::push_projected_move(
+                @mutable workspace.input,
+                state.next_op_id,
+                original.storage,
+                |projection|::whole(original),
+                first
+            );
+            transition place == 0 {
+                true -> block_state_error(CANONICAL_PUB_INVALID_OPERAND),
+                false -> {
+                    workspace.value_places[source] = |projection|::Place {
+                        id: place,
+                        storage: original.storage,
+                        access: |declaration|::ACCESS_OWNED,
+                        ..
+                    };
+                    block_state_with_op_and_value(state, increment_u64_clamped(state.next_op_id), state.next_value_id)
+                }
+            }
+        }
+    }
+}
+
 machine capture_field(
     ty: u32,
     access: u8,
@@ -1457,6 +1497,12 @@ machine emit_place(
                                     match {
                                         !fresh || program.insts[source].type_id != local.type_id || original.access != |declaration|::ACCESS_OWNED || verdict.moved_into_argument[source] != 0 ->
                                             invalid,
+                                        verdict.moved_into_local[source] != 0 -> {
+                                            match verdict.moved_into_local[source] as u64 == slot + 1 && workspace.local_places[a - 1].id == 0 {
+                                                true -> move_local(local.type_id, source, original, state, workspace),
+                                                false -> invalid
+                                            }
+                                        },
                                         _ ->
                                             capture_field(
                                                 local.type_id,
