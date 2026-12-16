@@ -288,6 +288,67 @@ impl SideTableCompiledProduct {
             })
         })
     }
+
+    /// Returns `true` when every IEEE float comparison in `self.psi` has a
+    /// selected boundary execution rather than an unbacked `IeeeFloatCompare`
+    /// operation.
+    pub fn has_complete_comparison_realizations(&self) -> bool {
+        let module = self.psi.semantic_module();
+        !module.machines.iter().any(|machine| {
+            machine.blocks.iter().any(|block| {
+                block.operations.iter().any(|operation| {
+                    matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::IeeeFloatCompare { .. }
+                    )
+                })
+            })
+        })
+    }
+
+    /// Returns `true` when `self.psi` carries published provider selections for
+    /// all explicit Build provider/native supplies and invoked non-intrinsic
+    /// boundary requirements.
+    pub fn has_complete_boundary_provider_supply(&self) -> bool {
+        let module = self.psi.semantic_module();
+        if !module.interfaces.provider_selections.is_empty() {
+            return true;
+        }
+        if !self.prepared.providers.is_empty() || !self.prepared.native_supplies.is_empty() {
+            return false;
+        }
+        let is_intrinsic = |boundary_id: semantic_vocabulary::BoundaryMachineId| {
+            module
+                .boundary_machine(boundary_id)
+                .is_some_and(|boundary| {
+                    boundary.numeric_intrinsic.is_some()
+                        || boundary.declaration.as_ref().is_some_and(|declaration| {
+                            matches!(
+                                declaration.execution,
+                                terminal_psi::CheckedBoundaryExecution::NumericPrimitive
+                                    | terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
+                            )
+                        })
+                })
+        };
+        !module.machines.iter().any(|machine| {
+            machine.blocks.iter().any(|block| {
+                let op_calls_non_intrinsic = block.operations.iter().any(|operation| {
+                    matches!(
+                        operation.kind.external_reach(),
+                        Some(terminal_psi::ExternalReach::Boundary(boundary_id))
+                            if !is_intrinsic(boundary_id)
+                    )
+                });
+                let term_calls_non_intrinsic = matches!(
+                    block.terminator.external_reach(),
+                    Some((_, terminal_psi::ExternalReach::Boundary(boundary_id)))
+                        if !is_intrinsic(boundary_id)
+                );
+                op_calls_non_intrinsic || term_calls_non_intrinsic
+            })
+        })
+    }
 }
 
 fn publish_side_table_behavior_exclusion(
