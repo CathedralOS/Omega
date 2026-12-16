@@ -142,8 +142,24 @@ public machine test_opened_reference_fields_and_access_formals()
 
     // resolve_access_formals_into lifts the 16-param / 16-input fixed cap.
     let wide_params: [u64; 18] = [
-        1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64,
-        10u64, 11u64, 12u64, 13u64, 14u64, 15u64, 16u64, 17u64, 18u64
+        1u64,
+        2u64,
+        3u64,
+        4u64,
+        5u64,
+        6u64,
+        7u64,
+        8u64,
+        9u64,
+        10u64,
+        11u64,
+        12u64,
+        13u64,
+        14u64,
+        15u64,
+        16u64,
+        17u64,
+        18u64
     ];
     let wide_inputs: [|oar|::AccessViewInputRow; 18] = [
         |oar|::AccessViewInputRow { machine: 7u64, runtime_position: 0u64, demand_matches: true },
@@ -252,9 +268,7 @@ public machine test_observations_and_shared_owner_byte_views()
     require_true(removed.value_id == 22u64 && !sv.has_inserted);
 
     // Byte sequence operand gate: u64 non-address + matching field length op.
-    let ops: [|oar|::FieldLengthOpRow; 1] = [
-        |oar|::FieldLengthOpRow { source_place: 5u64, field_id: 2u64, result_value: 11u64 }
-    ];
+    let ops: [|oar|::FieldLengthOpRow; 1] = [|oar|::FieldLengthOpRow { source_place: 5u64, field_id: 2u64, result_value: 11u64 }];
     require_true(|oar|::validate_byte_sequence_field_operand(
         |oar|::ACCESS_SHARED_BORROW,
         |oar|::ACCESS_SHARED_BORROW,
@@ -280,18 +294,7 @@ public machine test_observations_and_shared_owner_byte_views()
         11u64,
         @ops[..]
     ) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
-    require_true(|oar|::validate_byte_sequence_field_operand(
-        |oar|::ACCESS_SHARED_BORROW,
-        99u8,
-        true,
-        true,
-        64u16,
-        false,
-        5u64,
-        2u64,
-        11u64,
-        @ops[..]
-    ) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
+    require_true(|oar|::validate_byte_sequence_field_operand(|oar|::ACCESS_SHARED_BORROW, 99u8, true, true, 64u16, false, 5u64, 2u64, 11u64, @ops[..]) == |oar|::ERR_UNSUPPORTED_CONTROL_FLOW);
     require_true(|oar|::validate_byte_sequence_field_operand(
         |oar|::ACCESS_SHARED_BORROW,
         |oar|::ACCESS_SHARED_BORROW,
@@ -611,6 +614,30 @@ public machine test_byte_and_element_views_and_backings()
         |oar|::ACCESS_SHARED_BORROW
     );
     require_true(!elem_ceiling_reject.valid);
+    let elem_unrestricted_ok: |vb|::SubsliceAccessResolution = |vb|::resolve_element_subslice_access(
+        |oar|::MULTIPLICITY_UNRESTRICTED,
+        |oar|::ACCESS_SHARED_BORROW,
+        true,
+        false,
+        0u8
+    );
+    require_true(elem_unrestricted_ok.valid && elem_unrestricted_ok.access == |oar|::ACCESS_SHARED_BORROW);
+    let elem_write_only_reject: |vb|::SubsliceAccessResolution = |vb|::resolve_element_subslice_access(
+        |oar|::MULTIPLICITY_UNRESTRICTED,
+        |oar|::ACCESS_WRITE_ONLY_BORROW,
+        true,
+        false,
+        0u8
+    );
+    require_true(!elem_write_only_reject.valid);
+    let elem_unknown_access_reject: |vb|::SubsliceAccessResolution = |vb|::resolve_element_subslice_access(
+        |oar|::MULTIPLICITY_UNRESTRICTED,
+        99u8,
+        true,
+        false,
+        0u8
+    );
+    require_true(!elem_unknown_access_reject.valid);
 
     require_true(|vb|::validate_activation_claim_backing(true, |oar|::ACCESS_OWNED, true, true, true));
     require_true(!|vb|::validate_activation_claim_backing(true, |oar|::ACCESS_MUTABLE_BORROW, true, true, true));
@@ -732,13 +759,9 @@ public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_
         transition idx < buf.length {
             false -> {},
             true -> {
-                buf[idx] = |oar|::TypeChildEdge {
-                    parent_slot: (idx + 1u64) as u32,
-                    child_slot: idx as u32
-                };
+                buf[idx] = |oar|::TypeChildEdge { parent_slot: (idx + 1u64) as u32, child_slot: idx as u32 };
                 fill_chain_edges(buf, idx + 1u64)
             }
         }
     }
 }
-
