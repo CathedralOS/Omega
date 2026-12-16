@@ -179,13 +179,25 @@ machine build_constant_add_psiart_v4(
     include_entry: bool,
     op_kind: u8
 ) -> |canonical_publish|::CanonicalPublishResult {
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    build_binary_psiart(buffers, word, first_constant, word, second_constant, include_entry, op_kind)
+}
+
+machine build_binary_psiart(
+    buffers: @mutable SavedPsiWasmTestBuffers,
+    word_type: |scalar_body|::ScalarType,
+    first_constant: u64,
+    right_type: |scalar_body|::ScalarType,
+    second_constant: u64,
+    include_entry: bool,
+    op_kind: u8
+) -> |canonical_publish|::CanonicalPublishResult {
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = match include_entry {
         true -> |semantic_prefix|::CallableEntry::Machine { id: 1u64 },
         false -> |semantic_prefix|::CallableEntry::None
     };
     let name_start: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::main");
-    let word_type: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     buffers.publish_input.ops[0u64] = |scalar_body|::ScalarOperation {
         id: 1u64,
         result: |scalar_body|::ScalarValue { id: 1u64, scalar_type: word_type },
@@ -197,7 +209,7 @@ machine build_constant_add_psiart_v4(
     };
     buffers.publish_input.ops[1u64] = |scalar_body|::ScalarOperation {
         id: 2u64,
-        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: word_type },
+        result: |scalar_body|::ScalarValue { id: 2u64, scalar_type: right_type },
         kind: |scalar_body|::INTEGER_CONSTANT,
         constant: second_constant,
         left: 0u64,
@@ -901,6 +913,49 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
     require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @shru_seq[..]));
     require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @ltu_seq[..]));
     require_true(contains_subsequence(@buffers.wasm_output[0u64..calc_byte_length], @eqz_seq[..]));
+}
+
+public machine test_wrapping_integer_carriers(
+    buffers: @mutable SavedPsiWasmTestBuffers
+)
+    satisfies SavedPsiToWasmTests::run
+    crashes? Trap
+{
+    let byte: |scalar_body|::ScalarType = |scalar_body|::signed_type(8);
+    let half: |scalar_body|::ScalarType = |scalar_body|::signed_type(16);
+    let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
+    // 127i8 <<% 9u64 == -2. Reduce the count before shifting, then
+    // sign-extend the wrapped byte before storing it in an i32 local.
+    let narrow: [u8; 8] = [0xA7, 0x41, 7, 0x71, 0x74, 0xC0, 0x21, 2];
+    check(buffers, byte, 127, word, 9, |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT, @narrow[..]);
+    let wide: [u8; 4] = [0xAD, 0x88, 0x21, 2];
+    check(buffers, word, 63, byte, 1, |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT, @wide[..]);
+    let sum: [u8; 4] = [0x6A, 0xC1, 0x21, 2];
+    check(buffers, half, 32767, half, 1, |scalar_body|::WRAPPING_INTEGER_ADD, @sum[..]);
+
+    machine check(
+        buffers: @mutable SavedPsiWasmTestBuffers,
+        left_type: |scalar_body|::ScalarType,
+        left: u64,
+        right_type: |scalar_body|::ScalarType,
+        right: u64,
+        op: u8,
+        expected: @[u8]
+    )
+        crashes? Trap
+    {
+        let published: |canonical_publish|::CanonicalPublishResult = build_binary_psiart(buffers, left_type, left, right_type, right, true, op);
+        require_true(published.ok && published.written > 0 && published.written <= buffers.artifact_bytes.length);
+        let compiled: |wasm_compiler|::CompiledWasmModule = |wasm_compiler|::compile_saved_psi_to_wasm_module(
+            @buffers.artifact_bytes[..published.written],
+            |closed_module|::default_load_limits(),
+            |wasm_compiler|::CoreEntry::Function,
+            @mutable buffers.compile_workspace,
+            @mutable buffers.wasm_output[..]
+        );
+        require_true(compiled.status == |wasm_compiler|::WASM_COMPILE_OK && compiled.wasm_byte_length <= buffers.wasm_output.length);
+        require_true(contains_subsequence(@buffers.wasm_output[..compiled.wasm_byte_length], expected));
+    }
 }
 
 public machine test_saved_psi_multi_block_branch_jump_and_multi_machine_call(

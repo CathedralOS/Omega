@@ -164,6 +164,8 @@ public const OP_I32_SHR_S: u8 = 60u8;
 public const OP_I32_SHR_U: u8 = 61u8;
 public const OP_I64_OR: u8 = 62u8;
 public const OP_I64_SHR_S: u8 = 63u8;
+public const OP_I32_EXTEND8_S: u8 = 64u8;
+public const OP_I32_EXTEND16_S: u8 = 65u8;
 
 public data AtomicsCapabilities [copy] {
     shared_memory: bool;
