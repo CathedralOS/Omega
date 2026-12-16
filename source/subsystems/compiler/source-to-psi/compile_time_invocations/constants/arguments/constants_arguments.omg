@@ -109,18 +109,18 @@ public machine carrier_requires_predicate_check(
         false -> {
             mutable stack: [u64; 64];
             mutable visited: [u8; 64];
-            zero_u8(@mutable visited, 0u64, nodes.length);
+            zero_u8(@mutable visited[..], 0u64, nodes.length);
             stack[0u64] = root;
-            walk(nodes, field_refs, @mutable stack, @mutable visited, 1u64, nodes.length)
+            walk(nodes, field_refs, @mutable stack[..], @mutable visited[..], 1u64, nodes.length)
         }
     }
 
     machine zero_u8(
-        buf: @mutable [u8; 64],
+        buf: @mutable [u8],
         idx: u64,
         len: u64
     )
-        requires len <= 64u64
+        requires len <= buf.length
         requires idx <= len
         reaches none
         terminates by len - idx
@@ -135,12 +135,13 @@ public machine carrier_requires_predicate_check(
     }
 
     machine push_fields(
-        stack: @mutable [u64; 64],
+        stack: @mutable [u64],
         sp: u64,
         refs: @[u64],
         cur: u64,
         end: u64
     ) -> u64
+        requires 64u64 <= stack.length
         requires sp <= 64u64
         requires cur <= end
         requires end <= refs.length
@@ -160,12 +161,14 @@ public machine carrier_requires_predicate_check(
     machine walk(
         nodes: @[CarrierNode],
         field_refs: @[u64],
-        stack: @mutable [u64; 64],
-        visited: @mutable [u8; 64],
+        stack: @mutable [u64],
+        visited: @mutable [u8],
         sp: u64,
         rem_unvisited: u64
     ) -> bool
         requires nodes.length <= 64u64
+        requires 64u64 <= stack.length
+        requires 64u64 <= visited.length
         requires sp <= 64u64
         requires rem_unvisited <= 64u64
         reaches none
@@ -428,19 +431,19 @@ public machine infer_array_extent_carrier(
                 false -> {
                     mutable stack: [u64; 64];
                     mutable visited: [u8; 64];
-                    zero_u8(@mutable visited, 0u64, exprs.length);
+                    zero_u8(@mutable visited[..], 0u64, exprs.length);
                     stack[0u64] = root;
-                    walk(exprs, @mutable stack, @mutable visited, 1u64, exprs.length, false, INVALID_SYMBOL, 0u32)
+                    walk(exprs, @mutable stack[..], @mutable visited[..], 1u64, exprs.length, false, INVALID_SYMBOL, 0u32)
                 }
             }
     }
 
     machine zero_u8(
-        buf: @mutable [u8; 64],
+        buf: @mutable [u8],
         idx: u64,
         len: u64
     )
-        requires len <= 64u64
+        requires len <= buf.length
         requires idx <= len
         reaches none
         terminates by len - idx
@@ -456,8 +459,8 @@ public machine infer_array_extent_carrier(
 
     machine walk(
         exprs: @[ExtentExprNode],
-        stack: @mutable [u64; 64],
-        visited: @mutable [u8; 64],
+        stack: @mutable [u64],
+        visited: @mutable [u8],
         sp: u64,
         rem_unvisited: u64,
         has_carrier: bool,
@@ -465,6 +468,8 @@ public machine infer_array_extent_carrier(
         cur_dom: u32
     ) -> ExtentCarrierResult
         requires exprs.length <= 64u64
+        requires 64u64 <= stack.length
+        requires 64u64 <= visited.length
         requires sp <= 64u64
         requires rem_unvisited <= 64u64
         reaches none

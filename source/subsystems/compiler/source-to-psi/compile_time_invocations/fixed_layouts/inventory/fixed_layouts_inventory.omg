@@ -453,18 +453,18 @@ public machine policy_depends_on_non_layout(
         false -> {
             mutable stack: [u32; 64];
             mutable visited: [u8; 64];
-            zero_u8(@mutable visited, 0u64, nodes.length);
-            let sp0: u64 = push_u32_range(@mutable stack, 0u64, roots, 0u64, roots.length);
-            walk(nodes, edges, sorted_holders, @mutable stack, @mutable visited, sp0, nodes.length)
+            zero_u8(@mutable visited[..], 0u64, nodes.length);
+            let sp0: u64 = push_u32_range(@mutable stack[..], 0u64, roots, 0u64, roots.length);
+            walk(nodes, edges, sorted_holders, @mutable stack[..], @mutable visited[..], sp0, nodes.length)
         }
     }
 
     machine zero_u8(
-        buf: @mutable [u8; 64],
+        buf: @mutable [u8],
         idx: u64,
         len: u64
     )
-        requires len <= 64u64
+        requires len <= buf.length
         requires idx <= len
         reaches none
         terminates by len - idx
@@ -479,12 +479,13 @@ public machine policy_depends_on_non_layout(
     }
 
     machine push_u32_range(
-        stack: @mutable [u32; 64],
+        stack: @mutable [u32],
         sp: u64,
         src: @[u32],
         cur: u64,
         end: u64
     ) -> u64
+        requires 64u64 <= stack.length
         requires sp <= 64u64
         requires cur <= end
         requires end <= src.length
@@ -505,12 +506,14 @@ public machine policy_depends_on_non_layout(
         nodes: @[DepNodeEdges],
         edges: @[u32],
         holders: @[u32],
-        stack: @mutable [u32; 64],
-        visited: @mutable [u8; 64],
+        stack: @mutable [u32],
+        visited: @mutable [u8],
         sp: u64,
         rem_unvisited: u64
     ) -> bool
         requires nodes.length <= 64u64
+        requires 64u64 <= stack.length
+        requires 64u64 <= visited.length
         requires sp <= 64u64
         requires rem_unvisited <= 64u64
         reaches none

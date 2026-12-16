@@ -57,11 +57,11 @@ machine empty_constants_outcome(
 
 machine copy_initial_symbols(
     source_symbols: @[|const_val_pkg|::SymbolKey],
-    destination_symbols: @mutable [|const_val_pkg|::SymbolKey; 16],
+    destination_symbols: @mutable [|const_val_pkg|::SymbolKey],
     symbol_index: u64,
     symbol_count: u64
 )
-    requires symbol_index <= symbol_count && symbol_count <= source_symbols.length && symbol_count <= 16u64
+    requires symbol_index <= symbol_count && symbol_count <= source_symbols.length && symbol_count <= destination_symbols.length
     terminates by symbol_count - symbol_index
     reaches none
 {
@@ -361,7 +361,7 @@ machine orchestrate_initializers_and_receipts(
                                                             mutable working_symbols: [|const_val_pkg|::SymbolKey; 16] = zero_value::<[|const_val_pkg|::SymbolKey; 16]>();
                                                             copy_initial_symbols(
                                                                 initial_reached_symbols,
-                                                                @mutable working_symbols,
+                                                                @mutable working_symbols[..],
                                                                 0u64,
                                                                 initial_reached_symbols.length
                                                             );

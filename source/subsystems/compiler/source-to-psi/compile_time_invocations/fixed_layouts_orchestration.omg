@@ -157,11 +157,11 @@ machine check_schema_field_alignments(
 
 machine copy_bit_spans(
     source_spans: @[|layout_place_pkg|::BitSpanRow],
-    destination_spans: @mutable [|layout_place_pkg|::BitSpanRow; 32],
+    destination_spans: @mutable [|layout_place_pkg|::BitSpanRow],
     span_index: u64,
     span_count: u64
 )
-    requires span_index <= span_count && span_count <= source_spans.length && span_count <= 32u64
+    requires span_index <= span_count && span_count <= source_spans.length && span_count <= destination_spans.length
     terminates by span_count - span_index
     reaches none
 {
@@ -349,7 +349,7 @@ machine orchestrate_placements_and_recasts(
                                             empty_layouts_outcome(|ref|::refusal_with_detail(|ref|::CTI_ERR_LAYOUT_PLACEMENT_BIT_OVERLAP, 1u8, bit_spans.length)),
                                         true -> {
                                             mutable working_spans: [|layout_place_pkg|::BitSpanRow; 32] = zero_value::<[|layout_place_pkg|::BitSpanRow; 32]>();
-                                            copy_bit_spans(bit_spans, @mutable working_spans, 0u64, bit_spans.length);
+                                            copy_bit_spans(bit_spans, @mutable working_spans[..], 0u64, bit_spans.length);
                                             let span_status: u8 = |layout_place_pkg|::validate_bit_span_disjointness(
                                                 @mutable working_spans[..],
                                                 bit_spans.length
