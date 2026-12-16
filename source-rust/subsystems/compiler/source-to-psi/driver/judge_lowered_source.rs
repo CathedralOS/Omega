@@ -13,7 +13,8 @@ use lowered_program_to_checked_program::{
 };
 use lowered_source_publication::source_roster::SourceCompilationRoster;
 use lowered_source_publication::{
-    Compilation as TerminalSourceCompilation, LoweredSourcePublication,
+    Compilation as TerminalSourceCompilation, LoweredSourceFreePublication,
+    LoweredSourcePublication,
 };
 use optimization::PsiOptimizationSelections;
 use prepared_source::PreparedTypedTrees;
@@ -620,6 +621,158 @@ impl SourcePublication {
         Self::judge_lowered_with_policy(lowered, optimizations, ProofWorkPolicy::default(), timings)
     }
 
+    /// Judge a source-free [`LoweredSourceFreePublication`] directly through Stage 06
+    /// without retaining `PreparedTypedTrees` or `FrozenTypedTrees`.
+    #[allow(dead_code)]
+    pub fn judge_lowered_source_free(
+        lowered: LoweredSourceFreePublication,
+        optimizations: PsiOptimizationSelections,
+        timings: &mut CompileTimings,
+    ) -> Result<
+        (
+            CheckedPublication<LoweredSourceFreePublication>,
+            AcceptedAdvisories,
+        ),
+        Vec<Diagnostic>,
+    > {
+        Self::judge_lowered_source_free_with_policy(
+            lowered,
+            optimizations,
+            ProofWorkPolicy::default(),
+            timings,
+        )
+    }
+
+    /// Judge a source-free [`LoweredSourceFreePublication`] through Stage 06 with
+    /// an explicit [`ProofWorkPolicy`], recording Stage 06 instruction counts.
+    #[allow(dead_code)]
+    pub fn judge_lowered_source_free_with_policy(
+        lowered: LoweredSourceFreePublication,
+        optimizations: PsiOptimizationSelections,
+        policy: ProofWorkPolicy,
+        timings: &mut CompileTimings,
+    ) -> Result<
+        (
+            CheckedPublication<LoweredSourceFreePublication>,
+            AcceptedAdvisories,
+        ),
+        Vec<Diagnostic>,
+    > {
+        let lowered_instructions = timings
+            .is_enabled()
+            .then(|| lowered.program().lowered_instruction_count());
+        let slow_check = timings.is_enabled();
+        timings
+            .record_result_counted(
+                stages::CHECK,
+                || {
+                    #[cfg(feature = "publication-profile")]
+                    let _window = super::profile::start(slow_check, "check_source_free");
+                    with_slow_check_timings(slow_check, || {
+                        judge_publication(lowered, optimizations, policy)
+                    })
+                },
+                |result| {
+                    let input = lowered_instructions.unwrap_or(0);
+                    match result {
+                        Ok((judgment, _)) => BoundaryCounts::new(
+                            input,
+                            "lowered_instructions",
+                            judgment.checked_instruction_count(),
+                            "checked_instructions",
+                        ),
+                        Err(_) => BoundaryCounts::input(input, "lowered_instructions"),
+                    }
+                },
+            )
+            .map_err(|rows| DiagnosticStage::Checking.attribute(rows))
+    }
+
+    /// Lower a prepared Stage 04 side-table frontier across the Stage 05 translation
+    /// cliff and judge it through Stage 06 without `TypedTrees` or `PreparedTypedTrees`.
+    #[allow(dead_code)]
+    pub fn judge_prepared_side_table_with_timings(
+        source: prepare_typed_source::PreparedSideTableSource,
+        entry_specialization: Option<prepared_source::side_table::SpecId>,
+        policy: ProofWorkPolicy,
+        timings: &mut CompileTimings,
+    ) -> Result<
+        (
+            Self,
+            crate::compile_time_invocations::SourceCompletionAccounting,
+        ),
+        prepare_typed_source::SourcePreparationFailure,
+    > {
+        let prepare_typed_source::PreparedSideTableSource {
+            typed,
+            prepared,
+            accounting,
+        } = source;
+        let mut stats = crate::driver::frontend_stats::FrontendStageStats::default();
+        stats.record_syntax(&typed.ast);
+        stats.record_resolved_side_table(&typed.resolved);
+        stats.record_typed_side_table(&typed.typed);
+        stats.record_prepared_side_table(&prepared);
+
+        let lowered = timings
+            .record_result(stages::LOWER, || {
+                prepared_typed_trees_to_lowered_program::lower_from_side_tables(
+                    prepared_typed_trees_to_lowered_program::SideTableLoweringInput {
+                        syntax: &typed.ast,
+                        dense_index: &typed.dense_index,
+                        resolved: &typed.resolved,
+                        typed: &typed.typed,
+                        prepared: &prepared,
+                        entry_specialization,
+                    },
+                )
+                .map_err(|refusal| {
+                    vec![Diagnostic::error(format!(
+                        "side-table lowering refused ({:?})",
+                        refusal.reason
+                    ))]
+                })
+            })
+            .map_err(|rows| DiagnosticStage::Lowering.attribute(rows));
+
+        let elaboration = match lowered {
+            Ok(elaboration) => elaboration,
+            Err(diagnostics) => {
+                return Err(prepare_typed_source::SourcePreparationFailure {
+                    diagnostics,
+                    accounting,
+                });
+            }
+        };
+        stats.record_lowered_elaboration(&elaboration);
+
+        // Drop all frontend AST and side-table memory at the Stage 05 translation cliff.
+        drop(prepared);
+        drop(typed);
+
+        let program = terminal_check_tables::TerminalCompilation::Prepared(
+            terminal_check_tables::PreparedCompilation {
+                root_purpose: terminal_check_tables::RootPurpose::Execution,
+                synchronization_providers: Vec::new(),
+                closure: Ok(elaboration),
+                further: Vec::new(),
+                arrivals: Vec::new(),
+                forms: Vec::new(),
+                witnesses: Vec::new(),
+                specializations: arena::IdTable::default(),
+                selection_witnesses: Vec::new(),
+                mathematics: Default::default(),
+            },
+        );
+        match Self::judge_lowered_check_only(program, policy, timings) {
+            Ok(advisories) => Ok((Self::from_side_table(advisories, stats), accounting)),
+            Err(diagnostics) => Err(prepare_typed_source::SourcePreparationFailure {
+                diagnostics,
+                accounting,
+            }),
+        }
+    }
+
     pub fn judge_lowered_check_only(
         program: terminal_check_tables::TerminalCompilation,
         policy: ProofWorkPolicy,
@@ -1157,4 +1310,49 @@ fn an_open_schema_is_checked_in_its_helper_and_at_two_applications() {
     let source = std::fs::read_to_string(project).unwrap();
     judge_authored_product(&source, "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));
+}
+
+#[test]
+fn judge_prepared_side_table_checks_positive_and_refuses_invalid_without_typed_trees() {
+    let prepare = |source: &str| {
+        let request =
+            crate::driver::side_table_pipeline::SideTablePipelineRequest::from_cached_bundled_core_files(
+                &[],
+                &[("main.omg", source)],
+            )
+            .expect("inline source parses");
+        let resolved =
+            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+        assert!(resolved.is_ok(), "Stage 02 resolution should succeed");
+        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        assert!(typed.is_ok(), "Stage 03 typing should succeed");
+        prepare_typed_source::SideTablePreparationRequest {
+            typed,
+            specialization_requests: Vec::new(),
+            compile_time_requests: Vec::new(),
+            accounting: Default::default(),
+        }
+        .prepare()
+        .expect("Stage 04 side-table preparation should succeed")
+    };
+
+    let positive = prepare("machine main(x: u64) -> u64 requires x > 0 reaches none { x }");
+    let (publication, _accounting) = SourcePublication::judge_prepared_side_table_with_timings(
+        positive,
+        None,
+        ProofWorkPolicy::default(),
+        &mut CompileTimings::default(),
+    )
+    .expect("valid side-table program should pass Stage 05 + Stage 06");
+    assert!(publication.side_table_stats().is_some());
+
+    let invalid = prepare("machine main(x: u64) -> u64 ensures result > 10 reaches none { x }");
+    let refusal = SourcePublication::judge_prepared_side_table_with_timings(
+        invalid,
+        None,
+        ProofWorkPolicy::default(),
+        &mut CompileTimings::default(),
+    )
+    .expect_err("unproved postcondition must fail closed in Stage 06");
+    assert!(!refusal.diagnostics.is_empty());
 }

@@ -46,6 +46,96 @@ pub struct SourcePreparationRequest<'request> {
 
 pub use source_completion_accounting::SourcePreparationFailure;
 
+/// Additive side-table counterpart of [`SourcePreparationRequest`], accepting
+/// frozen Stage 03 [`symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram`]
+/// and running Stage 04 preparation + compile-time demand settlement without
+/// constructing `TypedTrees` or `PreparedTypedTrees`.
+#[allow(dead_code)]
+pub struct SideTablePreparationRequest {
+    pub typed: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    pub specialization_requests: Vec<typed_trees_to_prepared_typed_trees::SpecializationRequest>,
+    pub compile_time_requests:
+        Vec<crate::compile_time_invocations::side_table::SideTableExecutionRequest>,
+    pub accounting: crate::compile_time_invocations::SourceCompletionAccounting,
+}
+
+/// Prepared Stage 04 side-table frontier ready for Stage 05 lowering, carrying
+/// zero `TypedTrees` or `FrozenTypedTrees`.
+#[allow(dead_code)]
+pub struct PreparedSideTableSource {
+    pub typed: symbol_resolved_trees_to_typed_trees::TypedSyntaxProgram,
+    pub prepared: prepared_source::side_table::PreparedSideTable,
+    pub accounting: crate::compile_time_invocations::SourceCompletionAccounting,
+}
+
+#[allow(dead_code)]
+impl SideTablePreparationRequest {
+    pub fn prepare(self) -> Result<PreparedSideTableSource, SourcePreparationFailure> {
+        self.prepare_with_timings(&mut crate::CompileTimings::default())
+    }
+
+    pub fn prepare_with_timings(
+        self,
+        timings: &mut crate::CompileTimings,
+    ) -> Result<PreparedSideTableSource, SourcePreparationFailure> {
+        let Self {
+            typed,
+            specialization_requests,
+            compile_time_requests,
+            mut accounting,
+        } = self;
+        let prepared_result = timings.record_result(
+            artifacts::compile_timings::source::PREPARE,
+            || -> Result<prepared_source::side_table::PreparedSideTable, Vec<Diagnostic>> {
+                let mut prepared =
+                    typed_trees_to_prepared_typed_trees::prepare_syntax_side_table_with_requests(
+                        &typed.ast,
+                        &typed.dense_index,
+                        &typed.resolved,
+                        &typed.typed,
+                        &specialization_requests,
+                    );
+                if !prepared.is_ok() {
+                    let diagnostics = prepared
+                        .refusals()
+                        .iter()
+                        .map(|refusal| {
+                            Diagnostic::error(format!(
+                                "side-table preparation refused ({:?})",
+                                refusal.kind
+                            ))
+                        })
+                        .collect();
+                    return Err(diagnostics::DiagnosticStage::Preparation.attribute(diagnostics));
+                }
+                if !compile_time_requests.is_empty() {
+                    crate::compile_time_invocations::side_table::settle_side_table_demands(
+                        &typed.ast,
+                        &typed.dense_index,
+                        &typed.resolved,
+                        &typed.typed,
+                        &mut prepared,
+                        &compile_time_requests,
+                    )?;
+                }
+                Ok(prepared)
+            },
+        );
+        accounting.release_constant_inputs();
+        match prepared_result {
+            Ok(prepared) => Ok(PreparedSideTableSource {
+                typed,
+                prepared,
+                accounting,
+            }),
+            Err(diagnostics) => Err(SourcePreparationFailure {
+                diagnostics,
+                accounting,
+            }),
+        }
+    }
+}
+
 impl<'request> SourcePreparationRequest<'request> {
     /// Complete preparation and let the lowered-form checker judge this exact
     /// request. Build execution receives the accepted program and actual costs.
@@ -287,5 +377,34 @@ mod tests {
             prepared.program.trees().opaque_representation_selections,
             admitted
         );
+    }
+
+    #[test]
+    fn side_table_preparation_request_prepares_without_typed_trees() {
+        let request =
+            crate::driver::side_table_pipeline::SideTablePipelineRequest::from_cached_bundled_core_files(
+                &[],
+                &[(
+                    "main.omg",
+                    "const LIMIT: u64 = 7;\nmachine main() -> u64 reaches none { LIMIT }",
+                )],
+            )
+            .expect("inline source parses");
+        let resolved =
+            syntax_trees_to_symbol_resolved_trees::resolve_to_side_table(request.resolution);
+        assert!(resolved.is_ok(), "Stage 02 resolution should succeed");
+        let typed = symbol_resolved_trees_to_typed_trees::type_resolved_syntax_program(resolved);
+        assert!(typed.is_ok(), "Stage 03 typing should succeed");
+
+        let prepared = super::SideTablePreparationRequest {
+            typed,
+            specialization_requests: Vec::new(),
+            compile_time_requests: Vec::new(),
+            accounting: Default::default(),
+        }
+        .prepare()
+        .expect("Stage 04 side-table preparation should succeed without TypedTrees");
+        assert!(prepared.prepared.is_ok());
+        assert!(!prepared.prepared.specs.is_empty());
     }
 }
