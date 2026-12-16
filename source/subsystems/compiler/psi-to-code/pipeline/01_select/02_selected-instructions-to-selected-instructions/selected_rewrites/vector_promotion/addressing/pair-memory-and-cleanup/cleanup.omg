@@ -254,10 +254,12 @@ public machine mark_dead_booleans_and_compares(
     multi_def: @[bool],
     protected_origin: @[bool],
     term_reads_flags: bool,
+    flags_dead_into_successors: bool,
+    is_block_settled: bool,
     can_transfer_to_term: bool,
     removed: @mutable [bool]
 ) -> u64 {
-    match removed.length < insts.length {
+    match is_block_settled || removed.length < insts.length {
         true -> {
             let removed_len: u64 = removed.length;
             clear_removed(removed, removed_len, 0u64);
@@ -265,7 +267,8 @@ public machine mark_dead_booleans_and_compares(
         },
         false -> {
             clear_removed(removed, insts.length, 0u64);
-            walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, insts.length, term_reads_flags, 0u64)
+            let initial_nzcv_live: bool = term_reads_flags || !flags_dead_into_successors;
+            walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, insts.length, initial_nzcv_live, 0u64)
         }
     }
 
