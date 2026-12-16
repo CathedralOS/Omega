@@ -2335,3 +2335,310 @@ public machine test_assembly_indirect_call_size_of_and_atomic_lowering()
         }
     }
 }
+
+public machine test_parameter_bounds_deref_mutable_slice_ne_and_policy_carriers()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    let m_name: u32 = |rside|::intern_name(@mutable resolved.names, "check");
+    let c_name: u32 = |rside|::intern_name(@mutable resolved.names, "counter");
+    let w_name: u32 = |rside|::intern_name(@mutable resolved.names, "out");
+    let b_name: u32 = |rside|::intern_name(@mutable resolved.names, "buf");
+    let x_name: u32 = |rside|::intern_name(@mutable resolved.names, "x");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, m_name, true, 0u32, 0u64, 1u64);
+    let c_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, c_name, false, 0u32, 0u64, 1u64);
+    let w_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, w_name, false, 1u32, 0u64, 1u64);
+    let b_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, b_name, false, 2u32, 0u64, 1u64);
+    let x_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, x_name, false, 3u32, 0u64, 1u64);
+
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let mut_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let write_u64: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, |tside|::TYPE_U64, |semantics|::REF_WRITE_ONLY as u32, 0u32);
+    let slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let mut_slice_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_u8, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let pol_u8: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_POLICY_INTEGER, |tside|::TYPE_U8, 1u32, 0u32);
+
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+
+    // Expr 0: counter (Name), Expr 1: $counter (Deref), Expr 2: 0 (const u64), Expr 3: $counter == 0
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[0] = c_sym;
+    typed.expr_types[0] = mut_u64;
+
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Unary {
+        expression: |exprs|::TableUnaryExpression {
+            operator: |exprs|::UnaryOperator::Dereference,
+            operand: make_handle(0u64)
+        }
+    };
+    typed.expr_types[1] = |tside|::TYPE_U64;
+
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Integer {
+        value: |numbers|::IntegerLiteral { magnitude: 0u64, .. },
+        digits: |rel|::SyntaxSpan { .. },
+        spelling_end: 0u64
+    };
+    typed.expr_types[2] = |tside|::TYPE_U64;
+    prepared.expr_const[2] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 0u64, .. };
+
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Equal,
+            left: make_handle(1u64),
+            right: make_handle(2u64),
+            ..
+        }
+    };
+    typed.expr_types[3] = |tside|::TYPE_BOOL;
+
+    // Expr 4: buf (Name), Expr 5: buf.length (Member), Expr 6: 1 (const u64), Expr 7: buf.length >= 1
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: make_span(0u64, 1u64),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[4] = b_sym;
+    typed.expr_types[4] = mut_slice_u8;
+
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Member {
+        value: |exprs|::TableMemberExpression { receiver: make_handle(4u64), .. }
+    };
+    typed.expr_types[5] = |tside|::TYPE_U64;
+
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Integer {
+        value: |numbers|::IntegerLiteral { magnitude: 1u64, .. },
+        digits: |rel|::SyntaxSpan { .. },
+        spelling_end: 0u64
+    };
+    typed.expr_types[6] = |tside|::TYPE_U64;
+    prepared.expr_const[6] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 1u64, .. };
+
+    tables.expressions.nodes[7] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::GreaterOrEqual,
+            left: make_handle(5u64),
+            right: make_handle(6u64),
+            ..
+        }
+    };
+    typed.expr_types[7] = |tside|::TYPE_BOOL;
+
+    // Expr 8: x (Name), Expr 9: x != 0 (carrier min -> [1, 255]), Expr 10: 5, Expr 11: x != 5 (interior -> residual!)
+    tables.expressions.nodes[8] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[8] = x_sym;
+    typed.expr_types[8] = |tside|::TYPE_U8;
+
+    tables.expressions.nodes[9] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::NotEqual,
+            left: make_handle(8u64),
+            right: make_handle(2u64),
+            ..
+        }
+    };
+    typed.expr_types[9] = |tside|::TYPE_BOOL;
+
+    tables.expressions.nodes[10] = |exprs|::ExpressionNode::Integer {
+        value: |numbers|::IntegerLiteral { magnitude: 5u64, .. },
+        digits: |rel|::SyntaxSpan { .. },
+        spelling_end: 0u64
+    };
+    typed.expr_types[10] = |tside|::TYPE_U8;
+    prepared.expr_const[10] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 5u64, .. };
+
+    tables.expressions.nodes[11] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::NotEqual,
+            left: make_handle(8u64),
+            right: make_handle(10u64),
+            ..
+        }
+    };
+    typed.expr_types[11] = |tside|::TYPE_BOOL;
+
+    // Expr 12: result (Name, policy-qualified u8), Expr 13: 10, Expr 14: result <= 10
+    tables.expressions.nodes[12] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.result_owner[12] = fn_sym;
+    typed.expr_types[12] = pol_u8;
+
+    tables.expressions.nodes[13] = |exprs|::ExpressionNode::Integer {
+        value: |numbers|::IntegerLiteral { magnitude: 10u64, .. },
+        digits: |rel|::SyntaxSpan { .. },
+        spelling_end: 0u64
+    };
+    typed.expr_types[13] = |tside|::TYPE_U8;
+    prepared.expr_const[13] = |pside|::ConstValue { kind: |pside|::CONST_UINT, u64_val: 10u64, .. };
+
+    tables.expressions.nodes[14] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::LessOrEqual,
+            left: make_handle(12u64),
+            right: make_handle(13u64),
+            ..
+        }
+    };
+    typed.expr_types[14] = |tside|::TYPE_BOOL;
+
+    // Expr 15: out (Name, @write u64), Expr 16: $out (Deref), Expr 17: $out == 0 (write-only -> residual!)
+    tables.expressions.nodes[15] = |exprs|::ExpressionNode::Name {
+        name: |ids|::ident_missing(),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[15] = w_sym;
+    typed.expr_types[15] = write_u64;
+
+    tables.expressions.nodes[16] = |exprs|::ExpressionNode::Unary {
+        expression: |exprs|::TableUnaryExpression {
+            operator: |exprs|::UnaryOperator::Dereference,
+            operand: make_handle(15u64)
+        }
+    };
+    typed.expr_types[16] = |tside|::TYPE_U64;
+
+    tables.expressions.nodes[17] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            operator: |exprs|::BinaryOperator::Equal,
+            left: make_handle(16u64),
+            right: make_handle(2u64),
+            ..
+        }
+    };
+    typed.expr_types[17] = |tside|::TYPE_BOOL;
+    tables.expressions.count = 18u64;
+
+    mutable clauses: |machines|::ClausePage;
+    clauses.facts[0] = |machines|::ProofFact::Expression { value: make_handle(3u64) };
+    clauses.facts[1] = |machines|::ProofFact::Expression { value: make_handle(7u64) };
+    clauses.facts[2] = |machines|::ProofFact::Expression { value: make_handle(9u64) };
+    clauses.facts[3] = |machines|::ProofFact::Expression { value: make_handle(14u64) };
+    clauses.facts[4] = |machines|::ProofFact::Expression { value: make_handle(11u64) };
+    clauses.facts[5] = |machines|::ProofFact::Expression { value: make_handle(17u64) };
+    clauses.fact_count = 6u32;
+    typed.fact_values[0] = make_handle(3u64);
+    typed.fact_values[1] = make_handle(7u64);
+    typed.fact_values[2] = make_handle(9u64);
+    typed.fact_values[3] = make_handle(14u64);
+    typed.fact_values[4] = make_handle(11u64);
+    typed.fact_values[5] = make_handle(17u64);
+    resolved.scalar_guarantee_owner[0] = fn_sym;
+    resolved.scalar_guarantee_owner[3] = fn_sym;
+
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    _ = |lpir|::append_local(@mutable program, c_sym, mut_u64, true, true);
+    _ = |lpir|::append_local(@mutable program, w_sym, write_u64, true, true);
+    _ = |lpir|::append_local(@mutable program, b_sym, mut_slice_u8, true, true);
+    _ = |lpir|::append_local(@mutable program, x_sym, |tside|::TYPE_U8, true, false);
+    program.machines[0] = |lpir|::LoweredMachine {
+        sym_id: fn_sym,
+        param_start: 0u32,
+        param_count: 4u32,
+        return_type: pol_u8,
+        ..
+    };
+    program.machine_count = 1u32;
+
+    // Positive requires: $counter == 0, buf.length >= 1, x != 0
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(0u64, 3u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    require_ok(!program.residual_requires[0]);
+    let c_ok: bool = match program.locals[0].entry_range {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 0i128,
+        _ -> false
+    };
+    let b_ok: bool = match program.locals[2].entry_range {
+        |lpir|::EntryRange::Bounded { minimum,.. } -> minimum == 1i128,
+        _ -> false
+    };
+    let x_ok: bool = match program.locals[3].entry_range {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 1i128 && maximum == 255i128,
+        _ -> false
+    };
+    require_ok(c_ok && b_ok && x_ok);
+
+    // Positive ensures: result <= 10 on TY_KIND_POLICY_INTEGER(TYPE_U8)
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(3u64, 1u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(!program.residual_ensures[0]);
+    let r_ok: bool = match program.result_ranges[0] {
+        |lpir|::EntryRange::Bounded { minimum, maximum } -> minimum == 0i128 && maximum == 10i128,
+        _ -> false
+    };
+    require_ok(r_ok);
+
+    // Negative twin 1: ensures $counter == 0 must stay residual_ensures = true!
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(0u64, 1u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: true },
+        @mutable program
+    );
+    require_ok(program.residual_ensures[0]);
+
+    // Negative twin 2: requires x != 5 (interior) must stay residual_requires = true!
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(4u64, 1u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    require_ok(program.residual_requires[0]);
+
+    // Negative twin 3: requires $out == 0 on @write u64 must stay residual_requires = true!
+    program.residual_requires[0] = false;
+    |pbounds|::lower(
+        @tables,
+        @resolved,
+        @typed,
+        @prepared,
+        @clauses,
+        make_span(5u64, 1u64),
+        |pbounds|::Target::Machine { machine_index: 0u64, postcondition: false },
+        @mutable program
+    );
+    require_ok(program.residual_requires[0]);
+}

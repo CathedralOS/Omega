@@ -411,7 +411,7 @@ machine retain_parameters(
                         let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, resolved.expr_syms[recv - 1]);
                         let id: u64 = local as u64;
                         transition id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1].is_param
-                                && !program.locals[id - 1].is_mutable && program.locals[id - 1].type_id == typed.expr_types[recv - 1] {
+                                && program.locals[id - 1].type_id == typed.expr_types[recv - 1] {
                             true -> local,
                             false -> |ir|::LOCAL_NONE
                         }
@@ -655,9 +655,8 @@ machine collect(
                 |exprs|::ExpressionNode::Unary { expression } ->
                     match target {
                         Target::Machine { machine_index, postcondition } ->
-                            match expression.operator in |exprs|::UnaryOperator::LogicalNot && expression.operand.generation == generation && expression.operand.arena_index > 0u32
-                                    && (expression.operand.arena_index as u64) < id {
-                                true ->
+                            match {
+                                expression.operator in |exprs|::UnaryOperator::LogicalNot && expression.operand.generation == generation && expression.operand.arena_index > 0u32 && (expression.operand.arena_index as u64) < id ->
                                     narrow_bool_subject(
                                         tables,
                                         resolved,
@@ -668,7 +667,9 @@ machine collect(
                                         false,
                                         program
                                     ),
-                                false -> false
+                                !postcondition && expression.operator in |exprs|::UnaryOperator::Dereference && expression.operand.generation == generation && expression.operand.arena_index > 0u32 && (expression.operand.arena_index as u64) < id ->
+                                    narrow_bool_subject(tables, resolved, typed, machine_index, false, id - 1, true, program),
+                                _ -> false
                             },
                         _ -> false
                     },
@@ -861,8 +862,9 @@ machine length_receiver(
                         _ -> {
                             let ty: u32 = typed.expr_types[id - 1];
                             let inner: u32 = |tside|::reference_carrier(@typed.pool, ty);
+                            let access: u32 = |tside|::type_data_b(@typed.pool, ty);
                             transition {
-                                |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_REFERENCE || |tside|::type_data_b(@typed.pool, ty) != |tside|::REF_ACCESS_SHARED ->
+                                |tside|::type_kind(@typed.pool, ty) != |tside|::TY_KIND_REFERENCE || (access != |tside|::REF_ACCESS_SHARED && access != |tside|::REF_ACCESS_MUTABLE) ->
                                     0,
                                 |tside|::type_kind(@typed.pool, inner) != |tside|::TY_KIND_SLICE -> 0,
                                 _ ->
@@ -1217,6 +1219,24 @@ machine retain_case_conjunction(
     }
 }
 
+machine unwrap_deref_subject(
+    tables: @|trees|::SyntaxTreeTables,
+    slot: u64
+) -> u64 {
+    transition slot < tables.expressions.nodes.length && slot < tables.expressions.count {
+        false -> slot,
+        true ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Unary { expression } ->
+                    match expression.operator in |exprs|::UnaryOperator::Dereference && expression.operand.arena_index > 0u32 && (expression.operand.arena_index as u64) <= tables.expressions.nodes.length {
+                        true -> (expression.operand.arena_index - 1u32) as u64,
+                        false -> slot
+                    },
+                _ -> slot
+            }
+    }
+}
+
 machine narrow_bool_subject(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1227,8 +1247,13 @@ machine narrow_bool_subject(
     expected: bool,
     program: @mutable |ir|::LoweredProgram
 ) -> bool {
-    transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && subject < resolved.expr_syms.length
-            && subject < resolved.result_owner.length && subject < tables.expressions.nodes.length && tables.expressions.nodes[subject] in |exprs|::ExpressionNode::Name {
+    let unwrapped: u64 = match !postcondition {
+        true -> unwrap_deref_subject(tables, subject),
+        false -> subject
+    };
+    let is_deref: bool = unwrapped != subject;
+    transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && unwrapped < resolved.expr_syms.length
+            && unwrapped < resolved.result_owner.length && unwrapped < tables.expressions.nodes.length && tables.expressions.nodes[unwrapped] in |exprs|::ExpressionNode::Name {
         false -> false,
         true -> {
             let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
@@ -1236,7 +1261,22 @@ machine narrow_bool_subject(
                 true -> 1i128,
                 false -> 0i128
             };
-            let narrowed: bool = narrow(resolved, typed, machine_row, machine_index, postcondition, subject, false, true, true, false, endpoint, program);
+            let narrowed: bool = narrow(
+                resolved,
+                typed,
+                machine_row,
+                machine_index,
+                postcondition,
+                unwrapped,
+                false,
+                is_deref,
+                false,
+                true,
+                true,
+                false,
+                endpoint,
+                program
+            );
             match narrowed && postcondition && machine_index < program.guarantees.length {
                 true -> {
                     program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
@@ -1284,6 +1324,8 @@ machine retain_machine_domain(
                                 postcondition,
                                 subject,
                                 false,
+                                false,
+                                false,
                                 true,
                                 false,
                                 false,
@@ -1297,6 +1339,8 @@ machine retain_machine_domain(
                                 machine_index,
                                 postcondition,
                                 subject,
+                                false,
+                                false,
                                 false,
                                 false,
                                 true,
@@ -1460,42 +1504,49 @@ machine compare(
                 false -> prepared.expr_const[constant].u64_val as i128
             };
             let equal: bool = operator in |exprs|::BinaryOperator::Equal;
+            let not_equal: bool = operator in |exprs|::BinaryOperator::NotEqual;
             let less: bool = (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::LessOrEqual);
             let greater: bool = (operator in |exprs|::BinaryOperator::Greater) || (operator in |exprs|::BinaryOperator::GreaterOrEqual);
             // On the unsigned length carrier, excluding zero is
             // exactly the interval above zero in either operand order.
-            let nonempty: bool = receiver != 0 && endpoint == 0 && operator in |exprs|::BinaryOperator::NotEqual;
+            let nonempty: bool = receiver != 0 && endpoint == 0 && not_equal;
+            let scalar_ne: bool = receiver == 0 && not_equal;
             let strict: bool = nonempty || (operator in |exprs|::BinaryOperator::Less) || (operator in |exprs|::BinaryOperator::Greater);
             let lower: bool = nonempty || equal || greater != reversed;
             let upper: bool = !nonempty && (equal || less != reversed);
-            transition !(less || greater || equal || nonempty) {
+            transition !(less || greater || equal || nonempty || scalar_ne) {
                 true -> false,
                 false -> {
                     transition target {
                         Target::Record { symbol, subject } -> {
-                            mutable bound: |ir|::FieldBound = |ir|::FieldBound {
-                                owner: symbol,
-                                sufficient_case: sufficient_case,
-                                lower: lower,
-                                upper: upper,
-                                strict: strict,
-                                endpoint: prepared.expr_const[constant].u64_val,
-                                ..
-                            };
-                            transition prepared.expr_const[constant].kind == |pside|::CONST_UINT && |data_bounds|::projection(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    variable,
-                                    subject,
-                                    @mutable bound
-                                ) {
-                                true -> {
-                                    |data_bounds|::retain(program, bound);
-                                    true
-                                },
-                                false -> false
+                            transition scalar_ne {
+                                true -> false,
+                                false -> {
+                                    mutable bound: |ir|::FieldBound = |ir|::FieldBound {
+                                        owner: symbol,
+                                        sufficient_case: sufficient_case,
+                                        lower: lower,
+                                        upper: upper,
+                                        strict: strict,
+                                        endpoint: prepared.expr_const[constant].u64_val,
+                                        ..
+                                    };
+                                    transition prepared.expr_const[constant].kind == |pside|::CONST_UINT && |data_bounds|::projection(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            variable,
+                                            subject,
+                                            @mutable bound
+                                        ) {
+                                        true -> {
+                                            |data_bounds|::retain(program, bound);
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                                }
                             }
                         },
                         Target::Domain { symbol, subject } -> {
@@ -1505,16 +1556,25 @@ machine compare(
                                 true -> {
                                     let row: u64 = (symbol - 1) as u64;
                                     let prior: |ir|::DomainBounds = program.domain_bounds[row];
-                                    let range: |ir|::EntryRange = intersect(typed, prior.carrier, prior.interval, lower, upper, strict, endpoint);
+                                    let range: |ir|::EntryRange = match scalar_ne {
+                                        true -> intersect_ne(typed, prior.carrier, prior.interval, endpoint),
+                                        false -> intersect(typed, prior.carrier, prior.interval, lower, upper, strict, endpoint)
+                                    };
                                     program.domain_bounds[row].interval = range;
                                     range in |ir|::EntryRange::Bounded
                                 }
                             }
                         },
                         Target::Machine { machine_index, postcondition } -> {
+                            let unwrapped_var: u64 = unwrap_domain_removal(tables, variable);
+                            let deref_var: u64 = match !postcondition && receiver == 0 {
+                                true -> unwrap_deref_subject(tables, unwrapped_var),
+                                false -> unwrapped_var
+                            };
+                            let is_deref: bool = deref_var != unwrapped_var;
                             let subject: u64 = match receiver > 0 {
                                 true -> receiver - 1,
-                                false -> unwrap_domain_removal(tables, variable)
+                                false -> deref_var
                             };
                             transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && subject < resolved.expr_syms.length
                                     && subject < resolved.result_owner.length && subject < tables.expressions.nodes.length && (receiver == 0 || (!postcondition
@@ -1529,6 +1589,8 @@ machine compare(
                                         postcondition,
                                         subject,
                                         receiver != 0,
+                                        is_deref,
+                                        scalar_ne,
                                         lower,
                                         upper,
                                         strict,
@@ -1539,7 +1601,7 @@ machine compare(
                                         true -> {
                                             let ty: u32 = machine_row.return_type;
                                             let retained: |ir|::ScalarGuarantee = match {
-                                                !(program.guarantees[machine_index] in |ir|::ScalarGuarantee::Pending) || equal || |tside|::type_data_a(@typed.pool, ty) != 0 ->
+                                                !(program.guarantees[machine_index] in |ir|::ScalarGuarantee::Pending) || equal || scalar_ne || |tside|::type_data_a(@typed.pool, ty) != 0 ->
                                                     |ir|::ScalarGuarantee::Other,
                                                 constant >= tables.expressions.nodes.length || !(tables.expressions.nodes[constant] in |exprs|::ExpressionNode::Integer) || constant >= typed.expr_types.length || typed.expr_types[constant] != ty || prepared.expr_const[constant].kind != |pside|::CONST_UINT ->
                                                     |ir|::ScalarGuarantee::Other,
@@ -1557,8 +1619,9 @@ machine compare(
                                     narrowed
                                 },
                                 false -> {
-                                    transition postcondition && receiver == 0 && machine_index < (program.machine_count as u64) && machine_index < program.machines.length
-                                            && prepared.expr_const[constant].kind == |pside|::CONST_UINT && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member {
+                                    transition !scalar_ne && postcondition && receiver == 0 && machine_index < (program.machine_count as u64)
+                                            && machine_index < program.machines.length && prepared.expr_const[constant].kind == |pside|::CONST_UINT
+                                            && tables.expressions.nodes[variable] in |exprs|::ExpressionNode::Member {
                                         false -> false,
                                         true -> {
                                             let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
@@ -1613,6 +1676,8 @@ machine narrow(
     returned: bool,
     variable: u64,
     length: bool,
+    deref: bool,
+    is_ne: bool,
     lower: bool,
     upper: bool,
     strict: bool,
@@ -1627,22 +1692,35 @@ machine narrow(
         false -> |ir|::find_local_by_sym(program, target.param_start, target.param_count, symbol) as u64
     };
     transition {
-        returned && (owner >= program.result_ranges.length || resolved.result_owner[variable] == 0 || resolved.result_owner[variable] != target.sym_id) -> false,
+        returned && (deref || owner >= program.result_ranges.length || resolved.result_owner[variable] == 0 || resolved.result_owner[variable] != target.sym_id) ->
+            false,
         !returned && (id == 0 || id > program.locals.length || id >(program.local_count as u64)) -> false,
         _ -> {
             let parameter: |ir|::LoweredLocal = match !returned && id > 0 && id <= program.locals.length {
                 true -> program.locals[id - 1],
                 false -> |ir|::LoweredLocal { .. }
             };
-            let ty: u32 = match {
+            let raw_ty: u32 = match {
                 returned -> target.return_type,
+                deref -> {
+                    let pkind: u8 = |tside|::type_kind(@typed.pool, parameter.type_id);
+                    let pacc: u32 = |tside|::type_data_b(@typed.pool, parameter.type_id);
+                    match pkind == |tside|::TY_KIND_REFERENCE && (pacc == |tside|::REF_ACCESS_SHARED || pacc == |tside|::REF_ACCESS_MUTABLE) {
+                        true -> |tside|::reference_carrier(@typed.pool, parameter.type_id),
+                        false -> |tside|::TYPE_NONE
+                    }
+                },
                 !length -> parameter.type_id,
-                parameter.is_mutable || variable >= typed.expr_types.length || parameter.type_id != typed.expr_types[variable] -> |tside|::TYPE_NONE,
+                variable >= typed.expr_types.length || parameter.type_id != typed.expr_types[variable] -> |tside|::TYPE_NONE,
                 _ -> |tside|::TYPE_U64
+            };
+            let ty: u32 = match |tside|::type_kind(@typed.pool, raw_ty) == |tside|::TY_KIND_POLICY_INTEGER {
+                true -> |tside|::type_data_a(@typed.pool, raw_ty),
+                false -> raw_ty
             };
             let kind: u8 = |tside|::type_kind(@typed.pool, ty);
             let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
-            let scalar_ok: bool = (kind == |tside|::TY_KIND_INT && width > 0 && width <= 64) || (!length && kind == |tside|::TY_KIND_BOOL);
+            let scalar_ok: bool = (kind == |tside|::TY_KIND_INT && width > 0 && width <= 64) || (!length && !is_ne && kind == |tside|::TY_KIND_BOOL);
             transition {
                 (!returned && !parameter.is_param) || !scalar_ok -> false,
                 _ -> {
@@ -1650,7 +1728,10 @@ machine narrow(
                         true -> program.result_ranges[owner],
                         false -> parameter.entry_range
                     };
-                    let range: |ir|::EntryRange = intersect(typed, ty, prior, lower, upper, strict, endpoint);
+                    let range: |ir|::EntryRange = match is_ne {
+                        true -> intersect_ne(typed, ty, prior, endpoint),
+                        false -> intersect(typed, ty, prior, lower, upper, strict, endpoint)
+                    };
                     transition {
                         !(range in |ir|::EntryRange::Bounded) -> false,
                         returned -> {
@@ -1663,6 +1744,36 @@ machine narrow(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+machine intersect_ne(
+    typed: @|tside|::TypedSyntaxSideTable,
+    ty: u32,
+    prior: |ir|::EntryRange,
+    endpoint: i128
+) -> |ir|::EntryRange {
+    let kind: u8 = |tside|::type_kind(@typed.pool, ty);
+    let width: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
+    transition kind != |tside|::TY_KIND_INT || width == 0u64 || width > 64u64 {
+        true -> |ir|::EntryRange::Unrestricted,
+        false -> {
+            let mask: u64 = |bits|::bit_width_mask_u64(width);
+            let signed: bool = |tside|::type_data_a(@typed.pool, ty) == 1u32;
+            let carrier_min: i128 = match signed {
+                true -> -1i128 -% ((mask / 2u64) as i128),
+                false -> 0i128
+            };
+            let carrier_max: i128 = match signed {
+                true -> (mask / 2u64) as i128,
+                false -> mask as i128
+            };
+            match {
+                endpoint == carrier_min -> intersect(typed, ty, prior, true, false, true, endpoint),
+                endpoint == carrier_max -> intersect(typed, ty, prior, false, true, true, endpoint),
+                _ -> |ir|::EntryRange::Unrestricted
             }
         }
     }
