@@ -1,0 +1,216 @@
+use {omega}/build/dependency.omg;
+use {omega}/language/core/authority/filesystem_authority.omg as fsa;
+use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
+use {system}/virtual_memory.omg as vmem;
+use source-syntax/lexer_test.omg;
+use source-syntax/imports_test.omg;
+use source-syntax/ingest_test.omg;
+use driver/source_batch/parse_source_batch_test.omg;
+use driver/source_batch/resolve_source_batch_test.omg;
+use driver/source_batch/parameter_bounds_test.omg;
+use driver/source_batch/root_bindings_test.omg;
+use driver/source_batch/type_source_batch_test.omg;
+use driver/source_batch/prepare_source_batch_test.omg;
+use driver/source_batch/build_receiver_test.omg;
+use driver/source_batch/lower_source_batch_test.omg;
+use driver/source_batch/foundation_import_test.omg;
+use driver/source_batch/imported_types_test.omg;
+use driver/source_batch/imported_calls_test.omg;
+use driver/source_batch/module_namespaces_test.omg;
+use driver/source_batch/build_selection_protocol_test.omg;
+use driver/source_batch/overloads_test.omg;
+use driver/source_batch/qualified_patterns_test.omg;
+use driver/source_batch/qualified_machines_test.omg;
+use driver/source_batch/direct_call_overloads_test.omg;
+use pipeline/00_ingest/00_source-files-to-tokens/simd_lexer_test.omg;
+use source-syntax/arrays_test.omg;
+use source-syntax/operator_chains_test.omg;
+use source-syntax/unary_test.omg;
+use source-syntax/cast_test.omg;
+use source-syntax/membership_test.omg;
+use source-syntax/index_and_array_test.omg;
+use driver/source_batch/conformance_names_test.omg;
+use source-syntax/trait_signatures_test.omg;
+use driver/source_batch/trait_requirements_test.omg;
+use source-syntax/compound_assignment_test.omg;
+use source-syntax/locals_test.omg;
+use source-syntax/float_test.omg;
+use driver/source_batch/domain_policy_test.omg;
+use source-syntax/domain_suffix_test.omg;
+use source-syntax/generic_types_test.omg;
+use source-syntax/generic_parameters_test.omg;
+use source-syntax/constants_test.omg;
+use source-syntax/mathematics_test.omg;
+use source-syntax/data_test.omg;
+use source-syntax/namespaces_test.omg;
+use source-syntax/machines_test.omg;
+use source-syntax/assembly_test.omg;
+use source-syntax/contract_facts_test.omg;
+use source-syntax/ranking_test.omg;
+use source-syntax/constructors_test.omg;
+use source-syntax/calls_test.omg;
+use source-syntax/match_test.omg;
+use source-syntax/transition_test.omg;
+use resolve_pipeline_test.omg;
+use symbol_resolution_pipeline_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_source_to_psi" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/statements" }));
+    let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source" }));
+    let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation" }));
+    let psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/semantics/proofs/bounded/integer_bounds_and_open_terms" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/semantics/storage/sync-model" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/03_check/06_lowered-program-to-checked-program/proofs/arithmetic" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts/reflection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts/schema" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts/tagged" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations/fixed_layouts/validation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/tokens" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/source-text" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/source-files/bundled-declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/source-files/custody" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/parse_source_batch" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/compile_product/entries/entry_targets_and_contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/symbol-resolved-trees/symbol-table" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/symbol-resolved-trees/source_inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/type_system_indices" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/region_scopes_and_projection" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/typed-trees/boundary_and_numeric_declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/prepared-source" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/lowered-program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/checked-program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../source/lexer-literals" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/token_input" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/expressions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/types" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/file_qualifiers" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/machines_and_math_bindings" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/data_and_domain_declarations" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/syntax-trees/display_and_root_bindings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations/syntax-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/assembly" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/domain_propositions_and_namespaces" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/parameters" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees/passes/const_value_substitution" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing_types" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "compile_time_invocations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "representations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "driver/source_to_psi_driver" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/bitmask_index" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/00_source-files-to-tokens/simd_masks" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/patterns/destructuring_and_local_data" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/nested_data_and_bodies" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/patterns" }));
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/contracts/signature_clauses_and_facts" })
+    );
+    _ = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/01_tokens-to-syntax-trees/expressions/unary_prefixes_and_constants" })
+    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/03_symbol-resolved-trees-to-typed-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/01_analyze/04_typed-trees-to-prepared-typed-trees" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/02_lower/05_prepared-typed-trees-to-lowered-program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/06_lowered-program-to-checked-program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/07_checked-program-to-psi" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "pipeline/03_check/07_checked-program-to-psi/build/custody" }));
+    let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/bignum" }));
+    let system_dep: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let system_reach: [BoundaryServiceReference; 3] = [
+        Build::service::<|core_wait|::WaitWake>(builder),
+        Build::service::<|vmem|::OsPageMemory>(builder),
+        Build::service::<|fsa|::FilesystemContentRead>(builder)
+    ];
+    _ = |dependency|::add(builder, system_dep, @system_reach[..]);
+    _ = builder.tests.group::<|arrays_test|::ArrayTests::run>();
+    _ = builder.tests.group::<|operator_chains_test|::OperatorTests::run>();
+    _ = builder.tests.group::<|unary_test|::UnaryTests::run>();
+    _ = builder.tests.group::<|cast_test|::CastTests::run>();
+    _ = builder.tests.group::<|membership_test|::MembershipTests::run>();
+    _ = builder.tests.group::<|index_and_array_test|::BracketTests::run>();
+    _ = builder.tests.group::<|conformance_names_test|::ConformanceNamesTests::run>();
+    _ = builder.tests.group::<|trait_requirements_test|::TraitRequirementTests::run>();
+    _ = builder.tests.group::<|trait_signatures_test|::TraitTests::run>();
+    _ = builder.tests.group::<|compound_assignment_test|::CompoundTests::run>();
+    _ = builder.tests.group::<|locals_test|::LocalTests::run>();
+    _ = builder.tests.group::<|float_test|::FloatTests::run>();
+    _ = builder.tests.group::<|domain_policy_test|::DomainPolicyTests::run>();
+    _ = builder.tests.group::<|domain_suffix_test|::DomainSuffixTests::run>();
+    _ = builder.tests.group::<|generic_types_test|::GenericTypeTests::run>();
+    _ = builder.tests.group::<|generic_parameters_test|::GenericParameterTests::run>();
+    _ = builder.tests.group::<|constants_test|::ConstantTests::run>();
+    _ = builder.tests.group::<|mathematics_test|::MathematicalTests::run>();
+    _ = builder.tests.group::<|data_test|::DataTests::run>();
+    _ = builder.tests.group::<|namespaces_test|::NamespaceTests::run>();
+    _ = builder.tests.group::<|machines_test|::MachineTests::run>();
+    _ = builder.tests.group::<|assembly_test|::AssemblyTests::run>();
+    _ = builder.tests.group::<|contract_facts_test|::ContractFactTests::run>();
+    _ = builder.tests.group::<|ranking_test|::RankingTests::run>();
+    _ = builder.tests.group::<|transition_test|::TransitionTests::run>();
+    _ = builder.tests.group::<|constructors_test|::ConstructorTests::run>();
+    _ = builder.tests.group::<|calls_test|::CallTests::run>();
+    _ = builder.tests.group::<|match_test|::MatchTests::run>();
+    _ = builder.tests.group::<|lexer_test|::LexerTests::run>();
+    _ = builder.tests.group::<|imports_test|::ImportTests::run>();
+    _ = builder.tests.group::<|ingest_test|::IngestTests::run>();
+    _ = builder.tests.group::<|parse_source_batch_test|::ParseSourceBatchTests::run>();
+    _ = builder.tests.group::<|resolve_source_batch_test|::ResolveSourceBatchTests::run>();
+    _ = builder.tests.group::<|parameter_bounds_test|::ParameterBoundsTests::run>();
+    _ = builder.tests.group::<|root_bindings_test|::RootBindingTests::run>();
+    _ = builder.tests.group::<|type_source_batch_test|::TypeSourceBatchTests::run>();
+    _ = builder.tests.group::<|type_source_batch_test|::StoredApplicationTests::run>();
+    _ = builder.tests.group::<|prepare_source_batch_test|::PrepareSourceBatchTests::run>();
+    _ = builder.tests.group::<|build_receiver_test|::BuildReceiverTests::run>();
+    _ = builder.tests.group::<|lower_source_batch_test|::LowerSourceBatchTests::run>();
+    _ = builder.tests.group::<|foundation_import_test|::FoundationImportTests::run>();
+    _ = builder.tests.group::<|imported_types_test|::ImportedTypesTests::run>();
+    _ = builder.tests.group::<|imported_types_test|::InstalledIdentityTests::run>();
+    _ = builder.tests.group::<|imported_calls_test|::ImportedCallsTests::run>();
+    _ = builder.tests.group::<|module_namespaces_test|::ModuleNamespaceTests::run>();
+    _ = builder.tests.group::<|build_selection_protocol_test|::BuildSelectionProtocolTests::run>();
+    _ = builder.tests.group::<|overloads_test|::OverloadTests::run>();
+    _ = builder.tests.group::<|qualified_patterns_test|::QualifiedPatternTests::run>();
+    _ = builder.tests.group::<|qualified_machines_test|::QualifiedMachineTests::run>();
+    _ = builder.tests.group::<|direct_call_overloads_test|::DirectCallOverloadTests::run>();
+    _ = builder.tests.group::<|resolve_pipeline_test|::ResolvePipelineTests::run>();
+    _ = builder.tests.group::<|symbol_resolution_pipeline_test|::SymbolResolutionTests::run>();
+    _ = builder.tests.group::<|simd_lexer_test|::SimdLexerTests::run, |simd_lexer_test|::with_simd_lexer_fixture>();
+}

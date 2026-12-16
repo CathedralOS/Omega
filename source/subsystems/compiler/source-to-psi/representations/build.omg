@@ -1,0 +1,32 @@
+use representations_envelope_test.omg as rep_env_test;
+use {omega}/build/dependency.omg;
+use source_to_psi_representations_test.omg as pkg_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "source_to_psi_representations" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "checked-program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "evaluation-receipts" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowered-program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowered-program/call_closure_and_providers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowered-program/contracts_and_math" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowered-program/width_inventory" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lowered-source-publication" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "prepared-source" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "provider-choice-inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "published-source-invocation" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "published-target-program" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "published-target-providers" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "retained-product-selections" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "source-files/bundled-declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "symbol-resolved-trees/declarations" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "symbol-resolved-trees/lookup_and_source_queries" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "symbol-resolved-trees/source_inputs" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "symbol-resolved-trees/symbol-table" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "syntax-trees/display_and_root_bindings" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "syntax-trees/paths_and_copying" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "typed-trees" }));
+    _ = builder.tests.group::<|pkg_tests|::SourceToPsiRepresentationsTests::run>();
+    _ = builder.tests.group::<|rep_env_test|::SourceToPsiRepresentationsEnvelopeTests::run>();
+}
