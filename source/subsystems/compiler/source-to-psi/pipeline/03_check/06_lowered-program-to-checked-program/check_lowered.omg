@@ -1386,6 +1386,28 @@ machine record_discharged_obligation(
     };
 }
 
+// Reuse a dominating length observation only for the same live collection.
+// Both an index and a window consume the length before projection.
+machine observed_length(
+    program: @|lpir|::LoweredProgram,
+    workspace: @MachineCheckWorkspace,
+    block_local_slot: u64,
+    collection_slot: u64
+) -> |cverdict|::Interval
+    requires block_local_slot < MAX_MACHINE_BLOCKS && collection_slot < |lpir|::MAX_LOWERED_INSTS
+{
+    |projection_bounds|::interval(
+        program,
+        @workspace.history,
+        (collection_slot + 1) as u32,
+        |projection_bounds|::Observation::Length,
+        @workspace.branches[..],
+        @workspace.dominators[block_local_slot].positive,
+        @workspace.dominators[block_local_slot].negative,
+        workspace.collection_lengths[collection_slot]
+    )
+}
+
 machine check_index_bounds(
     program: @|lpir|::LoweredProgram,
     block_local_slot: u64,
@@ -1402,16 +1424,7 @@ machine check_index_bounds(
     match collection_val > 0u32 && ((collection_val - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS && index_val > 0u32 && ((index_val - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
         true -> {
             let collection_slot: u64 = (collection_val - 1u32) as u64;
-            let length: |cverdict|::Interval = |projection_bounds|::interval(
-                program,
-                @workspace.history,
-                collection_val,
-                |projection_bounds|::Observation::Length,
-                @workspace.branches[..],
-                @workspace.dominators[block_local_slot].positive,
-                @workspace.dominators[block_local_slot].negative,
-                workspace.collection_lengths[collection_slot]
-            );
+            let length: |cverdict|::Interval = observed_length(program, workspace, block_local_slot, collection_slot);
             match length.known {
                 false -> {},
                 true -> {
@@ -2443,12 +2456,13 @@ machine check_instruction(
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.arg_a),
                 _ -> {
                     let slot: u64 = base - 1;
+                    let extent: |cverdict|::Interval = observed_length(program, workspace, block_local_slot, slot);
                     let length: |cverdict|::Interval = |collection_bounds|::window(
                         program,
                         typed,
                         verdict,
                         inst,
-                        workspace.collection_lengths[slot],
+                        extent,
                         @workspace.branches[..],
                         @workspace.dominators[block_local_slot].positive,
                         @workspace.dominators[block_local_slot].negative
@@ -2461,6 +2475,14 @@ machine check_instruction(
                             workspace.val_origin_has_field[inst_slot] = workspace.val_origin_has_field[slot];
                             workspace.val_origin_field_offset[inst_slot] = workspace.val_origin_field_offset[slot];
                             workspace.val_projection_writable[inst_slot] = false;
+                            // A guard on the source can justify the very last suffix,
+                            // including a suffix whose own length is zero.
+                            match extent.known && extent.minimum > 0 && extent.minimum <= 18446744073709551615i128 {
+                                true -> {
+                                    verdict.index_minimum_length[inst_slot] = extent.minimum as u64;
+                                },
+                                false -> {}
+                            };
                             workspace.collection_lengths[inst_slot] = length;
                             record_discharged_obligation(verdict);
                         }

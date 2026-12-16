@@ -25,7 +25,7 @@ The [checked value table](../../../representations/checked-program/checked_progr
 
 ## Index bounds
 
-For each proved index read or write, the [checker](check_lowered.omg) records the minimum length at that instruction in [the verdict](../../../representations/checked-program/checked_program_verdict.omg). For example, on the true arm of `bytes.length > 3`, a read of `bytes[3]` carries a lower bound of four. A later read of the same local can have a different bound. Zero means no proof. [Publication](../07_checked-program-to-psi/README.md#index-bounds) can use the bound without repeating control-flow analysis.
+For each proved index read, write or window, the [checker](check_lowered.omg) records the minimum source length at that instruction in [the verdict](../../../representations/checked-program/checked_program_verdict.omg). On the true arm of `bytes.length > 3`, a read of `bytes[3]` carries a lower bound of four. The weaker guard `bytes.length >= 3` permits `bytes[3..]` and records a source bound of three, even when the suffix itself is empty. A later read of the same local can have a different bound. Zero means no positive bound. [Publication](../07_checked-program-to-psi/README.md#index-bounds) can use the bound without repeating control-flow analysis.
 
 ## Fixed array returns
 
