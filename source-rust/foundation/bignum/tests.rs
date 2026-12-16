@@ -583,8 +583,8 @@ fn knuth_multi_limb_division_handles_add_back_q_hat_saturation_and_grid() {
         assert_ne!(r_limbs.last(), Some(&0));
         let dividend = BigInt::from_canonical_words(false, dividend_limbs).unwrap();
         let divisor = BigInt::from_canonical_words(false, divisor_limbs).unwrap();
-        let q = BigInt::from_canonical_words(false, q_limbs).unwrap();
-        let r = BigInt::from_canonical_words(false, r_limbs).unwrap();
+        let q = BigInt::from_canonical_words(false, q_limbs.to_vec()).unwrap();
+        let r = BigInt::from_canonical_words(false, r_limbs.to_vec()).unwrap();
         assert_eq!(q.mul(&divisor).add(&r), dividend, "case {case_index}");
         assert!(r < divisor, "case {case_index} remainder not smaller");
     }
@@ -613,8 +613,8 @@ fn knuth_multi_limb_division_handles_add_back_q_hat_saturation_and_grid() {
         let (q_limbs, r_limbs) = div_rem_magnitudes(&dividend_limbs, &divisor_limbs);
         let dividend = BigInt::from_canonical_words(false, dividend_limbs).unwrap();
         let divisor = BigInt::from_canonical_words(false, divisor_limbs).unwrap();
-        let q = BigInt::from_canonical_words(false, q_limbs).unwrap();
-        let r = BigInt::from_canonical_words(false, r_limbs).unwrap();
+        let q = BigInt::from_canonical_words(false, q_limbs.to_vec()).unwrap();
+        let r = BigInt::from_canonical_words(false, r_limbs.to_vec()).unwrap();
         assert_eq!(q.mul(&divisor).add(&r), dividend);
         assert!(r < divisor);
     }
@@ -921,4 +921,156 @@ fn rational_cmp_fast_paths_and_negative_ieee_rounding_match_exact_arithmetic() {
             .to_bits(),
         (-1.0_f64 / 3.0_f64).to_bits()
     );
+}
+
+#[test]
+fn inline_16_limb_fast_path_and_transparent_heap_spill_boundaries() {
+    use super::magnitudes::INLINE_LIMBS;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    let hash_of = |value: &BigInt| {
+        let mut hasher = DefaultHasher::new();
+        value.hash(&mut hasher);
+        hasher.finish()
+    };
+
+    // Exact 16-limb (1024-bit) maximum: 2^1024 - 1 stays inline.
+    let max_inline = BigInt::from_canonical_words(false, vec![u64::MAX; INLINE_LIMBS]).unwrap();
+    assert!(max_inline.is_inline());
+    assert_eq!(max_inline.bit_length(), 1024);
+    assert_eq!(max_inline.magnitude_words().len(), INLINE_LIMBS);
+
+    // 2^1024 - 1 + 1 = 2^1024 transparently spills to 17 limbs (heap).
+    let min_heap = max_inline.add(&BigInt::from_u64(1));
+    assert!(!min_heap.is_inline());
+    assert_eq!(min_heap.bit_length(), 1025);
+    assert_eq!(min_heap.magnitude_words().len(), INLINE_LIMBS + 1);
+    assert_eq!(min_heap, BigInt::from_u64(1).shl_bits(1024));
+
+    // Subtracting 1 demotes back to inline and preserves exact equality & hash.
+    let demoted = min_heap.sub(&BigInt::from_u64(1));
+    assert!(demoted.is_inline());
+    assert_eq!(demoted, max_inline);
+    assert_eq!(hash_of(&demoted), hash_of(&max_inline));
+
+    // Shift left across 1024 bits spills; shift right back demotes to inline.
+    let shifted_up = BigInt::from_u64(1).shl_bits(1023);
+    assert!(shifted_up.is_inline());
+    let shifted_spill = shifted_up.shl_bits(1);
+    assert!(!shifted_spill.is_inline());
+    assert_eq!(shifted_spill, min_heap);
+    let shifted_back = shifted_spill.shr_bits(1);
+    assert!(shifted_back.is_inline());
+    assert_eq!(shifted_back, shifted_up);
+
+    // Negative shift right across boundary demotes cleanly.
+    let neg_spill = min_heap.negate();
+    assert!(!neg_spill.is_inline());
+    let neg_demoted = neg_spill.shr_bits(1);
+    assert!(neg_demoted.is_inline());
+    assert_eq!(neg_demoted, shifted_up.negate());
+
+    // Multiplication: 8 limbs * 8 limbs = 16 limbs (stays inline);
+    // 8 limbs * 9 limbs = 17 limbs (spills to heap); dividing back demotes to inline.
+    let eight_limb = BigInt::from_canonical_words(false, vec![u64::MAX; 8]).unwrap();
+    assert!(eight_limb.is_inline());
+    let prod_16 = eight_limb.mul(&eight_limb);
+    assert!(prod_16.is_inline());
+    assert_eq!(prod_16.magnitude_words().len(), 16);
+
+    let nine_limb = BigInt::from_canonical_words(false, vec![u64::MAX; 9]).unwrap();
+    assert!(nine_limb.is_inline());
+    let prod_17 = eight_limb.mul(&nine_limb);
+    assert!(!prod_17.is_inline());
+    assert_eq!(prod_17.magnitude_words().len(), 17);
+    let (quotient, remainder) = prod_17.div_rem(&nine_limb).unwrap();
+    assert!(quotient.is_inline());
+    assert!(remainder.is_inline());
+    assert_eq!(quotient, eight_limb);
+    assert!(remainder.is_zero());
+
+    // 16-limb * 1-limb without carry stays inline; with carry spills to 17 limbs.
+    let almost_max = BigInt::from_u64(1).shl_bits(1022);
+    assert!(almost_max.mul(&BigInt::from_u64(3)).is_inline());
+    let spilled_1x16 = max_inline.mul(&BigInt::from_u64(2));
+    assert!(!spilled_1x16.is_inline());
+    let (q_half, r_half) = spilled_1x16.div_rem(&BigInt::from_u64(2)).unwrap();
+    assert!(q_half.is_inline());
+    assert_eq!(q_half, max_inline);
+    assert!(r_half.is_zero());
+
+    // Knuth multi-limb division with 16-limb dividend & 8-limb divisor stays inline,
+    // and >16-limb dividend & >16-limb divisor transparently spills and computes exact results.
+    let big_divisor = BigInt::from_u64(3)
+        .shl_bits(1088)
+        .add(&BigInt::from_u64(17));
+    let big_factor = BigInt::from_u64(5)
+        .shl_bits(1088)
+        .add(&BigInt::from_u64(29));
+    assert!(!big_divisor.is_inline());
+    assert!(!big_factor.is_inline());
+    let big_product = big_divisor.mul(&big_factor).add(&BigInt::from_u64(12345));
+    let (big_q, big_r) = big_product.div_rem(&big_divisor).unwrap();
+    assert!(!big_q.is_inline());
+    assert!(big_r.is_inline());
+    assert_eq!(big_q, big_factor);
+    assert_eq!(big_r, BigInt::from_u64(12345));
+
+    // Bitwise across 16-limb / 17-limb boundary (positive & negative).
+    let masked = min_heap.bitwise(&max_inline, super::IntegerBitwiseOperation::And);
+    assert!(masked.is_inline());
+    assert!(masked.is_zero());
+    let or_spilled = min_heap.bitwise(&max_inline, super::IntegerBitwiseOperation::Or);
+    assert!(!or_spilled.is_inline());
+    assert_eq!(
+        or_spilled,
+        BigInt::from_u64(1).shl_bits(1025).sub(&BigInt::from_u64(1))
+    );
+    let xor_demoted = or_spilled.bitwise(&min_heap, super::IntegerBitwiseOperation::Xor);
+    assert!(xor_demoted.is_inline());
+    assert_eq!(xor_demoted, max_inline);
+    let neg_and = max_inline
+        .negate()
+        .bitwise(&BigInt::from_i64(-1), super::IntegerBitwiseOperation::And);
+    assert!(neg_and.is_inline());
+    assert_eq!(neg_and, max_inline.negate());
+
+    // Decimal, hex, binary parsing and Display round-trip on both sides of 1024 bits.
+    let max_inline_decimal = max_inline.to_string();
+    let parsed_max_inline = BigInt::from_decimal_str(&max_inline_decimal).unwrap();
+    assert!(parsed_max_inline.is_inline());
+    assert_eq!(parsed_max_inline, max_inline);
+
+    let min_heap_decimal = min_heap.to_string();
+    let parsed_min_heap = BigInt::from_decimal_str(&min_heap_decimal).unwrap();
+    assert!(!parsed_min_heap.is_inline());
+    assert_eq!(parsed_min_heap, min_heap);
+
+    let hex_16 = "f".repeat(256);
+    let parsed_hex_16 = BigInt::from_str_radix(&hex_16, 16).unwrap();
+    assert!(parsed_hex_16.is_inline());
+    assert_eq!(parsed_hex_16, max_inline);
+
+    let hex_17 = format!("1{}", "0".repeat(256));
+    let parsed_hex_17 = BigInt::from_str_radix(&hex_17, 16).unwrap();
+    assert!(!parsed_hex_17.is_inline());
+    assert_eq!(parsed_hex_17, min_heap);
+
+    // Record encode/decode round-trip for zero, inline, 16-limb max, and >16-limb heap values.
+    let limits = record_storage::RecordLimits::default();
+    for sample in [
+        BigInt::zero(),
+        BigInt::from_i64(-42),
+        max_inline.clone(),
+        max_inline.negate(),
+        min_heap.clone(),
+        min_heap.negate(),
+        big_product,
+    ] {
+        let encoded = record_storage::encode(&sample, limits).expect("encode BigInt");
+        let decoded: BigInt = record_storage::decode(&encoded, limits).expect("decode BigInt");
+        assert_eq!(decoded, sample);
+        assert_eq!(decoded.is_inline(), sample.is_inline());
+    }
 }
