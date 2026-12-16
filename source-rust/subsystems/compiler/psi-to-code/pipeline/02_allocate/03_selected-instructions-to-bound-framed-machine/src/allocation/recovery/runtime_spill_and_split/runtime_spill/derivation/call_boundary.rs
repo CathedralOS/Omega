@@ -106,7 +106,11 @@ fn block_has_fixed_or_structural_end_use(
     }
     for succ in terminator_successors(&block.terminator) {
         if let Some(case) = &succ.structural_case
-            && case.payloads.iter().any(|p| {
+            && (matches!(
+                case.source,
+                selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. }
+                    if pointer == register
+            ) || case.payloads.iter().any(|p| {
                 matches!(
                     p.transport,
                     selected_instructions::SelectedCasePayloadTransport::Registers {
@@ -114,7 +118,7 @@ fn block_has_fixed_or_structural_end_use(
                         ..
                     } if argument == register
                 )
-            })
+            }))
         {
             return true;
         }

@@ -543,6 +543,13 @@ pub(super) fn collect_victim_uses<'source>(
                 });
             }
             if let Some(case) = &successor.structural_case {
+                if matches!(
+                    case.source,
+                    selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. }
+                        if pointer == register
+                ) {
+                    return Err(RuntimeSpillError::UnsupportedUse);
+                }
                 for payload in &case.payloads {
                     match payload.transport {
                         SelectedCasePayloadTransport::Registers {
@@ -1281,14 +1288,27 @@ fn pure_self_copy_chain(
                 }
             }
             if let Some(case) = &succ.structural_case {
+                if matches!(
+                    case.source,
+                    selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. }
+                        if pointer == current
+                ) {
+                    return None;
+                }
                 for payload in &case.payloads {
-                    if let SelectedCasePayloadTransport::Registers {
-                        argument: arg,
-                        parameter,
-                    } = payload.transport
-                        && (arg == current || parameter == current)
-                    {
-                        return None;
+                    match payload.transport {
+                        SelectedCasePayloadTransport::Registers {
+                            argument: arg,
+                            parameter,
+                        } if arg == current || parameter == current => return None,
+                        SelectedCasePayloadTransport::Unmaterialized { parameter }
+                            if parameter == current =>
+                        {
+                            return None;
+                        }
+                        SelectedCasePayloadTransport::Registers { .. }
+                        | SelectedCasePayloadTransport::Unmaterialized { .. }
+                        | SelectedCasePayloadTransport::Unused => {}
                     }
                 }
             }

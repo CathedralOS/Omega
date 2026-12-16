@@ -753,6 +753,13 @@ fn admit_inner<'source>(
                 return Err(RuntimeRematerializationError::UnsupportedUse);
             }
             if let Some(case) = &successor.structural_case {
+                if matches!(
+                    case.source,
+                    selected_instructions::SelectedCaseDispatchSource::Borrowed { pointer, .. }
+                        if pointer == register
+                ) {
+                    return Err(RuntimeRematerializationError::UnsupportedUse);
+                }
                 for payload in &case.payloads {
                     match payload.transport {
                         SelectedCasePayloadTransport::Registers {
