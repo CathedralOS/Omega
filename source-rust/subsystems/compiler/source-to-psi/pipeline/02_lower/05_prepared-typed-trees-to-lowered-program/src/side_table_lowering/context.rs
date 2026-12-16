@@ -16,6 +16,7 @@ use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::item::{
     ConformanceMember, DataDefinition, DataMember, DomainDefinition, Item, ItemHandle, Machine,
+    StateSignatureHandle,
 };
 use syntax_trees::statement::StatementHandle;
 use syntax_trees::types::TypeReferenceHandle;
@@ -25,8 +26,9 @@ use terminal_psi::{ArrayExtent, ByteSequenceCarrier, StructuralAccess, Structura
 use typed_trees::side_table::{FixedArrayExtent, TypeId, TypeKind, TypedSideTable};
 
 use crate::body::{
-    CaseType, Ceiling, CrashCeiling, OperationalCeilings, Policy, Qualification, RecordField,
-    RecordType, Regions, Signature, StorageShape, Termination, ValueType, source_multiplicity,
+    Borrowed, BorrowedReferent, CaseType, Ceiling, CrashCeiling, OperationalCeilings, Policy,
+    Qualification, RecordField, RecordType, Regions, Signature, StorageShape, Termination,
+    ValueType, source_multiplicity,
 };
 use crate::callables::{CallableContract, CallableNamespace, MachineSelection};
 use crate::declare::BoundaryDeclarationSource;
@@ -129,6 +131,10 @@ pub(crate) struct SideTableContext<'a> {
     domain_items: Vec<(u32, String, ItemHandle)>,
     /// Flat lookup from conformance method name to `MachineId` (fallback for method syntax).
     method_machines: Vec<(String, MachineId)>,
+    /// Flat lookup from `(conformance_subject, method_name)` to `MachineId`.
+    qualified_method_machines: Vec<(String, String, MachineId)>,
+    /// Flat lookup from callable `TypeId` raw value to authored `StateSignatureHandle`.
+    type_to_callable_signature: Vec<(u32, StateSignatureHandle)>,
     /// Monotonic field ID counter for synthesized records/tuples/generic instances.
     pub next_field_id: u32,
     /// Monotonic case ID counter for synthesized sum instances.
@@ -177,6 +183,8 @@ impl<'a> SideTableContext<'a> {
             state_machines: Vec::new(),
             domain_items: Vec::new(),
             method_machines: Vec::new(),
+            qualified_method_machines: Vec::new(),
+            type_to_callable_signature: Vec::new(),
             next_field_id: 1,
             next_case_id: 1,
             record_metadata: IdTable::default(),
@@ -614,6 +622,46 @@ impl<'a> SideTableContext<'a> {
         self.method_machines
             .iter()
             .find_map(|(name, machine_id)| (name == method_name).then_some(*machine_id))
+    }
+
+    pub(crate) fn bind_qualified_method_machine(
+        &mut self,
+        qualifier: String,
+        method_name: String,
+        machine_id: MachineId,
+    ) {
+        self.qualified_method_machines
+            .push((qualifier, method_name, machine_id));
+    }
+
+    pub(crate) fn machine_for_qualified_method(
+        &self,
+        qualifier: &str,
+        method_name: &str,
+    ) -> Option<MachineId> {
+        self.qualified_method_machines
+            .iter()
+            .find_map(|(entry_qual, entry_method, machine_id)| {
+                (entry_qual == qualifier && entry_method == method_name).then_some(*machine_id)
+            })
+    }
+
+    pub(crate) fn bind_callable_signature(
+        &mut self,
+        type_id: TypeId,
+        sig_handle: StateSignatureHandle,
+    ) {
+        self.type_to_callable_signature
+            .push((type_id.raw(), sig_handle));
+    }
+
+    pub(crate) fn callable_signature_for_type(
+        &self,
+        type_id: TypeId,
+    ) -> Option<StateSignatureHandle> {
+        self.type_to_callable_signature
+            .iter()
+            .find_map(|&(raw_id, sig_handle)| (raw_id == type_id.raw()).then_some(sig_handle))
     }
 
     #[inline]
@@ -1099,11 +1147,20 @@ impl<'a> SideTableContext<'a> {
                             Unserved::Type("unit element type in fixed array"),
                         )
                     })?;
-                let (element_record_id, qualification) = match element_value {
-                    ValueType::Scalar(scalar_type, qual) => {
-                        (self.intern_scalar_element_record(scalar_type, qual), qual)
+                let (element_record_id, qualification, array_multiplicity) = match element_value {
+                    ValueType::Scalar(scalar_type, qual) => (
+                        self.intern_scalar_element_record(scalar_type, qual),
+                        qual,
+                        StructuralMultiplicity::Unrestricted,
+                    ),
+                    ValueType::Record(record_id, qual, _) => {
+                        let elem_mult = self
+                            .records
+                            .get(record_id)
+                            .map(|row| row.multiplicity)
+                            .unwrap_or(StructuralMultiplicity::Affine);
+                        (record_id, qual, elem_mult)
                     }
-                    ValueType::Record(record_id, qual, _) => (record_id, qual),
                     ValueType::Rigid(_) => {
                         return Err(refuse(
                             machine_id,
@@ -1113,7 +1170,7 @@ impl<'a> SideTableContext<'a> {
                     }
                 };
                 let record_id = self.records.push(RecordType {
-                    multiplicity: StructuralMultiplicity::Affine,
+                    multiplicity: array_multiplicity,
                     cleanup: None,
                     identity: format!("[#{}; {extent_value}]", element_record_id.get()),
                     shape: StorageShape::FixedArray {
@@ -1233,11 +1290,27 @@ impl<'a> SideTableContext<'a> {
                     .arguments_slice(row.data_first, row.data_second)
                     .to_vec();
                 let mut parameters = Vec::with_capacity(raw_params.len());
+                let mut borrowed = Vec::new();
                 for raw_param_id in raw_params {
                     if let Some(param_type_id) = TypeId::new(raw_param_id)
                         && let Some(value_type) =
                             self.lower_type(machine_id, param_type_id, spec_type_args)?
                     {
+                        let position = parameters.len();
+                        if let Some(access) = self.reference_access(param_type_id) {
+                            let home = match value_type {
+                                ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                                ValueType::Record(..) | ValueType::Rigid(_) => None,
+                            };
+                            borrowed.push(Borrowed {
+                                position,
+                                proof_fields: Vec::new(),
+                                access,
+                                referent: BorrowedReferent::Value,
+                                regions: Regions::NONE,
+                                home,
+                            });
+                        }
                         parameters.push(value_type);
                     }
                 }
@@ -1246,7 +1319,7 @@ impl<'a> SideTableContext<'a> {
                 } else {
                     None
                 };
-                let contract_sig = Signature {
+                let mut contract_sig = Signature {
                     operational: OperationalCeilings {
                         suspension: Some(false),
                         blocking: Some(false),
@@ -1256,7 +1329,7 @@ impl<'a> SideTableContext<'a> {
                     },
                     parameters,
                     erased: Vec::new(),
-                    borrowed: Vec::new(),
+                    borrowed,
                     result,
                     membership_requires: Vec::new(),
                     membership_ensures: Vec::new(),
@@ -1270,6 +1343,15 @@ impl<'a> SideTableContext<'a> {
                     termination: Termination::Silent,
                     ranking: None,
                 };
+                if let Some(sig_handle) = self.callable_signature_for_type(type_id) {
+                    super::contracts::lower_state_signature_contracts(
+                        self,
+                        machine_id,
+                        spec_type_args,
+                        sig_handle,
+                        &mut contract_sig,
+                    )?;
+                }
                 let contract_id = self.callables.contracts.push(CallableContract {
                     lifetimes: Vec::new(),
                     identity: format!("callable#{}", type_id.raw()),

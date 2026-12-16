@@ -3221,3 +3221,265 @@ fn lowers_machine_requires_and_ensures_contracts_into_signature() {
     assert_eq!(machine.contract.requires.len(), 2);
     assert_eq!(machine.contract.ensures.len(), 1);
 }
+
+#[test]
+fn lowers_sum_case_membership_and_payload_field_requires() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_field_ty = make_named_type(&mut syntax, "u64");
+    let ready_field_handle = syntax.items.append_data_payload_field(DataField {
+        name: make_ident("value", 1),
+        type_reference: u64_field_ty,
+        ..Default::default()
+    });
+    let ready_fields = HandleSpan::from_parts(ready_field_handle, 1);
+    let members = push_data_members(
+        &mut syntax,
+        vec![
+            DataMember::Variant(DataVariant {
+                name: make_ident("Empty", 10),
+                payload: HandleSpan::empty(),
+                ..Default::default()
+            }),
+            DataMember::Variant(DataVariant {
+                name: make_ident("Ready", 20),
+                payload: ready_fields,
+                ..Default::default()
+            }),
+        ],
+    );
+
+    // requires (self in Outcome::Empty) || ((self in Outcome::Ready) && (self.value <= 50))
+    let self_a = make_name_expr(&mut syntax, &["self"]);
+    let empty_path = make_ident_path(&mut syntax, &["Outcome", "Empty"]);
+    let is_empty =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Membership(TableMembershipExpression {
+                value: self_a,
+                domain: empty_path,
+                domain_arguments: Default::default(),
+            }));
+    let self_b = make_name_expr(&mut syntax, &["self"]);
+    let ready_path = make_ident_path(&mut syntax, &["Outcome", "Ready"]);
+    let is_ready =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Membership(TableMembershipExpression {
+                value: self_b,
+                domain: ready_path,
+                domain_arguments: Default::default(),
+            }));
+    let self_c = make_name_expr(&mut syntax, &["self"]);
+    let self_value = syntax
+        .expressions
+        .insert(ExpressionNode::Member(TableMemberExpression {
+            receiver: self_c,
+            member: make_ident("value", 75),
+            case_variant: None,
+            access_source_span: dummy_span(70, 80),
+            position: None,
+            qualifier: None,
+        }));
+    let lit_50 = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(50)));
+    let value_le_50 = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::LessOrEqual,
+            left: self_value,
+            right: lit_50,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let ready_and_bound =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Binary(TableBinaryExpression {
+                operator: BinaryOperator::And,
+                left: is_ready,
+                right: value_le_50,
+                policy: numerics::arithmetic::ArithmeticDomain::Exact,
+                negation: false,
+            }));
+    let disj = syntax
+        .expressions
+        .insert(ExpressionNode::Binary(TableBinaryExpression {
+            operator: BinaryOperator::Or,
+            left: is_empty,
+            right: ready_and_bound,
+            policy: numerics::arithmetic::ArithmeticDomain::Exact,
+            negation: false,
+        }));
+    let req_fact = syntax
+        .items
+        .append_proof_fact(syntax_trees::item::ProofFact::Expression(disj));
+    let requires_facts = HandleSpan::from_parts(req_fact, 1);
+
+    let data_item = syntax.push_root_item(Item::Data(DataDefinition {
+        name: make_ident("Outcome", 1),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts,
+        members,
+    }));
+
+    let main_state = syntax.items.insert_state(&State {
+        name: make_ident("main", 90),
+        ..Default::default()
+    });
+    let main_states = push_states(&mut syntax, &[main_state]);
+    let main_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("main", 90),
+        is_public: true,
+        declares_no_crash_route: true,
+        states: main_states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let data_sym = SymbolId::new(2).unwrap();
+    let main_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, data_item, data_sym);
+    resolved.bind_item_symbol(&dense_index, main_item, main_sym);
+    typed.bind_type_reference_type(
+        dense_index.type_reference_slot(u64_field_ty).unwrap(),
+        TypeId::U64,
+    );
+    prepared.register_monomorphic_specialization(
+        main_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("sum data requires with case membership and payload field should lower cleanly");
+
+    assert!(
+        elaboration
+            .module
+            .types
+            .structural_types
+            .iter()
+            .any(|ty| !ty.requires.is_empty()),
+        "lowered Outcome structural type must retain its standing invariant"
+    );
+}
+
+#[test]
+fn lowers_u64_max_literal_and_domain_cast_on_unborrowed_mutable_scalar() {
+    let mut syntax = SyntaxTrees::new(SourceId(1));
+    let u64_local_ty = make_named_type(&mut syntax, "u64");
+    let u64_cast_ty = make_named_type(&mut syntax, "u64");
+    let u64_ret_ty = make_named_type(&mut syntax, "u64");
+
+    let max_lit = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_integer(
+            bignum::BigInt::from(u64::MAX),
+        )));
+    let small_path = make_ident_path(&mut syntax, &["Small"]);
+    let entry_cast = syntax.expressions.insert(ExpressionNode::Cast(
+        syntax_trees::expression::TableCastExpression {
+            value: max_lit,
+            target_type: u64_cast_ty,
+            target_label: Default::default(),
+            domain: numerics::arithmetic::ArithmeticDomain::Exact,
+            semantic_domain: small_path,
+            semantic_domain_arguments: Default::default(),
+            form: Default::default(),
+        },
+    ));
+    let decl_stmt = syntax
+        .statements
+        .insert(StatementNode::LocalData(TableLocalData {
+            name: make_ident("value", 20),
+            type_reference: u64_local_ty,
+            initial_value: entry_cast,
+            is_mutable: true,
+            relevance: language_core::BindingRelevance::Relevant,
+            ..Default::default()
+        }));
+    let value_ref = make_name_expr(&mut syntax, &["value"]);
+    let target = syntax
+        .statements
+        .insert_transition_target(TransitionTargetNode::Value(value_ref));
+    let ret_stmt = syntax
+        .statements
+        .insert(StatementNode::Transition(TableTransition {
+            target,
+            guard: TransitionGuardNode::Always,
+            exit: TransitionExit::Ordinary,
+            ends_dispatch: true,
+            source_span: dummy_span(30, 35),
+            ..Default::default()
+        }));
+    let stmts = push_statements(&mut syntax, &[decl_stmt, ret_stmt]);
+    let state = syntax.items.insert_state(&State {
+        name: make_ident("main", 1),
+        return_type: u64_ret_ty,
+        statements: stmts,
+        ..Default::default()
+    });
+    let states = push_states(&mut syntax, &[state]);
+    let main_item = syntax.push_root_item(Item::Machine(Machine {
+        name: make_ident("main", 1),
+        is_public: true,
+        declares_no_crash_route: true,
+        states,
+        ..Default::default()
+    }));
+
+    let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 32);
+    let main_sym = SymbolId::new(2).unwrap();
+    let local_sym = SymbolId::new(3).unwrap();
+    resolved.bind_item_symbol(&dense_index, main_item, main_sym);
+    resolved.bind_local_symbol(&dense_index, decl_stmt, local_sym);
+    resolved.bind_expression_symbol(&dense_index, value_ref, local_sym);
+    for ty_ref in [u64_local_ty, u64_cast_ty, u64_ret_ty] {
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ty_ref).unwrap(),
+            TypeId::U64,
+        );
+    }
+    for expr in [max_lit, entry_cast, value_ref] {
+        typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
+    }
+    prepared.register_monomorphic_specialization(
+        main_sym.raw(),
+        0,
+        false,
+        0,
+        dense_index.expressions.len() as u32,
+    );
+
+    let elaboration = lower_from_side_tables(SideTableLoweringInput {
+        syntax: &syntax,
+        dense_index: &dense_index,
+        resolved: &resolved,
+        typed: &typed,
+        prepared: &prepared,
+        entry_specialization: None,
+    })
+    .expect("u64::MAX literal and semantic-domain cast on mutable scalar must lower cleanly");
+
+    assert_eq!(elaboration.module.machines.len(), 1);
+}
