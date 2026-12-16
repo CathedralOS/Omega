@@ -142,6 +142,7 @@ pub fn prepare_syntax_side_table_with_options(
     let mut worklist: Vec<SpecId> = Vec::with_capacity(index.machines.len() + requests.len());
     for record in &index.machines {
         if record.generic_param_count == 0
+            && record.enclosing_generic_param_count == 0
             && !record.is_bodyless
             && let Some(spec_id) = prepared.register_monomorphic_specialization(
                 record.symbol_id,
@@ -230,6 +231,7 @@ struct MachineTemplateRecord {
     is_nested: bool,
     is_bodyless: bool,
     generic_param_count: usize,
+    enclosing_generic_param_count: usize,
     body_expression_base: u32,
     body_expression_count: u32,
 }
@@ -343,7 +345,7 @@ impl DeclarationIndex {
     ) -> Self {
         let mut index = Self::default();
         for &item_handle in &syntax.roots.items {
-            index.index_item(syntax, dense_index, resolved, typed, item_handle, false);
+            index.index_item(syntax, dense_index, resolved, typed, item_handle, false, 0);
         }
         for (type_ref_handle, node) in syntax.type_references.iter_type_references() {
             let type_name = match node {
@@ -380,6 +382,7 @@ impl DeclarationIndex {
         index
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn index_item(
         &mut self,
         syntax: &SyntaxTrees,
@@ -388,6 +391,7 @@ impl DeclarationIndex {
         typed: &TypedSideTable,
         item_handle: ItemHandle,
         is_nested: bool,
+        enclosing_generic_param_count: usize,
     ) {
         let Some(item_slot) = dense_index.item_slot(item_handle) else {
             return;
@@ -413,11 +417,11 @@ impl DeclarationIndex {
                 }
             }
             Item::Machine(machine) => {
+                let generic_param_count =
+                    syntax.items.type_parameters(machine.type_parameters).len();
                 if symbol_id != NONE_SENTINEL {
                     let (body_expression_base, body_expression_count) =
                         compute_machine_expression_span(syntax, dense_index, machine);
-                    let generic_param_count =
-                        syntax.items.type_parameters(machine.type_parameters).len();
                     self.machines.push(MachineTemplateRecord {
                         symbol_id,
                         declaration_index: item_slot,
@@ -425,12 +429,22 @@ impl DeclarationIndex {
                         is_nested,
                         is_bodyless: machine.bodyless || machine.boundary,
                         generic_param_count,
+                        enclosing_generic_param_count,
                         body_expression_base,
                         body_expression_count,
                     });
                 }
+                let child_enclosing = enclosing_generic_param_count + generic_param_count;
                 for nested_handle in machine.nested_machines.handles() {
-                    self.index_item(syntax, dense_index, resolved, typed, nested_handle, true);
+                    self.index_item(
+                        syntax,
+                        dense_index,
+                        resolved,
+                        typed,
+                        nested_handle,
+                        true,
+                        child_enclosing,
+                    );
                 }
             }
             Item::Conformance(conformance) => {
@@ -477,9 +491,22 @@ impl DeclarationIndex {
                         is_nested: true,
                         is_bodyless: machine.bodyless || machine.boundary,
                         generic_param_count: conformance_type_param_count + method_param_count,
+                        enclosing_generic_param_count: 0,
                         body_expression_base,
                         body_expression_count,
                     });
+                    let child_enclosing = conformance_type_param_count + method_param_count;
+                    for nested_handle in machine.nested_machines.handles() {
+                        self.index_item(
+                            syntax,
+                            dense_index,
+                            resolved,
+                            typed,
+                            nested_handle,
+                            true,
+                            child_enclosing,
+                        );
+                    }
                     self.conformance_methods.push(ConformanceMethodRecord {
                         method_symbol_id,
                         conformance_symbol_id: symbol_id,
@@ -3620,12 +3647,26 @@ fn close_specializations(
                                     .unwrap_or(1);
                                 call_type_args.push(inferred);
                             }
+                            let mut effective_args = Vec::with_capacity(
+                                callee_template.enclosing_generic_param_count
+                                    + call_type_args.len(),
+                            );
+                            if callee_template.enclosing_generic_param_count > 0
+                                && active_spec_args.len()
+                                    >= callee_template.enclosing_generic_param_count
+                            {
+                                effective_args.extend_from_slice(
+                                    &active_spec_args
+                                        [..callee_template.enclosing_generic_param_count],
+                                );
+                            }
+                            effective_args.extend_from_slice(&call_type_args);
                             let before_count = prepared.specialization_count();
                             if let Some(callee_spec_id) = prepared.register_specialization(
                                 callee_template.symbol_id,
                                 callee_template.declaration_index,
                                 callee_template.is_nested,
-                                &call_type_args,
+                                &effective_args,
                                 callee_template.body_expression_base,
                                 callee_template.body_expression_count,
                             ) {
@@ -3650,12 +3691,24 @@ fn close_specializations(
                             });
                         }
                     } else {
+                        let mut effective_args = Vec::with_capacity(
+                            callee_template.enclosing_generic_param_count + call_type_args.len(),
+                        );
+                        if callee_template.enclosing_generic_param_count > 0
+                            && active_spec_args.len()
+                                >= callee_template.enclosing_generic_param_count
+                        {
+                            effective_args.extend_from_slice(
+                                &active_spec_args[..callee_template.enclosing_generic_param_count],
+                            );
+                        }
+                        effective_args.extend_from_slice(&call_type_args);
                         let before_count = prepared.specialization_count();
                         if let Some(callee_spec_id) = prepared.register_specialization(
                             callee_template.symbol_id,
                             callee_template.declaration_index,
                             callee_template.is_nested,
-                            &call_type_args,
+                            &effective_args,
                             callee_template.body_expression_base,
                             callee_template.body_expression_count,
                         ) {
