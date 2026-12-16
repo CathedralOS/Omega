@@ -14,6 +14,7 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/owner.omg as retained;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
 
 machine prefix(
@@ -86,6 +87,69 @@ machine encode(
     }
 }
 
+// identity_context.rs::normalize_type_identity. Ordinary callable keys
+// retain reference access. A descriptive type records the declared region
+// as well. A named lifetime needs its own verified owner and ordinal.
+machine parameter_type(
+    parameter: |machines|::StateParameterNode,
+    generation: u32,
+    qualified: bool,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> |records|::ByteSpan {
+    let reference: |syntax|::PageHandle = parameter.type_reference;
+    let slot: u64 = (reference.arena_index as u64) -| 1;
+    let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
+    transition {
+        reference.arena_index == 0 || reference.generation != generation || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length ->
+            empty,
+        slot >= typed.type_ref_types.length || typed.type_ref_types[slot] != expected -> empty,
+        _ ->
+            match tables.type_references.nodes[slot] {
+                |types|::TypeReferenceNode::Reference { referee, access, lifetime } -> {
+                    let mode: u32 = access as u32;
+                    transition {
+                        lifetime.kind != |ids|::IDENT_KIND_MISSING || (mode != |typing|::REF_ACCESS_SHARED && mode != |typing|::REF_ACCESS_MUTABLE) -> empty,
+                        mode == |typing|::REF_ACCESS_MUTABLE && !parameter.is_mutable -> empty,
+                        |typing|::type_kind(@typed.pool, expected) != |typing|::TY_KIND_REFERENCE || |typing|::type_data_b(@typed.pool, expected) != mode || |typing|::type_data_c(@typed.pool, expected) != 0 ->
+                            empty,
+                        _ -> {
+                            let start: u64 = writer.length;
+                            match mode == |typing|::REF_ACCESS_MUTABLE {
+                                true -> |encoding|::append(output, writer, "ref-mut("),
+                                false -> |encoding|::append(output, writer, "ref(")
+                            };
+                            let inner: |records|::ByteSpan = |identities|::builtin_type(
+                                referee,
+                                generation,
+                                qualified,
+                                tables,
+                                product,
+                                typed,
+                                |typing|::type_data_a(@typed.pool, expected),
+                                output,
+                                writer
+                            );
+                            match qualified {
+                                true -> |encoding|::append(output, writer, ",elided-region)"),
+                                false -> |encoding|::append(output, writer, ")")
+                            };
+                            transition inner.len != 0 && writer.ok {
+                                false -> empty,
+                                true -> |records|::ByteSpan { start: start, len: writer.length -| start }
+                            }
+                        }
+                    }
+                },
+                _ -> |identities|::builtin_type(reference, generation, qualified, tables, product, typed, expected, output, writer)
+            }
+    }
+}
+
 machine signature_parameters(
     file: @|custody|::SourceFile,
     source: @[u8],
@@ -132,17 +196,7 @@ machine signature_parameters(
                         true -> |encoding|::append(output, writer, "const(yes),"),
                         false -> |encoding|::append(output, writer, "const(no),")
                     };
-                    let name: |records|::ByteSpan = |identities|::builtin_type(
-                        parameter.type_reference,
-                        span.start.generation,
-                        false,
-                        tables,
-                        product,
-                        typed,
-                        expected,
-                        output,
-                        writer
-                    );
+                    let name: |records|::ByteSpan = parameter_type(parameter, span.start.generation, false, tables, product, typed, expected, output, writer);
                     |encoding|::append(output, writer, ")");
                     transition name.len != 0 {
                         false -> false,
@@ -282,8 +336,8 @@ public machine prepare(
                                         name: parameter.name.source_span,
                                         ..
                                     };
-                                    child.qualified_type = |identities|::builtin_type(
-                                        parameter.type_reference,
+                                    child.qualified_type = parameter_type(
+                                        parameter,
                                         first.generation,
                                         true,
                                         tables,
