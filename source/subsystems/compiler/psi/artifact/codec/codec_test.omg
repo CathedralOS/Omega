@@ -4538,6 +4538,111 @@ public machine test_canonical_publish_boundary_machines(
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
 }
 
+// Populate both cases of every type. The final field, case and type
+// exercise the last identity slots in the encoder and the reader.
+public machine test_structural_declaration_limits(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    let names: u64 = |canon|::push_name_bytes(@mutable bufs.input, "ABxy");
+    require_ok(names < |canon|::CANONICAL_MAX_NAMES);
+    fill(@mutable bufs.input, names, 0);
+    bufs.input.structural_type_count = 512;
+    bufs.input.structural_case_count = 1024;
+    bufs.input.structural_field_count = 2048;
+    mutable artifact: [u8; 196608];
+    let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= artifact.length);
+    let decoded: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@artifact[..result.written], |cm|::default_load_limits());
+    let start: u64 = decoded.slices.semantic_start;
+    let size: u64 = decoded.slices.semantic_len;
+    require_ok(decoded.status == |env|::ENV_OK && start <= result.written && size <= result.written - start);
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @artifact[start..start + size],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable tables
+    );
+    require_ok(module.status == 0 && module.next == size && module.counts.structural_type_count == 512);
+    require_ok(tables.structural_types[511].header.type_id == 512 && tables.structural_types[511].case_count == 2);
+
+    bufs.input.structural_case_count = |canon|::CANONICAL_MAX_STRUCTURAL_CASES + 1;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
+    bufs.input.structural_case_count = 1024;
+    bufs.input.structural_field_count = |canon|::CANONICAL_MAX_STRUCTURAL_FIELDS + 1;
+    require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
+
+    machine fill(
+        input: @mutable |canon|::CanonicalPublishInput,
+        names: u64,
+        i: u64
+    )
+        requires i <= 512
+        terminates by 512 - i
+    {
+        transition i < 512 && names < |canon|::CANONICAL_MAX_NAMES {
+            false -> {},
+            true -> {
+                let name: [u8; 4] = [
+                    84u8,
+                    (48 + i / 100) as u8,
+                    (48 + (i / 10) % 10) as u8,
+                    (48 + i % 10) as u8
+                ];
+                let start: u64 = |canon|::push_name_bytes(input, @name[..]);
+                let wire: |places|::ScalarTypeWire = |places|::ScalarTypeWire { tag: |places|::SCALAR_INTEGER, sub_tag: 2, width_bits: 32, .. };
+                let first: u64 = i * 4;
+                input.structural_fields[first] = |canon|::PublishedStructuralField {
+                    id: 1,
+                    name_start: names + 2,
+                    name_len: 1,
+                    relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                    field_type: |sfield|::FieldType::Scalar { value: wire },
+                    ..
+                };
+                input.structural_fields[first + 1] = |canon|::PublishedStructuralField {
+                    id: 2,
+                    name_start: names + 3,
+                    name_len: 1,
+                    relevance: |sfield|::TAG_RELEVANCE_RELEVANT,
+                    field_type: |sfield|::FieldType::Scalar { value: wire },
+                    ..
+                };
+                input.structural_fields[first + 2] = input.structural_fields[first];
+                input.structural_fields[first + 3] = input.structural_fields[first + 1];
+                input.structural_cases[i * 2] = |canon|::PublishedStructuralCase {
+                    id: 1,
+                    name_start: names,
+                    name_len: 1,
+                    first_field: first,
+                    field_count: 2
+                };
+                input.structural_cases[i * 2 + 1] = |canon|::PublishedStructuralCase {
+                    id: 2,
+                    name_start: names + 1,
+                    name_len: 1,
+                    first_field: first + 2,
+                    field_count: 2
+                };
+                input.structural_types[i] = |canon|::PublishedStructuralTypeSpec {
+                    id: i + 1,
+                    name_start: start,
+                    name_len: name.length,
+                    multiplicity: 1,
+                    shape_tag: |stype|::TAG_SUM,
+                    first_case: i * 2,
+                    case_count: 2,
+                    ..
+                };
+                fill(input, names, i + 1)
+            }
+        }
+    }
+}
+
 public machine test_canonical_publish_floor_structural_capacity(
     bufs: @mutable PublishTestBufs
 )
@@ -4612,8 +4717,8 @@ public machine test_canonical_publish_floor_structural_capacity(
     require_ok(tables.structural_types[47].header.type_id == 48u64 && tables.structural_types[47].field_count == 3u64);
     require_ok(tables.native_layouts[47].record_id == 48u64 && tables.native_layouts[47].field_count == 3u64);
 
-    // Negative twin 1: exceeding CANONICAL_MAX_STRUCTURAL_TYPES (65) fails closed.
-    bufs.input.structural_type_count = 65u64;
+    // Negative twin 1: exceeding CANONICAL_MAX_STRUCTURAL_TYPES fails closed.
+    bufs.input.structural_type_count = |canon|::CANONICAL_MAX_STRUCTURAL_TYPES + 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
     bufs.input.structural_type_count = 48u64;
 

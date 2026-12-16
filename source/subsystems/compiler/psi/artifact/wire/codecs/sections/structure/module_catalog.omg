@@ -206,7 +206,7 @@ public data ModuleCatalogTables {
     path_scratch: [|paths|::CanonicalStructuralSegment; 256];
     param_types_scratch: [u32; 256];
     service_schema_identities: [|schema_wire|::ByteSpan; 256];
-    structural_types: [|structural|::StructuralRow; 256];
+    structural_types: [|structural|::StructuralRow; 512];
     structural_referents: [|service_reach|::StructuralReferentRow; 256];
     structural_domains: [|domains|::StructuralDomainRow; 256];
     qualification_changes: [|service_reach|::StructuralQualificationChangeRow; 256];
