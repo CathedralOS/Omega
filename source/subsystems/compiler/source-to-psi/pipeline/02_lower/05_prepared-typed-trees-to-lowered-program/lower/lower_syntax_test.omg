@@ -1,3 +1,4 @@
+use {syntax_trees_text}/types/float_spelling.omg as fspell;
 use {syntax_trees_text}/types/types.omg as references;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use lower/lower_syntax.omg as lowerer;
@@ -1845,4 +1846,202 @@ public machine test_boolean_and_domain_membership_parameter_bounds()
         @mutable program
     );
     require_ok(program.residual_requires[0]);
+}
+
+public machine test_float_literals_zero_value_and_mutable_window_lowering()
+    satisfies LowerSyntaxTests::run
+    crashes? Trap
+{
+    let src: @[u8] = "1.25f32";
+    let decoded: @[u8] = "";
+
+    // Positive 1: source-backed f32 literal (1.25f32 -> 0x3FA0_0000 = 1067450368u64)
+    // + owned negative f64 literal (-2.0 -> 0xC000_0000_0000_0000 = 13835058055282163712u64)
+    // + ZeroValue(f64) + mutable window borrow (@mutable xs[..]).
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    mutable prepared: |pside|::PreparedSyntaxSideTable;
+    |pside|::init_prepared_side_table(@mutable prepared);
+    mutable tables: |trees|::SyntaxTreeTables;
+    mutable params: |machines|::ParameterPage;
+    mutable clauses: |machines|::ClausePage;
+
+    let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "f");
+    let xs_name: u32 = |rside|::intern_name(@mutable resolved.names, "xs");
+    let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 1u64);
+    let xs_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, xs_name, false, 0u32, 0u64, 1u64);
+    |trees|::clear(@mutable tables);
+    let arr_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_ARRAY, |tside|::TYPE_U8, 4u32, 0u32);
+    let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, |tside|::TYPE_U8, 0u32, 0u32);
+    let shared_slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_ty, |tside|::REF_ACCESS_SHARED, 0u32);
+    let mut_slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_ty, |tside|::REF_ACCESS_MUTABLE, 0u32);
+    let write_slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, slice_ty, |semantics|::REF_WRITE_ONLY as u32, 0u32);
+    require_ok(|tside|::append_type_arg(@mutable typed.pool, arr_ty));
+    let fn_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_MACHINE, 0u32, 1u32, |tside|::TYPE_F32);
+    require_ok(fn_sym > 0u32 && (fn_sym as u64) <= typed.sym_types.length);
+    require_ok(xs_sym > 0u32 && (xs_sym as u64) <= typed.sym_types.length);
+    typed.sym_types[(fn_sym - 1u32) as u64] = fn_ty;
+    typed.sym_types[(xs_sym - 1u32) as u64] = arr_ty;
+    require_ok(|pside|::register_monomorphic_spec(@mutable prepared, fn_sym, 0u32, false) != |pside|::SPEC_NONE);
+
+    params.items[0] = |machines|::StateParameterNode { is_mutable: true, .. };
+    params.used = 1u32;
+
+    // Expr 0: source-backed 1.25f32
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Float {
+        spelling: |fspell|::FloatSpelling {
+            kind: |fspell|::FLOAT_KIND_SOURCE_BACKED,
+            source_id: 0u32,
+            span_start: 0u32,
+            span_end: 7u32,
+            ..
+        }
+    };
+    tables.expressions.spans[0] = |rel|::SyntaxSourceSpan {
+        source_id: 0u64,
+        span: |rel|::SyntaxSpan { start: 0u64, end: 7u64 }
+    };
+    typed.expr_types[0] = |tside|::TYPE_F32;
+
+    // Expr 1: owned -2.0 (f64)
+    mutable neg_two: [u8; 32];
+    neg_two[0] = 45u8; // '-'
+    neg_two[1] = 50u8; // '2'
+    neg_two[2] = 46u8; // '.'
+    neg_two[3] = 48u8; // '0'
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Float {
+        spelling: |fspell|::float_spelling_owned(@neg_two, 4u64, 0u32, 0u32, 0u32)
+    };
+    tables.expressions.spans[1] = |rel|::SyntaxSourceSpan {
+        source_id: 0u64,
+        span: |rel|::SyntaxSpan { start: 0u64, end: 4u64 }
+    };
+    typed.expr_types[1] = |tside|::TYPE_F64;
+
+    // Expr 2: ZeroValue(f64)
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::ZeroValue { type_reference: |rel|::PageHandle { .. } };
+    typed.expr_types[2] = |tside|::TYPE_F64;
+
+    // Expr 3: xs (Name)
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Name {
+        name: |ids|::Identifier { .. },
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    resolved.expr_syms[3] = xs_sym;
+    typed.expr_types[3] = arr_ty;
+
+    // Expr 4: Range (..)
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Range { expression: |exprs|::TableRangeExpression { .. } };
+
+    // Expr 5: Indexed xs[..] (shared slice view)
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Indexed {
+        expression: |exprs|::TableIndexedExpression { collection: make_handle(3u64), index: make_handle(4u64) }
+    };
+    typed.expr_types[5] = shared_slice_ty;
+
+    // Expr 6: Borrow @mutable xs[..] (upgraded to mutable slice view)
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Borrow {
+        expression: |exprs|::TableBorrowExpression { target: make_handle(5u64), access: |semantics|::REF_MUTABLE }
+    };
+    typed.expr_types[6] = mut_slice_ty;
+    tables.expressions.count = 7u64;
+
+    // Statements: eval expr 1, expr 2, expr 6, return expr 0.
+    tables.statements.statements[0] = |flow|::StatementNode::Expression { expression: make_handle(1u64) };
+    tables.statements.statements[1] = |flow|::StatementNode::Expression { expression: make_handle(2u64) };
+    tables.statements.statements[2] = |flow|::StatementNode::Expression { expression: make_handle(6u64) };
+    tables.statements.statements[3] = |flow|::StatementNode::Expression { expression: make_handle(0u64) };
+    tables.statements.count = 4u32;
+    tables.statements.handles[0] = make_handle(0u64);
+    tables.statements.handles[1] = make_handle(1u64);
+    tables.statements.handles[2] = make_handle(2u64);
+    tables.statements.handles[3] = make_handle(3u64);
+
+    let decl: |machines|::Machine = |machines|::Machine {
+        parameters: make_span(0u64, 1u64),
+        statements: make_span(0u64, 4u64),
+        ..
+    };
+
+    mutable program: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable program);
+    |lowerer|::lower_machine(src, decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable program);
+    require_ok(|lowerer|::is_ok(@program));
+
+    // Verify OP_CONST_FLOAT (-2.0 f64, 0.0 f64, 1.25 f32) and upgraded OP_COLLECTION_WINDOW (@mutable [u8]).
+    mutable saw_f32_125: bool = false;
+    mutable saw_f64_neg2: bool = false;
+    mutable saw_f64_zero: bool = false;
+    mutable saw_mut_window: bool = false;
+    mutable idx: u64 = 0u64;
+    check_insts(@program, mut_slice_ty, @mutable saw_f32_125, @mutable saw_f64_neg2, @mutable saw_f64_zero, @mutable saw_mut_window, idx);
+    require_ok(saw_f32_125 && saw_f64_neg2 && saw_f64_zero && saw_mut_window);
+
+    // Negative twin 1: f32-suffixed literal typed as f64 must fail closed.
+    typed.expr_types[0] = |tside|::TYPE_F64;
+    mutable bad_float: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable bad_float);
+    |lowerer|::lower_machine(src, decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable bad_float);
+    require_ok(!|lowerer|::is_ok(@bad_float) && bad_float.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+    typed.expr_types[0] = |tside|::TYPE_F32;
+
+    // Negative twin 2: ZeroValue of a reference type must fail closed.
+    typed.expr_types[2] = shared_slice_ty;
+    mutable bad_zero: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable bad_zero);
+    |lowerer|::lower_machine(src, decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable bad_zero);
+    require_ok(!|lowerer|::is_ok(@bad_zero) && bad_zero.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+    typed.expr_types[2] = |tside|::TYPE_F64;
+
+    // Negative twin 3: @write xs[..] window borrow must fail closed.
+    tables.expressions.nodes[6] = |exprs|::ExpressionNode::Borrow {
+        expression: |exprs|::TableBorrowExpression {
+            target: make_handle(5u64),
+            access: |semantics|::REF_WRITE_ONLY
+        }
+    };
+    typed.expr_types[6] = write_slice_ty;
+    mutable bad_win: |lpir|::LoweredProgram;
+    |lowerer|::init_lowered_program(@mutable bad_win);
+    |lowerer|::lower_machine(src, decoded, @tables, @resolved, @typed, @prepared, @params, @clauses, decl, fn_sym, @mutable bad_win);
+    require_ok(!|lowerer|::is_ok(@bad_win) && bad_win.refusal.kind == |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR);
+
+    machine check_insts(
+        program: @|lpir|::LoweredProgram,
+        mut_slice_ty: u32,
+        saw_f32_125: @mutable bool,
+        saw_f64_neg2: @mutable bool,
+        saw_f64_zero: @mutable bool,
+        saw_mut_window: @mutable bool,
+        index: u64
+    )
+        requires index <= |lpir|::MAX_LOWERED_INSTS
+        terminates by |lpir|::MAX_LOWERED_INSTS - index
+    {
+        transition index < (program.inst_count as u64) && index < |lpir|::MAX_LOWERED_INSTS {
+            true -> {
+                let inst: |lpir|::LoweredInst = program.insts[index];
+                match {
+                    inst.op == |lpir|::OP_CONST_FLOAT && inst.type_id == |tside|::TYPE_F32 && inst.arg_a == 0u32 && inst.imm_u64 == 1067450368u64 -> {
+                        $saw_f32_125 = true;
+                    },
+                    inst.op == |lpir|::OP_CONST_FLOAT && inst.type_id == |tside|::TYPE_F64 && inst.arg_a == 1u32 && inst.imm_u64 == 13835058055282163712u64 -> {
+                        $saw_f64_neg2 = true;
+                    },
+                    inst.op == |lpir|::OP_CONST_FLOAT && inst.type_id == |tside|::TYPE_F64 && inst.arg_a == 1u32 && inst.imm_u64 == 0u64 -> {
+                        $saw_f64_zero = true;
+                    },
+                    inst.op == |lpir|::OP_COLLECTION_WINDOW && inst.type_id == mut_slice_ty -> {
+                        $saw_mut_window = true;
+                    },
+                    _ -> {}
+                };
+                check_insts(program, mut_slice_ty, saw_f32_125, saw_f64_neg2, saw_f64_zero, saw_mut_window, index + 1u64)
+            },
+            false -> {}
+        }
+    }
 }
