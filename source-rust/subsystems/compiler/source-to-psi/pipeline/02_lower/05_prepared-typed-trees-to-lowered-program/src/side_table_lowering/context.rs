@@ -181,6 +181,9 @@ pub(crate) struct SideTableContext<'a> {
     /// Active machine's generic type parameters while lowering its signature (before
     /// `machine_plans.push`).
     pub(crate) active_type_parameters: Option<arena::HandleSpan<syntax_trees::item::TypeParameter>>,
+    /// Declaration-owned `(param_name, value)` const bindings while expanding a generic
+    /// `Item::TypeAlias` whose RHS computes a `FixedArrayExtent::Expression`.
+    active_alias_const_params: Vec<(String, u64)>,
 }
 
 impl<'a> SideTableContext<'a> {
@@ -243,6 +246,7 @@ impl<'a> SideTableContext<'a> {
             call_site_to_boundary: Vec::new(),
             active_const_overrides: Vec::new(),
             active_type_parameters: None,
+            active_alias_const_params: Vec::new(),
         }
     }
 
@@ -366,6 +370,101 @@ impl<'a> SideTableContext<'a> {
                     return lit.value_u64();
                 }
                 None
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn evaluate_const_u64_expression(
+        &self,
+        expr_handle: syntax_trees::expression::ExpressionHandle,
+        use_alias_const_params: bool,
+        depth: usize,
+    ) -> Option<u64> {
+        if depth >= 16 {
+            return None;
+        }
+        let from_prepared = |val: PreparedConstValue| match val {
+            PreparedConstValue::Uint(length) => Some(length),
+            PreparedConstValue::Int(length) if length >= 0 => Some(length as u64),
+            _ => None,
+        };
+        if let Some(expr_slot) = self.dense_index.expression_slot(expr_handle)
+            && let Some(val) = self
+                .prepared
+                .expression_const_value(expr_slot)
+                .and_then(from_prepared)
+        {
+            return Some(val);
+        }
+        match self.syntax.expressions.expression(expr_handle) {
+            syntax_trees::expression::ExpressionNode::Integer(lit) => lit.value_u64(),
+            syntax_trees::expression::ExpressionNode::Name { members, .. } => {
+                if let Some(sym) = self
+                    .resolved
+                    .expression_symbol(self.dense_index, expr_handle)
+                {
+                    if let Some(val) = self
+                        .prepared
+                        .symbol_const_value(sym.raw())
+                        .and_then(from_prepared)
+                    {
+                        return Some(val);
+                    }
+                    if let Some(item_handle) = self.item_for_symbol(sym.raw())
+                        && let Item::Const(const_def) = self.syntax.items.item(item_handle)
+                    {
+                        return self.evaluate_const_u64_expression(
+                            const_def.value(),
+                            false,
+                            depth + 1,
+                        );
+                    }
+                }
+                if use_alias_const_params {
+                    let parts = self.syntax.expressions.identifier_path_members(*members);
+                    if let [ident] = parts {
+                        let name = ident.as_str(self.syntax);
+                        if let Some(&(_, value)) = self
+                            .active_alias_const_params
+                            .iter()
+                            .rev()
+                            .find(|(param_name, _)| param_name == name)
+                        {
+                            return Some(value);
+                        }
+                    }
+                }
+                None
+            }
+            syntax_trees::expression::ExpressionNode::Binary(binary) => {
+                let lhs = self.evaluate_const_u64_expression(
+                    binary.left,
+                    use_alias_const_params,
+                    depth + 1,
+                )?;
+                let rhs = self.evaluate_const_u64_expression(
+                    binary.right,
+                    use_alias_const_params,
+                    depth + 1,
+                )?;
+                match binary.operator {
+                    syntax_trees::expression::BinaryOperator::Add => lhs.checked_add(rhs),
+                    syntax_trees::expression::BinaryOperator::Subtract => lhs.checked_sub(rhs),
+                    syntax_trees::expression::BinaryOperator::Multiply => lhs.checked_mul(rhs),
+                    syntax_trees::expression::BinaryOperator::Divide => lhs.checked_div(rhs),
+                    syntax_trees::expression::BinaryOperator::Modulo => lhs.checked_rem(rhs),
+                    syntax_trees::expression::BinaryOperator::BitwiseAnd => Some(lhs & rhs),
+                    syntax_trees::expression::BinaryOperator::BitwiseOr => Some(lhs | rhs),
+                    syntax_trees::expression::BinaryOperator::BitwiseXor => Some(lhs ^ rhs),
+                    syntax_trees::expression::BinaryOperator::ShiftLeft => {
+                        u32::try_from(rhs).ok().and_then(|s| lhs.checked_shl(s))
+                    }
+                    syntax_trees::expression::BinaryOperator::ShiftRight => {
+                        u32::try_from(rhs).ok().and_then(|s| lhs.checked_shr(s))
+                    }
+                    _ => None,
+                }
             }
             _ => None,
         }
@@ -2791,6 +2890,29 @@ impl<'a> SideTableContext<'a> {
                                 Unserved::Type("generic type alias expansion missing TypeId"),
                             )
                         })?;
+                        let mut alias_const_params = Vec::new();
+                        for (param_index, param) in self
+                            .syntax
+                            .items
+                            .type_parameters(alias.type_parameters)
+                            .iter()
+                            .enumerate()
+                        {
+                            if matches!(
+                                param.kind,
+                                syntax_trees::item::TypeParameterKind::Const { .. }
+                                    | syntax_trees::item::TypeParameterKind::Value { .. }
+                            ) && let Some(&raw_arg) = instance_args.get(param_index)
+                                && let Some(value) = self.resolve_raw_const_arg_u64(raw_arg)
+                            {
+                                alias_const_params
+                                    .push((param.name.as_str(self.syntax).to_owned(), value));
+                            }
+                        }
+                        let saved_alias_const_params = std::mem::replace(
+                            &mut self.active_alias_const_params,
+                            alias_const_params,
+                        );
                         self.materializing_data_symbols.push(owner_symbol);
                         let result = self.lower_type_for_reference(
                             machine_id,
@@ -2799,6 +2921,7 @@ impl<'a> SideTableContext<'a> {
                             &instance_args,
                         );
                         self.materializing_data_symbols.pop();
+                        self.active_alias_const_params = saved_alias_const_params;
                         result
                     }
                     _ => Err(refuse(
@@ -2943,32 +3066,7 @@ impl<'a> SideTableContext<'a> {
                                             ) => *expr_handle,
                                             _ => return None,
                                         };
-                                        if let Some(expr_slot) =
-                                            self.dense_index.expression_slot(expr_handle)
-                                            && let Some(val) = self
-                                                .prepared
-                                                .expression_const_value(expr_slot)
-                                                .and_then(from_prepared)
-                                        {
-                                            return Some(val);
-                                        }
-                                        if let syntax_trees::expression::ExpressionNode::Integer(
-                                            lit,
-                                        ) = self.syntax.expressions.expression(expr_handle)
-                                        {
-                                            return lit.value_u64();
-                                        }
-                                        if let Some(sym) = self
-                                            .resolved
-                                            .expression_symbol(self.dense_index, expr_handle)
-                                            && let Some(val) = self
-                                                .prepared
-                                                .symbol_const_value(sym.raw())
-                                                .and_then(from_prepared)
-                                        {
-                                            return Some(val);
-                                        }
-                                        None
+                                        self.evaluate_const_u64_expression(expr_handle, true, 0)
                                     })
                             });
                         resolved_expr.ok_or_else(|| {

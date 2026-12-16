@@ -182,6 +182,7 @@ pub fn type_resolved_syntax(
         active_generic_params: Vec::new(),
         type_aliases: Vec::new(),
         active_alias_stack: Vec::new(),
+        active_const_param_values: Vec::new(),
         type_argument_depth: 0,
         attached_methods: Vec::new(),
         active_machine_states: Vec::new(),
@@ -309,6 +310,7 @@ impl MethodEffects {
 }
 
 struct ConformanceMethod {
+    conformance_symbol: u32,
     alias: String,
     name: String,
     signature: TypeId,
@@ -368,6 +370,7 @@ struct SideTableTyper<'input> {
     active_generic_params: Vec<ActiveGenericParam>,
     type_aliases: Vec<TypeAliasEntry>,
     active_alias_stack: Vec<u32>,
+    active_const_param_values: Vec<(String, u64)>,
     type_argument_depth: u32,
     attached_methods: Vec<AttachedMethodEntry>,
     active_machine_states: Vec<(String, TypeId)>,
@@ -602,12 +605,23 @@ impl<'input> SideTableTyper<'input> {
             ExpressionNode::Integer(literal) => literal.value_u64(),
             ExpressionNode::Name { members, .. } => {
                 let resolved_sym = self.resolved.expression_symbol(self.dense_index, handle);
-                let leaf_name = self
-                    .ast
-                    .expressions
-                    .identifier_path_members(*members)
-                    .last()
-                    .map_or("", |ident| ident.as_str(self.ast));
+                let parts = self.ast.expressions.identifier_path_members(*members);
+                let leaf_name = parts.last().map_or("", |ident| ident.as_str(self.ast));
+                let is_resolved_const_item = resolved_sym.is_some()
+                    && self
+                        .const_values
+                        .iter()
+                        .any(|entry| entry.symbol_id == resolved_sym);
+                if parts.len() == 1
+                    && !is_resolved_const_item
+                    && let Some(&(_, value)) = self
+                        .active_const_param_values
+                        .iter()
+                        .rev()
+                        .find(|(param_name, _)| param_name == leaf_name)
+                {
+                    return Some(value);
+                }
                 self.const_values
                     .iter()
                     .find(|entry| resolved_sym.is_some() && entry.symbol_id == resolved_sym)
@@ -1230,11 +1244,15 @@ impl<'input> SideTableTyper<'input> {
     }
 
     fn conformance_method_type(&self, alias: &str, name: &str) -> Option<TypeId> {
+        self.conformance_method_entry(alias, name)
+            .map(|method| method.signature)
+    }
+
+    fn conformance_method_entry(&self, alias: &str, name: &str) -> Option<&ConformanceMethod> {
         self.conformance_member_types
             .iter()
             .rev()
             .find(|method| method.alias == alias && method.name == name)
-            .map(|method| method.signature)
     }
 
     fn satisfies_operational_refinements(&self, alias: &str, required: &str) -> bool {
@@ -1753,6 +1771,14 @@ impl<'input> SideTableTyper<'input> {
         {
             return Some(cached);
         }
+        self.lower_alias_expansion_uncached(symbol_id, span)
+    }
+
+    fn lower_alias_expansion_uncached(
+        &mut self,
+        symbol_id: u32,
+        span: SourceSpan,
+    ) -> Option<TypeId> {
         if self.active_alias_stack.contains(&symbol_id) {
             self.record_refusal(TypeRefusalKind::AliasCycle, span, None, None);
             return None;
@@ -1764,6 +1790,171 @@ impl<'input> SideTableTyper<'input> {
         self.active_alias_stack.pop();
         self.active_generic_params.truncate(saved_generics);
         lowered
+    }
+
+    fn resolve_applied_alias_type(
+        &mut self,
+        owner_symbol_id: u32,
+        lowered_args: &[u32],
+        span: SourceSpan,
+    ) -> Option<TypeId> {
+        let bindings =
+            generic_bindings_for_owner(&self.generic_params, owner_symbol_id, lowered_args);
+        let const_bindings: Vec<(String, u64)> = self
+            .generic_params
+            .iter()
+            .filter(|entry| entry.owner_symbol == owner_symbol_id && entry.is_const)
+            .filter_map(|entry| {
+                let arg_raw = *lowered_args.get(entry.param_index as usize)?;
+                let arg_ty = TypeId::new(arg_raw)?;
+                let value = self.typed.type_pool.const_u64_value(arg_ty)?;
+                Some((entry.param_name.clone(), value))
+            })
+            .collect();
+        if !const_bindings.is_empty() {
+            let saved_const_params =
+                std::mem::replace(&mut self.active_const_param_values, const_bindings);
+            let expanded = self.lower_alias_expansion_uncached(owner_symbol_id, span);
+            self.active_const_param_values = saved_const_params;
+            return expanded.map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
+        }
+        let expanded = self.resolve_alias_type(owner_symbol_id, span)?;
+        let has_symbolic_const_arg = self
+            .generic_params
+            .iter()
+            .filter(|entry| entry.owner_symbol == owner_symbol_id && entry.is_const)
+            .any(|entry| {
+                lowered_args
+                    .get(entry.param_index as usize)
+                    .and_then(|&raw| TypeId::new(raw))
+                    .is_some_and(|arg_ty| self.typed.type_pool.const_u64_value(arg_ty).is_none())
+            });
+        if has_symbolic_const_arg
+            && self
+                .typed
+                .type_pool
+                .row(expanded)
+                .is_some_and(|row| row.kind == TypeKind::Array)
+            && matches!(
+                self.typed.type_pool.array_extent(expanded),
+                FixedArrayExtent::Expression { .. }
+            )
+        {
+            return Some(
+                self.typed
+                    .type_pool
+                    .intern_generic_instance(owner_symbol_id, lowered_args),
+            );
+        }
+        Some(substitute_type(
+            &mut self.typed.type_pool,
+            expanded,
+            &bindings,
+        ))
+    }
+
+    fn expand_alias_instances_in_type(
+        &mut self,
+        type_id: TypeId,
+        span: SourceSpan,
+        depth: usize,
+    ) -> TypeId {
+        if depth >= 16 {
+            return type_id;
+        }
+        let Some(row) = self.typed.type_pool.row(type_id) else {
+            return type_id;
+        };
+        match row.kind {
+            TypeKind::GenericInstance => {
+                let owner = row.data_first;
+                let raw_args: Vec<u32> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_second, row.data_third)
+                    .to_vec();
+                let mut changed = false;
+                let mut expanded_args = Vec::with_capacity(raw_args.len());
+                for raw in raw_args {
+                    if let Some(arg_ty) = TypeId::new(raw) {
+                        let next = self.expand_alias_instances_in_type(arg_ty, span, depth + 1);
+                        if next != arg_ty {
+                            changed = true;
+                        }
+                        expanded_args.push(next.raw());
+                    } else {
+                        expanded_args.push(raw);
+                    }
+                }
+                if self.find_alias(owner).is_some() {
+                    return self
+                        .resolve_applied_alias_type(owner, &expanded_args, span)
+                        .unwrap_or(type_id);
+                }
+                if changed {
+                    self.typed
+                        .type_pool
+                        .intern_generic_instance(owner, &expanded_args)
+                } else {
+                    type_id
+                }
+            }
+            TypeKind::Reference => {
+                let Some(referent) = TypeId::new(row.data_first) else {
+                    return type_id;
+                };
+                let next = self.expand_alias_instances_in_type(referent, span, depth + 1);
+                if next == referent {
+                    type_id
+                } else {
+                    self.typed.type_pool.intern_reference(next, row.data_second)
+                }
+            }
+            TypeKind::Slice => {
+                let Some(element) = TypeId::new(row.data_first) else {
+                    return type_id;
+                };
+                let next = self.expand_alias_instances_in_type(element, span, depth + 1);
+                if next == element {
+                    type_id
+                } else {
+                    self.typed.type_pool.intern_slice(next)
+                }
+            }
+            TypeKind::Tuple => {
+                let raw_elements: Vec<u32> = self
+                    .typed
+                    .type_pool
+                    .arguments_slice(row.data_first, row.data_second)
+                    .to_vec();
+                let mut changed = false;
+                let mut next_elements = Vec::with_capacity(raw_elements.len());
+                for raw in raw_elements {
+                    let elem = TypeId::new(raw).unwrap_or(TypeId::UNIT);
+                    let next = self.expand_alias_instances_in_type(elem, span, depth + 1);
+                    if next != elem {
+                        changed = true;
+                    }
+                    next_elements.push(next);
+                }
+                if changed {
+                    self.typed.type_pool.intern_tuple(&next_elements)
+                } else {
+                    type_id
+                }
+            }
+            _ => type_id,
+        }
+    }
+
+    fn substitute_and_expand_aliases(
+        &mut self,
+        type_id: TypeId,
+        bindings: &[(u32, TypeId)],
+        span: SourceSpan,
+    ) -> TypeId {
+        let substituted = substitute_type(&mut self.typed.type_pool, type_id, bindings);
+        self.expand_alias_instances_in_type(substituted, span, 0)
     }
 
     fn type_data_declaration(&mut self, data: &DataDefinition, symbol: Option<SymbolId>) {
@@ -2427,6 +2618,7 @@ impl<'input> SideTableTyper<'input> {
                     provided_methods.push(method_name.clone());
                     if let Some(conf_alias) = &alias_name {
                         self.conformance_member_types.push(ConformanceMethod {
+                            conformance_symbol: conf_sym,
                             alias: conf_alias.clone(),
                             name: method_name.clone(),
                             signature: sig_ty,
@@ -2505,6 +2697,7 @@ impl<'input> SideTableTyper<'input> {
                                 &trait_bindings,
                             );
                             self.conformance_member_types.push(ConformanceMethod {
+                                conformance_symbol: conf_sym,
                                 alias: conf_alias.clone(),
                                 name: declared.name.clone(),
                                 signature: substituted,
@@ -3038,7 +3231,8 @@ impl<'input> SideTableTyper<'input> {
         if !handle.is_valid() {
             return Some(TypeId::UNIT);
         }
-        if let Some(slot) = self.dense_index.type_reference_slot(handle)
+        if self.active_const_param_values.is_empty()
+            && let Some(slot) = self.dense_index.type_reference_slot(handle)
             && let Some(cached) = self.typed.type_reference_type(slot)
         {
             return Some(cached);
@@ -3482,18 +3676,11 @@ impl<'input> SideTableTyper<'input> {
                 }
                 self.type_argument_depth -= 1;
                 if self.find_alias(owner_symbol_id).is_some() {
-                    let expanded =
-                        self.resolve_alias_type(owner_symbol_id, base_name.source_span())?;
-                    let bindings = generic_bindings_for_owner(
-                        &self.generic_params,
+                    self.resolve_applied_alias_type(
                         owner_symbol_id,
                         &lowered_arguments,
-                    );
-                    Some(substitute_type(
-                        &mut self.typed.type_pool,
-                        expanded,
-                        &bindings,
-                    ))
+                        base_name.source_span(),
+                    )
                 } else if lowered_arguments.is_empty() {
                     Some(self.typed.type_pool.intern_data(owner_symbol_id))
                 } else {
@@ -3557,17 +3744,11 @@ impl<'input> SideTableTyper<'input> {
                             }
                         }
                         if self.find_alias(symbol.raw()).is_some() {
-                            let expanded = self.resolve_alias_type(symbol.raw(), fallback_span)?;
-                            let bindings = generic_bindings_for_owner(
-                                &self.generic_params,
+                            self.resolve_applied_alias_type(
                                 symbol.raw(),
                                 &lowered_args,
-                            );
-                            Some(substitute_type(
-                                &mut self.typed.type_pool,
-                                expanded,
-                                &bindings,
-                            ))
+                                fallback_span,
+                            )
                         } else {
                             Some(
                                 self.typed
@@ -3602,7 +3783,9 @@ impl<'input> SideTableTyper<'input> {
         };
 
         if let Some(type_id) = lowered {
-            if let Some(slot) = self.dense_index.type_reference_slot(handle) {
+            if self.active_const_param_values.is_empty()
+                && let Some(slot) = self.dense_index.type_reference_slot(handle)
+            {
                 let _ = self.typed.bind_type_reference_type(slot, type_id);
             }
             self.typed.metrics.lowered_type_refs =
@@ -7129,7 +7312,16 @@ impl<'input> SideTableTyper<'input> {
                 .or_else(|| {
                     // Named conformance member call (e.g. `SelectedCombine::probe(...)`).
                     let owner = qualified_owner_hint.as_deref()?;
-                    self.conformance_method_type(owner, callee_name)
+                    let entry = self.conformance_method_entry(owner, callee_name)?;
+                    let sig = entry.signature;
+                    let conf_sym = entry.conformance_symbol;
+                    if !receiver_type_args.is_empty() {
+                        let raw_args: Vec<u32> =
+                            receiver_type_args.iter().map(|ty| ty.raw()).collect();
+                        trait_call_bindings =
+                            generic_bindings_for_owner(&self.generic_params, conf_sym, &raw_args);
+                    }
+                    Some(sig)
                 })
                 .or_else(|| {
                     // Trait / boundary-trait static call (e.g. `Mark::read()`, `Identity::<Value>::identity(...)`,
@@ -7215,7 +7407,18 @@ impl<'input> SideTableTyper<'input> {
                 })
         } else if call.target_is_static && qualified_owner_hint.is_some() {
             let owner = qualified_owner_hint.as_deref().unwrap_or("");
-            self.conformance_method_type(owner, callee_name)
+            self.conformance_method_entry(owner, callee_name)
+                .map(|entry| {
+                    let sig = entry.signature;
+                    let conf_sym = entry.conformance_symbol;
+                    if !receiver_type_args.is_empty() {
+                        let raw_args: Vec<u32> =
+                            receiver_type_args.iter().map(|ty| ty.raw()).collect();
+                        trait_call_bindings =
+                            generic_bindings_for_owner(&self.generic_params, conf_sym, &raw_args);
+                    }
+                    sig
+                })
                 .or_else(|| {
                     let (trait_sym, sig, method_gen_owner) = call
                         .receiver
@@ -7591,7 +7794,7 @@ impl<'input> SideTableTyper<'input> {
 
         let arg_offset = if let Some((recv_handle, recv_ty)) = receiver {
             if let Some(raw_formal) = parameter_raw_types.first().copied().and_then(TypeId::new) {
-                let formal = substitute_type(&mut self.typed.type_pool, raw_formal, &bindings);
+                let formal = self.substitute_and_expand_aliases(raw_formal, &bindings, span);
                 // Allow auto-borrow (value T passed to @T / @mutable T) in addition to standard coercions.
                 let formal_peeled = self.typed.type_pool.peel_references(formal);
                 let recv_peeled = self.typed.type_pool.peel_references(recv_ty);
@@ -7618,7 +7821,7 @@ impl<'input> SideTableTyper<'input> {
                 .copied()
                 .and_then(TypeId::new);
             let substituted_formal =
-                raw_formal.map(|ty| substitute_type(&mut self.typed.type_pool, ty, &bindings));
+                raw_formal.map(|ty| self.substitute_and_expand_aliases(ty, &bindings, span));
 
             if has_generic_params {
                 if let Some(actual_ty) = self.type_expression(argument_handle, None) {
@@ -7634,7 +7837,7 @@ impl<'input> SideTableTyper<'input> {
                     }
                     if let Some(formal_ty) = raw_formal {
                         let expected =
-                            substitute_type(&mut self.typed.type_pool, formal_ty, &bindings);
+                            self.substitute_and_expand_aliases(formal_ty, &bindings, span);
                         if self.typed.type_pool.kind(expected) != Some(TypeKind::GenericParam) {
                             let _ = self.apply_expected_type(argument_handle, expected, actual_ty);
                         }
@@ -7646,11 +7849,7 @@ impl<'input> SideTableTyper<'input> {
         }
 
         let raw_return = TypeId::new(signature_row.data_third)?;
-        Some(substitute_type(
-            &mut self.typed.type_pool,
-            raw_return,
-            &bindings,
-        ))
+        Some(self.substitute_and_expand_aliases(raw_return, &bindings, span))
     }
 
     fn type_binary_expression(
