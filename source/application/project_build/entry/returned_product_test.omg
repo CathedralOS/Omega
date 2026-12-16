@@ -247,9 +247,9 @@ public machine test_product_projects_the_active_case_on_the_returned_record(
                 @mutable b.product_text[..]
             );
             let root: u64 = match result {
-                |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination } -> {
+                |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination, tests_disabled } -> {
                     check(receiver_type == 3 && root_id > 0 && proof in |receiver|::ProofLimit::Absent);
-                    check(destination in |product|::Destination::MissingProjectRole);
+                    check(!tests_disabled && destination in |product|::Destination::MissingProjectRole);
                     root_id
                 },
                 _ -> {

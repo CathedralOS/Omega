@@ -16,6 +16,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {wire}/record_views.omg as views;
 use returned_product.omg as product;
+use returned_tests.omg as tests;
 
 public data Invocation [copy] {
     case InvalidPublication;
@@ -25,7 +26,7 @@ public data Invocation [copy] {
     case Capacity;
     case Stopped(event: |engine|::RunEvent);
     case ZeroProofLimit;
-    case Completed(receiver_type: u64, root_id: u64, proof: ProofLimit, destination: |product|::Destination);
+    case Completed(receiver_type: u64, root_id: u64, proof: ProofLimit, destination: |product|::Destination, tests_disabled: bool);
 }
 
 public data ProofLimit [copy] {
@@ -45,6 +46,7 @@ machine finish(
     receiver: u64,
     result: |engine|::RecordInvocation,
     proof_path: |storage|::PathKey,
+    selection: |tests|::Selection,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     types: @[|records|::StructuralRow],
@@ -53,28 +55,41 @@ machine finish(
     transition {
         !(result.event in |engine|::RunEvent::CompleteUnit) -> Invocation::Stopped { event: result.event },
         result.root_id == 0 -> Invocation::InvalidReceiver,
-        proof_path.len == 0 ->
-            Invocation::Completed {
-                receiver_type: receiver,
-                root_id: result.root_id,
-                proof: ProofLimit::Absent,
-                destination: |product|::complete_closed(semantic, identities, types, vm, receiver, result.root_id, product_text)
-            },
+        proof_path.len == 0 -> completed(vm, receiver, result.root_id, ProofLimit::Absent, selection, semantic, identities, types, product_text),
         _ -> {
             let terms: |storage|::ScalarLookupResult = |storage|::cell_get(vm, result.root_id, proof_path);
             transition {
                 !terms.found || terms.val.tag != |values|::VAL_INT || terms.val.sign != |places|::INT_WIRE_UNSIGNED || terms.val.width_bits != 64 || terms.val.hi != 0 ->
                     Invocation::InvalidReceiver,
                 terms.val.lo == 0 -> Invocation::ZeroProofLimit,
-                _ ->
-                    Invocation::Completed {
-                        receiver_type: receiver,
-                        root_id: result.root_id,
-                        proof: ProofLimit::Terms { value: terms.val.lo },
-                        destination: |product|::complete_closed(semantic, identities, types, vm, receiver, result.root_id, product_text)
-                    }
+                _ -> completed(vm, receiver, result.root_id, ProofLimit::Terms { value: terms.val.lo }, selection, semantic, identities, types, product_text)
             }
         }
+    }
+}
+
+machine completed(
+    vm: @|storage|::InterpreterState,
+    receiver: u64,
+    root: u64,
+    proof: ProofLimit,
+    selection: |tests|::Selection,
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    types: @[|records|::StructuralRow],
+    product_text: @mutable [u8]
+) -> Invocation {
+    let setting: |tests|::Setting = |tests|::read(vm, root, selection);
+    transition setting in |tests|::Setting::Invalid {
+        true -> Invocation::InvalidReceiver,
+        false ->
+            Invocation::Completed {
+                receiver_type: receiver,
+                root_id: root,
+                proof: proof,
+                tests_disabled: setting in |tests|::Setting::Disabled,
+                destination: |product|::complete_closed(semantic, identities, types, vm, receiver, root, product_text)
+            }
     }
 }
 
@@ -233,6 +248,7 @@ public machine invoke_compiled_build(
                                         receiver,
                                         result,
                                         initial.proof_path,
+                                        |tests|::select(semantic, @identities[..names], @tables.structural_types[..types], receiver),
                                         semantic,
                                         @identities[..names],
                                         @tables.structural_types[..types],

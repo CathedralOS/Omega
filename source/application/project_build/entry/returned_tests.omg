@@ -1,0 +1,80 @@
+// build_value/configuration.rs reads the optional tests.disabled setting.
+// The interpreter materializes every scalar in its zeroed input. An absent
+// declaration defaults to enabled, but a lost declared cell is an error.
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as records;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_wire_structural_field_wire}/structural_field_wire.omg as fields;
+
+public data Selection [copy] {
+    case Absent;
+    case Invalid;
+    case Declared(path: |storage|::PathKey);
+}
+
+public machine select(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    types: @[|records|::StructuralRow],
+    receiver: u64
+) -> Selection {
+    transition |records|::find_field(semantic, identities, types, receiver, "tests") {
+        |records|::NamedField::Absent -> Selection::Absent,
+        |records|::NamedField::Found { value as tests } ->
+            match tests.field_type {
+                |fields|::FieldType::Structural { type_id } ->
+                    match |records|::find_field(semantic, identities, types, type_id, "disabled") {
+                        |records|::NamedField::Absent -> Selection::Absent,
+                        |records|::NamedField::Found { value as disabled } ->
+                            match disabled.field_type {
+                                |fields|::FieldType::Scalar { value } -> {
+                                    let parent: |storage|::PathKey = |storage|::path_append(
+                                        |storage|::empty_path(),
+                                        |storage|::SEG_KIND_FIELD,
+                                        tests.header.identity as u64
+                                    );
+                                    transition value.tag == |places|::SCALAR_BOOLEAN && tests.header.identity != 0 && disabled.header.identity != 0 {
+                                        true ->
+                                            Selection::Declared {
+                                                path: |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, disabled.header.identity as u64)
+                                            },
+                                        false -> Selection::Invalid
+                                    }
+                                },
+                                _ -> Selection::Invalid
+                            },
+                        _ -> Selection::Invalid
+                    },
+                _ -> Selection::Invalid
+            },
+        _ -> Selection::Invalid
+    }
+}
+
+public data Setting [copy] {
+    case Invalid;
+    case Enabled;
+    case Disabled;
+}
+
+public machine read(
+    vm: @|storage|::InterpreterState,
+    root: u64,
+    selected: Selection
+) -> Setting {
+    transition selected {
+        Selection::Invalid -> Setting::Invalid,
+        Selection::Absent -> Setting::Enabled,
+        Selection::Declared { path } -> {
+            let cell: |storage|::ScalarLookupResult = |storage|::cell_get(vm, root, path);
+            transition {
+                !cell.found || cell.val.tag != |values|::VAL_BOOL || cell.val.width_bits != 1 || cell.val.sign != 0 || cell.val.hi != 0 -> Setting::Invalid,
+                cell.val.lo == 0 -> Setting::Enabled,
+                cell.val.lo == 1 -> Setting::Disabled,
+                _ -> Setting::Invalid
+            }
+        }
+    }
+}
