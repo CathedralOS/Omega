@@ -42,11 +42,11 @@ machine issue(
     host.registrations.owner.activation_id = 7;
     _ = |registrations|::issue(@mutable host.registrations, @mutable host.issued[..], |registrations|::Purpose::Product, 8);
     check(host.registrations.count == 1);
-    check(|codec|::patch_bytes(@mutable host.text[..], 0, "sys"));
-    host.used = 3;
+    check(|codec|::patch_bytes(@mutable host.text[..], 0, "system"));
+    host.used = 6;
     host.dependencies[0] = |requests|::Dependency {
         source: |requests|::Source::Bundled,
-        locator: |views|::FieldSpan { offset: 0, length: 3 },
+        locator: |views|::FieldSpan { offset: 0, length: 6 },
         ..
     };
 }
@@ -129,6 +129,29 @@ public machine test_successor_keeps_child_alias_and_permitted_services_after_reu
     |children|::reset(@mutable buffers.work);
     check(plan_next(buffers, 4, "linux_x86_64", @mutable plan) in |successor|::Result::InvalidReturn);
     check(plan.status != |planner|::PLAN_OK && plan.dependency_count == 0 && plan.service_count == 0 && buffers.work.pending == 0);
+}
+
+public machine test_bundled_name_prefix_mismatch_retires_the_previous_successor_plan(
+    buffers: @mutable |staged|::Buffers
+)
+    satisfies SuccessorPlanTests::run
+    crashes? Trap
+{
+    issue(@mutable buffers.host);
+    mutable plan: |planner|::ValidatedBuildPlan;
+    check(plan_next(buffers, 3, "linux_x86_64", @mutable plan) in |successor|::Result::Ready);
+    check(plan.status == |planner|::PLAN_OK && plan.bundled_dependency_count == 1);
+    |children|::reset(@mutable buffers.work);
+    buffers.host.dependencies[0].locator.length = 3;
+    buffers.host.used = 3;
+    match plan_next(buffers, 3, "linux_x86_64", @mutable plan) {
+        |successor|::Result::Children { reason } -> check(reason in |children|::Result::InvalidRegistration),
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(plan.status != |planner|::PLAN_OK && plan.product_kind == |planner|::PRODUCT_KIND_NONE && plan.dependency_count == 0);
+    check(buffers.work.pending == 0 && buffers.work.used == 0 && !buffers.host.issued[0].prepared);
 }
 
 public machine test_plain_registration_still_requires_valid_target_and_issued_child(

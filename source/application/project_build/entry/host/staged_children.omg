@@ -342,6 +342,33 @@ machine issued_rows(
     }
 }
 
+// A bundled request selects a Package by its declared name. An explicit
+// alias changes the successor binding, never the requested Package.
+machine bundled_names_match(
+    rows: @[|requests|::Dependency],
+    prepared: @[|staged|::PreparedEntry],
+    issued: @[u8],
+    names: @[u8],
+    index: u64
+) -> bool
+    requires index <= prepared.length
+    terminates by prepared.length - index
+{
+    transition {
+        index == prepared.length -> true,
+        index >= rows.length -> false,
+        !(rows[index].source in |requests|::Source::Bundled) -> bundled_names_match(rows, prepared, issued, names, index + 1),
+        _ -> {
+            let locator: |views|::FieldSpan = rows[index].locator;
+            transition {
+                locator.length == 0 || locator.offset > issued.length || locator.length > issued.length - locator.offset -> false,
+                !|views|::view_bytes_equal(names, prepared[index].package_name, @issued[locator.offset..locator.offset + locator.length]) -> false,
+                _ -> bundled_names_match(rows, prepared, issued, names, index + 1)
+            }
+        }
+    }
+}
+
 // A successful join borrows the immutable issuer and child name buffers.
 // All other results invalidate the entire batch, including prior bindings.
 public machine check(
@@ -374,6 +401,8 @@ public machine check(
                 joined.err == |staged|::ERR_DUPLICATE_STAGED_ALIAS -> Result::DuplicateAlias,
                 joined.err == |staged|::ERR_INVALID_STAGED_NAME -> Result::InvalidName,
                 joined.err != |staged|::STATUS_OK || joined.binding_count != count || joined.library_count != count || joined.input_count != count ->
+                    Result::InvalidRegistration,
+                !bundled_names_match(@host.dependencies[..], @work.prepared[..count], @host.text[..aliases], @work.names[..used], 0) ->
                     Result::InvalidRegistration,
                 _ -> Result::Checked { count: count }
             }
