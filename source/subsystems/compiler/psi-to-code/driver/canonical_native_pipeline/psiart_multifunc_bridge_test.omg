@@ -258,6 +258,11 @@ public machine test_native_direct_calls_across_eighteen_machines(
     add_machine(@mutable bufs.publish_input, 15, "root::helper15");
     add_machine(@mutable bufs.publish_input, 16, "root::helper16");
     add_machine(@mutable bufs.publish_input, 17, "root::helper17");
+    // Cross the boundary in both directions without creating a cycle.
+    // 1 -> 17 -> 2 -> ... -> 16 -> 18
+    bufs.publish_input.ops[0].callee = 17;
+    bufs.publish_input.ops[16].callee = 2;
+    bufs.publish_input.ops[15].callee = 18;
     bufs.publish_input.machine_count = 18;
     bufs.publish_input.blocks.count = 18;
     bufs.publish_input.op_count = 18;
@@ -279,15 +284,27 @@ public machine test_native_direct_calls_across_eighteen_machines(
     let summary: |driver|::AllocationSummary = |driver|::allocation_summary(@bufs.bridge_workspace.pipeline_workspace);
     require_ok(summary.admitted && summary.function_count == 18 && summary.allocated_vreg_count == image.allocated_vreg_count);
     require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_count == 17);
-    // The sixteenth call crosses the batch boundary. Check the signed rel32
-    // from the published ELF text against the seventeenth function's offset.
-    let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_offsets[15];
-    let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.function_offsets[16];
-    require_ok(patch <= 65532 && image.text_file_offset <= 65532 - patch);
-    let at: u64 = image.text_file_offset + patch;
-    require_ok(at <= 65532);
-    let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
-    require_ok(target == patch +% 4 +% delta);
+    check_call(bufs, image, 0, 16);
+    check_call(bufs, image, 16, 1);
+
+    // Read the signed rel32 from the published ELF, including negative displacements.
+    machine check_call(
+        bufs: @PsiartMultifuncTestBufs,
+        image: |driver|::CanonicalNativeResult,
+        caller: u64,
+        callee: u64
+    )
+        requires caller <= 16 && callee <= 17
+        crashes? Trap
+    {
+        let patch: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.call_patch_offsets[caller];
+        let target: u64 = bufs.bridge_workspace.pipeline_workspace.emit_workspace.state.function_offsets[callee];
+        require_ok(patch <= 65532 && image.text_file_offset <= 65532 - patch);
+        let at: u64 = image.text_file_offset + patch;
+        require_ok(at <= 65532);
+        let delta: u64 = (bufs.image_output[at] as u64) | ((bufs.image_output[at + 1] as u64) <<% 8) | ((bufs.image_output[at + 2] as u64) <<% 16) | ((bufs.image_output[at + 3] as u64) <<% 24);
+        require_ok(target == ((patch +% 4 +% delta) & 4294967295u64));
+    }
 
     machine add_machine(
         input: @mutable |canonical_publish|::CanonicalPublishInput,
