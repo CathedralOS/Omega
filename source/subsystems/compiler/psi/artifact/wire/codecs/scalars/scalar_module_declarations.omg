@@ -432,12 +432,16 @@ public data GraphMachine [copy] {
     call_count: u64;
 }
 
+// Before entry selection, declarations and proof ordinals index the entire
+// ModuleCatalogTables.machines inventory, including installed helpers.
+const CATALOG_MACHINE_CAPACITY: u64 = 512;
+
 public data ScalarGraph {
     count: u64;
     call_count: u64;
     has_entry_requirements: bool;
     obligation_owner_count: u32;
-    rows: [GraphMachine; 128];
+    rows: [GraphMachine; CATALOG_MACHINE_CAPACITY];
     sites: [|body|::DirectCallSite; 1024];
 }
 
@@ -534,8 +538,9 @@ public machine bind_program_graph(
 // retained edge must subsequently match both behavior and executable bytes.
 data Selection {
     count: u64;
+    // Only the reachable machines must fit the scalar program.
     queue: [u64; 128];
-    seen: [bool; 128];
+    seen: [bool; CATALOG_MACHINE_CAPACITY];
 }
 
 machine enqueue(
@@ -611,7 +616,7 @@ public machine select_closure(
     mutable selection: Selection = Selection { .. };
     transition {
         graph.count > graph.rows.length || !enqueue(@mutable selection, root, graph.count) -> false,
-        !visit(@mutable selection, graph, 0) || !seals_outside(@selection, evidence, 0) -> false,
+        !visit(@mutable selection, graph, 0) || !seals_outside(@selection, graph.count, evidence, 0) -> false,
         _ -> {
             graph.has_entry_requirements = false;
             compact(graph, @selection, 0, 0, 0);
@@ -623,6 +628,7 @@ public machine select_closure(
     // selected body that depends on an unchecked evidence seal.
     machine seals_outside(
         selection: @Selection,
+        machine_count: u64,
         evidence: @[|prefix|::IdentitySlot],
         index: u64
     ) -> bool
@@ -634,9 +640,9 @@ public machine select_closure(
             true -> {
                 let owner: u64 = evidence[index].start;
                 transition {
-                    owner > selection.seen.length -> false,
+                    owner > machine_count || owner > selection.seen.length -> false,
                     owner > 0 && selection.seen[owner - 1] -> false,
-                    _ -> seals_outside(selection, evidence, index + 1)
+                    _ -> seals_outside(selection, machine_count, evidence, index + 1)
                 }
             }
         }
@@ -649,11 +655,11 @@ public machine select_closure(
         used: u64,
         owners: u64
     )
-        requires index <= 128, used <= index, owners <= used
-        terminates by 128 - index
+        requires index <= CATALOG_MACHINE_CAPACITY, used <= index, owners <= used
+        terminates by CATALOG_MACHINE_CAPACITY - index
     {
         transition {
-            index >= graph.count || index == 128 -> {
+            index >= graph.count || index == CATALOG_MACHINE_CAPACITY -> {
                 graph.count = used;
                 graph.obligation_owner_count = owners as u32;
             },
@@ -871,7 +877,7 @@ machine plans(
 {
     transition {
         row_index == count -> true,
-        row_index >= 128 -> false,
+        row_index >= CATALOG_MACHINE_CAPACITY -> false,
         _ -> {
             transition count_is(bytes, p, (row_index + 1) as u32) && empty_lists(bytes, p, 3) && byte_is(bytes, p, 1) {
                 true -> plans(bytes, p, count, row_index + 1),
@@ -892,7 +898,7 @@ machine ordinals(
 {
     transition {
         row_index == count -> true,
-        row_index >= 128 -> false,
+        row_index >= CATALOG_MACHINE_CAPACITY -> false,
         _ -> {
             transition count_is(bytes, p, (row_index + 1) as u32) {
                 true -> ordinals(bytes, p, count, row_index + 1),
