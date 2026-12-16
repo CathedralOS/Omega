@@ -124,8 +124,8 @@ pub fn lower_side_table_invocation(
     .map_err(|refusal| {
         vec![
             Diagnostic::error(format!(
-                "compile-time side-table lowering refused ({:?})",
-                refusal.reason
+                "compile-time side-table lowering refused ({:?}: {})",
+                refusal.reason, refusal.detail
             ))
             .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
         ]

@@ -3092,7 +3092,7 @@ impl<'input> SideTableTyper<'input> {
                             self.typed.type_pool.intern(
                                 TypeKind::GenericParam,
                                 canonical_sym.raw(),
-                                0,
+                                active_gp.param_index,
                                 0,
                             )
                         };
@@ -4012,11 +4012,12 @@ impl<'input> SideTableTyper<'input> {
             self.generic_params[entry_idx].param_symbol = Some(resolved_sym);
             resolved_sym
         };
-        Some(
-            self.typed
-                .type_pool
-                .intern(TypeKind::GenericParam, param_sym.raw(), 0, 0),
-        )
+        Some(self.typed.type_pool.intern(
+            TypeKind::GenericParam,
+            param_sym.raw(),
+            self.generic_params[entry_idx].param_index,
+            0,
+        ))
     }
 
     fn type_contracts(
@@ -5644,7 +5645,7 @@ impl<'input> SideTableTyper<'input> {
                             Some(self.typed.type_pool.intern(
                                 TypeKind::GenericParam,
                                 symbol.raw(),
-                                0,
+                                active_param.param_index,
                                 0,
                             ))
                         }
@@ -6449,11 +6450,12 @@ impl<'input> SideTableTyper<'input> {
                     }
                     synthetic
                 };
-                return Some(
-                    self.typed
-                        .type_pool
-                        .intern(TypeKind::GenericParam, param_sym, 0, 0),
-                );
+                return Some(self.typed.type_pool.intern(
+                    TypeKind::GenericParam,
+                    param_sym,
+                    active.param_index,
+                    0,
+                ));
             }
             if let Some(data_sym) = self.lookup_data_symbol_by_name_in(text, span.source_id) {
                 if let Some(app) = &argument.application

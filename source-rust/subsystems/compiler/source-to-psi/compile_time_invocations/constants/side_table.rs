@@ -139,7 +139,45 @@ pub fn prepare_constants_from_side_tables(
         let Some(callee_symbol_id) = callee_symbol else {
             continue;
         };
-        let Some(entry_specialization) = prepared.find_specialization(callee_symbol_id, &[]) else {
+        let entry_specialization =
+            prepared
+                .find_specialization(callee_symbol_id, &[])
+                .or_else(|| {
+                    let explicit_static_args = if !call.machine_arguments.is_empty() {
+                        &call.machine_arguments[..]
+                    } else if call.callee.is_valid()
+                        && let ExpressionNode::Name {
+                            application: Some(application),
+                            ..
+                        } = syntax.expressions.expression(call.callee)
+                    {
+                        &application.arguments[..]
+                    } else {
+                        &[]
+                    };
+                    if explicit_static_args.is_empty() {
+                        return None;
+                    }
+                    let mut matched = None;
+                    for raw_index in 0..prepared.specialization_count() {
+                        let spec_id =
+                            prepared_source::side_table::SpecId::from_zero_based(raw_index);
+                        let Some(header) = prepared.specialization(spec_id) else {
+                            continue;
+                        };
+                        if header.declaration_symbol_id == callee_symbol_id
+                            && prepared.specialization_type_args(spec_id).len()
+                                == explicit_static_args.len()
+                        {
+                            if matched.is_some() {
+                                return None;
+                            }
+                            matched = Some(spec_id);
+                        }
+                    }
+                    matched
+                });
+        let Some(entry_specialization) = entry_specialization else {
             continue;
         };
         let mut scalar_arguments = Vec::new();

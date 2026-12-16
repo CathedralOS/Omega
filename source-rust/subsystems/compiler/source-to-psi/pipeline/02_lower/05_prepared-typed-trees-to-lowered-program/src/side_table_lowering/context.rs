@@ -2460,17 +2460,20 @@ impl<'a> SideTableContext<'a> {
                 }
             }
             TypeKind::GenericParam => {
-                if let Some(&raw_arg) = spec_type_args.get(row.data_second as usize)
-                    && let Some(arg_type) = TypeId::new(raw_arg)
-                {
-                    if let Some(arg_row) = self.typed.type_pool.row(arg_type)
-                        && arg_row.kind == TypeKind::GenericParam
-                        && let Some(witness_id) =
-                            self.active_some_witness_for_param(arg_row.data_second as usize)
-                    {
-                        return Ok(Some(ValueType::record(witness_id)));
+                if let Some(&raw_arg) = spec_type_args.get(row.data_second as usize) {
+                    if (raw_arg & 0xC000_0000) != 0 {
+                        return Ok(None);
                     }
-                    return self.lower_type(machine_id, arg_type, &[]);
+                    if let Some(arg_type) = TypeId::new(raw_arg) {
+                        if let Some(arg_row) = self.typed.type_pool.row(arg_type)
+                            && arg_row.kind == TypeKind::GenericParam
+                            && let Some(witness_id) =
+                                self.active_some_witness_for_param(arg_row.data_second as usize)
+                        {
+                            return Ok(Some(ValueType::record(witness_id)));
+                        }
+                        return self.lower_type(machine_id, arg_type, &[]);
+                    }
                 }
                 if let Some(witness_id) =
                     self.active_some_witness_for_param(row.data_second as usize)
@@ -3388,7 +3391,7 @@ impl<'a> SideTableContext<'a> {
         Ok(record_id)
     }
 
-    fn materialize_data_record(
+    pub(super) fn materialize_data_record(
         &mut self,
         machine_id: MachineId,
         owner_symbol: u32,

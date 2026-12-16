@@ -1230,6 +1230,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 )? {
                     return Ok(());
                 }
+                if self.try_lower_reflection_field_visit(call.expression, out)? {
+                    return Ok(());
+                }
                 let expression = self.lower_expression(call.expression)?;
                 if is_tail && !call.discards_result && self.has_result {
                     let source = expression.source;
@@ -1261,6 +1264,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     is_tail,
                     out,
                 )? {
+                    return Ok(());
+                }
+                if self.try_lower_reflection_field_visit(expr_handle, out)? {
                     return Ok(());
                 }
                 let expression = self.lower_expression(expr_handle)?;
@@ -1329,14 +1335,19 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let arm_count = dispatch.arms.len();
                     for (arm_index, arm) in dispatch.arms.iter().enumerate() {
                         let is_last = arm_index + 1 == arm_count;
-                        let guard = match arm.guard {
-                            TransitionGuardNode::Always => ArmGuard::Always,
+                        let (guard, taken_unconditionally) = match arm.guard {
+                            TransitionGuardNode::Always => (ArmGuard::Always, true),
                             TransitionGuardNode::When(condition) => {
                                 let cond_expr = self.lower_expression(condition)?;
-                                if is_last {
-                                    ArmGuard::Final(cond_expr)
+                                if matches!(cond_expr.kind, ExpressionKind::Boolean(false)) {
+                                    continue;
+                                }
+                                if matches!(cond_expr.kind, ExpressionKind::Boolean(true)) {
+                                    (ArmGuard::Always, true)
+                                } else if is_last {
+                                    (ArmGuard::Final(cond_expr), false)
                                 } else {
-                                    ArmGuard::When(cond_expr)
+                                    (ArmGuard::When(cond_expr), false)
                                 }
                             }
                         };
@@ -1346,6 +1357,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             target,
                             source: SourceOrigin::of(arm.source_span),
                         });
+                        if taken_unconditionally {
+                            break;
+                        }
                     }
                     return Ok(());
                 }
@@ -2152,12 +2166,29 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         } => Some(ValueType::record(base_record_id)),
                         _ => result_type.or(Some(ValueType::record(base_record_id))),
                     };
-                    let view_base = if let StorageShape::FixedArray {
-                        element,
-                        qualification,
-                        ..
-                    } = base_shape
-                    {
+                    let view_element_and_qual = match base_shape {
+                        StorageShape::FixedArray {
+                            element,
+                            qualification,
+                            ..
+                        } => Some((element, qualification)),
+                        StorageShape::ElementView {
+                            element,
+                            qualification,
+                            ..
+                        } if is_place_expression(&base) => Some((element, qualification)),
+                        StorageShape::ByteSequence(_) if is_place_expression(&base) => {
+                            let u8_elem = self.context.intern_scalar_element_record(
+                                ScalarType::Integer(
+                                    IntegerType::new(IntegerSign::Unsigned, 8).expect("u8"),
+                                ),
+                                crate::body::Qualification::NONE,
+                            );
+                            Some((u8_elem, crate::body::Qualification::NONE))
+                        }
+                        _ => None,
+                    };
+                    let view_base = if let Some((element, qualification)) = view_element_and_qual {
                         let view_record = self.context.intern_collection_view_record(
                             element,
                             qualification,
@@ -2618,8 +2649,54 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 })
             }
             ExpressionNode::Binary(binary) => {
+                if matches!(
+                    binary.operator,
+                    BinaryOperator::Equal | BinaryOperator::NotEqual
+                ) && let Some(folded) = self.try_lower_type_equality_binary(
+                    binary.operator,
+                    binary.left,
+                    binary.right,
+                    source,
+                ) {
+                    return Ok(folded);
+                }
                 let mut left = self.lower_expression(binary.left)?;
                 let mut right = self.lower_expression(binary.right)?;
+                if binary.operator == BinaryOperator::Or {
+                    if matches!(left.kind, ExpressionKind::Boolean(true))
+                        || matches!(right.kind, ExpressionKind::Boolean(true))
+                    {
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Boolean(true),
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source,
+                        });
+                    }
+                    if matches!(left.kind, ExpressionKind::Boolean(false)) {
+                        return Ok(right);
+                    }
+                    if matches!(right.kind, ExpressionKind::Boolean(false)) {
+                        return Ok(left);
+                    }
+                } else if binary.operator == BinaryOperator::And {
+                    if matches!(left.kind, ExpressionKind::Boolean(false))
+                        || matches!(right.kind, ExpressionKind::Boolean(false))
+                    {
+                        return Ok(Expression {
+                            call_context: None,
+                            kind: ExpressionKind::Boolean(false),
+                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            source,
+                        });
+                    }
+                    if matches!(left.kind, ExpressionKind::Boolean(true)) {
+                        return Ok(right);
+                    }
+                    if matches!(right.kind, ExpressionKind::Boolean(true)) {
+                        return Ok(left);
+                    }
+                }
                 // When expanding domain predicates (`self <= 10`), untyped integer literals
                 // inherit the peer operand's integer carrier type instead of defaulting to `u64`.
                 if !matches!(
@@ -5692,10 +5769,790 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     source,
                 }))
             }
-            PreparedConstValue::NullaryCase { .. } | PreparedConstValue::EvaluatedRef { .. } => {
-                Ok(None)
+            PreparedConstValue::NullaryCase { .. } => Ok(None),
+            PreparedConstValue::EvaluatedRef { index } => {
+                let Some(expected_ty) = result_type else {
+                    return Ok(None);
+                };
+                let Some(evaluated) = self
+                    .context
+                    .prepared
+                    .evaluated_constants
+                    .get(index as usize)
+                else {
+                    return Ok(None);
+                };
+                match evaluated {
+                    numeric_literals::EvaluatedConstant::Encoded(encoded) => {
+                        Ok(self.decode_encoded_const_expression(encoded, expected_ty, source))
+                    }
+                    _ => Ok(None),
+                }
             }
         }
+    }
+
+    fn split_top_level_commas(input: &str) -> Vec<&str> {
+        let mut parts = Vec::new();
+        let mut depth = 0usize;
+        let mut start = 0usize;
+        for (idx, ch) in input.char_indices() {
+            match ch {
+                '{' | '(' | '[' => depth += 1,
+                '}' | ')' | ']' => depth = depth.saturating_sub(1),
+                ',' if depth == 0 => {
+                    parts.push(&input[start..idx]);
+                    start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+        if start < input.len() {
+            parts.push(&input[start..]);
+        }
+        parts
+    }
+
+    fn decode_encoded_const_expression(
+        &self,
+        encoded: &str,
+        expected_ty: ValueType,
+        source: SourceOrigin,
+    ) -> Option<Expression> {
+        if let Some(rest) = encoded.strip_prefix("b:") {
+            let flag = match rest {
+                "true" => true,
+                "false" => false,
+                _ => return None,
+            };
+            return Some(Expression {
+                call_context: None,
+                kind: ExpressionKind::Boolean(flag),
+                result: Some(ValueType::plain(ScalarType::Boolean)),
+                source,
+            });
+        }
+        if let Some(rest) = encoded.strip_prefix("i:") {
+            let signed_val = rest.parse::<i128>().ok()?;
+            let int_val = match expected_ty.scalar().and_then(|s| s.as_integer()) {
+                Some(int_ty) if int_ty.sign() == IntegerSign::Unsigned => {
+                    IntegerValue::Unsigned(u128::try_from(signed_val).ok()?)
+                }
+                _ => IntegerValue::Signed(signed_val),
+            };
+            return Some(Expression {
+                call_context: None,
+                kind: ExpressionKind::Integer(int_val),
+                result: Some(expected_ty),
+                source,
+            });
+        }
+        if let Some(rest) = encoded.strip_prefix("string:") {
+            return Some(Expression {
+                call_context: None,
+                kind: ExpressionKind::ByteLiteral(rest.as_bytes().to_vec()),
+                result: Some(expected_ty),
+                source,
+            });
+        }
+        if let Some(rest) = encoded.strip_prefix("record:") {
+            let open = rest.find('{')?;
+            let body = rest.get(open + 1..rest.len().checked_sub(1)?)?;
+            let ValueType::Record(record_id, _, _) = expected_ty else {
+                return None;
+            };
+            let record_fields: Vec<(String, ValueType)> =
+                match &self.context.records.get(record_id)?.shape {
+                    StorageShape::Record(fields) => fields
+                        .iter()
+                        .map(|f| (f.identity.clone(), f.value_type))
+                        .collect(),
+                    _ => return None,
+                };
+            let mut lowered_fields = Vec::with_capacity(record_fields.len());
+            if !body.is_empty() {
+                for (pos, entry) in Self::split_top_level_commas(body).into_iter().enumerate() {
+                    let eq = entry.find('=')?;
+                    let fname = &entry[..eq];
+                    let fval = &entry[eq + 1..];
+                    let field_index = record_fields
+                        .iter()
+                        .position(|(name, _)| name == fname)
+                        .unwrap_or(pos);
+                    let (_, fty) = record_fields.get(field_index)?;
+                    let expr = self.decode_encoded_const_expression(fval, *fty, source)?;
+                    lowered_fields.push((field_index, expr));
+                }
+            }
+            return Some(Expression {
+                call_context: None,
+                kind: ExpressionKind::Record {
+                    mutable_omission: None,
+                    package_witnesses: Vec::new(),
+                    erased: Vec::new(),
+                    fields: lowered_fields,
+                },
+                result: Some(expected_ty),
+                source,
+            });
+        }
+        if let Some(rest) = encoded.strip_prefix("array:[")
+            && let Some(body) = rest.strip_suffix(']')
+        {
+            let ValueType::Record(record_id, _, _) = expected_ty else {
+                return None;
+            };
+            let elem_ty = element_value_type_for_record(
+                self.context,
+                record_id,
+                crate::body::Qualification::NONE,
+            )?;
+            let mut elements = Vec::new();
+            if !body.is_empty() {
+                for entry in Self::split_top_level_commas(body) {
+                    elements.push(self.decode_encoded_const_expression(entry, elem_ty, source)?);
+                }
+            }
+            return Some(Expression {
+                call_context: None,
+                kind: ExpressionKind::Array { elements },
+                result: Some(expected_ty),
+                source,
+            });
+        }
+        None
+    }
+
+    fn resolve_type_operand_for_equality(
+        &self,
+        handle: ExpressionHandle,
+    ) -> Option<(TypeId, bool)> {
+        match self.context.syntax.expressions.expression(handle) {
+            ExpressionNode::TypeExpression(type_ref) => {
+                let raw = self.context.type_reference_type(*type_ref)?;
+                Some((
+                    substitute_generic_param_type(self.context, raw, self.spec_type_args),
+                    true,
+                ))
+            }
+            ExpressionNode::Name { members, .. } => {
+                let idents = self
+                    .context
+                    .syntax
+                    .expressions
+                    .identifier_path_members(*members);
+                if idents.len() == 1 {
+                    let name = idents[0].as_str(self.context.syntax);
+                    let param_names = self.effective_type_parameter_names();
+                    if let Some(ordinal) = param_names.iter().position(|&p| p == name)
+                        && let Some(&raw_arg) = self.spec_type_args.get(ordinal)
+                        && (raw_arg & 0xC000_0000) == 0
+                        && let Some(bound_ty) = TypeId::new(raw_arg)
+                    {
+                        return Some((bound_ty, true));
+                    }
+                    let primitive = match name {
+                        "bool" => Some(TypeId::BOOL),
+                        "i8" => Some(TypeId::I8),
+                        "i16" => Some(TypeId::I16),
+                        "i32" => Some(TypeId::I32),
+                        "i64" => Some(TypeId::I64),
+                        "u8" => Some(TypeId::U8),
+                        "u16" => Some(TypeId::U16),
+                        "u32" => Some(TypeId::U32),
+                        "u64" => Some(TypeId::U64),
+                        "f32" => Some(TypeId::F32),
+                        "f64" => Some(TypeId::F64),
+                        "address" => Some(TypeId::ADDRESS),
+                        _ => None,
+                    };
+                    if let Some(prim_ty) = primitive {
+                        return Some((prim_ty, false));
+                    }
+                }
+                if let Some(last) = idents.last() {
+                    let raw_name = last.as_str(self.context.syntax);
+                    let leaf_name = raw_name
+                        .rsplit_once("::")
+                        .map_or(raw_name, |(_, tail)| tail);
+                    if let Some(data_sym) =
+                        self.context
+                            .syntax
+                            .roots
+                            .items
+                            .iter()
+                            .find_map(|&item_handle| {
+                                let syntax_trees::item::Item::Data(data) =
+                                    self.context.syntax.items.item(item_handle)
+                                else {
+                                    return None;
+                                };
+                                (data.name.as_str(self.context.syntax) == leaf_name).then(|| {
+                                    self.context
+                                        .resolved
+                                        .item_symbol(self.context.dense_index, item_handle)
+                                        .map(|s| s.raw())
+                                })?
+                            })
+                    {
+                        for (slot, row) in self.context.typed.type_pool.rows.iter().enumerate() {
+                            if matches!(
+                                row.kind,
+                                typed_trees::side_table::TypeKind::Data
+                                    | typed_trees::side_table::TypeKind::GenericInstance
+                            ) && row.data_first == data_sym
+                            {
+                                return Some((TypeId::from_zero_based(slot), true));
+                            }
+                        }
+                    }
+                }
+                if let Some(raw) = self
+                    .context
+                    .effective_expression_type(self.active_spec, handle)
+                {
+                    return Some((
+                        substitute_generic_param_type(self.context, raw, self.spec_type_args),
+                        false,
+                    ));
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn try_lower_type_equality_binary(
+        &self,
+        operator: BinaryOperator,
+        left: ExpressionHandle,
+        right: ExpressionHandle,
+        source: SourceOrigin,
+    ) -> Option<Expression> {
+        if self.spec_type_args.is_empty() {
+            return None;
+        }
+        let (left_ty, left_is_type) = self.resolve_type_operand_for_equality(left)?;
+        let (right_ty, right_is_type) = self.resolve_type_operand_for_equality(right)?;
+        if !left_is_type && !right_is_type {
+            return None;
+        }
+        let equal = left_ty == right_ty;
+        let holds = match operator {
+            BinaryOperator::Equal => equal,
+            BinaryOperator::NotEqual => !equal,
+            _ => return None,
+        };
+        Some(Expression {
+            call_context: None,
+            kind: ExpressionKind::Boolean(holds),
+            result: Some(ValueType::plain(ScalarType::Boolean)),
+            source,
+        })
+    }
+
+    fn try_lower_reflection_field_visit(
+        &mut self,
+        expr_handle: ExpressionHandle,
+        out: &mut Vec<Statement>,
+    ) -> Checked<bool> {
+        let ExpressionNode::Call(ref call) =
+            *self.context.syntax.expressions.expression(expr_handle)
+        else {
+            return Ok(false);
+        };
+        let ExpressionNode::Name {
+            members,
+            ref application,
+            ..
+        } = *self.context.syntax.expressions.expression(call.callee)
+        else {
+            return Ok(false);
+        };
+        let Some(last_member) = self
+            .context
+            .syntax
+            .expressions
+            .identifier_path_members(members)
+            .last()
+        else {
+            return Ok(false);
+        };
+        let raw_prim = last_member.as_str(self.context.syntax);
+        let primitive_name = raw_prim
+            .rsplit_once("::")
+            .map_or(raw_prim, |(_, tail)| tail);
+        let (include_erased, runtime_value_access) = match primitive_name {
+            "inspect_record_fields" => (true, None),
+            "visit_runtime_fields" => (false, Some(language_core::ReferenceAccess::Shared)),
+            "visit_runtime_fields_mut" => (false, Some(language_core::ReferenceAccess::Mutable)),
+            _ => return Ok(false),
+        };
+        let static_args: &[syntax_trees::expression::StaticMachineArgument] =
+            if !call.machine_arguments.is_empty() {
+                &call.machine_arguments
+            } else if let Some(app) = application.as_deref() {
+                &app.arguments
+            } else {
+                &[]
+            };
+        if static_args.len() < 2 {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call(
+                    "reflection field visitation requires <Subject, Visitor> static arguments",
+                ),
+            ));
+        }
+        let subject_arg = &static_args[0];
+        let visitor_arg = &static_args[1];
+        let subject_name = subject_arg
+            .path
+            .last()
+            .map(|ident| {
+                let raw = ident.as_str(self.context.syntax);
+                raw.rsplit_once("::")
+                    .map_or(raw, |(_, tail)| tail)
+                    .to_owned()
+            })
+            .or_else(|| {
+                if subject_arg.type_reference.is_valid() {
+                    match self
+                        .context
+                        .syntax
+                        .type_references
+                        .type_reference(subject_arg.type_reference)
+                    {
+                        syntax_trees::types::TypeReferenceNode::Named(ident) => {
+                            Some(ident.as_str(self.context.syntax).to_owned())
+                        }
+                        syntax_trees::types::TypeReferenceNode::Generic { base_name, .. } => {
+                            Some(base_name.as_str(self.context.syntax).to_owned())
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| {
+                refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("reflection field visitation subject must name a record type"),
+                )
+            })?;
+        let visitor_name = visitor_arg
+            .path
+            .last()
+            .map(|ident| {
+                let raw = ident.as_str(self.context.syntax);
+                raw.rsplit_once("::")
+                    .map_or(raw, |(_, tail)| tail)
+                    .to_owned()
+            })
+            .ok_or_else(|| {
+                refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("reflection field visitation visitor must name a machine"),
+                )
+            })?;
+
+        // Resolve Subject DataDefinition (must be a product record, not a sum type).
+        let subject_item = self
+            .context
+            .syntax
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find(|&item_handle| {
+                matches!(
+                    self.context.syntax.items.item(item_handle),
+                    syntax_trees::item::Item::Data(data)
+                        if data.name.as_str(self.context.syntax) == subject_name
+                )
+            })
+            .ok_or_else(|| {
+                refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("reflection field visitation subject data definition not found"),
+                )
+            })?;
+        let syntax_trees::item::Item::Data(subject_def) =
+            self.context.syntax.items.item(subject_item)
+        else {
+            unreachable!()
+        };
+        let subject_members = self.context.syntax.items.data_members(subject_def.members);
+        if subject_members
+            .iter()
+            .any(|m| matches!(m, syntax_trees::item::DataMember::Variant(_)))
+        {
+            return Err(refuse(
+                self.machine_id,
+                Construct::Machine,
+                Unserved::Call("reflection field visitation does not accept sum types"),
+            ));
+        }
+
+        // Resolve FieldInfo record type from reflect.omg.
+        let (field_info_item, field_info_symbol) = self
+            .context
+            .syntax
+            .roots
+            .items
+            .iter()
+            .copied()
+            .find_map(|item_handle| {
+                let syntax_trees::item::Item::Data(data) =
+                    self.context.syntax.items.item(item_handle)
+                else {
+                    return None;
+                };
+                if data.name.as_str(self.context.syntax) == "FieldInfo" {
+                    let sym = self
+                        .context
+                        .resolved
+                        .item_symbol(self.context.dense_index, item_handle)
+                        .map(|s| s.raw())
+                        .unwrap_or(0);
+                    Some((item_handle, sym))
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| {
+                refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("reflection FieldInfo definition not found"),
+                )
+            })?;
+        let syntax_trees::item::Item::Data(field_info_def) =
+            self.context.syntax.items.item(field_info_item)
+        else {
+            unreachable!()
+        };
+        let field_info_record_id = match self.context.record_for_symbol(field_info_symbol) {
+            Some(existing) => existing,
+            None => self.context.materialize_data_record(
+                self.machine_id,
+                field_info_symbol,
+                field_info_def,
+                &[],
+                None,
+            )?,
+        };
+        let field_info_ty = ValueType::record(field_info_record_id);
+        let str_ty = self
+            .context
+            .lower_type(self.machine_id, TypeId::STR, &[])?
+            .ok_or_else(|| {
+                refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Type("reflection byte slice type unavailable"),
+                )
+            })?;
+        let u64_ty = ValueType::plain(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
+        ));
+        let bool_ty = ValueType::plain(ScalarType::Boolean);
+
+        // Resolve Visitor symbol_id from machine_plans.
+        let visitor_symbol_id = self
+            .context
+            .machine_plans
+            .iter()
+            .find_map(|plan| {
+                let decl = self.context.machine_decl(plan.source)?;
+                if decl.name.as_str(self.context.syntax) == visitor_name {
+                    plan.spec_id
+                        .and_then(|sid| self.context.prepared.specialization(sid))
+                        .map(|spec| spec.declaration_symbol_id)
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| {
+                refuse(
+                    self.machine_id,
+                    Construct::Machine,
+                    Unserved::Call("reflection field visitation visitor machine not found"),
+                )
+            })?;
+
+        // Lower runtime arguments once.
+        let arg_handles: Vec<ExpressionHandle> = self
+            .context
+            .syntax
+            .expressions
+            .expression_handles(call.arguments)
+            .to_vec();
+        let source = self.origin_for_expression(expr_handle);
+        let (value_place_opt, context_expr) = match runtime_value_access {
+            None => {
+                if arg_handles.len() != 1 {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("inspect_record_fields requires exactly 1 runtime argument"),
+                    ));
+                }
+                (None, self.lower_expression(arg_handles[0])?)
+            }
+            Some(_) => {
+                if arg_handles.len() != 2 {
+                    return Err(refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call("visit_runtime_fields requires exactly 2 runtime arguments"),
+                    ));
+                }
+                let raw_val = self.lower_expression(arg_handles[0])?;
+                let val_place = match raw_val.kind {
+                    ExpressionKind::Borrow { place, .. } => *place,
+                    _ => raw_val,
+                };
+                let ctx_expr = self.lower_expression(arg_handles[1])?;
+                (Some(val_place), ctx_expr)
+            }
+        };
+
+        // Snapshot field metadata to avoid holding immutable borrows on self.context during lowering.
+        let mut field_entries: Vec<(usize, usize, String, Option<u64>, bool, TypeId)> = Vec::new();
+        let mut runtime_index = 0usize;
+        for (decl_pos, member) in subject_members.iter().enumerate() {
+            let syntax_trees::item::DataMember::Field(field) = member else {
+                continue;
+            };
+            let is_erased = field.relevance == language_core::BindingRelevance::Erased;
+            let field_ty = self
+                .context
+                .type_reference_type(field.type_reference)
+                .ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Type("reflection subject field missing TypeId"),
+                    )
+                })?;
+            let cur_runtime_index = runtime_index;
+            if !is_erased {
+                runtime_index += 1;
+            }
+            if !include_erased && is_erased {
+                continue;
+            }
+            field_entries.push((
+                decl_pos,
+                cur_runtime_index,
+                field.name.as_str(self.context.syntax).to_owned(),
+                field.identity,
+                is_erased,
+                field_ty,
+            ));
+        }
+
+        let make_bytes = |s: &str| Expression {
+            call_context: None,
+            kind: ExpressionKind::ByteLiteral(s.as_bytes().to_vec()),
+            result: Some(str_ty),
+            source,
+        };
+
+        for (decl_pos, rt_index, field_name, stable_number, is_erased, field_ty) in field_entries {
+            let visitor_machine_id = self
+                .context
+                .prepared
+                .find_specialization(visitor_symbol_id, &[field_ty.raw()])
+                .and_then(|spec_id| self.context.machine_for_spec(spec_id))
+                .or_else(|| {
+                    self.context
+                        .prepared
+                        .find_specialization(visitor_symbol_id, &[])
+                        .and_then(|spec_id| self.context.machine_for_spec(spec_id))
+                })
+                .or_else(|| self.context.machine_for_symbol(visitor_symbol_id))
+                .ok_or_else(|| {
+                    refuse(
+                        self.machine_id,
+                        Construct::Machine,
+                        Unserved::Call(
+                            "reflection visitor specialization not found for field type",
+                        ),
+                    )
+                })?;
+
+            let member_identity = format!("{subject_name}.{field_name}");
+            let field_info_expr = Expression {
+                call_context: None,
+                kind: ExpressionKind::Record {
+                    mutable_omission: None,
+                    package_witnesses: Vec::new(),
+                    erased: Vec::new(),
+                    fields: vec![
+                        (0, make_bytes(&member_identity)),
+                        (1, make_bytes("")),
+                        (2, make_bytes(&subject_name)),
+                        (3, make_bytes(&subject_name)),
+                        (4, make_bytes(&field_name)),
+                        (5, make_bytes("")),
+                        (
+                            6,
+                            Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Integer(IntegerValue::Unsigned(
+                                    decl_pos as u128,
+                                )),
+                                result: Some(u64_ty),
+                                source,
+                            },
+                        ),
+                        (
+                            7,
+                            Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Boolean(stable_number.is_some()),
+                                result: Some(bool_ty),
+                                source,
+                            },
+                        ),
+                        (
+                            8,
+                            Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Boolean(is_erased),
+                                result: Some(bool_ty),
+                                source,
+                            },
+                        ),
+                        (
+                            9,
+                            Expression {
+                                call_context: None,
+                                kind: ExpressionKind::Integer(IntegerValue::Unsigned(u128::from(
+                                    stable_number.unwrap_or(0),
+                                ))),
+                                result: Some(u64_ty),
+                                source,
+                            },
+                        ),
+                        (10, make_bytes("")),
+                    ],
+                },
+                result: Some(field_info_ty),
+                source,
+            };
+
+            let info_slot = self.scope.push_local(
+                field_info_ty,
+                None,
+                format!("__reflect_field_info_{decl_pos}"),
+            );
+            out.push(Statement::Bind {
+                slot: info_slot,
+                value: field_info_expr,
+            });
+            let info_borrow = Expression {
+                call_context: None,
+                kind: ExpressionKind::Borrow {
+                    access: language_core::ReferenceAccess::Shared,
+                    place: Box::new(Expression {
+                        call_context: None,
+                        kind: ExpressionKind::Slot(info_slot),
+                        result: Some(field_info_ty),
+                        source,
+                    }),
+                    home: None,
+                    window: None,
+                },
+                result: Some(field_info_ty),
+                source,
+            };
+
+            let mut call_args = Vec::with_capacity(3);
+            let ctx_arg = if matches!(context_expr.kind, ExpressionKind::Borrow { .. }) {
+                context_expr.clone()
+            } else {
+                Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Borrow {
+                        access: language_core::ReferenceAccess::Mutable,
+                        place: Box::new(context_expr.clone()),
+                        home: None,
+                        window: None,
+                    },
+                    result: context_expr.result,
+                    source,
+                }
+            };
+            call_args.push(ctx_arg);
+            call_args.push(info_borrow);
+
+            if let (Some(val_place), Some(field_access)) =
+                (value_place_opt.as_ref(), runtime_value_access)
+            {
+                let lowered_field_ty = self
+                    .context
+                    .lower_type(self.machine_id, field_ty, self.spec_type_args)?
+                    .ok_or_else(|| {
+                        refuse(
+                            self.machine_id,
+                            Construct::Machine,
+                            Unserved::Type("reflection visited field has unit type"),
+                        )
+                    })?;
+                let field_proj = Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Field {
+                        base: Box::new(val_place.clone()),
+                        field: rt_index,
+                    },
+                    result: Some(lowered_field_ty),
+                    source,
+                };
+                let home = match lowered_field_ty {
+                    ValueType::Scalar(scalar, _) => Some(format!("{scalar:?}")),
+                    _ => None,
+                };
+                call_args.push(Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Borrow {
+                        access: field_access,
+                        place: Box::new(field_proj),
+                        home,
+                        window: None,
+                    },
+                    result: Some(lowered_field_ty),
+                    source,
+                });
+            }
+
+            out.push(Statement::Evaluate {
+                expression: Expression {
+                    call_context: None,
+                    kind: ExpressionKind::Call {
+                        callee: CallTarget::Machine(visitor_machine_id),
+                        required_contract: None,
+                        static_reach_binding: None,
+                        static_reach_arguments: Vec::new(),
+                        forwarded_binders: Vec::new(),
+                        proof_arguments: Vec::new(),
+                        arguments: call_args,
+                        designated: None,
+                    },
+                    result: None,
+                    source,
+                },
+                discards_result: true,
+            });
+        }
+        Ok(true)
     }
 
     fn try_lower_atomic_call(
