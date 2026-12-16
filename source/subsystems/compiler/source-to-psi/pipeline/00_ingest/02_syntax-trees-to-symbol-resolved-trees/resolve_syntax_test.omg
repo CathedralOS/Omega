@@ -1724,3 +1724,121 @@ public machine test_callable_signature_const_and_value_generic_param_types_twins
     _ = |resolver|::resolve_type_reference(source, @tables, @signatures, @parameters, make_handle(2u64), |resolver|::ROOT_SYMBOL, @mutable resolved);
     require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
 }
+
+public machine test_const_generic_conformance_receiver_requirement_calls()
+    satisfies ResolveSyntaxTests::run
+    crashes? Trap
+{
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |resolver|::init_side_table(@mutable resolved);
+
+    let arith_name: u32 = |rside|::intern_name(@mutable resolved.names, "Arithmetic");
+    let arith_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_TRAIT, |rside|::ROOT_SYMBOL, arith_name, true, 0u32, 0, 0);
+    let combine_name: u32 = |rside|::intern_name(@mutable resolved.names, "combine");
+    let combine_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_STATE, arith_sym, combine_name, true, 0u32, 0, 0);
+    let apply_name: u32 = |rside|::intern_name(@mutable resolved.names, "apply");
+    let apply_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, apply_name, true, 1u32, 0, 0);
+    let ops_name: u32 = |rside|::intern_name(@mutable resolved.names, "Operations");
+    let ops_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, apply_sym, ops_name, false, 0u32, 0, 0);
+    let count_name: u32 = |rside|::intern_name(@mutable resolved.names, "Count");
+    let count_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, apply_sym, count_name, false, 1u32, 0, 0);
+    let u64_sym: u32 = |rside|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, |rside|::lookup_name_id(@resolved.names, "u64"), |rside|::NS_TYPE);
+    require_ok(arith_sym != 0u32 && combine_sym != 0u32 && apply_sym != 0u32 && ops_sym != 0u32 && count_sym != 0u32 && u64_sym != 0u32);
+
+    // "Operations combine missing Count Arithmetic u64"
+    //  0..10      11..18  19..26  27..32 33..43     44..47
+    let source: @[u8] = "Operations combine missing Count Arithmetic u64";
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.text.sources[0].generation = 1u32;
+    mutable signatures: |machines|::MachinePage;
+    signatures.used = 0;
+    mutable parameters: |machines|::ParameterPage;
+    parameters.used = 0;
+
+    tables.type_references.names[0] = make_ident(33u64, 43u64);
+    tables.type_references.names[1] = make_ident(44u64, 47u64);
+    tables.type_references.nodes[0] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0u64, 1u64),.. } };
+    tables.type_references.nodes[1] = |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(1u64, 1u64),.. } };
+    tables.type_references.count = 2u64;
+    resolved.type_syms[0] = arith_sym;
+    resolved.type_syms[1] = u64_sym;
+
+    tables.generics.types[0] = |decl|::TypeParameter {
+        name: make_ident(0u64, 10u64),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(0u64) },
+        ..
+    };
+    tables.generics.types[1] = |decl|::TypeParameter {
+        name: make_ident(27u64, 32u64),
+        kind: |decl|::TypeParameterKind::Const { type_reference: make_handle(1u64) },
+        ..
+    };
+
+    tables.expressions.path_count = 2u32;
+    tables.expressions.path_members[0] = make_ident(0u64, 10u64);
+    tables.expressions.path_members[1] = make_ident(27u64, 32u64);
+    // Node 0: receiver `Operations`
+    tables.expressions.nodes[0] = |exprs|::ExpressionNode::Name {
+        name: make_ident(0u64, 10u64),
+        members: make_span(0u64, 1u64),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    // Node 1: callee `combine`
+    tables.expressions.nodes[1] = |exprs|::ExpressionNode::Name {
+        name: make_ident(11u64, 18u64),
+        members: |rel|::PageHandleSpan { .. },
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    // Node 2: positive call `Operations::combine()`
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            receiver: make_handle(0u64),
+            callee: make_handle(1u64),
+            target: make_ident(11u64, 18u64),
+            target_is_static: true,
+            ..
+        }
+    };
+    // Node 3: negative twin 1 `Operations::missing()`
+    tables.expressions.nodes[3] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            receiver: make_handle(0u64),
+            callee: make_handle(1u64),
+            target: make_ident(19u64, 26u64),
+            target_is_static: true,
+            ..
+        }
+    };
+    // Node 4: receiver `Count` (const u64, not a trait!)
+    tables.expressions.nodes[4] = |exprs|::ExpressionNode::Name {
+        name: make_ident(27u64, 32u64),
+        members: make_span(1u64, 1u64),
+        application: |exprs|::StaticSymbolApplication { .. }
+    };
+    // Node 5: negative twin 2 `Count::combine()`
+    tables.expressions.nodes[5] = |exprs|::ExpressionNode::Call {
+        value: |exprs|::TableCallExpression {
+            receiver: make_handle(4u64),
+            callee: make_handle(1u64),
+            target: make_ident(11u64, 18u64),
+            target_is_static: true,
+            ..
+        }
+    };
+    tables.expressions.count = 6u64;
+
+    // Positive: `Operations::combine()` resolves call to `Arithmetic::combine` and receiver to `Operations`.
+    let ok_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(2u64), apply_sym, @mutable resolved);
+    require_ok(|resolver|::is_ok(@resolved) && ok_sym == combine_sym);
+    require_ok(resolved.expr_syms[0] == ops_sym && resolved.expr_syms[1] == combine_sym && resolved.expr_syms[2] == combine_sym);
+
+    // Negative twin 1: `Operations::missing()` refuses with `REFUSAL_UNDECLARED_IDENTIFIER`.
+    _ = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(3u64), apply_sym, @mutable resolved);
+    require_ok(!|resolver|::is_ok(@resolved) && resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_IDENTIFIER);
+
+    // Negative twin 2: non-trait `const Count: u64` receiver `Count::combine()` must not resolve to `Arithmetic::combine`.
+    resolved.refusal.kind = |resolver|::REFUSAL_NONE;
+    let non_trait_sym: u32 = |resolver|::resolve_expression(source, @tables, @signatures, @parameters, make_handle(5u64), apply_sym, @mutable resolved);
+    require_ok(non_trait_sym != combine_sym);
+}
