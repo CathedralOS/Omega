@@ -431,3 +431,61 @@ public machine test_phase_psi_and_post_terminal_projections(
         }
     }
 }
+
+// The inventory audit checks the declared masks against Rust. Exercise the
+// executable dispatch separately so a wrong lookup cannot hide behind them.
+public machine test_every_rule_phase_projection(
+    bufs: @mutable OptSelTestBufs
+)
+    satisfies OptSelTests::run
+    crashes? Trap
+{
+    require_true(|cat|::OPT_COUNT == bufs.tags.length && |cat|::OPT_COUNT == 69u64);
+    check_rule(1u8);
+
+    machine check_rule(
+        tag: u8
+    )
+        requires tag >= 1u8 && tag <= 70u8
+        crashes? Trap
+        terminates by 70u8 - tag
+    {
+        transition tag <= 69u8 {
+            false -> {},
+            true -> {
+                let bit: u128 = 1u128 <<% (tag as u128);
+                require_true(|cat|::opt_bit(tag) == bit);
+                let single: |sel|::OptimizationSelections = |sel|::OptimizationSelections { mask: bit };
+                let phase: u8 = |cat|::opt_execution_phase(tag);
+                check_phase(single, phase, |cat|::OPT_PHASE_PSI, |cat|::OPT_PHASE_MASK_PSI);
+                check_phase(single, phase, |cat|::OPT_PHASE_TARGET_OPERATIONS, |cat|::OPT_PHASE_MASK_TARGET_OPERATIONS);
+                check_phase(single, phase, |cat|::OPT_PHASE_SELECTED_LOWERING, |cat|::OPT_PHASE_MASK_SELECTED_LOWERING);
+                check_phase(single, phase, |cat|::OPT_PHASE_PRE_ALLOCATION, |cat|::OPT_PHASE_MASK_PRE_ALLOCATION);
+                check_phase(single, phase, |cat|::OPT_PHASE_ALLOCATION_RECOVERY, |cat|::OPT_PHASE_MASK_ALLOCATION_RECOVERY);
+                check_phase(single, phase, |cat|::OPT_PHASE_POST_ALLOCATION_MACHINE, |cat|::OPT_PHASE_MASK_POST_ALLOCATION_MACHINE);
+                check_phase(single, phase, |cat|::OPT_PHASE_FUNCTION_RELATIVE_LAYOUT, |cat|::OPT_PHASE_MASK_FUNCTION_RELATIVE_LAYOUT);
+                let psi_tag: u8 = |cat|::opt_psi_tag(tag);
+                let projected: u16 = |sel|::opt_selections_psi_mask(single);
+                match psi_tag >= 1u8 && psi_tag <= 9u8 {
+                    true -> require_true(phase == |cat|::OPT_PHASE_PSI && projected == |psi|::psi_opt_bit(psi_tag)),
+                    false -> require_true(phase != |cat|::OPT_PHASE_PSI && psi_tag == 0u8 && projected == 0u16)
+                };
+                check_rule(tag + 1u8)
+            }
+        }
+    }
+
+    machine check_phase(
+        single: |sel|::OptimizationSelections,
+        actual_phase: u8,
+        requested_phase: u8,
+        audited_mask: u128
+    )
+        crashes? Trap
+    {
+        let expected: u128 = single.mask & audited_mask;
+        let projected: |sel|::OptimizationSelections = |sel|::opt_selections_for_phase(single, requested_phase);
+        require_true((actual_phase == requested_phase) == (expected != 0u128));
+        require_true(projected.mask == expected);
+    }
+}
