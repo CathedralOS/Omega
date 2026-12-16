@@ -147,10 +147,36 @@ public machine push_machine_name(
             },
             depth > 0 && resolved.symbol_kind[slot] != |resolved_table|::KIND_MACHINE -> Name { .. },
             _ -> {
-                let outer: Name = push_name(resolved, symbol, "root::", input);
+                let outer: Name = outer_name(resolved, symbol, resolved.symbol_parent[slot], input);
                 transition outer.len == 0 {
                     true -> outer,
                     false -> append(resolved, @path[..depth], outer.start, input)
+                }
+            }
+        }
+    }
+
+    machine outer_name(
+        resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+        symbol: u32,
+        owner: u32,
+        input: @mutable |canonical_publish|::CanonicalPublishInput
+    ) -> Name {
+        let slot: u64 = (owner as u64) -| 1;
+        transition {
+            owner > resolved.symbol_count || slot >= resolved.module_filename.length -> Name { .. },
+            owner == 0 || resolved.module_filename[slot] == 0 -> push_name(resolved, symbol, "root::", input),
+            _ -> {
+                let file: Name = push_interned(resolved, resolved.module_filename[slot], "", input);
+                transition file.len == 0 {
+                    true -> file,
+                    false -> {
+                        let tail: Name = push_name(resolved, symbol, "::", input);
+                        transition tail.len == 0 {
+                            true -> tail,
+                            false -> Name { start: file.start, len: input.name_len -| file.start, .. }
+                        }
+                    }
                 }
             }
         }
@@ -187,25 +213,32 @@ public machine push_name(
     let id: u64 = symbol as u64;
     transition {
         id == 0 || id > resolved.symbol_name.length || symbol > resolved.symbol_count -> Name { .. },
-        _ -> {
-            let name: u64 = resolved.symbol_name[id - 1] as u64;
-            let index: u64 = name -| 1;
-            transition name != 0 && index < |resolved_table|::MAX_NAMES {
+        _ -> push_interned(resolved, resolved.symbol_name[id - 1], prefix, input)
+    }
+}
+
+machine push_interned(
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    name_id: u32,
+    prefix: @[u8],
+    input: @mutable |canonical_publish|::CanonicalPublishInput
+) -> Name {
+    let name: u64 = name_id as u64;
+    let index: u64 = name -| 1;
+    transition name != 0 && name_id <= resolved.names.count && index < |resolved_table|::MAX_NAMES {
+        false -> Name { .. },
+        true -> {
+            let first: u64 = resolved.names.starts[index] as u64;
+            let count: u64 = resolved.names.lengths[index] as u64;
+            let end: u64 = first + count;
+            transition first < end && end <= (resolved.names.byte_len as u64) && end <= resolved.names.bytes.length {
                 false -> Name { .. },
                 true -> {
-                    let first: u64 = resolved.names.starts[index] as u64;
-                    let count: u64 = resolved.names.lengths[index] as u64;
-                    let end: u64 = first + count;
-                    transition first < end && end <= resolved.names.bytes.length {
-                        false -> Name { .. },
-                        true -> {
-                            let start: u64 = |canonical_publish|::push_name_bytes(input, prefix);
-                            let tail: u64 = |canonical_publish|::push_name_bytes(input, @resolved.names.bytes[first..end]);
-                            transition start >= |canonical_publish|::CANONICAL_MAX_NAMES || tail >= |canonical_publish|::CANONICAL_MAX_NAMES {
-                                true -> Name { full: true, .. },
-                                false -> Name { start: start, len: input.name_len -| start, .. }
-                            }
-                        }
+                    let start: u64 = |canonical_publish|::push_name_bytes(input, prefix);
+                    let tail: u64 = |canonical_publish|::push_name_bytes(input, @resolved.names.bytes[first..end]);
+                    transition start >= |canonical_publish|::CANONICAL_MAX_NAMES || tail >= |canonical_publish|::CANONICAL_MAX_NAMES {
+                        true -> Name { full: true, .. },
+                        false -> Name { start: start, len: input.name_len -| start, .. }
                     }
                 }
             }

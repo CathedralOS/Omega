@@ -972,6 +972,66 @@ public machine resolve_imported_with_entry(
         }
     }
 
+    // Standalone Product paths live in the shared byte pool, including
+    // the entry path. An import spelling is local to its importer.
+    machine retain_filenames(
+        bytes: @[u8],
+        entry_file: |custody|::SourceFile,
+        pages: @[|batch|::ParsedSource],
+        bindings: @[ResolvedPage],
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        seen: @mutable [bool],
+        index: u64
+    ) -> ModuleResult
+        requires index <= pages.length && pages.length <= bindings.length
+        terminates by pages.length - index
+    {
+        transition {
+            index == pages.length -> retain_filename(bytes, entry_file, |rside|::ROOT_SYMBOL, resolved, seen, 0),
+            bindings[index].module_scope == |rside|::SYMBOL_NONE || !|file_inputs|::file_visibility(entry_file, pages[index].file, bytes).same_instance ->
+                retain_filenames(bytes, entry_file, pages, bindings, resolved, seen, index + 1),
+            _ -> {
+                let saved: ModuleResult = retain_filename(bytes, pages[index].file, bindings[index].module_scope, resolved, seen, index);
+                transition saved in ModuleResult::Complete {
+                    true -> retain_filenames(bytes, entry_file, pages, bindings, resolved, seen, index + 1),
+                    false -> saved
+                }
+            }
+        }
+    }
+
+    machine retain_filename(
+        bytes: @[u8],
+        file: |custody|::SourceFile,
+        owner: u32,
+        resolved: @mutable |rside|::ResolvedSyntaxSideTable,
+        seen: @mutable [bool],
+        index: u64
+    ) -> ModuleResult {
+        mutable path: [u8; 8192];
+        mutable starts: [u64; 4096];
+        mutable lengths: [u64; 4096];
+        let name: |custody|::LogicalFilenameResult = |custody|::logical_filename(file, bytes, @mutable path[..], @mutable starts[..], @mutable lengths[..]);
+        transition {
+            name.status == |custody|::CUSTODY_ERR_CAPACITY || name.written > path.length -> ModuleResult::Capacity,
+            name.status != |custody|::CUSTODY_OK || name.written == 0 || owner == 0 || (owner as u64) > resolved.module_filename.length ->
+                ModuleResult::InvalidPage { index: index },
+            _ -> {
+                let id: u32 = |rside|::intern_name(@mutable resolved.names, @path[..name.written]);
+                let slot: u64 = (id as u64) -| 1;
+                transition {
+                    id == 0 || slot >= seen.length -> ModuleResult::Capacity,
+                    seen[slot] -> ModuleResult::InvalidPage { index: index },
+                    _ -> {
+                        seen[slot] = true;
+                        resolved.module_filename[(owner - 1) as u64] = id;
+                        ModuleResult::Complete
+                    }
+                }
+            }
+        }
+    }
+
     machine register(
         entry: @[u8],
         entry_file: |custody|::SourceFile,
@@ -989,6 +1049,12 @@ public machine resolve_imported_with_entry(
     {
         transition {
             !|rside|::is_ok(resolved) -> ModuleResult::Capacity,
+            i == imports.length && local_entry && entry_file.path.len > 0 -> {
+                // SourceInputs::validate_logical_filenames requires unique
+                // logical names within this Product instance.
+                mutable seen: [bool; |rside|::MAX_NAMES];
+                retain_filenames(bytes, entry_file, pages, bindings, resolved, @mutable seen[..], 0)
+            },
             i == imports.length -> ModuleResult::Complete,
             _ -> {
                 let row: |selected|::SourceImportBinding = imports[i];
