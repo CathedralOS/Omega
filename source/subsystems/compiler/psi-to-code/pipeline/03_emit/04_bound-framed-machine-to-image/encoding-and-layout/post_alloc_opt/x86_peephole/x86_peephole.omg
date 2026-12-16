@@ -2168,3 +2168,396 @@ public machine fuse_carry_window(
 {
     fuse_carry_window_loop(rows, liveness, 0u64, flags_dead, live_gpr_at_end, false)
 }
+
+// =========================================================================
+// #18942 & #18981 VEX SIMD memory classification, GPR read decoding, and
+// vector use-def liveness (`vmovntdq`, `vmovlps`/`vmovhps`, `vmaskmovdqu`).
+// Mirrors `x86_peephole.rs::{vex_simd_mem_op_imm_len, classify_vex_simd_mem,
+// decode_vex_simd_gpr_reads, decode_vex_vec_use_def}`.
+// =========================================================================
+
+public const VEX_IMM_NONE: u8 = 255u8;
+
+public const VEX_MEM_UNKNOWN: u8 = 0u8;
+public const VEX_MEM_NONE_OR_LOAD: u8 = 1u8;
+public const VEX_MEM_STORE_SP: u8 = 2u8;
+public const VEX_MEM_STORE_OTHER: u8 = 3u8;
+
+public data VexMemEffectResult [copy] {
+    effect: u8;
+    sp_offset: i64;
+    sp_size: u8;
+}
+
+public data VexGprReadsResult [copy] {
+    valid: bool;
+    gpr_reads: u16;
+}
+
+public data VexVecUseDefResult [copy] {
+    valid: bool;
+    reads: u16;
+    writes: u16;
+}
+
+machine vex_reg_bit(
+    reg: u8
+) -> u16 {
+    let masked: u16 = (reg & 15u8) as u16;
+    1u16 << masked
+}
+
+machine mem_addr_gpr_reads(
+    addr: MemAddr
+) -> u16 {
+    match addr.mod_bits == 0u8 && addr.rm_low == 5u8 {
+        true -> 0u16,
+        false ->
+            match addr.has_sib {
+                false -> vex_reg_bit((addr.rm_low & 7u8) | ((addr.rex_b & 1u8) << 3u8)),
+                true -> {
+                    let base_low: u8 = addr.sib & 7u8;
+                    let idx_low: u8 = (addr.sib >> 3u8) & 7u8;
+                    let base_mask: u16 = match addr.mod_bits == 0u8 && base_low == 5u8 {
+                        true -> 0u16,
+                        false -> vex_reg_bit(base_low | ((addr.rex_b & 1u8) << 3u8))
+                    };
+                    let idx_mask: u16 = match idx_low == 4u8 && addr.rex_x == 0u8 {
+                        true -> 0u16,
+                        false -> vex_reg_bit(idx_low | ((addr.rex_x & 1u8) << 3u8))
+                    };
+                    base_mask | idx_mask
+                }
+            }
+    }
+}
+
+// Whitelist of VEX SIMD memory-operand opcodes whose `reg` and `vvvv` fields are
+// XMM/YMM registers (never GPRs). Returns required trailing immediate length, or
+// `VEX_IMM_NONE` (`255`). Explicitly excludes `0xf7` (`vmaskmovdqu`) per #18981.
+public machine vex_simd_mem_op_imm_len(
+    map: u8,
+    pp: u8,
+    opcode: u8
+) -> u8 {
+    match map {
+        1u8 -> {
+            let is_move: bool = opcode == 0x10u8 || opcode == 0x11u8 || opcode == 0x12u8 || opcode == 0x13u8 || opcode == 0x16u8 || opcode == 0x17u8
+                || opcode == 0x28u8 || opcode == 0x29u8 || opcode == 0x6eu8 || opcode == 0x6fu8 || opcode == 0x7eu8 || opcode == 0x7fu8 || opcode == 0xd6u8;
+            let is_fp_arith: bool = opcode >= 0x58u8 && opcode <= 0x5fu8;
+            let is_packed_int: bool = pp == 1u8 && ((opcode >= 0x60u8 && opcode <= 0x6du8) || (opcode >= 0x74u8 && opcode <= 0x76u8) || opcode == 0xd4u8
+                || opcode == 0xd5u8 || (opcode >= 0xd8u8 && opcode <= 0xe0u8) || (opcode >= 0xe3u8 && opcode <= 0xebu8) || (opcode >= 0xecu8 && opcode <= 0xefu8)
+                || (opcode >= 0xf4u8 && opcode <= 0xf6u8) || (opcode >= 0xf8u8 && opcode <= 0xfeu8));
+            match is_move || is_fp_arith || is_packed_int {
+                true -> 0u8,
+                false ->
+                    match opcode == 0xc6u8 {
+                        true -> 1u8,
+                        false -> VEX_IMM_NONE
+                    }
+            }
+        },
+        2u8 ->
+            match pp == 1u8 && (opcode == 0x00u8 || opcode == 0x04u8 || opcode == 0x0bu8 || opcode == 0x16u8 || (opcode >= 0x18u8 && opcode <= 0x1au8)
+                    || (opcode >= 0x1cu8 && opcode <= 0x1eu8) || (opcode >= 0x20u8 && opcode <= 0x25u8) || opcode == 0x29u8 || opcode == 0x2bu8
+                    || (opcode >= 0x30u8 && opcode <= 0x35u8) || opcode == 0x36u8 || (opcode >= 0x37u8 && opcode <= 0x40u8) || (opcode >= 0x58u8
+                    && opcode <= 0x5au8) || opcode == 0x78u8 || opcode == 0x79u8) {
+                true -> 0u8,
+                false -> VEX_IMM_NONE
+            },
+        3u8 ->
+            match pp == 1u8 && (opcode == 0x00u8 || opcode == 0x01u8 || opcode == 0x02u8 || opcode == 0x0eu8 || opcode == 0x0fu8 || opcode == 0x18u8
+                    || opcode == 0x19u8 || opcode == 0x38u8 || opcode == 0x39u8 || opcode == 0x46u8) {
+                true -> 1u8,
+                false -> VEX_IMM_NONE
+            },
+        _ -> VEX_IMM_NONE
+    }
+}
+
+machine is_vex_map1_mem_only_or_gpr_reg(
+    map: u8,
+    opcode: u8
+) -> bool {
+    map == 1u8 && (opcode == 0x13u8 || opcode == 0x17u8 || opcode == 0x6eu8 || opcode == 0x7eu8 || opcode == 0xe7u8)
+}
+
+// Classify a recognized VEX SIMD instruction's memory effect (returns `VEX_MEM_UNKNOWN`
+// for unrecognized instructions, `vmaskmovdqu`, or reg-reg `0x13`/`0x17`/`0x6e`/`0x7e`/`0xe7`).
+// Mirrors `x86_peephole.rs::classify_vex_simd_mem` (#18942, #18981).
+public machine classify_vex_simd_mem(
+    bytes: @[u8]
+) -> VexMemEffectResult {
+    let unknown: VexMemEffectResult = VexMemEffectResult { effect: VEX_MEM_UNKNOWN, sp_offset: 0i64, sp_size: 0u8 };
+    let none_or_load: VexMemEffectResult = VexMemEffectResult { effect: VEX_MEM_NONE_OR_LOAD, sp_offset: 0i64, sp_size: 0u8 };
+    let store_other: VexMemEffectResult = VexMemEffectResult { effect: VEX_MEM_STORE_OTHER, sp_offset: 0i64, sp_size: 0u8 };
+    let vp: VexPrefixResult = parse_vex_prefix(bytes);
+    match !vp.valid || vp.vex.modrm_idx >= bytes.length {
+        true -> unknown,
+        false -> {
+            let expected_imm: u8 = vex_simd_mem_op_imm_len(vp.vex.map, vp.vex.pp, vp.vex.opcode);
+            match expected_imm == VEX_IMM_NONE {
+                true -> unknown,
+                false -> {
+                    let modrm: u8 = bytes[vp.vex.modrm_idx];
+                    match (modrm >> 6u8) == 3u8 {
+                        true ->
+                            match is_vex_map1_mem_only_or_gpr_reg(vp.vex.map, vp.vex.opcode) {
+                                true -> unknown,
+                                false ->
+                                    match bytes.length - vp.vex.modrm_idx == 1u64 + (expected_imm as u64) {
+                                        true -> none_or_load,
+                                        false -> unknown
+                                    }
+                            },
+                        false -> {
+                            let parsed: MemAddrResult = parse_mem_addr(bytes, vp.vex.modrm_idx, vp.vex.x, vp.vex.b);
+                            match !parsed.valid || parsed.end_idx > bytes.length || bytes.length - parsed.end_idx != (expected_imm as u64) {
+                                true -> unknown,
+                                false -> {
+                                    let is_store: bool = (vp.vex.map == 1u8 && (vp.vex.opcode == 0x11u8 || vp.vex.opcode == 0x13u8 || vp.vex.opcode == 0x17u8
+                                        || vp.vex.opcode == 0x29u8 || vp.vex.opcode == 0x7fu8 || vp.vex.opcode == 0xd6u8)) || (vp.vex.map == 1u8
+                                        && vp.vex.pp == 1u8 && (vp.vex.opcode == 0x7eu8 || vp.vex.opcode == 0xe7u8)) || (vp.vex.map == 3u8 && (vp.vex.opcode == 0x19u8
+                                        || vp.vex.opcode == 0x39u8));
+                                    match !is_store {
+                                        true -> none_or_load,
+                                        false -> {
+                                            let a: MemAddr = parsed.addr;
+                                            let is_rsp_direct: bool = a.rm_low == 4u8 && a.has_sib && (a.sib & 7u8) == 4u8 && ((a.sib >> 3u8) & 7u8) == 4u8
+                                                && a.rex_b == 0u8 && a.rex_x == 0u8;
+                                            match !is_rsp_direct {
+                                                true -> store_other,
+                                                false -> {
+                                                    let bo: BaseOffsetResult = mem_addr_base_and_offset(a);
+                                                    match !bo.valid {
+                                                        true -> store_other,
+                                                        false -> {
+                                                            let size: u8 = match vp.vex.l == 1u8 {
+                                                                true -> 32u8,
+                                                                false -> 16u8
+                                                            };
+                                                            VexMemEffectResult {
+                                                                effect: VEX_MEM_STORE_SP,
+                                                                sp_offset: bo.offset,
+                                                                sp_size: size
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Conservatively decode GPR reads for recognized VEX SIMD instructions (which never
+// write GPRs). Mirrors `x86_peephole.rs::decode_vex_simd_gpr_reads` (#18942, #18981).
+public machine decode_vex_simd_gpr_reads(
+    bytes: @[u8]
+) -> VexGprReadsResult {
+    let invalid: VexGprReadsResult = VexGprReadsResult { valid: false, gpr_reads: 0u16 };
+    let vp: VexPrefixResult = parse_vex_prefix(bytes);
+    match !vp.valid || vp.vex.modrm_idx >= bytes.length {
+        true -> invalid,
+        false -> {
+            let expected_imm: u8 = vex_simd_mem_op_imm_len(vp.vex.map, vp.vex.pp, vp.vex.opcode);
+            match expected_imm == VEX_IMM_NONE {
+                true -> invalid,
+                false -> {
+                    let modrm: u8 = bytes[vp.vex.modrm_idx];
+                    match (modrm >> 6u8) == 3u8 {
+                        true ->
+                            match is_vex_map1_mem_only_or_gpr_reg(vp.vex.map, vp.vex.opcode) {
+                                true -> invalid,
+                                false ->
+                                    match bytes.length - vp.vex.modrm_idx == 1u64 + (expected_imm as u64) {
+                                        true -> VexGprReadsResult { valid: true, gpr_reads: 0u16 },
+                                        false -> invalid
+                                    }
+                            },
+                        false -> {
+                            let parsed: MemAddrResult = parse_mem_addr(bytes, vp.vex.modrm_idx, vp.vex.x, vp.vex.b);
+                            match !parsed.valid || parsed.end_idx > bytes.length || bytes.length - parsed.end_idx != (expected_imm as u64) {
+                                true -> invalid,
+                                false -> VexGprReadsResult { valid: true, gpr_reads: mem_addr_gpr_reads(parsed.addr) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Conservatively decode `(vec_reads_mask, vec_writes_mask)` for VEX SIMD loads,
+// stores, and ALU ops. Classifies `vmovntdq` (`map 1, pp=1, 0xe7`) and
+// `vmovlps`/`vmovhps` (`0x13`/`0x17`) as memory stores reading `reg` and writing 0,
+// and rejects `vmaskmovdqu` (`0xf7`). Mirrors `x86_peephole.rs::decode_vex_vec_use_def` (#18981).
+public machine decode_vex_vec_use_def(
+    bytes: @[u8]
+) -> VexVecUseDefResult {
+    let invalid: VexVecUseDefResult = VexVecUseDefResult { valid: false, reads: 0u16, writes: 0u16 };
+    let vp: VexPrefixResult = parse_vex_prefix(bytes);
+    match !vp.valid || vp.vex.modrm_idx >= bytes.length {
+        true -> invalid,
+        false -> {
+            let vex: VexPrefix = vp.vex;
+            let modrm: u8 = bytes[vex.modrm_idx];
+            let is_reg: bool = (modrm >> 6u8) == 3u8;
+            let reg: u8 = ((modrm >> 3u8) & 7u8) | ((vex.r & 1u8) << 3u8);
+            let rm_reg: u8 = (modrm & 7u8) | ((vex.b & 1u8) << 3u8);
+            // `vpshufd`/`vpshuflw`/`vpshufhw` (`map 1, 0x70`, imm8).
+            match vex.map == 1u8 && vex.opcode == 0x70u8 && vex.vvvv == 0u8 {
+                true ->
+                    match is_reg {
+                        true ->
+                            match bytes.length - vex.modrm_idx == 2u64 {
+                                true -> VexVecUseDefResult {
+                                        valid: true,
+                                        reads: vex_reg_bit(rm_reg),
+                                        writes: vex_reg_bit(reg)
+                                    },
+                                false -> invalid
+                            },
+                        false -> {
+                            let parsed: MemAddrResult = parse_mem_addr(bytes, vex.modrm_idx, vex.x, vex.b);
+                            match parsed.valid && parsed.end_idx < bytes.length && bytes.length - parsed.end_idx == 1u64 {
+                                true -> VexVecUseDefResult { valid: true, reads: 0u16, writes: vex_reg_bit(reg) },
+                                false -> invalid
+                            }
+                        }
+                    },
+                false ->
+                    // `vpsllw/d/q`, `vpsrlw/d/q`, `vpsraw/d`, `vpslldq/rldq` (`map 1, pp=1, 0x71..=0x73, mod=3, imm8`).
+                    match vex.map == 1u8 && vex.pp == 1u8 && vex.opcode >= 0x71u8 && vex.opcode <= 0x73u8 && is_reg && bytes.length - vex.modrm_idx == 2u64 {
+                        true -> VexVecUseDefResult {
+                                valid: true,
+                                reads: vex_reg_bit(rm_reg),
+                                writes: vex_reg_bit(vex.vvvv)
+                            },
+                        false -> {
+                            let expected_imm: u8 = vex_simd_mem_op_imm_len(vex.map, vex.pp, vex.opcode);
+                            match expected_imm == VEX_IMM_NONE {
+                                true -> invalid,
+                                false -> {
+                                    let len_ok: bool = match is_reg {
+                                        true -> bytes.length - vex.modrm_idx == 1u64 + (expected_imm as u64),
+                                        false -> {
+                                            let parsed: MemAddrResult = parse_mem_addr(bytes, vex.modrm_idx, vex.x, vex.b);
+                                            parsed.valid && parsed.end_idx <= bytes.length && bytes.length - parsed.end_idx == (expected_imm as u64)
+                                        }
+                                    };
+                                    match !len_ok {
+                                        true -> invalid,
+                                        false -> decode_vex_body(vex, is_reg, reg, rm_reg)
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine decode_vex_body(
+        vex: VexPrefix,
+        is_reg: bool,
+        reg: u8,
+        rm_reg: u8
+    ) -> VexVecUseDefResult {
+        let invalid: VexVecUseDefResult = VexVecUseDefResult { valid: false, reads: 0u16, writes: 0u16 };
+        let is_pure_mem_store: bool = !is_reg && ((vex.map == 1u8 && (vex.opcode == 0x11u8 || vex.opcode == 0x13u8 || vex.opcode == 0x17u8 || vex.opcode == 0x29u8
+            || vex.opcode == 0x7fu8 || vex.opcode == 0xd6u8)) || (vex.map == 1u8 && vex.pp == 1u8 && vex.opcode == 0xe7u8));
+        let is_vmovdq_store: bool = vex.map == 1u8 && vex.opcode == 0x7eu8 && vex.pp == 1u8;
+        let is_vextract128: bool = vex.map == 3u8 && (vex.opcode == 0x19u8 || vex.opcode == 0x39u8);
+        let is_vmovd_load: bool = vex.map == 1u8 && vex.opcode == 0x6eu8 && vex.pp == 1u8 && vex.vvvv == 0u8;
+        let is_vmovq_load: bool = vex.map == 1u8 && vex.opcode == 0x7eu8 && vex.pp == 2u8 && vex.vvvv == 0u8;
+        let is_pure_mem_load: bool = !is_reg && vex.map == 1u8 && vex.vvvv == 0u8 && (vex.opcode == 0x10u8 || vex.opcode == 0x28u8 || vex.opcode == 0x6fu8);
+        let is_scalar_merge_10: bool = is_reg && vex.map == 1u8 && vex.opcode == 0x10u8 && (vex.pp == 2u8 || vex.pp == 3u8);
+        let is_scalar_merge_11: bool = is_reg && vex.map == 1u8 && vex.opcode == 0x11u8 && (vex.pp == 2u8 || vex.pp == 3u8);
+        let is_reg_move_rm_to_reg: bool = is_reg && vex.map == 1u8 && vex.vvvv == 0u8 && (((vex.opcode == 0x10u8 || vex.opcode == 0x28u8) && (vex.pp == 0u8
+            || vex.pp == 1u8)) || (vex.opcode == 0x6fu8 && (vex.pp == 1u8 || vex.pp == 2u8)));
+        let is_reg_move_reg_to_rm: bool = is_reg && vex.map == 1u8 && vex.vvvv == 0u8 && (((vex.opcode == 0x11u8 || vex.opcode == 0x29u8) && (vex.pp == 0u8
+            || vex.pp == 1u8)) || (vex.opcode == 0x7fu8 && (vex.pp == 1u8 || vex.pp == 2u8)));
+        let is_vpxor_zero: bool = is_reg && vex.map == 1u8 && vex.opcode == 0xefu8 && vex.pp == 1u8 && vex.vvvv == rm_reg;
+        let is_unary_2op: bool = vex.vvvv == 0u8 && ((vex.map == 2u8 && ((vex.opcode >= 0x1cu8 && vex.opcode <= 0x1eu8) || (vex.opcode >= 0x20u8
+            && vex.opcode <= 0x25u8) || (vex.opcode >= 0x30u8 && vex.opcode <= 0x35u8) || vex.opcode == 0x58u8 || vex.opcode == 0x59u8 || vex.opcode == 0x78u8
+            || vex.opcode == 0x79u8)) || (vex.map == 3u8 && (vex.opcode == 0x00u8 || vex.opcode == 0x01u8)));
+        let is_3op_alu: bool = (vex.map == 1u8 && ((vex.opcode >= 0x58u8 && vex.opcode <= 0x5fu8) || (vex.opcode >= 0x60u8 && vex.opcode <= 0x6du8)
+            || (vex.opcode >= 0x74u8 && vex.opcode <= 0x76u8) || vex.opcode == 0xc6u8 || vex.opcode == 0xd4u8 || vex.opcode == 0xd5u8 || (vex.opcode >= 0xd8u8
+            && vex.opcode <= 0xe0u8) || (vex.opcode >= 0xe3u8 && vex.opcode <= 0xe6u8) || (vex.opcode >= 0xe8u8 && vex.opcode <= 0xefu8) || (vex.opcode >= 0xf4u8
+            && vex.opcode <= 0xf6u8) || (vex.opcode >= 0xf8u8 && vex.opcode <= 0xfeu8))) || (vex.map == 2u8 && (vex.opcode == 0x00u8 || vex.opcode == 0x04u8
+            || vex.opcode == 0x0bu8 || vex.opcode == 0x16u8 || vex.opcode == 0x29u8 || vex.opcode == 0x2bu8 || vex.opcode == 0x36u8 || (vex.opcode >= 0x37u8
+            && vex.opcode <= 0x40u8))) || (vex.map == 3u8 && (vex.opcode == 0x0eu8 || vex.opcode == 0x0fu8 || vex.opcode == 0x18u8 || vex.opcode == 0x38u8
+            || vex.opcode == 0x46u8));
+        transition {
+            is_pure_mem_store || is_vmovdq_store -> VexVecUseDefResult { valid: true, reads: vex_reg_bit(reg), writes: 0u16 },
+            is_vextract128 ->
+                VexVecUseDefResult {
+                    valid: true,
+                    reads: vex_reg_bit(reg),
+                    writes: match is_reg {
+                        true -> vex_reg_bit(rm_reg),
+                        false -> 0u16
+                    }
+                },
+            is_vmovd_load || is_pure_mem_load -> VexVecUseDefResult { valid: true, reads: 0u16, writes: vex_reg_bit(reg) },
+            is_vmovq_load ->
+                VexVecUseDefResult {
+                    valid: true,
+                    reads: match is_reg {
+                        true -> vex_reg_bit(rm_reg),
+                        false -> 0u16
+                    },
+                    writes: vex_reg_bit(reg)
+                },
+            is_scalar_merge_10 -> VexVecUseDefResult {
+                    valid: true,
+                    reads: vex_reg_bit(vex.vvvv) | vex_reg_bit(rm_reg),
+                    writes: vex_reg_bit(reg)
+                },
+            is_scalar_merge_11 -> VexVecUseDefResult {
+                    valid: true,
+                    reads: vex_reg_bit(vex.vvvv) | vex_reg_bit(reg),
+                    writes: vex_reg_bit(rm_reg)
+                },
+            is_reg_move_rm_to_reg -> VexVecUseDefResult {
+                    valid: true,
+                    reads: vex_reg_bit(rm_reg),
+                    writes: vex_reg_bit(reg)
+                },
+            is_reg_move_reg_to_rm -> VexVecUseDefResult {
+                    valid: true,
+                    reads: vex_reg_bit(reg),
+                    writes: vex_reg_bit(rm_reg)
+                },
+            is_vpxor_zero -> VexVecUseDefResult { valid: true, reads: 0u16, writes: vex_reg_bit(reg) },
+            is_unary_2op ->
+                VexVecUseDefResult {
+                    valid: true,
+                    reads: match is_reg {
+                        true -> vex_reg_bit(rm_reg),
+                        false -> 0u16
+                    },
+                    writes: vex_reg_bit(reg)
+                },
+            is_3op_alu ->
+                VexVecUseDefResult {
+                    valid: true,
+                    reads: vex_reg_bit(vex.vvvv) | match is_reg {
+                        true -> vex_reg_bit(rm_reg),
+                        false -> 0u16
+                    },
+                    writes: vex_reg_bit(reg)
+                },
+            _ -> invalid
+        }
+    }
+}

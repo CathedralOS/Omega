@@ -3390,3 +3390,43 @@ public machine test_emitted_block_cost_dependencies_memory_and_barriers()
     let bar: |pdl|::EmittedBlockCost = |pdl|::estimate_x86_block_cost(@bar_bytes[..], @bar_offs[..], @bar_lens[..], 1u64);
     require_true(bar.instructions == 3u64 && bar.critical == 3u64);
 }
+
+// Mirrors `spill_reload.rs` #18942 tests: x86-64 `push rsp` / `cmovcc r, rsp`
+// barrier escapes and multi-word AArch64 extended-register `add/sub r, sp, x` escapes.
+public machine test_barrier_rsp_and_aarch64_extended_sp_escape_detection()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap
+{
+    // 1. x86-64 positive twins: `push rsp` (54), `cmove eax, esp` (0f 44 c4), `cmove rax, rsp` (48 0f 44 c4).
+    let push_rsp: [u8; 1] = [0x54u8];
+    let cmove_eax_esp: [u8; 3] = [0x0fu8, 0x44u8, 0xc4u8];
+    let cmove_rax_rsp: [u8; 4] = [0x48u8, 0x0fu8, 0x44u8, 0xc4u8];
+    require_true(|sr|::x86_64_barrier_escapes_rsp(@push_rsp[..]));
+    require_true(|sr|::x86_64_barrier_escapes_rsp(@cmove_eax_esp[..]));
+    require_true(|sr|::x86_64_barrier_escapes_rsp(@cmove_rax_rsp[..]));
+
+    // 2. x86-64 negative twins: `cmove rax, r12` (REX.B=1 -> reg 12, not rsp), `cmove rax, rbx`, `nop`.
+    let cmove_rax_r12: [u8; 4] = [0x49u8, 0x0fu8, 0x44u8, 0xc4u8];
+    let cmove_rax_rbx: [u8; 4] = [0x48u8, 0x0fu8, 0x44u8, 0xc3u8];
+    let nop_insn: [u8; 1] = [0x90u8];
+    require_true(!|sr|::x86_64_barrier_escapes_rsp(@cmove_rax_r12[..]));
+    require_true(!|sr|::x86_64_barrier_escapes_rsp(@cmove_rax_rbx[..]));
+    require_true(!|sr|::x86_64_barrier_escapes_rsp(@nop_insn[..]));
+
+    // 3. AArch64 extended-register SP escape:
+    //    word 0: `movz x9, #0x20` (`d2800409`) -> safe
+    //    word 1: `add x8, sp, x9, uxtx` (`8b2963e8`, Rn=31, Rd=8) -> escapes!
+    require_true(!|sr|::aarch64_word_escapes_sp_extended(0xd280_0409u32));
+    require_true(|sr|::aarch64_word_escapes_sp_extended(0x8b29_63e8u32));
+    // Negative twins: `add sp, sp, x9, uxtx` (`8b2963ff`, Rd=31) and `add x8, x1, x9, uxtx` (`8b296028`, Rn=1).
+    require_true(!|sr|::aarch64_word_escapes_sp_extended(0x8b29_63ffu32));
+    require_true(!|sr|::aarch64_word_escapes_sp_extended(0x8b29_6028u32));
+
+    // Multi-word row catches escape in word 1; safe 2-word row returns false; malformed 3-byte row fails closed.
+    let multi_escape: [u8; 8] = [0x09u8, 0x04u8, 0x80u8, 0xd2u8, 0xe8u8, 0x63u8, 0x29u8, 0x8bu8];
+    require_true(|sr|::aarch64_row_has_extended_sp_escape(@multi_escape[..]));
+    let multi_safe: [u8; 8] = [0x09u8, 0x04u8, 0x80u8, 0xd2u8, 0xffu8, 0x63u8, 0x29u8, 0x8bu8];
+    require_true(!|sr|::aarch64_row_has_extended_sp_escape(@multi_safe[..]));
+    let malformed: [u8; 3] = [0x09u8, 0x04u8, 0x80u8];
+    require_true(|sr|::aarch64_row_has_extended_sp_escape(@malformed[..]));
+}
