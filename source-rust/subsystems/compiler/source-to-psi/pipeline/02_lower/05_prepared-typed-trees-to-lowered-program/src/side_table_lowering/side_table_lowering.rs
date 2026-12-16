@@ -14,6 +14,7 @@
 
 mod bodies;
 mod context;
+mod contracts;
 mod declarations;
 
 #[cfg(test)]

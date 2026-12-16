@@ -15,7 +15,7 @@ use semantic_vocabulary::{
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::item::{
-    ConformanceMember, DataDefinition, DataMember, Item, ItemHandle, Machine,
+    ConformanceMember, DataDefinition, DataMember, DomainDefinition, Item, ItemHandle, Machine,
 };
 use syntax_trees::statement::StatementHandle;
 use syntax_trees::types::TypeReferenceHandle;
@@ -125,8 +125,8 @@ pub(crate) struct SideTableContext<'a> {
     scalar_element_records: Vec<(ScalarType, StructuralTypeId)>,
     /// Flat lookup from `(MachineSource, Option<SpecId>, state_name)` to state `MachineId`.
     state_machines: Vec<(MachineSource, Option<SpecId>, String, MachineId)>,
-    /// Flat lookup from domain `SymbolId` to declared domain name.
-    domain_names: Vec<(u32, String)>,
+    /// Flat lookup from declared domain `(symbol_id, name, item_handle)`.
+    domain_items: Vec<(u32, String, ItemHandle)>,
     /// Flat lookup from conformance method name to `MachineId` (fallback for method syntax).
     method_machines: Vec<(String, MachineId)>,
     /// Monotonic field ID counter for synthesized records/tuples/generic instances.
@@ -175,7 +175,7 @@ impl<'a> SideTableContext<'a> {
             type_to_record: vec![None; initial_type_capacity],
             scalar_element_records: Vec::new(),
             state_machines: Vec::new(),
-            domain_names: Vec::new(),
+            domain_items: Vec::new(),
             method_machines: Vec::new(),
             next_field_id: 1,
             next_case_id: 1,
@@ -565,29 +565,45 @@ impl<'a> SideTableContext<'a> {
             })
     }
 
-    pub(crate) fn bind_domain_name(&mut self, symbol_id: u32, name: String) {
-        if symbol_id != 0 {
-            self.domain_names.push((symbol_id, name));
-        }
+    pub(crate) fn bind_domain(&mut self, symbol_id: u32, name: String, item_handle: ItemHandle) {
+        self.domain_items.push((symbol_id, name, item_handle));
     }
 
     pub(crate) fn domain_name_for_symbol(&self, symbol_id: u32) -> Option<&str> {
         if symbol_id == 0 {
             return None;
         }
-        self.domain_names
+        self.domain_items
             .iter()
-            .find_map(|(entry_symbol, name)| (*entry_symbol == symbol_id).then_some(name.as_str()))
+            .find_map(|(entry_symbol, name, _)| {
+                (*entry_symbol == symbol_id).then_some(name.as_str())
+            })
+    }
+
+    pub(crate) fn domain_definition_by_name(&self, name: &str) -> Option<&'a DomainDefinition> {
+        let short_target = name.rsplit("::").next().unwrap_or(name);
+        let item_handle = self
+            .domain_items
+            .iter()
+            .find_map(|(_, domain_name, handle)| {
+                let short_entry = domain_name.rsplit("::").next().unwrap_or(domain_name);
+                (domain_name == name || short_entry == short_target).then_some(*handle)
+            })?;
+        match self.syntax.items.item(item_handle) {
+            Item::Domain(definition) => Some(definition),
+            _ => None,
+        }
     }
 
     pub(crate) fn is_declared_domain_name(&self, name: &str) -> bool {
+        let short_target = name.rsplit("::").next().unwrap_or(name);
         matches!(
-            name,
+            short_target,
             "Wrapping" | "Saturating" | "Truncating" | "Checked" | "Exact"
-        ) || self
-            .domain_names
-            .iter()
-            .any(|(_, domain_name)| domain_name == name)
+        ) || self.domain_items.iter().any(|(_, domain_name, _)| {
+            let short_entry = domain_name.rsplit("::").next().unwrap_or(domain_name);
+            domain_name == name || short_entry == short_target
+        })
     }
 
     pub(crate) fn bind_method_machine(&mut self, method_name: String, machine_id: MachineId) {
