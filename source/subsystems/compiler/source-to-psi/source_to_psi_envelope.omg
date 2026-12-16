@@ -582,8 +582,8 @@ machine local_receiver(
     }
 }
 
-// Only a named scalar field on a direct data value. The publisher
-// checks the field against the declared layout and the receiver's place.
+// An arm binding reads the saved subject, which is also checked below.
+// The publisher checks the field against the layout and the active case.
 machine direct_field(
     roots: @|parser|::ParsedRootItems,
     typed: @|tside|::TypedSyntaxSideTable,
@@ -595,7 +595,8 @@ machine direct_field(
             && scalar_value(ty) && id > 0 && id <= roots.tables.expressions.count && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
         false -> false,
         true ->
-            roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Name && |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_DATA
+            (roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::Name || roots.tables.expressions.nodes[id - 1] in |values|::ExpressionNode::SavedSubject)
+                && |tside|::type_kind(@typed.pool, typed.expr_types[id - 1]) == |tside|::TY_KIND_DATA
     }
 }
 
@@ -914,6 +915,32 @@ machine scalar_value(
     type_id == |tside|::TYPE_BOOL || integer_scalar(type_id)
 }
 
+machine supported_capture(
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    saved: |values|::TableSavedSubject
+) -> bool {
+    let original: |rel|::PageHandle = |values|::captured_subject(@roots.tables.expressions, saved.capture, saved.capture.generation);
+    let id: u64 = original.arena_index as u64;
+    let head: u64 = saved.pattern_head.arena_index as u64;
+    transition saved.component == |semantics|::PATTERN_COMPONENT_FIELDS && id > 0 && id <= roots.tables.expressions.count && id <= typed.expr_types.length {
+        false -> false,
+        true -> {
+            let subject: u32 = typed.expr_types[id - 1];
+            transition {
+                head == 0 -> scalar_value(subject),
+                saved.pattern_head.generation != original.generation || head > roots.tables.expressions.count || head > resolved.expr_syms.length -> false,
+                |tside|::type_kind(@typed.pool, subject) == |tside|::TY_KIND_DATA -> {
+                    let symbol: u32 = resolved.expr_syms[head - 1];
+                    symbol != 0 && (symbol == |tside|::type_data_a(@typed.pool, subject) || |tside|::case_matches_subject(typed, symbol, subject))
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
 machine supported_expressions(
     roots: @|parser|::ParsedRootItems,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -963,12 +990,7 @@ machine supported_expressions(
                     index < typed.expr_types.length && (typed.expr_types[index] == |tside|::TYPE_UNIT || scalar_value(typed.expr_types[index])),
                 // The parser keeps a binding template as well as its typed
                 // uses. Check the operand they all read, including unused bindings.
-                |values|::ExpressionNode::SavedSubject { value } -> {
-                    let original: |rel|::PageHandle = |values|::captured_subject(@roots.tables.expressions, value.capture, value.capture.generation);
-                    let id: u64 = original.arena_index as u64;
-                    value.pattern_head.arena_index == 0 && value.component == |semantics|::PATTERN_COMPONENT_FIELDS && id > 0 && id <= typed.expr_types.length
-                        && scalar_value(typed.expr_types[id - 1])
-                },
+                |values|::ExpressionNode::SavedSubject { value } -> supported_capture(roots, resolved, typed, value),
                 |values|::ExpressionNode::Membership { expression } -> supported_membership(resolved, typed, prepared, index, expression),
                 |values|::ExpressionNode::Binary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && supported_boolean_operation(typed, expression))
@@ -980,7 +1002,13 @@ machine supported_expressions(
                 |values|::ExpressionNode::Unary { expression } ->
                     index < typed.expr_types.length && ((typed.expr_types[index] == |tside|::TYPE_BOOL && expression.operator in |values|::UnaryOperator::LogicalNot)
                         || (local_integer(typed, typed.expr_types[index]) && expression.operator in |values|::UnaryOperator::BitwiseNot)),
-                |values|::ExpressionNode::Block { value } -> value.statements.count == 1 && |flow|::ends_in_crash(@roots.tables.statements, value),
+                // A terminal arm can dispatch again on a bound field. The
+                // statement walk checks the nested dispatch and all its arms.
+                |values|::ExpressionNode::Block { value } ->
+                    value.statements.count == 1 && (|flow|::ends_in_crash(@roots.tables.statements, value) || |flow|::ends_in_dispatch(
+                        @roots.tables.statements,
+                        value
+                    )),
                 |values|::ExpressionNode::Integer { .. } -> true,
                 |values|::ExpressionNode::Boolean { .. } -> true,
                 |values|::ExpressionNode::Name { application,.. } -> !|values|::has_application(application),

@@ -1586,6 +1586,44 @@ public machine test_direct_record_and_case_construction()
     require_ok(!(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
 }
 
+public machine test_direct_application_reads_bound_fields()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "data Item [copy] { case Empty; case Count(n: u64); } machine main() crashes? Trap { let x: Item = Item::Count { n: 42 }; let total: u64 = match x { Item::Count { n } -> n, Item::Empty -> 0u64 }; transition total == 42 { true -> {}, false -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let read: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(read.ok && read.written > 0);
+    workspace.verdict.payload_case = zero_value::<[u32; |checked|::MAX_CHECKED_VALUES]>();
+    let unproved: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(!unproved.ok && unproved.written == 0);
+
+    let record: @[u8] = "data Row [copy] { flag: bool; } machine main() crashes? Trap { let row: Row = Row { flag: true }; transition row { Row { flag } -> { transition flag { true -> {}, false -> { crash Trap; } } } } }";
+    require_ok(|envelope|::parse_through_check_text(record, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let bound: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(bound.ok && bound.written > 0);
+    let missing: @[u8] = "data Item { case Empty; case Count(n: u64); } machine main() { let x: Item = Item::Empty; let v: u64 = match x { Item::Empty { n } -> n, _ -> 1u64 }; }";
+    require_ok(!(|envelope|::parse_through_check_text(missing, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
+public machine test_direct_application_dispatches_on_bound_payload()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap
+{
+    mutable workspace: |envelope|::Stage06Workspace;
+    mutable publication: |envelope|::ApplicationPublicationWorkspace;
+    mutable bytes: [u8; 16384];
+    let source: @[u8] = "data Choice [copy] { case Full(value: u64); case Empty; } machine main() crashes? Trap { let row: Choice; transition row { Choice::Full { value } -> { transition value == 0u64 { true -> {}, false -> { crash Trap; } } }, Choice::Empty -> { crash Trap; } } }";
+    require_ok(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    let read: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 2, @workspace, @mutable publication, @mutable bytes[..]);
+    require_ok(read.ok && read.written > 0);
+    let partial: @[u8] = "data Choice [copy] { case Full(value: u64); case Empty; } machine main() { let row: Choice; transition row { Choice::Full { value } -> { transition value == 0u64 { true -> {} } }, Choice::Empty -> {} } }";
+    require_ok(!(|envelope|::parse_through_check_text(partial, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete));
+}
+
 public machine test_defaulted_record_field_access()
     satisfies ResolvePipelineTests::run
     crashes? Trap
