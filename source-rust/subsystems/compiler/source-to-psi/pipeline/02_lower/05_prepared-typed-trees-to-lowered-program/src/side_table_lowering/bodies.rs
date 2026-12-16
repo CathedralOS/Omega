@@ -4208,6 +4208,15 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         .proof_facts(domain_def.facts)
                         .to_vec();
                     if domain_facts.is_empty() {
+                        if domain_def.access_policy.is_none() {
+                            return Err(refuse(
+                                self.machine_id,
+                                Construct::Machine,
+                                Unserved::Expression(
+                                    "nominal domain membership without lowered carrier facts",
+                                ),
+                            ));
+                        }
                         return Ok(Expression {
                             call_context: None,
                             kind: ExpressionKind::Boolean(true),

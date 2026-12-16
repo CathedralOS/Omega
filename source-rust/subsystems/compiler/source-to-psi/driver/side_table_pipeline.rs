@@ -1175,6 +1175,56 @@ pub(crate) fn side_table_request_from_stage_source(
 /// Checks an eligible standalone [`crate::StageSource`] directly through Stages
 /// `02 -> 06` via the additive side-table pipeline (zero `SymbolResolvedTrees`,
 /// zero `TypedTrees`, zero `PreparedTypedTrees`), skipping Stage 07 Psi encoding.
+fn qualify_machine_identities_with_logical_paths(
+    elaboration: &mut Elaboration,
+    syntax: &syntax_trees::SyntaxTrees,
+    files: &crate::source_inputs::SourceMap,
+) {
+    let mut machine_paths: Vec<(&str, String)> = Vec::new();
+    for item in syntax.root_items() {
+        let syntax_trees::item::Item::Machine(machine) = item else {
+            continue;
+        };
+        let name = machine.name.as_str(syntax);
+        let source_id = machine.name.source_span().source_id;
+        let Some(file) = files.get(source_id) else {
+            continue;
+        };
+        let relative = file
+            .path
+            .strip_prefix(&file.package_root)
+            .unwrap_or(&file.path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !relative.is_empty() && !machine_paths.iter().any(|(existing, _)| *existing == name) {
+            machine_paths.push((name, relative));
+        }
+    }
+    if machine_paths.is_empty() {
+        return;
+    }
+    let identities = std::mem::take(&mut elaboration.module.identities);
+    let mut builder = identities.into_builder();
+    for machine in &mut elaboration.module.machines {
+        let Some(declaration) = machine.declaration.as_mut() else {
+            continue;
+        };
+        let Some(current_name) = builder
+            .text(declaration.machine.identity())
+            .map(str::to_owned)
+        else {
+            continue;
+        };
+        if let Some((_, logical_path)) =
+            machine_paths.iter().find(|(name, _)| *name == current_name)
+        {
+            let qualified = builder.intern(&format!("{logical_path}::{current_name}"));
+            declaration.machine = terminal_psi::NominalDeclarationIdentity::new(qualified);
+        }
+    }
+    elaboration.module.identities = builder.build();
+}
+
 pub(crate) fn check_standalone_stage_via_side_tables(
     parsed: &crate::ParsedStageSources,
     product: &crate::compile_product::ProductSourceInputs<'_>,
@@ -1191,9 +1241,14 @@ pub(crate) fn check_standalone_stage_via_side_tables(
     let proof_policy = request.proof_policy;
     let mut stats = FrontendStageStats::default();
 
-    let elaboration = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
+    let mut elaboration = timings.record_scope(stages::RESOLVE_SOURCE, |_| {
         lower_syntax_to_psi_via_side_tables_with_usage(request, Some(&mut stats), declaration_usage)
     })?;
+    qualify_machine_identities_with_logical_paths(
+        &mut elaboration,
+        &parsed.syntax.trees,
+        &parsed.files,
+    );
     let compilation = SideTableLoweredCompilation::from_elaboration(elaboration);
     let (checked, advisories) = timings.record_scope(stages::JUDGE_SOURCE, |_| {
         judge_publication(compilation, optimization, proof_policy)
