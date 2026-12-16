@@ -1083,6 +1083,12 @@ fn lower_from_side_tables_internal(
                 service_id,
             ));
         }
+        let has_authored_invokes = context
+            .machine_plans
+            .iter()
+            .find(|plan| plan.machine_id == machine_id)
+            .and_then(|plan| context.machine_decl(plan.source))
+            .is_some_and(|decl| !decl.invokes.is_empty());
         let mut service_reach = elaboration
             .module
             .machines
@@ -1095,6 +1101,11 @@ fn lower_from_side_tables_internal(
                     {
                         machine.published_synchronous_entries.push(*service_id);
                         machine.published_service_ceiling.push(*service_id);
+                        if has_authored_invokes
+                            && let Some(declared_reach) = machine.declared_service_reach.as_mut()
+                        {
+                            declared_reach.push(*service_id);
+                        }
                     }
                 }
                 if let Some(ref declared) = machine.declared_service_reach {
@@ -1104,6 +1115,10 @@ fn lower_from_side_tables_internal(
                 machine.published_synchronous_entries.dedup();
                 machine.published_service_ceiling.sort_unstable();
                 machine.published_service_ceiling.dedup();
+                if let Some(declared_reach) = machine.declared_service_reach.as_mut() {
+                    declared_reach.sort_unstable();
+                    declared_reach.dedup();
+                }
                 machine.published_service_ceiling.clone()
             })
             .unwrap_or_default();
@@ -1122,6 +1137,118 @@ fn lower_from_side_tables_internal(
             },
         }));
     }
+    // Propagate transitive service reach and synchronous entries into private
+    // non-conformance machines whose `invokes` and `reaches` ceilings are inferred.
+    let inferred_service_machines: Vec<MachineId> = context
+        .machine_plans
+        .iter()
+        .filter_map(|plan| {
+            let matches_item = matches!(plan.source, self::context::MachineSource::Item(_));
+            if !matches_item {
+                return None;
+            }
+            let decl = context.machine_decl(plan.source)?;
+            (!decl.is_public
+                && decl.invokes.is_empty()
+                && decl.service_reaches.is_empty()
+                && decl.service_reach_keyword_source_spans.is_empty())
+            .then_some(plan.machine_id)
+        })
+        .collect();
+    if !inferred_service_machines.is_empty() {
+        let mut call_edges: Vec<(MachineId, MachineId)> = Vec::new();
+        for machine in &elaboration.module.machines {
+            if !inferred_service_machines.contains(&machine.id) {
+                continue;
+            }
+            for block in &machine.blocks {
+                for operation in &block.operations {
+                    if let Some(callee) = operation.kind.direct_callee() {
+                        call_edges.push((machine.id, callee));
+                    }
+                }
+                if let terminal_psi::Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
+                    call_edges.push((machine.id, *callee));
+                }
+            }
+        }
+        loop {
+            let mut changed = false;
+            for &(caller_id, callee_id) in &call_edges {
+                let Some((callee_reach, callee_sync)) = elaboration
+                    .module
+                    .machines
+                    .iter()
+                    .find(|m| m.id == callee_id)
+                    .map(|m| {
+                        (
+                            m.published_service_ceiling.clone(),
+                            m.published_synchronous_entries.clone(),
+                        )
+                    })
+                else {
+                    continue;
+                };
+                if callee_reach.is_empty() && callee_sync.is_empty() {
+                    continue;
+                }
+                if let Some(caller) = elaboration
+                    .module
+                    .machines
+                    .iter_mut()
+                    .find(|m| m.id == caller_id)
+                {
+                    let prev_reach = caller.published_service_ceiling.len();
+                    let prev_sync = caller.published_synchronous_entries.len();
+                    for service_id in &callee_reach {
+                        if !caller.published_service_ceiling.contains(service_id) {
+                            caller.published_service_ceiling.push(*service_id);
+                        }
+                    }
+                    for service_id in &callee_sync {
+                        if !caller.published_synchronous_entries.contains(service_id) {
+                            caller.published_synchronous_entries.push(*service_id);
+                        }
+                    }
+                    if caller.published_service_ceiling.len() != prev_reach
+                        || caller.published_synchronous_entries.len() != prev_sync
+                    {
+                        caller.published_service_ceiling.sort_unstable();
+                        caller.published_synchronous_entries.sort_unstable();
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        for env_slot in &mut machine_envelopes {
+            let Some(env) = env_slot.as_mut() else {
+                continue;
+            };
+            if !inferred_service_machines.contains(&env.machine) {
+                continue;
+            }
+            if let Some(machine) = elaboration
+                .module
+                .machines
+                .iter()
+                .find(|m| m.id == env.machine)
+            {
+                env.envelope.service_reach = machine.published_service_ceiling.clone();
+                for &service_id in &machine.published_synchronous_entries {
+                    let entry = terminal_psi::TerminalCallableInvocation::Service(service_id);
+                    if !env.envelope.invocations.contains(&entry) {
+                        env.envelope.invocations.push(entry);
+                    }
+                }
+                env.envelope.invocations.sort_unstable();
+                env.envelope.invocations.dedup();
+            }
+        }
+    }
+
     // Propagate authored `reaches` ceilings on boundary requirements (e.g.
     // `boundary trait Mark { machine read() -> u64 reaches Mark; }`) onto their
     // published `BoundaryMachineDeclaration` so Stage 06 enforces caller ceilings.

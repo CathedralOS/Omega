@@ -3346,3 +3346,53 @@ fn dimensional_stack_audit_and_voice_period_tracking_twins() {
         );
     }
 }
+
+#[test]
+fn stage05_tail_deref_inferred_service_width_named_const_and_record_const_twins() {
+    let root = repo_root();
+    let library_root = root.join("source").join("library");
+
+    let positive_samples = [
+        "samples/spec/language/callback_result_relation/disjoint_write/main.omg",
+        "samples/spec/language/dynamic_trait_dispatch/target_body/main.omg",
+        "samples/spec/language/indexed_crash_guard/target_body/main.omg",
+        "samples/spec/language/integer_width_positive/positive/main.omg",
+        "samples/spec/language/data_where_standing/predicate_helper/controls/literal/main.omg",
+    ];
+    for rel in positive_samples {
+        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        assert!(
+            res.is_ok(),
+            "positive sample `{rel}` must publish cleanly: {:?}",
+            res.err()
+        );
+    }
+
+    let negative_samples = [
+        "samples/spec/language/callback_result_relation/invalid_same_element_write/main.omg",
+        "samples/spec/language/callback_result_relation/invalid_overwrite/main.omg",
+        "samples/spec/language/indexed_crash_guard/invalid_local/main.omg",
+        "samples/spec/language/unannotated_direct_boundary_call/invalid_local/main.omg",
+        "samples/spec/language/data_where_standing/predicate_helper/invalid_local/main.omg",
+        "samples/spec/language/data_where_standing/predicate_helper/invalid_const_name_window/main.omg",
+    ];
+    for rel in negative_samples {
+        let res = publish_sample_entry_with_imports(&root, rel, &library_root);
+        assert!(
+            res.is_err(),
+            "negative twin `{rel}` must be refused fail-closed"
+        );
+    }
+
+    // Fail-closed negative twin for zero-width integer carrier `u<0>`.
+    let invalid_zero_width = r#"
+machine keep<const N: u64>(x: u<N>) -> u<N> { x }
+machine main() {
+    let v: u<0> = keep::<0>(0u64);
+}
+"#;
+    assert!(
+        publish_additive_portable(invalid_zero_width, false).is_err(),
+        "zero-width fixed integer u<0> must be refused fail-closed"
+    );
+}

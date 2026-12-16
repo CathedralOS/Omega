@@ -2006,13 +2006,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
 
     pub(super) fn lower_expression(&mut self, handle: ExpressionHandle) -> Checked<Expression> {
         let source = self.origin_for_expression(handle);
-        let result_type = self.expression_value_type(handle)?;
+        let node = self.context.syntax.expressions.expression(handle).clone();
+        let result_type = if matches!(node, ExpressionNode::Call(_)) {
+            self.expression_value_type(handle).ok().flatten()
+        } else {
+            self.expression_value_type(handle)?
+        };
 
         // Stage 04 folded constants take priority: zero re-evaluation on the lowering cliff.
         // Skip short-circuiting on `ExpressionNode::Cast` so arithmetic-policy and domain
         // casts (`0i32 as +Wrapping`, `4u64 as +BelowIndex<4>`) always emit their `Requalify`
         // or `Establish` obligation instead of losing qualification to a bare folded literal.
-        let node = self.context.syntax.expressions.expression(handle).clone();
         if !matches!(node, ExpressionNode::Cast(_))
             && let Some(const_value) = self
                 .context
@@ -2566,7 +2570,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     }
                     // 3b. Specialized `const` generic parameter (`machine f<const N: u64>`).
                     if let Some(const_expr) =
-                        self.lookup_const_generic_param(ident_name, result_type, source)
+                        self.lookup_const_generic_param(ident_name, result_type, source)?
                     {
                         return Ok(const_expr);
                     }
@@ -5804,7 +5808,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             if members.len() == 1
                 && let Some(const_expr) =
-                    self.lookup_const_generic_param(root_name, expected_type, source)
+                    self.lookup_const_generic_param(root_name, expected_type, source)?
             {
                 return Ok(const_expr);
             }
@@ -5817,26 +5821,52 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     }
 
     fn lookup_const_generic_param(
-        &self,
+        &mut self,
         ident_name: &str,
         result_type: Option<ValueType>,
         source: SourceOrigin,
-    ) -> Option<Expression> {
+    ) -> Checked<Option<Expression>> {
         let param_names = self.effective_type_parameter_names();
         for (param_name, &raw_arg) in param_names.iter().zip(self.spec_type_args.iter()) {
             if *param_name != ident_name {
                 continue;
             }
-            let raw_bits = if let Some(const_id) =
-                prepared_source::side_table::decode_spec_const_value(raw_arg)
+            if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg)
                 && let Some(cv) = self.context.prepared.const_value(const_id)
             {
-                match cv {
-                    prepared_source::side_table::PreparedConstValue::Uint(v) => v,
-                    prepared_source::side_table::PreparedConstValue::Int(v) => v as u64,
-                    _ => continue,
+                if let Some(expr) = self.lower_prepared_const(cv, result_type, source)? {
+                    return Ok(Some(expr));
                 }
-            } else if let Some(type_id) = TypeId::new(raw_arg)
+                continue;
+            }
+            if (raw_arg & 0xc000_0000) == 0x4000_0000 {
+                let matched_const_value =
+                    self.context
+                        .syntax
+                        .roots
+                        .items
+                        .iter()
+                        .find_map(|&item_handle| {
+                            let syntax_trees::item::Item::Const(const_def) =
+                                self.context.syntax.items.item(item_handle)
+                            else {
+                                return None;
+                            };
+                            let const_name = const_def.name.as_str(self.context.syntax);
+                            let mut hash: u32 = 2_166_136_261;
+                            for byte in const_name.as_bytes() {
+                                hash ^= u32::from(*byte);
+                                hash = hash.wrapping_mul(16_777_619);
+                            }
+                            (((hash & 0x3fff_ffff) | 0x4000_0000) == raw_arg)
+                                .then_some(const_def.value())
+                        });
+                if let Some(const_value_expr) = matched_const_value {
+                    return self.lower_expression(const_value_expr).map(Some);
+                }
+                continue;
+            }
+            let raw_bits = if let Some(type_id) = TypeId::new(raw_arg)
                 && let Some(row) = self.context.typed.type_pool.row(type_id)
                 && row.kind == typed_trees::side_table::TypeKind::ConstInteger
             {
@@ -5845,30 +5875,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 && let Some(val) = self.context.resolve_const_type_arg_u64(type_id)
             {
                 val
-            } else if (raw_arg & 0x4000_0000) == 0 {
-                u64::from(raw_arg)
             } else {
-                continue;
+                u64::from(raw_arg)
             };
-            let int_ty = match result_type.and_then(ValueType::scalar) {
-                Some(ScalarType::Integer(ty)) => ty,
-                _ => IntegerType::new(IntegerSign::Unsigned, 64).ok()?,
+            let Some(int_ty) = (match result_type.and_then(ValueType::scalar) {
+                Some(ScalarType::Integer(ty)) => Some(ty),
+                _ => IntegerType::new(IntegerSign::Unsigned, 64).ok(),
+            }) else {
+                return Ok(None);
             };
             let integer_val = if int_ty.sign() == IntegerSign::Signed {
                 IntegerValue::Signed(i128::from(raw_bits as i64))
             } else {
                 IntegerValue::Unsigned(u128::from(raw_bits))
             };
-            return Some(Expression {
+            return Ok(Some(Expression {
                 call_context: None,
                 kind: ExpressionKind::Integer(integer_val),
                 result: Some(
                     result_type.unwrap_or_else(|| ValueType::plain(ScalarType::Integer(int_ty))),
                 ),
                 source,
-            });
+            }));
         }
-        None
+        Ok(None)
     }
 
     fn lower_prepared_const(
