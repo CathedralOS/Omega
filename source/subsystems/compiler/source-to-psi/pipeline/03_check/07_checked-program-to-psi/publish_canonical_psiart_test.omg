@@ -5376,21 +5376,27 @@ public machine test_publish_registered_group_and_release_its_settings(
     row.names.start = row.builder;
     row.names.count = 2;
     row.operands.source_span.source_id = 7;
-    row.operands.source_span.span.start = 2;
-    row.operands.source_span.span.end = 7;
+    row.operands.source_span.span.start = 40;
+    row.operands.source_span.span.end = 45;
     row.operands.subject.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|suite|::Tests::run");
     row.operands.subject.applied = true;
-    row.operands.subject.written.start = 10;
-    row.operands.subject.written.end = 34;
+    row.operands.subject.written.start = 48;
+    row.operands.subject.written.end = 72;
     row.operands.provider.name = |resolved_table|::intern_name(@mutable typed.selection_names, "|suite|::setup");
-    row.operands.provider.written.start = 36;
-    row.operands.provider.written.end = 50;
+    row.operands.provider.written.start = 74;
+    row.operands.provider.written.end = 88;
     typed.selections[0] = row;
     typed.selections[1] = row;
     typed.selection_count = 2;
     let selected: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "build");
     let builder: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_PARAMETER, selected, "builder");
     require_ok(selected > 0 && (selected as u64) <= typed.sym_types.length && builder > 0 && (builder as u64) <= typed.sym_types.length);
+    require_ok(selected > 0 && (selected as u64) <= resolved.machine_name_spans.length);
+    let caller: u64 = (selected - 1) as u64;
+    resolved.machine_name_spans[caller] = |handles|::SyntaxSourceSpan {
+        source_id: 7,
+        span: |handles|::SyntaxSpan { start: 8, end: 13 }
+    };
     let borrow: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_REFERENCE, plan, |typed_table|::REF_ACCESS_MUTABLE, 0);
     let start: u32 = typed.pool.args_count;
     require_ok(|typed_table|::append_type_arg(@mutable typed.pool, borrow));
@@ -5447,6 +5453,8 @@ public machine test_publish_registered_group_and_release_its_settings(
     require_ok(!local_admission(@bufs.out_bytes[..size], @publication.closed_module.identity, 1, 1));
     require_ok(bufs.workspace.boundaries.requests.entry_id == 1 && bufs.workspace.boundaries.requests.groups.count == 1);
     require_ok(bufs.workspace.boundaries.requests.groups.rows[0].prepare.boundary_id == 1 && bufs.workspace.boundaries.requests.groups.rows[0].registration.boundary_id == 2);
+    let author: |handles|::SyntaxSourceSpan = bufs.workspace.boundaries.requests.groups.rows[0].selecting_machine;
+    require_ok(author.source_id == 7 && author.span.start == 8 && author.span.end == 13);
     require_ok(bufs.workspace.boundaries.requests.groups.rows[0].request.source_span.source_id == 7 && bufs.workspace.boundaries.requests.groups.rows[0].request.subject.applied);
     require_ok(|resolved_table|::name_equals(
         @bufs.workspace.boundaries.requests.groups.names,
@@ -5461,6 +5469,35 @@ public machine test_publish_registered_group_and_release_its_settings(
     require_ok(bufs.workspace.input.struct_op_count == 3 && bufs.workspace.input.struct_ops[2].op_tag == |structural|::OP_RELEASE_REFERENCE);
     require_ok(bufs.workspace.input.struct_ops[2].id_a == bufs.workspace.input.struct_op_results[0].place_id && bufs.workspace.value_places[4].id == 0);
 
+    // The same machine and operation ordinals on another page cannot
+    // authorize a registration. Missing source evidence fails closed.
+    resolved.machine_name_spans[caller].source_id = 8;
+    require_ok(!|canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1,
+        selected,
+        resolved.build_plan,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    ).result.ok);
+    resolved.machine_name_spans[caller] = |handles|::SyntaxSourceSpan { source_id: 7, .. };
+    require_ok(!|canonical_stage07|::publish_build_entry(
+        @resolved,
+        @typed,
+        @program,
+        @verdict,
+        @custody,
+        1,
+        selected,
+        resolved.build_plan,
+        @mutable bufs.workspace,
+        @mutable bufs.out_bytes[..]
+    ).result.ok);
+    resolved.machine_name_spans[caller] = author;
     program.insts[4].selection = 2;
     require_ok(!|canonical_stage07|::publish_build_entry(
         @resolved,
