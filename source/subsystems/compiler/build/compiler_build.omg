@@ -24,6 +24,8 @@ use {build_planning_package_review_provider_review}/provider_closure_and_lifetim
 use {compiler_foundation}/test-selection/selection.omg as roster;
 use {build_registered_tests_observations}/orchestration_contracts.omg as test_orch;
 use {compiler_build_manifest_planner}/manifest_planner.omg;
+use {build_registered_tests_observations}/file_observations.omg as test_files;
+use {compiler_project_build_driver}/test_results.omg as results;
 use {compiler_project_build_driver}/driver.omg as project_build_driver;
 
 public const ROOT_BUILD_READY: u8 = 0u8;
@@ -198,6 +200,10 @@ public machine run_project_build_driver(
     test_selectors: @[|roster|::Selector],
     wasi_private_relative_path: @[u8],
     project_build_request: @|project_build_driver|::ProjectBuildPhaseRequest,
+    group_test_ends: @[u64],
+    test_results: @[|results|::TestResult],
+    observation_bytes: @[u8],
+    observation_files: @[|test_files|::ObservedFileEntry],
     workspace_root_path: @[u8],
     requested_output_rel_path: @[u8],
     candidate_output_abs_path: @[u8],
@@ -215,6 +221,7 @@ public machine run_project_build_driver(
             out_report.providers = |project_build_driver|::ProviderPhaseResult { .. };
             out_report.evaluation = |project_build_driver|::EvaluationPhaseResult { .. };
             out_report.project_build = |project_build_driver|::ProjectBuildPhaseResult { .. };
+            out_report.tests = |results|::Checked { .. };
             out_report.publication = |project_build_driver|::PublicationPhaseResult { .. };
             out_report.status = |project_build_driver|::DRIVER_ERR_BUILD_SCOPE_CUSTODY;
             out_report.failed_phase = |project_build_driver|::PHASE_EVALUATION;
@@ -247,6 +254,10 @@ public machine run_project_build_driver(
                 test_selectors,
                 wasi_private_relative_path,
                 project_build_request,
+                group_test_ends,
+                test_results,
+                observation_bytes,
+                observation_files,
                 workspace_root_path,
                 requested_output_rel_path,
                 candidate_output_abs_path,

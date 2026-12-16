@@ -67,6 +67,8 @@ use {product_publication}/output.omg as pub_output;
 use {product_publication}/output_directory.omg as pub_output_dir;
 use {product_publication}/publication.omg as pub_files;
 use {product_publication}/components_wasm.omg as pub_wasm;
+use {build_registered_tests_observations}/file_observations.omg as test_files;
+use test_results.omg as results;
 use {build_registered_tests_observations}/plan_and_wasm.omg as test_plan;
 use {compiler_foundation}/test-selection/selection.omg as roster;
 use {build_registered_tests_observations}/orchestration_contracts.omg as test_orchestration;
@@ -74,6 +76,9 @@ use {build_registered_tests_observations}/result_assessment.omg as test_assessme
 use {build_planning_source}/build_recheck.omg;
 
 // Phase identifiers reported in `ProjectBuildPipelineReport::failed_phase`.
+public const BUILD_ONLY: u8 = 3;
+public const PHASE_TEST_RESULTS: u8 = 6;
+public const DRIVER_ERR_TEST_RESULTS: u8 = 56;
 public const PHASE_NONE: u8 = 0u8;
 public const PHASE_SETTINGS: u8 = 1u8;
 public const PHASE_PROVIDERS: u8 = 2u8;
@@ -1569,6 +1574,92 @@ machine stage_planned_test(
     }
 }
 
+machine plan_group(
+    test_text: @[u8],
+    test_groups: @[|roster|::Group],
+    test_tags: @[|roster|::Text],
+    engine_settings: @[EngineSetting],
+    test_selectors: @[|roster|::Selector],
+    wasi_private_relative_path: @[u8],
+    request: @ProjectBuildPhaseRequest,
+    group_index: u64,
+    base: ProjectBuildPhaseResult
+) -> ProjectBuildPhaseResult {
+    let query_role_ok: bool = |host_product_queries|::answer_role_matches(request.query_operation_tag, request.query_description_role);
+    let engines: EngineSelection = select_engines(engine_settings, test_groups.length, group_index, request.test_target_profile);
+    let selection: |roster|::Selection = |roster|::select_group(test_text, test_groups, test_tags, test_selectors, group_index);
+    transition engines.status != |host_test_groups|::ENGINE_CONFIG_OK || !query_role_ok || !(selection in |roster|::Selection::Selected) {
+        true ->
+            ProjectBuildPhaseResult {
+                status: match {
+                    engines.status != |host_test_groups|::ENGINE_CONFIG_OK -> DRIVER_ERR_TEST_ENGINE_CONFIG,
+                    !query_role_ok -> DRIVER_ERR_TEST_GROUP_INVALID,
+                    selection in |roster|::Selection::Skipped -> DRIVER_OK,
+                    selection in |roster|::Selection::Unknown -> DRIVER_ERR_TEST_SELECTOR_UNKNOWN,
+                    _ -> DRIVER_ERR_TEST_GROUP_INVALID
+                },
+                detail_code: match {
+                    engines.status != |host_test_groups|::ENGINE_CONFIG_OK -> engines.status,
+                    query_role_ok && (selection in |roster|::Selection::Skipped) -> 0u8,
+                    _ -> 1u8
+                },
+                stages_completed: base.stages_completed,
+                next_activation_state: base.next_activation_state,
+                settled_subject_validation: base.settled_subject_validation,
+                psi_tests_scheduled: false,
+                native_tests_scheduled: false,
+                staged_test_kind: |test_orchestration|::STAGED_KIND_NONE,
+                test_engine_row_count: 0u64
+            },
+        false -> {
+            let planned_engines: |test_plan|::PlannedEnginesResult = |test_plan|::plan_test_engines(
+                request.test_target_profile,
+                true,
+                request.host_profile,
+                request.is_windows_host,
+                request.test_private_filesystem,
+                planner_policy(engines.row.psi_policy),
+                planner_policy(engines.row.native_policy),
+                request.test_execution_mode
+            );
+            let wasi_path_status: u8 = match wasi_private_relative_path.length > 0u64 {
+                true -> |test_orchestration|::validate_wasi_private_relative_path(wasi_private_relative_path),
+                false -> |test_orchestration|::WASI_PATH_OK
+            };
+            let staged_outcome: |test_orchestration|::StagedTestOutcome = stage_planned_test(request, engines.row, planned_engines);
+            transition wasi_path_status != |test_orchestration|::WASI_PATH_OK || staged_outcome.engine_status != |test_assessment|::ENGINE_OK {
+                true ->
+                    ProjectBuildPhaseResult {
+                        status: DRIVER_ERR_TEST_STAGING_FAILED,
+                        detail_code: match wasi_path_status != |test_orchestration|::WASI_PATH_OK {
+                            true -> wasi_path_status,
+                            false -> staged_outcome.engine_status
+                        },
+                        stages_completed: base.stages_completed,
+                        next_activation_state: base.next_activation_state,
+                        settled_subject_validation: base.settled_subject_validation,
+                        psi_tests_scheduled: planned_engines.psi_scheduled,
+                        native_tests_scheduled: planned_engines.native_scheduled,
+                        staged_test_kind: staged_outcome.staged_kind,
+                        test_engine_row_count: engines.row_count
+                    },
+                false ->
+                    ProjectBuildPhaseResult {
+                        status: DRIVER_OK,
+                        detail_code: 0u8,
+                        stages_completed: base.stages_completed,
+                        next_activation_state: base.next_activation_state,
+                        settled_subject_validation: base.settled_subject_validation,
+                        psi_tests_scheduled: planned_engines.psi_scheduled,
+                        native_tests_scheduled: planned_engines.native_scheduled,
+                        staged_test_kind: staged_outcome.staged_kind,
+                        test_engine_row_count: engines.row_count
+                    }
+            }
+        }
+    }
+}
+
 public machine plan_project_build_and_tests(
     test_text: @[u8],
     test_groups: @[|roster|::Group],
@@ -1774,101 +1865,28 @@ public machine plan_project_build_and_tests(
                                                                         test_engine_row_count: 0u64
                                                                     },
                                                                 false -> {
-                                                                    let query_role_ok: bool = |host_product_queries|::answer_role_matches(
-                                                                        request.query_operation_tag,
-                                                                        request.query_description_role
-                                                                    );
-                                                                    let engines: EngineSelection = select_engines(
-                                                                        engine_settings,
-                                                                        test_groups.length,
-                                                                        request.test_group_index,
-                                                                        request.test_target_profile
-                                                                    );
-                                                                    let selection: |roster|::Selection = |roster|::select_group(
-                                                                        test_text,
-                                                                        test_groups,
-                                                                        test_tags,
-                                                                        test_selectors,
-                                                                        request.test_group_index
-                                                                    );
-                                                                    transition engines.status != |host_test_groups|::ENGINE_CONFIG_OK || !query_role_ok
-                                                                            || !(selection in |roster|::Selection::Selected) {
-                                                                        true ->
-                                                                            ProjectBuildPhaseResult {
-                                                                                status: match {
-                                                                                    engines.status != |host_test_groups|::ENGINE_CONFIG_OK ->
-                                                                                        DRIVER_ERR_TEST_ENGINE_CONFIG,
-                                                                                    !query_role_ok -> DRIVER_ERR_TEST_GROUP_INVALID,
-                                                                                    selection in |roster|::Selection::Skipped -> DRIVER_OK,
-                                                                                    selection in |roster|::Selection::Unknown ->
-                                                                                        DRIVER_ERR_TEST_SELECTOR_UNKNOWN,
-                                                                                    _ -> DRIVER_ERR_TEST_GROUP_INVALID
-                                                                                },
-                                                                                detail_code: match {
-                                                                                    engines.status != |host_test_groups|::ENGINE_CONFIG_OK -> engines.status,
-                                                                                    query_role_ok && (selection in |roster|::Selection::Skipped) -> 0u8,
-                                                                                    _ -> 1u8
-                                                                                },
-                                                                                stages_completed: chain_outcome.stages_completed,
-                                                                                next_activation_state: activation_step.next_state,
-                                                                                settled_subject_validation: recheck_outcome.next_subject_validation,
-                                                                                psi_tests_scheduled: false,
-                                                                                native_tests_scheduled: false,
-                                                                                staged_test_kind: |test_orchestration|::STAGED_KIND_NONE,
-                                                                                test_engine_row_count: 0u64
-                                                                            },
-                                                                        false -> {
-                                                                            let planned_engines: |test_plan|::PlannedEnginesResult = |test_plan|::plan_test_engines(
-                                                                                request.test_target_profile,
-                                                                                true,
-                                                                                request.host_profile,
-                                                                                request.is_windows_host,
-                                                                                request.test_private_filesystem,
-                                                                                planner_policy(engines.row.psi_policy),
-                                                                                planner_policy(engines.row.native_policy),
-                                                                                request.test_execution_mode
-                                                                            );
-                                                                            let wasi_path_status: u8 = match wasi_private_relative_path.length > 0u64 {
-                                                                                true ->
-                                                                                    |test_orchestration|::validate_wasi_private_relative_path(wasi_private_relative_path),
-                                                                                false -> |test_orchestration|::WASI_PATH_OK
-                                                                            };
-                                                                            let staged_outcome: |test_orchestration|::StagedTestOutcome = stage_planned_test(
+                                                                    let base: ProjectBuildPhaseResult = ProjectBuildPhaseResult {
+                                                                        stages_completed: chain_outcome.stages_completed,
+                                                                        next_activation_state: activation_step.next_state,
+                                                                        settled_subject_validation: recheck_outcome.next_subject_validation,
+                                                                        ..
+                                                                    };
+                                                                    transition {
+                                                                        request.test_execution_mode != BUILD_ONLY ->
+                                                                            plan_group(
+                                                                                test_text,
+                                                                                test_groups,
+                                                                                test_tags,
+                                                                                engine_settings,
+                                                                                test_selectors,
+                                                                                wasi_private_relative_path,
                                                                                 request,
-                                                                                engines.row,
-                                                                                planned_engines
-                                                                            );
-                                                                            transition wasi_path_status != |test_orchestration|::WASI_PATH_OK
-                                                                                    || staged_outcome.engine_status != |test_assessment|::ENGINE_OK {
-                                                                                true ->
-                                                                                    ProjectBuildPhaseResult {
-                                                                                        status: DRIVER_ERR_TEST_STAGING_FAILED,
-                                                                                        detail_code: match wasi_path_status != |test_orchestration|::WASI_PATH_OK {
-                                                                                            true -> wasi_path_status,
-                                                                                            false -> staged_outcome.engine_status
-                                                                                        },
-                                                                                        stages_completed: chain_outcome.stages_completed,
-                                                                                        next_activation_state: activation_step.next_state,
-                                                                                        settled_subject_validation: recheck_outcome.next_subject_validation,
-                                                                                        psi_tests_scheduled: planned_engines.psi_scheduled,
-                                                                                        native_tests_scheduled: planned_engines.native_scheduled,
-                                                                                        staged_test_kind: staged_outcome.staged_kind,
-                                                                                        test_engine_row_count: engines.row_count
-                                                                                    },
-                                                                                false ->
-                                                                                    ProjectBuildPhaseResult {
-                                                                                        status: DRIVER_OK,
-                                                                                        detail_code: 0u8,
-                                                                                        stages_completed: chain_outcome.stages_completed,
-                                                                                        next_activation_state: activation_step.next_state,
-                                                                                        settled_subject_validation: recheck_outcome.next_subject_validation,
-                                                                                        psi_tests_scheduled: planned_engines.psi_scheduled,
-                                                                                        native_tests_scheduled: planned_engines.native_scheduled,
-                                                                                        staged_test_kind: staged_outcome.staged_kind,
-                                                                                        test_engine_row_count: engines.row_count
-                                                                                    }
-                                                                            }
-                                                                        }
+                                                                                request.test_group_index,
+                                                                                base
+                                                                            ),
+                                                                        !|host_product_queries|::answer_role_matches(request.query_operation_tag, request.query_description_role) || test_selectors.length != 0 ->
+                                                                            ProjectBuildPhaseResult { status: DRIVER_ERR_TEST_GROUP_INVALID, .. },
+                                                                        _ -> base
                                                                     }
                                                                 }
                                                             }
@@ -2165,6 +2183,97 @@ public machine stage_and_publish_product(
 // End-to-End 5-Phase Project-Build & Publication Pipeline Orchestrator
 // ---------------------------------------------------------------------------
 
+// The registration pass supplies the cumulative end of each group's test
+// range, including skipped and empty groups. Only scheduled rows consume
+// observations. Never infer the expected count from the runner's output.
+machine check_registered_tests(
+    test_text: @[u8],
+    test_groups: @[|roster|::Group],
+    test_tags: @[|roster|::Text],
+    engine_settings: @[EngineSetting],
+    test_selectors: @[|roster|::Selector],
+    wasi_private_relative_path: @[u8],
+    request: @ProjectBuildPhaseRequest,
+    base: ProjectBuildPhaseResult,
+    group_test_ends: @[u64],
+    test_results: @[|results|::TestResult],
+    observation_bytes: @[u8],
+    observation_files: @[|test_files|::ObservedFileEntry],
+    group: u64,
+    start: u64,
+    count: u64
+) -> |results|::Checked
+    requires group <= test_groups.length
+    requires count <= test_results.length
+    terminates by test_groups.length - group
+{
+    transition {
+        request.test_execution_mode != BUILD_ONLY && group_test_ends.length != test_groups.length -> |results|::Checked { status: |results|::INVALID_ROSTER, .. },
+        request.test_execution_mode == BUILD_ONLY || group == test_groups.length ->
+            |results|::Checked {
+                status: match count == test_results.length {
+                    true -> |results|::OK,
+                    false -> |results|::INVALID_ROSTER
+                },
+                count: count,
+                ..
+            },
+        _ -> {
+            let end: u64 = group_test_ends[group];
+            let plan: ProjectBuildPhaseResult = match group == request.test_group_index {
+                true -> base,
+                false -> plan_group(test_text, test_groups, test_tags, engine_settings, test_selectors, wasi_private_relative_path, request, group, base)
+            };
+            transition {
+                end < start || plan.status != DRIVER_OK -> |results|::Checked { status: |results|::INVALID_ROSTER, count: count, .. },
+                _ -> {
+                    let checked: |results|::Checked = match plan.psi_tests_scheduled || plan.native_tests_scheduled {
+                        true ->
+                            |results|::check_group(
+                                group,
+                                start,
+                                end,
+                                request.test_target_profile,
+                                request.test_execution_mode,
+                                plan.psi_tests_scheduled,
+                                plan.native_tests_scheduled,
+                                request.test_can_exit,
+                                request.host_profile,
+                                !request.is_windows_host,
+                                test_results,
+                                observation_bytes,
+                                observation_files,
+                                count
+                            ),
+                        false -> |results|::Checked { status: |results|::OK, count: count, .. }
+                    };
+                    transition checked.status == |results|::OK && checked.count <= test_results.length {
+                        false -> checked,
+                        true ->
+                            check_registered_tests(
+                                test_text,
+                                test_groups,
+                                test_tags,
+                                engine_settings,
+                                test_selectors,
+                                wasi_private_relative_path,
+                                request,
+                                base,
+                                group_test_ends,
+                                test_results,
+                                observation_bytes,
+                                observation_files,
+                                group + 1,
+                                end,
+                                checked.count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
 public data ProjectBuildPipelineReport [copy] {
     status: u8;
     failed_phase: u8;
@@ -2173,6 +2282,7 @@ public data ProjectBuildPipelineReport [copy] {
     providers: ProviderPhaseResult;
     evaluation: EvaluationPhaseResult;
     project_build: ProjectBuildPhaseResult;
+    tests: |results|::Checked;
     publication: PublicationPhaseResult;
 }
 
@@ -2197,6 +2307,10 @@ public machine execute_project_build_pipeline(
     test_selectors: @[|roster|::Selector],
     wasi_private_relative_path: @[u8],
     project_build_request: @ProjectBuildPhaseRequest,
+    group_test_ends: @[u64],
+    test_results: @[|results|::TestResult],
+    observation_bytes: @[u8],
+    observation_files: @[|test_files|::ObservedFileEntry],
     workspace_root_path: @[u8],
     requested_output_rel_path: @[u8],
     candidate_output_abs_path: @[u8],
@@ -2207,6 +2321,8 @@ public machine execute_project_build_pipeline(
     publication_request: @PublicationPhaseRequest,
     out_report: @mutable ProjectBuildPipelineReport
 ) {
+    out_report.tests = |results|::Checked { .. };
+    out_report.publication = PublicationPhaseResult { .. };
     out_report.status = DRIVER_OK;
     out_report.failed_phase = PHASE_NONE;
     out_report.detail_code = 0u8;
@@ -2267,24 +2383,51 @@ public machine execute_project_build_pipeline(
                                     out_report.detail_code = project_res.detail_code;
                                 },
                                 false -> {
-                                    let publication_res: PublicationPhaseResult = stage_and_publish_product(
-                                        workspace_root_path,
-                                        requested_output_rel_path,
-                                        candidate_output_abs_path,
-                                        target_dir_component,
-                                        existing_owner_contents,
-                                        output_filename,
-                                        publication_text_pool,
-                                        publication_request
+                                    let checked: |results|::Checked = check_registered_tests(
+                                        test_text,
+                                        test_groups,
+                                        test_tags,
+                                        engine_settings,
+                                        test_selectors,
+                                        wasi_private_relative_path,
+                                        project_build_request,
+                                        project_res,
+                                        group_test_ends,
+                                        test_results,
+                                        observation_bytes,
+                                        observation_files,
+                                        0,
+                                        0,
+                                        0
                                     );
-                                    out_report.publication = publication_res;
-                                    transition publication_res.status != DRIVER_OK {
+                                    out_report.tests = checked;
+                                    transition checked.status != |results|::OK {
                                         true -> {
-                                            out_report.status = publication_res.status;
-                                            out_report.failed_phase = PHASE_PUBLICATION;
-                                            out_report.detail_code = publication_res.detail_code;
+                                            out_report.status = DRIVER_ERR_TEST_RESULTS;
+                                            out_report.failed_phase = PHASE_TEST_RESULTS;
+                                            out_report.detail_code = checked.status;
                                         },
-                                        false -> {}
+                                        false -> {
+                                            let publication_res: PublicationPhaseResult = stage_and_publish_product(
+                                                workspace_root_path,
+                                                requested_output_rel_path,
+                                                candidate_output_abs_path,
+                                                target_dir_component,
+                                                existing_owner_contents,
+                                                output_filename,
+                                                publication_text_pool,
+                                                publication_request
+                                            );
+                                            out_report.publication = publication_res;
+                                            transition publication_res.status != DRIVER_OK {
+                                                true -> {
+                                                    out_report.status = publication_res.status;
+                                                    out_report.failed_phase = PHASE_PUBLICATION;
+                                                    out_report.detail_code = publication_res.detail_code;
+                                                },
+                                                false -> {}
+                                            }
+                                        }
                                     }
                                 }
                             }
