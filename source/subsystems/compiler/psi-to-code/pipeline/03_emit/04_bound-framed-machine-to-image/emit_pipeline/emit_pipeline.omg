@@ -1391,40 +1391,6 @@ machine append_x86_push_pop_reg(
     }
 }
 
-machine call_arg_preg_at(
-    inst: |bound_ir|::BoundInstructionEntry,
-    arg_index: u64
-) -> u8 {
-    match arg_index {
-        0u64 -> inst.call_arg_0_preg,
-        1u64 -> inst.call_arg_1_preg,
-        2u64 -> inst.call_arg_2_preg,
-        3u64 -> inst.call_arg_3_preg,
-        4u64 -> inst.call_arg_4_preg,
-        5u64 -> inst.call_arg_5_preg,
-        6u64 -> inst.call_arg_6_preg,
-        7u64 -> inst.call_arg_7_preg,
-        _ -> |bound_ir|::PHYS_REG_NONE
-    }
-}
-
-machine call_arg_spill_at(
-    inst: |bound_ir|::BoundInstructionEntry,
-    arg_index: u64
-) -> u16 {
-    match arg_index {
-        0u64 -> inst.call_arg_0_spill_slot,
-        1u64 -> inst.call_arg_1_spill_slot,
-        2u64 -> inst.call_arg_2_spill_slot,
-        3u64 -> inst.call_arg_3_spill_slot,
-        4u64 -> inst.call_arg_4_spill_slot,
-        5u64 -> inst.call_arg_5_spill_slot,
-        6u64 -> inst.call_arg_6_spill_slot,
-        7u64 -> inst.call_arg_7_spill_slot,
-        _ -> |bound_ir|::SPILL_SLOT_NONE
-    }
-}
-
 machine x86_push_call_args_loop(
     text_store: @mutable [u8],
     inst: |bound_ir|::BoundInstructionEntry,
@@ -1448,8 +1414,8 @@ machine x86_push_call_args_loop(
                 arg_index == 1 -> 6,
                 _ -> arg_index - 2
             };
-            let src_preg: u8 = call_arg_preg_at(inst, source_index);
-            let src_spill: u16 = call_arg_spill_at(inst, source_index);
+            let src_preg: u8 = inst.call_arguments[source_index].preg;
+            let src_spill: u16 = inst.call_arguments[source_index].spill_slot;
             let next_len: u64 = match {
                 source_index >= inst.call_arg_count -> emit_x86_adjust_rsp(text_store, false, 8, text_len, workspace),
                 src_preg < 16u8 -> append_x86_push_pop_reg(text_store, src_preg, false, text_len, workspace),
@@ -1505,8 +1471,8 @@ machine arm64_store_call_args_loop(
     transition arg_index >= arg_count || text_len > REL32_SPAN {
         true -> text_len,
         false -> {
-            let src_preg: u8 = call_arg_preg_at(inst, arg_index);
-            let src_spill: u16 = call_arg_spill_at(inst, arg_index);
+            let src_preg: u8 = inst.call_arguments[arg_index].preg;
+            let src_spill: u16 = inst.call_arguments[arg_index].spill_slot;
             let next_len: u64 = match src_preg <= 30u8 {
                 true -> {
                     let str_word: u32 = ARM64_OPC_STR_X_OFF | ((arg_index as u32) << 10u32) | (31u32 << 5u32) | (src_preg as u32);

@@ -12,7 +12,6 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/arithmetic_policies_and_shifts" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/transport/boolean_branch_fusion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/boolean_value_and_conversion" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/call_marshaling_and_dispatch" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/scalar_graph/control_flow_and_terminators" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../instruction-selection/transport/shifted_alu_fusion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../target-lowering/calls/control_flow_and_calls" }));

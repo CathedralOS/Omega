@@ -96,6 +96,51 @@ machine seed_selected_for_rewrite(
     };
 }
 
+public machine test_call_argument_aliases_and_last_use(
+    bufs: @mutable RewriteTestBufs
+)
+    satisfies RewritePipelineTests::run
+    crashes? Trap
+{
+    seed_selected_for_rewrite(@mutable bufs.selected_program, |selected_ir|::SEL_ARCH_AARCH64);
+    // Start with an unknown input so copying its sum propagates a vreg.
+    bufs.selected_program.vreg_count = 5;
+    bufs.selected_program.instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        destination_vreg: 1,
+        source_left_vreg: 0,
+        immediate_value: 8,
+        ..
+    };
+    bufs.selected_program.instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_COPY_I64,
+        destination_vreg: 2,
+        source_left_vreg: 1,
+        ..
+    };
+    bufs.selected_program.instructions[2] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_MOV_IMM64,
+        destination_vreg: 3,
+        immediate_value: 19,
+        ..
+    };
+    bufs.selected_program.instructions[3] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_CALL_DIRECT,
+        destination_vreg: 4,
+        call_target_id: 2,
+        call_arg_count: 8,
+        call_argument_vregs: [2, 1, 2, 1, 1, 1, 2, 3],
+        ..
+    };
+    bufs.selected_program.terminators[0].condition_vreg = 4;
+    let status: u32 = |stage02|::rewrite_selected_instructions(@mutable bufs.selected_program);
+    require_ok(status == |selected_ir|::REWRITE_OK && bufs.selected_program.blocks[0].instructions_len == 3);
+    require_ok(bufs.selected_program.instructions[1].destination_vreg == 3);
+    let call: |selected_ir|::SelectedInstructionEntry = bufs.selected_program.instructions[2];
+    require_ok(call.opcode == |selected_ir|::SEL_OP_CALL_DIRECT && call.call_arg_count == 8);
+    require_ok(call.call_argument_vregs[0] == 1 && call.call_argument_vregs[6] == 1 && call.call_argument_vregs[7] == 3);
+}
+
 public machine test_strength_reduces_mul_folds_mask_and_removes_self_copy(
     bufs: @mutable RewriteTestBufs
 )

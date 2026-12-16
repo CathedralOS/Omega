@@ -12,7 +12,6 @@ use {arithmetic_policies_and_shifts}/arithmetic_policies_and_shifts.omg as arith
 use {arithmetic_policies_and_shifts}/immediate_folding.omg as imm_fold;
 use {boolean_branch_fusion}/boolean_branch_fusion.omg as branch_fuse;
 use {boolean_value_and_conversion}/compare.omg;
-use {call_marshaling_and_dispatch}/call_marshaling_and_dispatch.omg as call_dispatch;
 use {control_flow_and_terminators}/branch_plan.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
@@ -228,30 +227,6 @@ machine immediate_fits_add_sub(
     match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
         true -> |imm_fold|::decode_u12(constant).ok,
         false -> !constant.is_negative && constant.magnitude <= X86_IMM32_MAX
-    }
-}
-
-machine compute_abi_order_digest(
-    ordered_regs: @[u64],
-    arg_count: u64
-) -> u64
-    requires arg_count <= ordered_regs.length
-{
-    fold_loop(ordered_regs, 0u64, arg_count, 17u64)
-
-    machine fold_loop(
-        regs: @[u64],
-        arg_index: u64,
-        limit: u64,
-        digest: u64
-    ) -> u64
-        requires arg_index <= limit && limit <= regs.length
-        terminates by limit - arg_index
-    {
-        transition arg_index < limit {
-            true -> fold_loop(regs, arg_index + 1u64, limit, (digest *% 31u64) +% regs[arg_index] +% 1u64),
-            false -> digest
-        }
     }
 }
 
@@ -920,7 +895,7 @@ machine select_single_operation(
                                                                     match op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL {
                                                                         true -> {
                                                                             let arg_count: u64 = operation.call_arg_count;
-                                                                            transition arg_count <= 8u64 {
+                                                                            transition arg_count <= operation.call_arguments.length {
                                                                                 false ->
                                                                                     record_select_refusal(
                                                                                         out_selected,
@@ -928,57 +903,13 @@ machine select_single_operation(
                                                                                         operation_index
                                                                                     ),
                                                                                 true -> {
-                                                                                    let site_kind: u64 = match op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
-                                                                                        true -> |call_dispatch|::SITE_OPERATION,
-                                                                                        false -> |call_dispatch|::SITE_EXTERNAL_COMPLETION
-                                                                                    };
-                                                                                    let call_slot: u64 = |call_dispatch|::classify_invocation_argument_slot(site_kind);
-                                                                                    // SysV x86_64 vs AAPCS64 register argument ordering.
-                                                                                    let abi_order: [u64; 8] = match target_arch != |abstract_ir|::TARGET_ARCH_X86_64 {
-                                                                                        true -> [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64],
-                                                                                        false -> [7u64, 6u64, 5u64, 4u64, 3u64, 2u64, 1u64, 0u64]
-                                                                                    };
-                                                                                    mutable arg_pairs: [|call_dispatch|::ArgRegPair; 8];
-                                                                                    arg_pairs[0u64] = |call_dispatch|::ArgRegPair {
-                                                                                        arg_index: 0u64,
-                                                                                        vreg: operation.call_arg_0
-                                                                                    };
-                                                                                    arg_pairs[1u64] = |call_dispatch|::ArgRegPair {
-                                                                                        arg_index: 1u64,
-                                                                                        vreg: operation.call_arg_1
-                                                                                    };
-                                                                                    arg_pairs[2u64] = |call_dispatch|::ArgRegPair {
-                                                                                        arg_index: 2u64,
-                                                                                        vreg: operation.call_arg_2
-                                                                                    };
-                                                                                    arg_pairs[3u64] = |call_dispatch|::ArgRegPair {
-                                                                                        arg_index: 3u64,
-                                                                                        vreg: operation.call_arg_3
-                                                                                    };
-                                                                                    arg_pairs[4u64] = |call_dispatch|::ArgRegPair {
-                                                                                        arg_index: 4u64,
-                                                                                        vreg: operation.call_arg_4
-                                                                                    };
-                                                                                    arg_pairs[5u64] = |call_dispatch|::ArgRegPair {
-                                                                                        arg_index: 5u64,
-                                                                                        vreg: operation.call_arg_5
-                                                                                    };
-                                                                                    arg_pairs[6u64] = |call_dispatch|::ArgRegPair {
-                                                                                        arg_index: 6u64,
-                                                                                        vreg: operation.call_arg_6
-                                                                                    };
-                                                                                    arg_pairs[7u64] = |call_dispatch|::ArgRegPair {
-                                                                                        arg_index: 7u64,
-                                                                                        vreg: operation.call_arg_7
-                                                                                    };
-                                                                                    let args_defined: bool = check_call_args_defined(
-                                                                                        state,
-                                                                                        @arg_pairs[0u64..arg_count],
-                                                                                        block_id,
-                                                                                        emit_pos,
-                                                                                        0u64
-                                                                                    );
-                                                                                    match args_defined {
+                                                                                    transition check_call_args_defined(
+                                                                                            state,
+                                                                                            @operation.call_arguments[..arg_count],
+                                                                                            block_id,
+                                                                                            emit_pos,
+                                                                                            0
+                                                                                        ) {
                                                                                         false ->
                                                                                             record_select_refusal(
                                                                                                 out_selected,
@@ -986,66 +917,37 @@ machine select_single_operation(
                                                                                                 operation_index
                                                                                             ),
                                                                                         true -> {
-                                                                                            mutable marshaled: [u64; 8];
-                                                                                            let order_res: |call_dispatch|::OrderedOperandsResult = |call_dispatch|::register_ordered_operands(
-                                                                                                @abi_order[..],
-                                                                                                @arg_pairs[0u64..arg_count],
-                                                                                                @mutable marshaled[..]
+                                                                                            let call_opcode: u8 = match op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+                                                                                                true -> |selected_ir|::SEL_OP_CALL_DIRECT,
+                                                                                                false -> |selected_ir|::SEL_OP_CALL_EXTERNAL
+                                                                                            };
+                                                                                            let emitted: bool = emit_instruction(
+                                                                                                out_selected,
+                                                                                                |selected_ir|::SelectedInstructionEntry {
+                                                                                                    opcode: call_opcode,
+                                                                                                    register_class: operation.register_class,
+                                                                                                    destination_vreg: operation.result_value_id,
+                                                                                                    call_target_id: operation.call_target_id,
+                                                                                                    call_arg_count: arg_count,
+                                                                                                    call_argument_vregs: operation.call_arguments,
+                                                                                                    writes_flags: true,
+                                                                                                    ..
+                                                                                                }
                                                                                             );
-                                                                                            transition order_res.ok && order_res.count <= 8u64 {
+                                                                                            match emitted && note_vreg_defined(
+                                                                                                    state,
+                                                                                                    operation.result_value_id,
+                                                                                                    false,
+                                                                                                    false,
+                                                                                                    0
+                                                                                                ) {
+                                                                                                true -> |selected_ir|::SELECT_OK,
                                                                                                 false ->
                                                                                                     record_select_refusal(
                                                                                                         out_selected,
-                                                                                                        |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
+                                                                                                        |selected_ir|::SELECT_REFUSAL_CAPACITY,
                                                                                                         operation_index
-                                                                                                    ),
-                                                                                                true -> {
-                                                                                                    let order_digest: u64 = compute_abi_order_digest(
-                                                                                                        @marshaled[..],
-                                                                                                        order_res.count
-                                                                                                    );
-                                                                                                    let call_opcode: u8 = match op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
-                                                                                                        true -> |selected_ir|::SEL_OP_CALL_DIRECT,
-                                                                                                        false -> |selected_ir|::SEL_OP_CALL_EXTERNAL
-                                                                                                    };
-                                                                                                    let emitted: bool = emit_instruction(
-                                                                                                        out_selected,
-                                                                                                        |selected_ir|::SelectedInstructionEntry {
-                                                                                                            opcode: call_opcode,
-                                                                                                            register_class: operation.register_class,
-                                                                                                            destination_vreg: operation.result_value_id,
-                                                                                                            call_target_id: operation.call_target_id,
-                                                                                                            call_arg_count: order_res.count,
-                                                                                                            call_arg_0_vreg: operation.call_arg_0,
-                                                                                                            call_arg_1_vreg: operation.call_arg_1,
-                                                                                                            call_arg_2_vreg: operation.call_arg_2,
-                                                                                                            call_arg_3_vreg: operation.call_arg_3,
-                                                                                                            call_arg_4_vreg: operation.call_arg_4,
-                                                                                                            call_arg_5_vreg: operation.call_arg_5,
-                                                                                                            call_arg_6_vreg: operation.call_arg_6,
-                                                                                                            call_arg_7_vreg: operation.call_arg_7,
-                                                                                                            call_slot_kind: call_slot,
-                                                                                                            call_abi_order_digest: order_digest,
-                                                                                                            writes_flags: true,
-                                                                                                            ..
-                                                                                                        }
-                                                                                                    );
-                                                                                                    match emitted && note_vreg_defined(
-                                                                                                            state,
-                                                                                                            operation.result_value_id,
-                                                                                                            false,
-                                                                                                            false,
-                                                                                                            0u64
-                                                                                                        ) {
-                                                                                                        true -> |selected_ir|::SELECT_OK,
-                                                                                                        false ->
-                                                                                                            record_select_refusal(
-                                                                                                                out_selected,
-                                                                                                                |selected_ir|::SELECT_REFUSAL_CAPACITY,
-                                                                                                                operation_index
-                                                                                                            )
-                                                                                                    }
-                                                                                                }
+                                                                                                    )
                                                                                             }
                                                                                         }
                                                                                     }
@@ -1141,19 +1043,19 @@ machine select_single_operation(
 
     machine check_call_args_defined(
         target_state: @mutable BlockSelectionState,
-        pairs: @[|call_dispatch|::ArgRegPair],
+        arguments: @[u64],
         owner_block_id: u64,
         inst_pos: u64,
         arg_index: u64
     ) -> bool
-        requires arg_index <= pairs.length
-        terminates by pairs.length - arg_index
+        requires arg_index <= arguments.length
+        terminates by arguments.length - arg_index
     {
-        transition arg_index < pairs.length {
+        transition arg_index < arguments.length {
             true ->
-                match note_vreg_use(target_state, pairs[arg_index].vreg, owner_block_id, inst_pos) {
+                match note_vreg_use(target_state, arguments[arg_index], owner_block_id, inst_pos) {
                     false -> false,
-                    true -> check_call_args_defined(target_state, pairs, owner_block_id, inst_pos, arg_index + 1u64)
+                    true -> check_call_args_defined(target_state, arguments, owner_block_id, inst_pos, arg_index + 1u64)
                 },
             false -> true
         }
@@ -1746,38 +1648,7 @@ machine collect_use_owners(
                 };
                 match {
                     op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL -> {
-                        match op.call_arg_count > 0 {
-                            true -> reserve(state, owner, op.call_arg_0),
-                            false -> {}
-                        };
-                        match op.call_arg_count > 1 {
-                            true -> reserve(state, owner, op.call_arg_1),
-                            false -> {}
-                        };
-                        match op.call_arg_count > 2 {
-                            true -> reserve(state, owner, op.call_arg_2),
-                            false -> {}
-                        };
-                        match op.call_arg_count > 3 {
-                            true -> reserve(state, owner, op.call_arg_3),
-                            false -> {}
-                        };
-                        match op.call_arg_count > 4 {
-                            true -> reserve(state, owner, op.call_arg_4),
-                            false -> {}
-                        };
-                        match op.call_arg_count > 5 {
-                            true -> reserve(state, owner, op.call_arg_5),
-                            false -> {}
-                        };
-                        match op.call_arg_count > 6 {
-                            true -> reserve(state, owner, op.call_arg_6),
-                            false -> {}
-                        };
-                        match op.call_arg_count > 7 {
-                            true -> reserve(state, owner, op.call_arg_7),
-                            false -> {}
-                        };
+                        reserve_arguments(state, owner, @op.call_arguments[..], op.call_arg_count, 0);
                     },
                     op.operation_kind == |abstract_ir|::ADMIT_OP_CONST_INT -> {},
                     _ -> {
@@ -1786,6 +1657,25 @@ machine collect_use_owners(
                     }
                 };
                 visit(program, state, owner, index + 1, remaining - 1)
+            },
+            false -> {}
+        }
+    }
+
+    machine reserve_arguments(
+        state: @mutable BlockSelectionState,
+        owner: u64,
+        values: @[u64],
+        count: u64,
+        i: u64
+    )
+        requires i <= count
+        terminates by count - i
+    {
+        transition i < count && i < values.length {
+            true -> {
+                reserve(state, owner, values[i]);
+                reserve_arguments(state, owner, values, count, i + 1)
             },
             false -> {}
         }
