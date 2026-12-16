@@ -13,7 +13,168 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use semantic_vocabulary::ServiceReachId;
 use source_declarations::source_selections::TestGroupRegistration;
 use std::sync::Arc;
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
+use syntax_trees::item::Item;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+
+/// Side-table counterpart of [`AdmittedProductDeclarations`] keyed by Stage 02 [`SymbolId`]s.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SideTableAdmittedProductDeclarations {
+    pub service_audits: Vec<SymbolId>,
+    pub deferred_services: Vec<(String, Vec<String>)>,
+}
+
+fn find_unique_boundary_trait_in_syntax(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    path: &str,
+) -> Option<(SymbolId, String)> {
+    let tail_name = path.rsplit("::").next().unwrap_or(path);
+    let mut matches = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let Item::Trait(definition) = syntax.root_item(handle) else {
+                return None;
+            };
+            if !definition.is_boundary || definition.name.as_str(syntax) != tail_name {
+                return None;
+            }
+            let span = definition.name.source_span();
+            let file = sources.get(span.source_id)?;
+            if !sources.source_is_selected(span.source_id)
+                || file.dependency_scope != source_provenance::DependencyScope::Product
+            {
+                return None;
+            }
+            let symbol = resolved.item_symbol(dense_index, handle)?;
+            Some((symbol, definition.name.as_str(syntax).to_owned()))
+        });
+    match (matches.next(), matches.next()) {
+        (Some(found), None) => Some(found),
+        _ => None,
+    }
+}
+
+/// Side-table counterpart of [`admit`]: refuses unsupported wire compatibility
+/// requests and admits `ServiceAudit` + `ServiceDescription` declarations directly
+/// over frozen `SyntaxTrees` + `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees`.
+pub fn admit_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    activation: Option<SymbolId>,
+    declared: &[Arc<ProductDeclarationRequest>],
+    executed: &[ExecutedProductSelection],
+) -> Result<SideTableAdmittedProductDeclarations, Vec<Diagnostic>> {
+    if build_requests_any(
+        declared,
+        executed,
+        &[BuildOperation::WireCompatibilityRequest],
+    ) {
+        return Err(vec![
+            Diagnostic::error("no product route yet: Build product declaration admission")
+                .with_refusal_kind(DriverRefusalKind::UnsupportedBuildOperation),
+        ]);
+    }
+    let mut service_audits = Vec::new();
+    for event in executed
+        .iter()
+        .filter(|event| event.request.operation == BuildOperation::ServiceAudit)
+    {
+        if activation.is_none() {
+            return Err(refuse(
+                &event.request,
+                DriverRefusalKind::BuildRequestActivationMissing,
+                "service audit has no authoritative Build activation",
+            ));
+        }
+        event.request.validate_shape().map_err(|reason| {
+            refuse(
+                &event.request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                reason,
+            )
+        })?;
+        let [operand] = event.request.operands.as_ref() else {
+            return Err(refuse(
+                &event.request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                "service audit requires one exact boundary trait operand",
+            ));
+        };
+        let Some((symbol, _)) = find_unique_boundary_trait_in_syntax(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            &operand.path,
+        ) else {
+            return Err(refuse(
+                &event.request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                format!(
+                    "service audit operand `{}` must name one visible boundary trait declaration",
+                    operand.path
+                ),
+            ));
+        };
+        if !service_audits.contains(&symbol) {
+            service_audits.push(symbol);
+        }
+    }
+    let mut deferred_services = Vec::new();
+    for request in declared
+        .iter()
+        .filter(|request| request.operation == BuildOperation::ServiceDescription)
+    {
+        request.validate_shape().map_err(|reason| {
+            refuse(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                reason,
+            )
+        })?;
+        let [operand] = request.operands.as_ref() else {
+            return Err(refuse(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                "service description requires one exact boundary trait operand",
+            ));
+        };
+        let Some((_, name)) = find_unique_boundary_trait_in_syntax(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            &operand.path,
+        ) else {
+            return Err(refuse(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                format!(
+                    "service description operand `{}` must name one visible boundary trait declaration",
+                    operand.path
+                ),
+            ));
+        };
+        if !deferred_services
+            .iter()
+            .any(|(path, _): &(String, Vec<String>)| path == &operand.path)
+        {
+            deferred_services.push((operand.path.clone(), vec![name]));
+        }
+    }
+    Ok(SideTableAdmittedProductDeclarations {
+        service_audits,
+        deferred_services,
+    })
+}
 
 #[derive(Default)]
 pub struct AdmittedProductDeclarations {

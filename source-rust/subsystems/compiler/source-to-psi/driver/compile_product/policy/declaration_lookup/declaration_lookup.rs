@@ -4,9 +4,15 @@ pub mod authored_requests;
 mod opaque_representations;
 mod root_bindings;
 mod root_grants;
-pub use opaque_representations::collect_opaque_representations;
+pub use opaque_representations::{
+    SideTableOpaqueRepresentationSelection, collect_opaque_representations,
+    collect_opaque_representations_from_side_tables,
+};
 pub use root_bindings::{collect_root_bindings, collect_root_bindings_from_side_tables};
-pub use root_grants::collect_product_root_grants;
+pub use root_grants::{
+    SideTableAuthoredRootGrant, SideTableRootGrantSubject, collect_product_root_grants,
+    collect_product_root_grants_from_side_tables,
+};
 
 use crate::declaration_selection::DescribedProductEntry;
 use crate::declaration_selection::DescribedProductProvider;

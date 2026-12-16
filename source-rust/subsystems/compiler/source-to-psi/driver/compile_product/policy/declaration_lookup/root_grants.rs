@@ -1,7 +1,9 @@
 //! Build acceptance records intent for one exact subject. Selected-plan and
 //! package trust settlement decide whether that subject can be admitted.
 
-use super::authored_requests::{AuthoredRequests, has_operation, refusal};
+use super::authored_requests::{
+    AuthoredRequests, SideTableAuthoredRequests, has_operation, refusal,
+};
 use crate::declaration_selection::product_operands::ProductStaticEnvironment;
 use crate::declaration_selection::{
     BuildOperation, ExecutedProductSelection, ProductDeclarationRequest, ProductOperandRole,
@@ -10,8 +12,177 @@ use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::ProductDeclarationLookup;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
 use symbols::root_grants::{AuthoredRootGrant, RootGrantSubject};
+use syntax_trees::item::Item;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+
+/// Side-table counterpart of [`RootGrantSubject`] keyed by Stage 02 [`SymbolId`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SideTableRootGrantSubject {
+    Provider { symbol: SymbolId, path: String },
+    BoundaryRequirement { symbol: SymbolId, path: String },
+    AcceptedMachine { symbol: SymbolId, path: String },
+}
+
+/// Side-table counterpart of [`AuthoredRootGrant`] keyed by Stage 02 [`SymbolId`]s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableAuthoredRootGrant {
+    pub subject: SideTableRootGrantSubject,
+    pub selecting_machine: SymbolId,
+    pub source_span: source_text::SourceSpan,
+}
+
+fn resolve_root_grant_subject_in_syntax(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    request: &ProductDeclarationRequest,
+) -> Result<SideTableRootGrantSubject, Vec<Diagnostic>> {
+    request.validate_shape().map_err(|reason| {
+        refusal(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            reason,
+        )
+    })?;
+    let [operand] = request.operands.as_ref() else {
+        return Err(refusal(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            "root grant needs one exact subject",
+        ));
+    };
+    let path = operand.path.as_str();
+    let tail_name = path.rsplit("::").next().unwrap_or(path);
+    let mut matches = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let symbol = resolved.item_symbol(dense_index, handle)?;
+            match syntax.root_item(handle) {
+                Item::Machine(machine) if machine.name.as_str(syntax) == tail_name => {
+                    let span = machine.name.source_span();
+                    let file = sources.get(span.source_id)?;
+                    if !sources.source_is_selected(span.source_id)
+                        || file.dependency_scope != source_provenance::DependencyScope::Product
+                    {
+                        return None;
+                    }
+                    let subject = if machine.bodyless && machine.boundary {
+                        SideTableRootGrantSubject::AcceptedMachine {
+                            symbol,
+                            path: path.to_owned(),
+                        }
+                    } else {
+                        SideTableRootGrantSubject::BoundaryRequirement {
+                            symbol,
+                            path: path.to_owned(),
+                        }
+                    };
+                    Some(subject)
+                }
+                Item::Trait(definition) if definition.is_boundary => {
+                    let (owner_path, method_name) = path.rsplit_once("::")?;
+                    let owner_name = owner_path.rsplit("::").next().unwrap_or(owner_path);
+                    if definition.name.as_str(syntax) != owner_name {
+                        return None;
+                    }
+                    let span = definition.name.source_span();
+                    let file = sources.get(span.source_id)?;
+                    if !sources.source_is_selected(span.source_id)
+                        || file.dependency_scope != source_provenance::DependencyScope::Product
+                    {
+                        return None;
+                    }
+                    let has_method = syntax
+                        .tables
+                        .items
+                        .state_signatures(definition.machines)
+                        .iter()
+                        .map(|&sig_handle| syntax.tables.items.state_signature(sig_handle))
+                        .any(|signature| signature.name.as_str(syntax) == method_name);
+                    has_method.then_some(SideTableRootGrantSubject::BoundaryRequirement {
+                        symbol,
+                        path: path.to_owned(),
+                    })
+                }
+                _ => None,
+            }
+        });
+    match (matches.next(), matches.next()) {
+        (Some(subject), None) => Ok(subject),
+        _ => Err(refusal(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            format!(
+                "root grant `{}` must name a unique visible provider or allowed machine declaration",
+                operand.path
+            ),
+        )),
+    }
+}
+
+/// Side-table counterpart of [`collect_product_root_grants`]: validates authored
+/// root grants and retains executed ones directly over frozen `SyntaxTrees` +
+/// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.
+pub fn collect_product_root_grants_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    activation: Option<SymbolId>,
+    declared: &[Arc<ProductDeclarationRequest>],
+    executed: &[ExecutedProductSelection],
+) -> Result<Vec<SideTableAuthoredRootGrant>, Vec<Diagnostic>> {
+    if !has_operation(declared, executed, BuildOperation::BoundaryAcceptance) {
+        return Ok(Vec::new());
+    }
+    let authored = SideTableAuthoredRequests::new_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        declared,
+        BuildOperation::BoundaryAcceptance,
+    )?;
+    for row in authored.rows() {
+        resolve_root_grant_subject_in_syntax(syntax, dense_index, resolved, sources, row.request)?;
+    }
+    let mut grants = Vec::new();
+    for event in executed
+        .iter()
+        .filter(|event| event.request.operation == BuildOperation::BoundaryAcceptance)
+    {
+        if activation.is_none() {
+            return Err(refusal(
+                &event.request,
+                DriverRefusalKind::BuildRequestActivationMissing,
+                "root grant has no authoritative Build activation",
+            ));
+        }
+        let row = authored.lookup_executed(event)?;
+        let subject = resolve_root_grant_subject_in_syntax(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            row.request,
+        )?;
+        let grant = SideTableAuthoredRootGrant {
+            subject,
+            selecting_machine: row.author,
+            source_span: row.request.source_span,
+        };
+        if !grants.contains(&grant) {
+            grants.push(grant);
+        }
+    }
+    Ok(grants)
+}
 
 #[derive(Clone)]
 struct FormedSubject {

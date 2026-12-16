@@ -139,6 +139,36 @@ pub(in super::super) fn receiving_file<'a>(
     }
 }
 
+/// Side-table counterpart of [`prepare`]'s source-rejoining step: remaps every
+/// span in `retained.graph` onto the receiving compilation's `SourceMap` using
+/// [`receiving_file`], failing closed if any retained file is absent or ambiguous.
+pub fn rejoin_retained_application_graph_from_side_tables(
+    retained: &RetainedProductApplication,
+    receiving_sources: &crate::source_inputs::SourceMap,
+    scope: source_provenance::DependencyScope,
+) -> Result<crate::declaration_selection::product_operands::ProductStaticOperandGraph, Diagnostic> {
+    let mut graph = retained.graph.clone();
+    let mut foreign = false;
+    graph.remap_source_spans(|span| {
+        let Some(file) = retained.sources.get(span.source_id) else {
+            foreign = true;
+            return span;
+        };
+        let Some(here) = receiving_file(receiving_sources, file, scope) else {
+            foreign = true;
+            return span;
+        };
+        source_text::SourceSpan::new(here.source_id, span.span)
+    });
+    if foreign {
+        return Err(Diagnostic::error(
+            "retained application references a source file absent from the receiving Product",
+        )
+        .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing));
+    }
+    Ok(graph)
+}
+
 /// Use the receiving program's declaration locations to rebuild the application
 /// and check its identity.
 pub(in super::super) fn prepare(

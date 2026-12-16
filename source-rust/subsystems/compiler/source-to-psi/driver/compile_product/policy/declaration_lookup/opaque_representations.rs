@@ -1,7 +1,9 @@
 //! A Build choice names the storage of an opaque value. Check each authored
 //! choice, then retain only the ones the authoritative Build actually executed.
 
-use super::authored_requests::{AuthoredRequests, has_operation, refusal};
+use super::authored_requests::{
+    AuthoredRequests, SideTableAuthoredRequests, has_operation, refusal,
+};
 use crate::declaration_selection::{
     BuildOperation, ExecutedProductSelection, ProductDeclarationRequest, ProductOperandRole,
 };
@@ -24,7 +26,190 @@ use diagnostics::{Diagnostic, DriverRefusalKind};
 use language_core::core_vocabulary::CoreVocabulary;
 use language_core::{DataSupplyMode, Multiplicity};
 use std::sync::Arc;
+use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use symbols::SymbolHandle;
+use syntax_trees::item::Item;
+use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
+
+/// Side-table counterpart of [`OpaqueRepresentationSelection`] keyed by Stage 02 [`SymbolId`]s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SideTableOpaqueRepresentationSelection {
+    pub opaque_symbol: SymbolId,
+    pub carrier_symbol: SymbolId,
+    pub copy: OpaqueRepresentationCopyDisposition,
+    pub source_span: source_text::SourceSpan,
+}
+
+fn find_unique_product_data_in_syntax<'syntax>(
+    syntax: &'syntax SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    path: &str,
+) -> Option<(SymbolId, &'syntax syntax_trees::item::DataDefinition)> {
+    let tail_name = path.rsplit("::").next().unwrap_or(path);
+    let mut matches = syntax
+        .root_item_handles()
+        .iter()
+        .copied()
+        .filter_map(|handle| {
+            let Item::Data(data) = syntax.root_item(handle) else {
+                return None;
+            };
+            if data.name.as_str(syntax) != tail_name {
+                return None;
+            }
+            let span = data.name.source_span();
+            let file = sources.get(span.source_id)?;
+            if !sources.source_is_selected(span.source_id)
+                || file.dependency_scope != source_provenance::DependencyScope::Product
+            {
+                return None;
+            }
+            let symbol = resolved.item_symbol(dense_index, handle)?;
+            Some((symbol, data))
+        });
+    match (matches.next(), matches.next()) {
+        (Some(found), None) => Some(found),
+        _ => None,
+    }
+}
+
+/// Side-table counterpart of [`collect_opaque_representations`]: validates
+/// opaque representation choices directly over frozen `SyntaxTrees` +
+/// `ResolvedSideTable` + `SourceMap`, with zero `TypedTrees` dependency.
+pub fn collect_opaque_representations_from_side_tables(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    sources: &crate::source_inputs::SourceMap,
+    activation: Option<SymbolId>,
+    declared: &[Arc<ProductDeclarationRequest>],
+    executed: &[ExecutedProductSelection],
+) -> Result<Vec<SideTableOpaqueRepresentationSelection>, Vec<Diagnostic>> {
+    if !has_operation(declared, executed, BuildOperation::RepresentationSelection) {
+        return Ok(Vec::new());
+    }
+    let authored = SideTableAuthoredRequests::new_from_side_tables(
+        syntax,
+        dense_index,
+        resolved,
+        sources,
+        declared,
+        BuildOperation::RepresentationSelection,
+    )?;
+    let validate_request = |request: &ProductDeclarationRequest| -> Result<
+        SideTableOpaqueRepresentationSelection,
+        Vec<Diagnostic>,
+    > {
+        request.validate_shape().map_err(|reason| {
+            refusal(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                reason,
+            )
+        })?;
+        let [opaque_operand, carrier_operand] = request.operands.as_ref() else {
+            return Err(refusal(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                "opaque representation selection needs opaque and carrier operands",
+            ));
+        };
+        let Some((opaque_symbol, opaque_data)) = find_unique_product_data_in_syntax(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            &opaque_operand.path,
+        ) else {
+            return Err(refusal(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                format!(
+                    "opaque representation subject `{}` does not resolve to one visible Product data type",
+                    opaque_operand.path
+                ),
+            ));
+        };
+        if opaque_data.supply_mode != DataSupplyMode::BoundaryOpaque {
+            return Err(refusal(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                format!(
+                    "representation target `{}` is not an opaque data declaration",
+                    opaque_operand.path
+                ),
+            ));
+        }
+        let Some((carrier_symbol, carrier_data)) = find_unique_product_data_in_syntax(
+            syntax,
+            dense_index,
+            resolved,
+            sources,
+            &carrier_operand.path,
+        ) else {
+            return Err(refusal(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                format!(
+                    "opaque representation carrier `{}` does not resolve to one visible Product data type",
+                    carrier_operand.path
+                ),
+            ));
+        };
+        if carrier_data.supply_mode != DataSupplyMode::CheckedShape
+            || carrier_data.cleanup_selection.is_some()
+            || carrier_data.properties.multiplicity == Multiplicity::Linear
+        {
+            return Err(refusal(
+                request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
+                "opaque type cannot contain fields with independent ownership or cleanup",
+            ));
+        }
+        let copy = if opaque_data.properties.multiplicity == Multiplicity::Unrestricted {
+            if carrier_data.properties.multiplicity != Multiplicity::Unrestricted {
+                return Err(refusal(
+                    request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    "copyable opaque type must have a structurally copyable underlying type",
+                ));
+            }
+            OpaqueRepresentationCopyDisposition::CheckedSemanticCopy
+        } else {
+            OpaqueRepresentationCopyDisposition::PlacementOnly
+        };
+        Ok(SideTableOpaqueRepresentationSelection {
+            opaque_symbol,
+            carrier_symbol,
+            copy,
+            source_span: request.source_span,
+        })
+    };
+    for row in authored.rows() {
+        validate_request(row.request)?;
+    }
+    let mut selections = Vec::new();
+    for event in executed
+        .iter()
+        .filter(|event| event.request.operation == BuildOperation::RepresentationSelection)
+    {
+        if activation.is_none() {
+            return Err(refusal(
+                &event.request,
+                DriverRefusalKind::BuildRequestActivationMissing,
+                "opaque representation selection has no authoritative Build activation",
+            ));
+        }
+        let row = authored.lookup_executed(event)?;
+        let selection = validate_request(row.request)?;
+        if !selections.contains(&selection) {
+            selections.push(selection);
+        }
+    }
+    Ok(selections)
+}
 
 struct CarrierChoice {
     opaque: SymbolHandle,
