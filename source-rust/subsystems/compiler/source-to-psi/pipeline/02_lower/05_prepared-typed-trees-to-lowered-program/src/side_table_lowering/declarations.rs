@@ -32,6 +32,7 @@ pub(crate) fn lower_declarations_and_signatures(
     let mut machine_sources: Vec<(u32, MachineSource)> = Vec::new();
     let mut boundary_items: Vec<(u32, ItemHandle)> = Vec::new();
     let mut nested_in_generic: Vec<ItemHandle> = Vec::new();
+    let mut nested_in_conformance: Vec<ItemHandle> = Vec::new();
 
     let root_items: Vec<ItemHandle> = context.syntax.roots.items.clone();
     for &item_handle in &root_items {
@@ -39,10 +40,12 @@ pub(crate) fn lower_declarations_and_signatures(
             context,
             item_handle,
             false,
+            false,
             &mut data_items,
             &mut machine_sources,
             &mut boundary_items,
             &mut nested_in_generic,
+            &mut nested_in_conformance,
         );
     }
 
@@ -464,10 +467,12 @@ pub(crate) fn lower_declarations_and_signatures(
                 entry.type_args.is_empty(),
             )?;
         }
-        // Also plan any reachable monomorphic conformance member machines not directly registered in
-        // `prepared.specs` (e.g. `UnitCombine::combine` referenced as a callable value).
+        // Also plan any reachable monomorphic conformance member machines (and nested
+        // machines declared inside conformance members) not directly registered in `prepared.specs`.
         for &(symbol_id, source) in &machine_sources {
-            if !matches!(source, MachineSource::ConformanceMember { .. }) {
+            if !matches!(source, MachineSource::ConformanceMember { .. })
+                && !matches!(source, MachineSource::Item(h) if nested_in_conformance.contains(&h))
+            {
                 continue;
             }
             if let Some(reachable) = reachable_sources
@@ -484,6 +489,7 @@ pub(crate) fn lower_declarations_and_signatures(
             }
             if let Some(decl) = context.machine_decl(source)
                 && (!decl.type_parameters.is_empty()
+                    || matches!(source, MachineSource::Item(h) if nested_in_generic.contains(&h))
                     || is_imported_proof_machine(context, decl)
                     || machine_has_uninstantiated_generic_param(context, decl, &[]))
             {
@@ -650,14 +656,17 @@ fn collect_data_dep_symbols_in_type_id(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn index_item_tree(
     context: &mut SideTableContext<'_>,
     item_handle: ItemHandle,
     in_generic_scope: bool,
+    in_conformance_member: bool,
     data_items: &mut Vec<(u32, ItemHandle)>,
     machine_sources: &mut Vec<(u32, MachineSource)>,
     boundary_items: &mut Vec<(u32, ItemHandle)>,
     nested_in_generic: &mut Vec<ItemHandle>,
+    nested_in_conformance: &mut Vec<ItemHandle>,
 ) {
     let symbol_id = context
         .resolved
@@ -696,9 +705,12 @@ fn index_item_tree(
             if in_generic_scope {
                 nested_in_generic.push(item_handle);
             }
+            if in_conformance_member {
+                nested_in_conformance.push(item_handle);
+            }
             if machine_decl.bodyless || machine_decl.boundary {
                 boundary_items.push((symbol_id, item_handle));
-            } else if symbol_id != 0 {
+            } else if symbol_id != 0 || in_conformance_member {
                 machine_sources.push((symbol_id, MachineSource::Item(item_handle)));
             }
             let child_generic = in_generic_scope || !machine_decl.type_parameters.is_empty();
@@ -708,10 +720,12 @@ fn index_item_tree(
                     context,
                     nested_handle,
                     child_generic,
+                    in_conformance_member,
                     data_items,
                     machine_sources,
                     boundary_items,
                     nested_in_generic,
+                    nested_in_conformance,
                 );
             }
         }
@@ -752,10 +766,12 @@ fn index_item_tree(
                             context,
                             nested_handle,
                             child_generic,
+                            true,
                             data_items,
                             machine_sources,
                             boundary_items,
                             nested_in_generic,
+                            nested_in_conformance,
                         );
                     }
                     machine_sources.push((0, member_source));
@@ -800,23 +816,33 @@ fn plan_machine_states(
         if let MachineSource::ConformanceMember {
             conformance_item, ..
         } = source
-            && let Some(reaches_span) =
-                boundary_trait_method_reaches(context, conformance_item, &machine_name)
-            && !reaches_span.is_empty()
         {
-            let mut services = context.lower_service_reaches(reaches_span);
-            match &mut signature.reaches {
-                Ceiling::Authored(existing) => {
-                    for service in services {
-                        if !existing.contains(&service) {
-                            existing.push(service);
+            validate_conformance_member_crash_ceiling(
+                context,
+                machine_id,
+                conformance_item,
+                &machine_name,
+                &signature.crashes,
+                crate::SourceOrigin::of(machine_decl.name.source_span()),
+            )?;
+            if let Some(reaches_span) =
+                boundary_trait_method_reaches(context, conformance_item, &machine_name)
+                && !reaches_span.is_empty()
+            {
+                let mut services = context.lower_service_reaches(reaches_span);
+                match &mut signature.reaches {
+                    Ceiling::Authored(existing) => {
+                        for service in services {
+                            if !existing.contains(&service) {
+                                existing.push(service);
+                            }
                         }
                     }
-                }
-                Ceiling::Inferred => {
-                    services.sort_unstable();
-                    services.dedup();
-                    signature.reaches = Ceiling::Authored(services);
+                    Ceiling::Inferred => {
+                        services.sort_unstable();
+                        services.dedup();
+                        signature.reaches = Ceiling::Authored(services);
+                    }
                 }
             }
         }
@@ -829,6 +855,9 @@ fn plan_machine_states(
             }
             if is_monomorphic && declaration_symbol_id != 0 {
                 context.bind_symbol_machine(declaration_symbol_id, machine_id);
+            }
+            if is_monomorphic && let MachineSource::Item(item_handle) = source {
+                context.bind_item_machine(item_handle, machine_id);
             }
             context.bind_machine_name(machine_name.clone(), machine_id);
             if let MachineSource::ConformanceMember {
@@ -1727,6 +1756,68 @@ fn boundary_trait_method_reaches(
         return Some(Default::default());
     }
     None
+}
+
+fn validate_conformance_member_crash_ceiling(
+    context: &SideTableContext<'_>,
+    machine_id: MachineId,
+    conformance_item: ItemHandle,
+    method_name: &str,
+    member_crashes: &CrashCeiling,
+    source: crate::SourceOrigin,
+) -> Checked<()> {
+    let member_allows_abort = matches!(
+        member_crashes,
+        CrashCeiling::Authored(routes)
+            if routes.iter().any(|bucket| bucket.cause == semantic_vocabulary::CrashCause::Abort)
+    );
+    if !member_allows_abort {
+        return Ok(());
+    }
+    let Item::Conformance(conformance) = context.syntax.items.item(conformance_item) else {
+        return Ok(());
+    };
+    let target_trait_name = conformance.trait_name.as_str(context.syntax);
+    let target_leaf = target_trait_name
+        .rsplit("::")
+        .next()
+        .unwrap_or(target_trait_name);
+    for &item_handle in &context.syntax.roots.items {
+        let Item::Trait(trait_def) = context.syntax.items.item(item_handle) else {
+            continue;
+        };
+        if trait_def.name.as_str(context.syntax) != target_leaf {
+            continue;
+        }
+        for &sig_handle in context.syntax.items.state_signatures(trait_def.machines) {
+            let state_sig = context.syntax.items.state_signature(sig_handle);
+            if state_sig.name.as_str(context.syntax) != method_name {
+                continue;
+            }
+            let req_allows_abort = context
+                .syntax
+                .items
+                .capability_contracts(state_sig.contracts)
+                .iter()
+                .any(|contract| {
+                    matches!(
+                        contract.kind,
+                        syntax_trees::item::CapabilityContractKind::Crashes {
+                            cause: syntax_trees::item::CrashCause::Abort,
+                            ..
+                        }
+                    )
+                });
+            if !req_allows_abort {
+                return Err(crate::reject(
+                    machine_id,
+                    source,
+                    "conformance member declares `crashes? Abort` not permitted by its trait requirement",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn builtin_atomic_cell_for_name(name: &str) -> Option<AtomicCellType> {
