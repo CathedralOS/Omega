@@ -1571,11 +1571,28 @@ fn evaluate_const_expression_in_env(
             }
         }
         ExpressionNode::Float(spelling) => {
-            let bits = spelling
-                .as_str(syntax)
-                .parse::<f64>()
-                .ok()
-                .map(f64::to_bits);
+            let raw_text = spelling.as_str(syntax);
+            let is_f32 = raw_text.ends_with("f32")
+                || (!raw_text.ends_with("f64")
+                    && typed
+                        .expression_type(expression_slot)
+                        .is_some_and(|type_id| {
+                            typed.type_pool.row(type_id).is_some_and(|row| {
+                                row.kind == TypeKind::Float && row.data_first == 32
+                            })
+                        }));
+            let cleaned = raw_text
+                .trim_end_matches("f32")
+                .trim_end_matches("f64")
+                .replace('_', "");
+            let bits = if is_f32 {
+                cleaned
+                    .parse::<f32>()
+                    .ok()
+                    .map(|value| f64::from(value).to_bits())
+            } else {
+                cleaned.parse::<f64>().ok().map(f64::to_bits)
+            };
             bits.map(PreparedConstValue::FloatBits)
         }
         ExpressionNode::UndeterminedNaN(format) => {

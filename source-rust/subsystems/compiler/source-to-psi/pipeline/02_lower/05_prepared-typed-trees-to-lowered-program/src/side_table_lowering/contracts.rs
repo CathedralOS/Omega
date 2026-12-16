@@ -886,9 +886,6 @@ pub(crate) fn lower_data_requires(
         .items
         .proof_facts(definition.requires_facts)
         .to_vec();
-    if facts.is_empty() {
-        return Ok(Vec::new());
-    }
     let mut scope = ClauseScope::for_data_record(machine_id, spec_type_args, record_id);
     scope.const_bindings.extend(const_bindings_from_type_params(
         context,
@@ -906,11 +903,178 @@ pub(crate) fn lower_data_requires(
     for fact in facts {
         lower_proof_fact(context, &scope, fact, &mut lowered)?;
     }
+    lower_data_field_domain_constraints(
+        context,
+        &scope,
+        machine_id,
+        record_id,
+        definition,
+        &mut lowered,
+    )?;
     if lowered.is_empty() {
         Ok(Vec::new())
     } else {
         crate::canonical::clauses(lowered, crate::canonical::Repeated::Merge, machine_id)
     }
+}
+
+fn lower_data_field_domain_constraints(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    machine_id: MachineId,
+    record_id: StructuralTypeId,
+    definition: &DataDefinition,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    let Some(record) = context.records.get(record_id) else {
+        return Ok(());
+    };
+    let root_place = PlaceId::new(1).expect("self place id");
+    let members = context.syntax.items.data_members(definition.members);
+    match &record.shape {
+        StorageShape::Record(record_fields) => {
+            let mut field_ordinal = 0usize;
+            for member in members {
+                let syntax_trees::item::DataMember::Field(field) = member else {
+                    continue;
+                };
+                if field.relevance == language_core::BindingRelevance::Erased {
+                    continue;
+                }
+                let Some(record_field) = record_fields.get(field_ordinal) else {
+                    break;
+                };
+                field_ordinal += 1;
+                let path = vec![CanonicalStructuralPathSegment::Field(record_field.id)];
+                expand_type_ref_domain_constraints(
+                    context,
+                    scope,
+                    root_place,
+                    &path,
+                    record_field.value_type,
+                    field.type_reference,
+                    out,
+                )?;
+            }
+        }
+        StorageShape::Sum(cases) => {
+            let mut case_ordinal = 0usize;
+            for member in members {
+                let syntax_trees::item::DataMember::Variant(variant) = member else {
+                    continue;
+                };
+                let Some(case_type) = cases.get(case_ordinal) else {
+                    break;
+                };
+                let current_case_ordinal = case_ordinal;
+                case_ordinal += 1;
+                let mut owed = Vec::new();
+                let mut payload_ordinal = 0usize;
+                for payload_field in context.syntax.items.data_payload_fields(variant.payload) {
+                    if payload_field.relevance == language_core::BindingRelevance::Erased {
+                        continue;
+                    }
+                    let Some(record_field) = case_type.fields.get(payload_ordinal) else {
+                        break;
+                    };
+                    payload_ordinal += 1;
+                    let path = vec![
+                        CanonicalStructuralPathSegment::Case(case_type.id),
+                        CanonicalStructuralPathSegment::Field(record_field.id),
+                    ];
+                    expand_type_ref_domain_constraints(
+                        context,
+                        scope,
+                        root_place,
+                        &path,
+                        record_field.value_type,
+                        payload_field.type_reference,
+                        &mut owed,
+                    )?;
+                }
+                if owed.is_empty() {
+                    continue;
+                }
+                let in_case = |case_id| Proposition::StructuralCaseMembership {
+                    subject: semantic_vocabulary::StructuralCaseSubject::new(
+                        root_place,
+                        Vec::new(),
+                    ),
+                    case: case_id,
+                };
+                owed.push(in_case(case_type.id));
+                let mut disjuncts = Vec::with_capacity(cases.len());
+                disjuncts.push(crate::canonical::conjunction(owed, machine_id)?);
+                for (other_ordinal, other_case) in cases.iter().enumerate() {
+                    if other_ordinal != current_case_ordinal {
+                        disjuncts.push(in_case(other_case.id));
+                    }
+                }
+                out.push(if disjuncts.len() == 1 {
+                    disjuncts.remove(0)
+                } else {
+                    Proposition::Disjunction(crate::canonical::clauses(
+                        disjuncts,
+                        crate::canonical::Repeated::Refuse,
+                        machine_id,
+                    )?)
+                });
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn expand_type_ref_domain_constraints(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    root_place: PlaceId,
+    path: &[CanonicalStructuralPathSegment],
+    value_type: ValueType,
+    type_reference: syntax_trees::types::TypeReferenceHandle,
+    out: &mut Vec<Proposition>,
+) -> Checked<()> {
+    if !type_reference.is_valid() {
+        return Ok(());
+    }
+    let syntax_trees::types::TypeReferenceNode::Constrained { constraints, .. } = context
+        .syntax
+        .type_references
+        .type_reference(type_reference)
+    else {
+        return Ok(());
+    };
+    for constraint in context.syntax.type_references.constraints(*constraints) {
+        let raw_name = constraint.name.as_str(context.syntax);
+        let domain_name = raw_name.rsplit("::").next().unwrap_or(raw_name);
+        let Some(domain_def) = context.domain_definition_by_name(domain_name) else {
+            continue;
+        };
+        let facts: Vec<ProofFact> = context.syntax.items.proof_facts(domain_def.facts).to_vec();
+        if facts.is_empty() {
+            continue;
+        }
+        let domain_scope = match value_type {
+            ValueType::Scalar(scalar_type, _) => {
+                let term = scalar_field_term(
+                    ContentPlaceVersion::Current,
+                    root_place,
+                    path.to_vec(),
+                    scalar_type,
+                );
+                scope.with_self_scalar(term, scalar_type)
+            }
+            ValueType::Record(child_record_id, _, _) => {
+                scope.with_self_structural(root_place, path.to_vec(), child_record_id)
+            }
+            _ => continue,
+        };
+        for fact in facts {
+            lower_proof_fact(context, &domain_scope, fact, out)?;
+        }
+    }
+    Ok(())
 }
 
 fn lower_proof_fact(

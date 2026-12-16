@@ -2930,13 +2930,11 @@ impl<'a> SideTableContext<'a> {
         if let Some(type_id) = cache_type_id {
             self.bind_type_record(type_id, record_id);
         }
-        if !definition.requires_facts.is_empty() {
-            let data_requires = super::contracts::lower_data_requires(
-                self, machine_id, record_id, definition, type_args,
-            )?;
-            if let Some(record_row) = self.records.get_mut(record_id) {
-                record_row.requires = data_requires;
-            }
+        let data_requires = super::contracts::lower_data_requires(
+            self, machine_id, record_id, definition, type_args,
+        )?;
+        if let Some(record_row) = self.records.get_mut(record_id) {
+            record_row.requires = data_requires;
         }
         if !type_args.is_empty() {
             self.data_instances
