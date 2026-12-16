@@ -89,10 +89,6 @@ pub(super) fn visit_machine_with_sidecars(
                 visit_signature(program, retained, signature);
             }
         }
-        if let Some(origin) = machine.lexical_region_origin {
-            retained.declaration_description_dependency(origin.machine);
-            retained.declaration_description_dependency(origin.state);
-        }
         if !program.captured_machine_applications.is_empty() {
             for (capture, declaration) in program
                 .captured_declarations()

@@ -718,8 +718,6 @@ pub enum AccessLifecycleOperation {
     Relocate,
 }
 
-impl AccessLifecyclePlan {}
-
 impl crate::source_state::TypedTrees {
     pub fn access_borrow_factory(
         &self,

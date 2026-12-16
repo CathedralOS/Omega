@@ -181,7 +181,6 @@ impl Program<'_> {
             && (!declaration.body_is_present
                 || !declaration.type_parameters.is_empty()
                 || !declaration.lifetime_parameters.is_empty()
-                || declaration.lexical_region_origin.is_some()
                 || declaration.suspends
                 || declaration.blocks)
         {

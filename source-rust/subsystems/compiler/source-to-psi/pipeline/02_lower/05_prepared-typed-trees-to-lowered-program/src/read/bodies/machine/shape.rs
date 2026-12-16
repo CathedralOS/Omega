@@ -144,12 +144,6 @@ impl<'t> Program<'t> {
         // rigid; a generic machine it calls is read at the call's type
         // arguments; every other machine is closed.
         let generic_entry = matches!(reading, Reading::GenericEntry);
-        if machine.lexical_region_origin.is_some() {
-            return Err(foreign(
-                id,
-                "machine carries an unexpected lexical region origin",
-            ));
-        }
         // A token spelling associates this ordinary declaration with a source
         // operator occurrence. Typing prepares its unique closed selection as
         // a call, retaining the authored choice and ordered operands. The
