@@ -58,15 +58,8 @@ struct PolicyPublication {
 
 #[derive(Clone)]
 struct SideTablePublication {
-    psi: source_compiler::PublishedPsi,
-    runtime_declarations: source_compiler::RuntimePermissionDeclarations,
-    behavior_exclusions: Arc<[build_model::behavior_exclusions::PublishedBehaviorExclusion]>,
-    provider_work: Arc<
-        [(
-            String,
-            source_compiler::compile_product::SideTableProviderWork,
-        )],
-    >,
+    compiled: Arc<compiler::SideTableCompiledProduct>,
+    subject: Option<semantic_vocabulary::PackageKeyIdentity>,
 }
 
 enum PolicyPublicationSource {
@@ -127,11 +120,10 @@ impl<'a> PublishedDeployment<'a> {
                     .published_program(self.profile, publication.clone(), assumptions)?
             }
             DeploymentPublication::SideTable(side_table) => {
-                let _ = (&side_table.runtime_declarations, &side_table.provider_work);
                 self.stage.published_side_table_program(
                     self.profile,
-                    Arc::clone(&side_table.psi),
-                    &side_table.behavior_exclusions,
+                    Arc::clone(&side_table.compiled),
+                    side_table.subject,
                     assumptions,
                 )?
             }
@@ -180,11 +172,10 @@ impl<'a> PublishedProduct<'a> {
                     .published_program(profile, source.for_target(name)?, assumptions)
             }
             PolicyPublicationSource::SideTable(side_table) => {
-                let _ = (&side_table.runtime_declarations, &side_table.provider_work);
                 self.stage.published_side_table_program(
                     profile,
-                    Arc::clone(&side_table.psi),
-                    &side_table.behavior_exclusions,
+                    Arc::clone(&side_table.compiled),
+                    side_table.subject,
                     assumptions,
                 )
             }
@@ -384,10 +375,7 @@ impl<'a> ProductStage<'a> {
             } else {
                 retained_typing.clone()
             };
-            if partition_typing.is_none()
-                && self.product.runtime_consents.is_none()
-                && self.is_side_table_eligible(&source)
-            {
+            if partition_typing.is_none() && self.is_side_table_eligible(&source) {
                 let mut side_table_timings = if timings.is_enabled() {
                     source_compiler::CompileTimings::enabled()
                 } else {
@@ -405,16 +393,15 @@ impl<'a> ProductStage<'a> {
                     &targets,
                     !targets.is_empty(),
                 ) {
-                    advisories.extend(compiled.advisories);
+                    let subject = source.product.subject;
+                    advisories.extend(compiled.advisories.iter().cloned());
                     declaration_usage.extend(&observed_usage);
                     timings.extend(&side_table_timings);
                     publications.push(PolicyPublication {
                         targets,
                         source: PolicyPublicationSource::SideTable(SideTablePublication {
-                            psi: compiled.psi,
-                            runtime_declarations: compiled.runtime_declarations,
-                            behavior_exclusions: compiled.behavior_exclusions.into(),
-                            provider_work: compiled.provider_work.into(),
+                            compiled: Arc::new(compiled),
+                            subject,
                         }),
                     });
                     continue;
@@ -482,9 +469,7 @@ impl<'a> ProductStage<'a> {
 
     pub(super) fn is_side_table_eligible(&self, source: &StageSource<'_>) -> bool {
         let _ = source;
-        self.product
-            .package_inputs()
-            .is_none_or(|inputs| inputs.accepted_semantic_bindings().next().is_none())
+        true
     }
 
     pub(super) fn side_table_product_ready(
@@ -507,53 +492,23 @@ impl<'a> ProductStage<'a> {
                 .iter()
                 .all(|(_, atom)| atom.is_none());
         (!requires_entry || module.entry.is_some())
-            && module.interfaces.external_providers.is_empty()
             && provider_work_ready
             && cross_package_unsafe_clear
-            && (!requires_entry || !compiled.has_native_borrow_unsafe_operations())
     }
 
-    pub(super) fn published_side_table_program<'b>(
-        &'b self,
+    pub(super) fn published_side_table_program(
+        &self,
         profile: TargetProfile,
-        artifact: source_compiler::PublishedPsi,
-        behavior_exclusions: &'b [build_model::behavior_exclusions::PublishedBehaviorExclusion],
+        compiled: Arc<compiler::SideTableCompiledProduct>,
+        subject: Option<semantic_vocabulary::PackageKeyIdentity>,
         assumptions: Vec<InstallationEnvironmentAssumption>,
-    ) -> Result<Program<'b>, Vec<Diagnostic>> {
-        if !assumptions.is_empty() {
-            return Err(vec![
-                Diagnostic::error(
-                    "side-table Product publication does not carry installation assumptions",
-                )
-                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-            ]);
-        }
-        let target = self.native_target(profile, assumptions)?;
-        let artifact_identity = artifact.manifest().identity();
-        let producer = psi_authorization::HostProducerTrust::accept("current compiler invocation");
-        let authorized = psi_authorization::authorize_terminal_artifact(artifact, Some(&producer))
-            .map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason.to_string())
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ]
-            })?;
-        Ok(Program::Psi {
-            program: authorized,
-            target: compiler::NativeTarget {
-                profile: target.profile,
-                requested_boundaries: Vec::new(),
-                installation: compiler::TargetProviderInstallation::new(
-                    artifact_identity,
-                    target.profile,
-                    Default::default(),
-                ),
-                application: target.settings.application,
-                optimizations: target.settings.optimizations,
-                behavior_exclusions,
-                x86_features: target.settings.x86_features,
-                x86_scalar_fma_provider: target.settings.x86_scalar_fma_provider,
-            },
+    ) -> Result<Program<'_>, Vec<Diagnostic>> {
+        Ok(Program::SideTableCheckedSource {
+            compiled,
+            subject,
+            suppliers: self,
+            runtime_consent: self.runtime_consent(profile)?,
+            target: self.native_target(profile, assumptions)?,
         })
     }
 

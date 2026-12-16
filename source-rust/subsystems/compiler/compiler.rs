@@ -446,6 +446,34 @@ pub fn review_package_providers_via_side_tables(
     })
 }
 
+/// End-to-end zero-`TypedTrees` package review output combining
+/// [`SideTableCheckedPackageSource`] with native provider selection and
+/// portable component assumptions.
+pub struct SideTableReviewedPackage {
+    pub checked: SideTableCheckedPackageSource,
+    pub providers: SelectedProviderResult,
+    pub component: Option<package_compilation::IndependentComponentDescription>,
+    pub component_assumptions: Vec<review_evidence::record::PackagePolicyComponentAssumption>,
+}
+
+/// Review an eligible package's source declarations, target providers, and
+/// component assumptions end-to-end without constructing legacy `TypedTrees`.
+pub fn review_package_via_side_tables(
+    source: &StageSource<'_>,
+    target: SourceNativeTarget<'_>,
+    inputs: &package_compilation::PackageCompilationInputs,
+    timings: &mut source_compiler::CompileTimings,
+) -> Result<SideTableReviewedPackage, Vec<Diagnostic>> {
+    let checked = review_package_source_via_side_tables(source, inputs, timings)?;
+    let reviewed = review_package_providers_via_side_tables(&checked, target, inputs)?;
+    Ok(SideTableReviewedPackage {
+        checked,
+        providers: reviewed.providers,
+        component: reviewed.component,
+        component_assumptions: reviewed.component_assumptions,
+    })
+}
+
 /// Provider selection and component assumptions derived for one checked source
 /// package under a specific set of accepted semantic bindings.
 pub struct ReviewedPackageProviders {
@@ -688,6 +716,17 @@ pub enum Program<'a> {
     },
     CheckedSource {
         publication: source_compiler::PublishedTargetProgram,
+        suppliers: &'a dyn ComponentSuppliers,
+        runtime_consent:
+            Option<&'a review_evidence::permission_acceptance::TerminalPermissionAcceptance>,
+        target: SourceNativeTarget<'a>,
+    },
+    /// Side-table-compiled [`SideTableCompiledProduct`] admitted under
+    /// `SourceBuild` custody without constructing legacy `TypedTrees` or
+    /// `PublishedTargetProviders`.
+    SideTableCheckedSource {
+        compiled: std::sync::Arc<SideTableCompiledProduct>,
+        subject: Option<semantic_vocabulary::PackageKeyIdentity>,
         suppliers: &'a dyn ComponentSuppliers,
         runtime_consent:
             Option<&'a review_evidence::permission_acceptance::TerminalPermissionAcceptance>,
@@ -952,16 +991,18 @@ impl Program<'_> {
     fn profile(&self) -> target::TargetProfile {
         match self {
             Self::Psi { target, .. } | Self::ContainedPsi { target, .. } => target.profile,
-            Self::Source { target, .. } | Self::CheckedSource { target, .. } => target.profile,
+            Self::Source { target, .. }
+            | Self::CheckedSource { target, .. }
+            | Self::SideTableCheckedSource { target, .. } => target.profile,
         }
     }
 
     fn application(&self) -> &target::NativeApplicationMetadata {
         match self {
             Self::Psi { target, .. } | Self::ContainedPsi { target, .. } => &target.application,
-            Self::Source { target, .. } | Self::CheckedSource { target, .. } => {
-                &target.settings.application
-            }
+            Self::Source { target, .. }
+            | Self::CheckedSource { target, .. }
+            | Self::SideTableCheckedSource { target, .. } => &target.settings.application,
         }
     }
 
@@ -1112,6 +1153,55 @@ impl Program<'_> {
                     suppliers,
                 }
                 .prepare_cohort(cohort_entries, None, None, timings)
+            }
+            Self::SideTableCheckedSource {
+                compiled,
+                subject,
+                suppliers,
+                runtime_consent,
+                target,
+            } => {
+                let authorized =
+                    authorize_current_compilation(std::sync::Arc::clone(&compiled.psi))?;
+                let semantic_bindings = std::sync::Arc::clone(&target.semantic_bindings);
+                native_compiler::prepare_side_table_source_cohort_program_with_timings(
+                    authorized,
+                    &compiled.behavior_exclusions,
+                    |package, profile| suppliers.publish(package, profile),
+                    target,
+                    extra_roots,
+                    timings,
+                    |policy| {
+                        let assumptions = runtime_consent::component_assumptions(
+                            policy.component_descriptions(),
+                        )?;
+                        if let Some(accepted) = runtime_consent {
+                            runtime_consent::compare(
+                                accepted,
+                                subject,
+                                policy,
+                                &assumptions,
+                                &semantic_bindings,
+                                &compiled.runtime_declarations,
+                            )
+                        } else if assumptions.is_empty() {
+                            Ok(())
+                        } else {
+                            Err(assumptions
+                                .into_iter()
+                                .map(|row| {
+                                    Diagnostic::error(format!(
+                                        "the consuming project has no accepted lock for the independent component assumption bound to {}",
+                                        row.bound_rows.join(", ")
+                                    ))
+                                    .with_refusal_kind(
+                                        diagnostics::DriverRefusalKind::CompilerOrchestrationFailed,
+                                    )
+                                })
+                                .collect())
+                        }
+                    },
+                )
             }
             Self::CheckedSource {
                 publication,
@@ -1993,6 +2083,34 @@ machine main() -> u64 { exported_add(41u64) }
                 .expect("review_package_providers_via_side_tables succeeds without TypedTrees");
         assert!(reviewed_providers.component_assumptions.is_empty());
         assert!(reviewed_providers.component.is_none());
+
+        // End-to-end review_package_via_side_tables combining source + provider review.
+        let mut combined_stage = standalone_stage(source_text);
+        combined_stage.product.subject = Some(root_pkg);
+        let combined_target = SourceNativeTarget {
+            profile: target::TargetProfile::LinuxX64,
+            settings: NativeApplicationSettings {
+                application: target::NativeApplicationMetadata::default(),
+                optimizations: &optimizations,
+                x86_features: target::X86FeatureSet::default(),
+                x86_scalar_fma_provider: None,
+            },
+            isolated_execution_grant: None,
+            package_permissions: Some(pkg_inputs.declaration_scope(
+                package_compilation::build_declarations::DependencyPurpose::Product,
+            )),
+            semantic_bindings: Arc::from([]),
+            installation_assumptions: Vec::new(),
+        };
+        let combined = review_package_via_side_tables(
+            &combined_stage,
+            combined_target,
+            &pkg_inputs,
+            &mut review_timings,
+        )
+        .expect("review_package_via_side_tables succeeds end-to-end without TypedTrees");
+        assert_eq!(combined.checked.subject(), root_pkg);
+        assert!(combined.component_assumptions.is_empty());
 
         // Negative twin: mismatched inputs root fails closed in review_package_providers_via_side_tables.
         let wrong_target = SourceNativeTarget {
