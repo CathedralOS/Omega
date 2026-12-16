@@ -109,7 +109,15 @@ public machine test_failed_range_and_array_rewind()
     check(|syntax|::parse_text("machine f() { [[2], 3,] }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
     check(|syntax|::parse_text("data X = [T; a[1..n +% 1]];", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("machine f() { [T; N] }", @mutable file) in |syntax|::ParseResult::Incomplete);
+    check(|syntax|::parse_text("machine f() { [T; N] }", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.handle_count == 0);
+    match file.roots.tables.expressions.nodes[1] {
+        |values|::ExpressionNode::TypeExpression { .. } -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    check(|syntax|::parse_text("machine f() { [1, 2 }", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.tables.expressions.count == 0 && file.roots.tables.expressions.handle_count == 0);
     check(|syntax|::parse_text("machine f() { [3] }", @mutable file) in |syntax|::ParseResult::Complete);
     check(file.roots.tables.expressions.count == 2 && file.roots.tables.expressions.handle_count == 1);
