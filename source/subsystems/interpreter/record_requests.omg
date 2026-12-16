@@ -1,5 +1,7 @@
 // An embedding can inspect a request only at a call selected by the source
 // compiler. Nothing in the portable artifact supplies or authorizes a host.
+use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
+use {wire}/hashes/digest_encoder.omg as digest;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_declaration_encoding}/tags.omg;
@@ -15,11 +17,65 @@ public data Site [copy] {
 // the current VM's argument buffers. The result place remains uninitialized.
 public data Pending [copy] {
     available: bool;
+    serial: u64;
+    receiver_root: u64;
     site: Site;
     scalar_count: u64;
     structural_count: u64;
     result_place: u64;
     result_type: u64;
+}
+
+// A suspended invocation owns a single unanswered call. The serial
+// advances across re-initializations of this interpreter workspace.
+public data Waiting {
+    serial: u64;
+    call: Pending;
+    summary: |mi|::ModuleSummary;
+    binding: [u8; 32];
+    depth: u64;
+    offset: u64;
+    used: u64;
+}
+
+public data Reply [copy] {
+    serial: u64;
+    result_type: u64;
+    identity: u64;
+}
+
+// Bind the supplied bytes and ordered source identities together. Neither
+// can be exchanged while retaining the suspended frame and its catalog.
+machine binding(
+    artifact: @[u8],
+    calls: @[Site]
+) -> [u8; 32] {
+    mutable encoder: |digest|::DomainDigestEncoder;
+    |digest|::dde_init(@mutable encoder, "omega.interpreter.request");
+    |digest|::dde_bytes(@mutable encoder, artifact);
+    |digest|::dde_len(@mutable encoder, calls.length);
+    append_sites(@mutable encoder, calls, 0);
+    |digest|::dde_finish(@encoder)
+
+    machine append_sites(
+        encoder: @mutable |digest|::DomainDigestEncoder,
+        calls: @[Site],
+        index: u64
+    )
+        requires index <= calls.length
+        terminates by calls.length - index
+    {
+        transition index == calls.length {
+            true -> {},
+            false -> {
+                let row: Site = calls[index];
+                |digest|::dde_u64(encoder, row.machine_id);
+                |digest|::dde_u64(encoder, row.operation_id);
+                |digest|::dde_u64(encoder, row.boundary_id);
+                append_sites(encoder, calls, index + 1)
+            }
+        }
+    }
 }
 
 // An operation can belong to only one declaration, even if a second row

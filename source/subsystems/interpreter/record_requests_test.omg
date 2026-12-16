@@ -152,8 +152,9 @@ machine prepare(
 ) -> |mi|::ModuleSummary
     crashes? Trap
 {
-    let length: u64 = write_graph(bufs, false, access);
+    let length: u64 = write_graph(bufs, calls.length == 2, access);
     |fixtures|::require_ok(launch(bufs, calls));
+    bufs.vm.next_root_id = 41;
     let loan: |st|::PlaceBinding = |st|::PlaceBinding {
         kind: |st|::PLACE_HOME,
         access: |tags|::ACCESS_MUTABLE_BORROW,
@@ -228,4 +229,115 @@ public machine test_invalid_request_never_yields_arguments(
     let owned: |mi|::ModuleSummary = prepare(bufs, @calls[..], |tags|::ACCESS_OWNED);
     _ = |eng|::exec_with_requests(@bufs.semantic[..], @owned, @bufs.tables, @mutable bufs.vm, @calls[..], @mutable pending);
     |fixtures|::require_ok(!pending.available && bufs.vm.frames[0].ops_remaining == 1);
+}
+
+machine require_request(
+    result: |eng|::RecordStart
+) -> |requests|::Pending
+    crashes? Trap
+{
+    match result {
+        |eng|::RecordStart::Requested { call } -> call,
+        |eng|::RecordStart::Finished { .. } -> {
+            crash Trap;
+        }
+    }
+}
+
+machine begin_pair(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    calls: @[|requests|::Site]
+) -> |requests|::Pending
+    terminates?
+    crashes? Trap
+{
+    let summary: |mi|::ModuleSummary = prepare(bufs, calls, |tags|::ACCESS_SHARED_BORROW);
+    let length: u64 = summary.sections.semantic_len;
+    transition length <= bufs.semantic.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let semantic: @[u8] = @bufs.semantic[..length];
+            mutable pending: |requests|::Pending;
+            let event: |eng|::RunEvent = |eng|::step_until_event(semantic, @summary, @bufs.tables, @mutable bufs.vm, calls, @mutable pending);
+            |fixtures|::require_ok(pending.available);
+            bufs.vm.waiting.summary = summary;
+            require_request(|eng|::finish_record(@bufs.semantic[..], calls, 41, pending, event, @mutable bufs.vm))
+        }
+    }
+}
+
+machine answer(
+    bufs: @mutable |fixtures|::EngineTestBufs,
+    calls: @[|requests|::Site],
+    serial: u64,
+    identity: u64
+) -> |eng|::RecordStart
+    terminates?
+{
+    let reply: |requests|::Reply = |requests|::Reply { serial: serial, result_type: 22, identity: identity };
+    |eng|::resume_record_with_requests(@bufs.semantic[..], calls, reply, @bufs.tables, @mutable bufs.vm)
+}
+
+machine refused(
+    result: |eng|::RecordStart
+) -> bool {
+    match result {
+        |eng|::RecordStart::Requested { .. } -> false,
+        |eng|::RecordStart::Finished { invocation } -> invocation.root_id == 0 && invocation.event in |eng|::RunEvent::SynchronizationRefused
+    }
+}
+
+public machine test_replies_resume_the_same_frame_and_budget(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable calls: [|requests|::Site; 2] = [site(), site()];
+    calls[1].operation_id = 203;
+    let first: |requests|::Pending = begin_pair(bufs, @calls[..]);
+    |fixtures|::require_ok(first.receiver_root == 41 && first.result_type == 22 && first.result_place == 9 && first.serial != 0);
+    let cost: u64 = bufs.vm.work.usage.total_units;
+    let next: |requests|::Pending = require_request(answer(bufs, @calls[..], first.serial, 701));
+    |fixtures|::require_ok(next.serial != first.serial && next.site.operation_id == 203 && next.result_place == 10 && next.receiver_root == 41);
+    |fixtures|::require_ok(cost > 0 && bufs.vm.work.usage.total_units > cost);
+    let prior: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 9);
+    |fixtures|::require_ok(prior.found && |st|::opaque_identity(@bufs.vm, prior.binding) == 701 && !|st|::frame_get_place(@bufs.vm, 10).found);
+    match answer(bufs, @calls[..], next.serial, 702) {
+        |eng|::RecordStart::Requested { .. } -> {
+            crash Trap;
+        },
+        |eng|::RecordStart::Finished { invocation } -> |fixtures|::require_ok(|fixtures|::is_complete_unit(invocation.event) && invocation.root_id == 41)
+    };
+    |fixtures|::require_ok(bufs.vm.cell_count == 2 && bufs.vm.cells[1].opaque_identity == 702);
+    |fixtures|::require_ok(refused(answer(bufs, @calls[..], next.serial, 703)));
+}
+
+public machine test_refused_or_stale_reply_cannot_advance_a_request(
+    bufs: @mutable |fixtures|::EngineTestBufs
+)
+    satisfies RecordRequestTests::run
+    terminates?
+    crashes? Trap
+{
+    mutable calls: [|requests|::Site; 2] = [site(), site()];
+    calls[1].operation_id = 203;
+    let first: |requests|::Pending = begin_pair(bufs, @calls[..]);
+    let cost: u64 = bufs.vm.work.usage.total_units;
+    |fixtures|::require_ok(refused(answer(bufs, @calls[..], first.serial, 0)));
+    |fixtures|::require_ok(refused(answer(bufs, @calls[..], first.serial, 701)));
+    |fixtures|::require_ok(bufs.vm.work.usage.total_units == cost && bufs.vm.frames[0].ops_remaining == 1 && bufs.vm.cell_count == 0);
+    let fresh: |requests|::Pending = begin_pair(bufs, @calls[..]);
+    |fixtures|::require_ok(fresh.serial != first.serial && refused(answer(bufs, @calls[..], first.serial, 701)));
+    let renamed: |requests|::Pending = begin_pair(bufs, @calls[..]);
+    calls[1].boundary_id = 14;
+    |fixtures|::require_ok(refused(answer(bufs, @calls[..], renamed.serial, 701)));
+    calls[1].boundary_id = 13;
+    let changed: |requests|::Pending = begin_pair(bufs, @calls[..]);
+    bufs.semantic[0] = 1;
+    |fixtures|::require_ok(refused(answer(bufs, @calls[..], changed.serial, 701)));
+    |fixtures|::require_ok(bufs.vm.cell_count == 0 && !|st|::frame_get_place(@bufs.vm, 9).found);
 }
