@@ -5158,3 +5158,453 @@ fn known_zero_bits_propagate_through_shifts_clz_bool_and_select_i64() {
         assert_eq!(kinds[5], SelectedInstructionKind::CopyI64, "{target:?}");
     }
 }
+
+#[test]
+fn block_promotion_guards_unknown_xor_f32_upper_bits_and_multi_def_vector_ops() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let packed = PackedRegKeys::from_keys(&keys, &env).unwrap();
+    let gpr = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let fpr = env
+        .constraint(keys.bits_to_float32.unwrap())
+        .unwrap()
+        .operands[1]
+        .class;
+    let vec_cls = env.constraint(packed.store_128).unwrap().operands[1].class;
+    let f32_ty = ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32);
+    let slot = LocalStorageSlotId::Structural {
+        operation: semantic_vocabulary::OperationId::new(1).unwrap(),
+        place: semantic_vocabulary::PlaceId::new(1).unwrap(),
+    };
+    let make_inst =
+        |id: u32, kind: SelectedInstructionKind, key: RegisterConstraintKey, regs: &[u32]| {
+            let row = env.constraint(key).unwrap();
+            SelectedInstruction {
+                id: SelectedInstructionId(id),
+                kind,
+                constraint: key,
+                operands: cleanup::make_operands(
+                    row,
+                    &regs
+                        .iter()
+                        .copied()
+                        .map(VirtualRegisterId)
+                        .collect::<Vec<_>>(),
+                ),
+                implicit_uses: row.implicit_uses.clone(),
+                implicit_defs: row.implicit_defs.clone(),
+                clobbers: row.clobbers.clone(),
+                provenance: SelectedInstructionProvenance::default(),
+            }
+        };
+    let mk_entry = |id: u32, class: RegisterClassId, scalar_type: ScalarType| VirtualRegister {
+        id: VirtualRegisterId(id),
+        class,
+        scalar_type,
+        origin: VirtualRegisterOrigin::EntryParameter {
+            source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            parameter_index: 0,
+        },
+        definition_site: None,
+        entry_fixed_view: None,
+    };
+    let mk_tmp =
+        |id: u32, def_inst: u32, class: RegisterClassId, scalar_type: ScalarType| VirtualRegister {
+            id: VirtualRegisterId(id),
+            class,
+            scalar_type,
+            origin: VirtualRegisterOrigin::InstructionResult {
+                instruction: SelectedInstructionId(def_inst),
+                source_value: ValueId::new(u64::from(id) + 1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        };
+
+    // 1. `ShiftedAluI64(BitwiseXor)` on two `SignExtendI32` values must NOT treat
+    //    `SymByte::Unknown ^ SymByte::Unknown` as `SymByte::Const(0)` and fold a subsequent
+    //    8-byte external store to zero.
+    {
+        let mut func = base_function(
+            vec![],
+            vec![
+                mk_entry(0, gpr, i64_ty()),  // x
+                mk_entry(1, gpr, i64_ty()),  // y
+                mk_tmp(2, 1, gpr, i64_ty()), // sx
+                mk_tmp(3, 2, gpr, i64_ty()), // sy
+                mk_tmp(4, 3, gpr, i64_ty()), // sx ^ sy
+                mk_tmp(5, 4, gpr, i64_ty()), // hi32 = (sx ^ sy) >> 32
+                mk_entry(6, gpr, i64_ty()),  // out_ptr
+            ],
+            vec![
+                make_inst(
+                    1,
+                    SelectedInstructionKind::SignExtendI32,
+                    keys.copy_i64,
+                    &[0, 2],
+                ),
+                make_inst(
+                    2,
+                    SelectedInstructionKind::SignExtendI32,
+                    keys.copy_i64,
+                    &[1, 3],
+                ),
+                make_inst(
+                    3,
+                    SelectedInstructionKind::ShiftedAluI64 {
+                        op: selected_instructions::ShiftedAluOp::BitwiseXor,
+                        shift_kind: selected_instructions::ShiftDirection::Left,
+                        shift: 0,
+                    },
+                    keys.add_i64,
+                    &[2, 3, 4],
+                ),
+                make_inst(
+                    4,
+                    SelectedInstructionKind::ShiftRightU64Immediate { shift: 32 },
+                    keys.copy_i64,
+                    &[4, 5],
+                ),
+                make_inst(
+                    5,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 0,
+                        byte_size: 8,
+                    },
+                    keys.store.unwrap(),
+                    &[6, 5],
+                ),
+                make_inst(
+                    6,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 8,
+                        byte_size: 8,
+                    },
+                    keys.store.unwrap(),
+                    &[6, 5],
+                ),
+            ],
+            SelectedInstructionId(99),
+            keys.return_unit,
+        );
+        promote_function(
+            &mut func,
+            &env,
+            &keys,
+            &packed,
+            vec_cls,
+            gpr,
+            PromotionMode::Explicit(None, None),
+        )
+        .unwrap();
+        // If `Unknown ^ Unknown` wrongly evaluated to `Const(0)`, `v5` would become all-zero and
+        // the pair of 8-byte stores would coalesce into `PackedMaterializeZero + PackedStore128`.
+        assert!(
+            !func.blocks[0]
+                .instructions
+                .iter()
+                .any(|i| matches!(i.kind, SelectedInstructionKind::PackedMaterializeZero)),
+            "Unknown ^ Unknown must not fold to zero"
+        );
+    }
+
+    // 2. `BitsToFloat32` -> `Float32ToBits` must zero upper 32 bits of the symbolic GPR bytes,
+    //    NOT preserve the input's upper 32 bits (`0x1234_5678`).
+    {
+        let mut func = base_function(
+            vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 8,
+                alignment: 8,
+            }],
+            vec![
+                mk_tmp(0, 1, gpr, i64_ty()), // raw 64-bit constant 0x1234_5678_3f80_0000
+                mk_tmp(1, 2, fpr, f32_ty),   // f32 bits
+                mk_tmp(2, 3, gpr, i64_ty()), // roundtrip bits (must be 0x0000_0000_3f80_0000)
+                mk_tmp(3, 4, gpr, i64_ty()), // slot addr
+                mk_tmp(4, 6, gpr, i64_ty()), // reloaded 64-bit word
+                mk_entry(5, gpr, i64_ty()),  // out ptr
+            ],
+            vec![
+                make_inst(
+                    1,
+                    SelectedInstructionKind::MaterializeI64 {
+                        value: IntegerValue::Unsigned(0x1234_5678_3f80_0000),
+                    },
+                    keys.materialize_i64,
+                    &[0],
+                ),
+                make_inst(
+                    2,
+                    SelectedInstructionKind::BitsToFloat32,
+                    keys.bits_to_float32.unwrap(),
+                    &[0, 1],
+                ),
+                make_inst(
+                    3,
+                    SelectedInstructionKind::Float32ToBits,
+                    keys.float32_to_bits.unwrap(),
+                    &[1, 2],
+                ),
+                make_inst(
+                    4,
+                    SelectedInstructionKind::FrameAddress {
+                        slot: FrameStorageSlotId::Local(slot),
+                        byte_offset: 0,
+                    },
+                    keys.frame_address.unwrap(),
+                    &[3],
+                ),
+                make_inst(
+                    5,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 0,
+                        byte_size: 8,
+                    },
+                    keys.store.unwrap(),
+                    &[3, 2],
+                ),
+                make_inst(
+                    6,
+                    SelectedInstructionKind::Load64 { byte_offset: 0 },
+                    keys.load64.unwrap(),
+                    &[3, 4],
+                ),
+                make_inst(
+                    7,
+                    SelectedInstructionKind::Store {
+                        byte_offset: 0,
+                        byte_size: 8,
+                    },
+                    keys.store.unwrap(),
+                    &[5, 4],
+                ),
+            ],
+            SelectedInstructionId(99),
+            keys.return_unit,
+        );
+        promote_function(
+            &mut func,
+            &env,
+            &keys,
+            &packed,
+            vec_cls,
+            gpr,
+            PromotionMode::Explicit(None, None),
+        )
+        .unwrap();
+        // Forwarding `v4` from `v0` or folding it to `0x1234_5678_3f80_0000` would be unsound;
+        // upper 32 bits must be zeroed (`0x0000_0000_3f80_0000`).
+        assert!(
+            !func.blocks[0].instructions.iter().any(|i| {
+                i.id == SelectedInstructionId(6)
+                    && ((matches!(i.kind, SelectedInstructionKind::CopyI64)
+                        && i.operands[0].virtual_register == VirtualRegisterId(0))
+                        || matches!(
+                            i.kind,
+                            SelectedInstructionKind::MaterializeI64 {
+                                value: IntegerValue::Unsigned(0x1234_5678_3f80_0000)
+                                    | IntegerValue::Signed(0x1234_5678_3f80_0000),
+                            }
+                        ))
+            }),
+            "Float32ToBits must zero upper 32 bits instead of forwarding BitsToFloat32 input"
+        );
+    }
+
+    // 3. `PackedBitOr` -> `PackedBitSelectI16x8Reg` must NOT fuse when `if_true` is multi-def
+    //    (redefined between `PackedBitAnd` and `PackedBitOr`), while its single-def twin DOES fuse.
+    let run_bitselect = |redefine_if_true: bool| {
+        let mut insts = vec![
+            make_inst(
+                1,
+                SelectedInstructionKind::PackedBitAndU32x4Reg,
+                packed.bit_and_u32x4_reg.unwrap(),
+                &[0, 1, 3], // mask & if_true -> v3
+            ),
+            make_inst(
+                2,
+                SelectedInstructionKind::PackedBitAndNotU32x4Reg,
+                packed.bit_andnot_u32x4_reg.unwrap(),
+                &[0, 2, 4], // !mask & if_false -> v4
+            ),
+        ];
+        if redefine_if_true {
+            insts.push(make_inst(
+                3,
+                SelectedInstructionKind::PackedCopy128Reg,
+                packed.copy_128_reg.unwrap(),
+                &[2, 1], // overwrite if_true (v1) before PackedBitOr!
+            ));
+        }
+        insts.push(make_inst(
+            4,
+            SelectedInstructionKind::PackedBitOrU32x4Reg,
+            packed.bit_or_u32x4_reg.unwrap(),
+            &[3, 4, 5],
+        ));
+        insts.push(make_inst(
+            5,
+            SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+            packed.store_128,
+            &[6, 5],
+        ));
+        let mut func = base_function(
+            vec![],
+            vec![
+                mk_entry(0, vec_cls, packed_vector_scalar_type()), // mask
+                mk_entry(1, vec_cls, packed_vector_scalar_type()), // if_true
+                mk_entry(2, vec_cls, packed_vector_scalar_type()), // if_false
+                mk_tmp(3, 1, vec_cls, packed_vector_scalar_type()),
+                mk_tmp(4, 2, vec_cls, packed_vector_scalar_type()),
+                mk_tmp(5, 4, vec_cls, packed_vector_scalar_type()),
+                mk_entry(6, gpr, i64_ty()),
+            ],
+            insts,
+            SelectedInstructionId(99),
+            keys.return_unit,
+        );
+        promote_function(
+            &mut func,
+            &env,
+            &keys,
+            &packed,
+            vec_cls,
+            gpr,
+            PromotionMode::Explicit(None, None),
+        )
+        .unwrap();
+        func.blocks[0]
+            .instructions
+            .iter()
+            .any(|i| matches!(i.kind, SelectedInstructionKind::PackedBitSelectI16x8Reg))
+    };
+    assert!(
+        run_bitselect(false),
+        "single-def BitAnd/BitAndNot/BitOr should fuse to BitSelect"
+    );
+    assert!(
+        !run_bitselect(true),
+        "multi-def if_true must prevent BitSelect fusion"
+    );
+
+    // 4. `PackedStore128` of a multi-def vector register to a local slot must NOT defer or
+    //    forward `VecLaneByte` across a later redefinition of that vector register, while its
+    //    single-def twin forwards the load to a copy without keeping the local reload.
+    let run_vec_store_reload = |redefine_src: bool| {
+        let mut insts = vec![
+            make_inst(
+                1,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                keys.frame_address.unwrap(),
+                &[0],
+            ),
+            make_inst(
+                2,
+                SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+                packed.store_128,
+                &[0, 1],
+            ),
+        ];
+        if redefine_src {
+            insts.push(make_inst(
+                3,
+                SelectedInstructionKind::PackedCopy128Reg,
+                packed.copy_128_reg.unwrap(),
+                &[2, 1], // redefine v1 before reload!
+            ));
+        }
+        insts.push(make_inst(
+            4,
+            SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            packed.load_128,
+            &[0, 3],
+        ));
+        insts.push(make_inst(
+            5,
+            SelectedInstructionKind::PackedStore128 { byte_offset: 0 },
+            packed.store_128,
+            &[4, 3],
+        ));
+        if redefine_src {
+            insts.push(make_inst(
+                6,
+                SelectedInstructionKind::PackedStore128 { byte_offset: 16 },
+                packed.store_128,
+                &[4, 1], // keep redefined v1 live
+            ));
+        }
+        let mut func = base_function(
+            vec![SelectedLocalStorageSlot {
+                id: slot,
+                byte_size: 16,
+                alignment: 16,
+            }],
+            vec![
+                mk_tmp(0, 1, gpr, i64_ty()),                        // local slot ptr
+                mk_entry(1, vec_cls, packed_vector_scalar_type()),  // stored vec
+                mk_entry(2, vec_cls, packed_vector_scalar_type()),  // replacement vec
+                mk_tmp(3, 4, vec_cls, packed_vector_scalar_type()), // reloaded vec
+                mk_entry(4, gpr, i64_ty()),                         // out ptr
+            ],
+            insts,
+            SelectedInstructionId(99),
+            keys.return_unit,
+        );
+        promote_function(
+            &mut func,
+            &env,
+            &keys,
+            &packed,
+            vec_cls,
+            gpr,
+            PromotionMode::Explicit(None, None),
+        )
+        .unwrap();
+        func
+    };
+    let single_def_func = run_vec_store_reload(false);
+    assert!(
+        !single_def_func.blocks[0]
+            .instructions
+            .iter()
+            .any(|i| matches!(
+                i.kind,
+                SelectedInstructionKind::PackedLoad128 { .. }
+                    | SelectedInstructionKind::PackedLoad128Frame { .. }
+            )),
+        "single-def PackedStore128/PackedLoad128 should forward without reloading from the local slot"
+    );
+    let multi_def_func = run_vec_store_reload(true);
+    let multi_insts = &multi_def_func.blocks[0].instructions;
+    let store_pos = multi_insts.iter().position(|i| {
+        matches!(
+            i.kind,
+            SelectedInstructionKind::PackedStore128 { .. }
+                | SelectedInstructionKind::PackedStore128Frame { .. }
+        )
+    });
+    let redef_pos = multi_insts
+        .iter()
+        .position(|i| matches!(i.kind, SelectedInstructionKind::PackedCopy128Reg));
+    let reload_pos = multi_insts.iter().position(|i| {
+        matches!(
+            i.kind,
+            SelectedInstructionKind::PackedLoad128 { .. }
+                | SelectedInstructionKind::PackedLoad128Frame { .. }
+        )
+    });
+    assert!(
+        matches!((store_pos, redef_pos), (Some(s), Some(r)) if s < r),
+        "multi-def PackedStore128 must stay before its redefinition: {multi_insts:?}"
+    );
+    assert!(
+        matches!((redef_pos, reload_pos), (Some(r), Some(l)) if r < l),
+        "reload after multi-def PackedStore128 must remain a load instead of forwarding the redefined vector: {multi_insts:?}"
+    );
+}

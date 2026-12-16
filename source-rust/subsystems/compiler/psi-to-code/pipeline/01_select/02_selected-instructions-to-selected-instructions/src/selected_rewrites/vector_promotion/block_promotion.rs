@@ -445,7 +445,9 @@ impl<'a> BlockCtx<'a> {
                                             (SymByte::Const(a), SymByte::Const(b)) => {
                                                 SymByte::Const(a ^ b)
                                             }
-                                            (a, b) if a == b => SymByte::Const(0),
+                                            (a, b) if !matches!(a, SymByte::Unknown) && a == b => {
+                                                SymByte::Const(0)
+                                            }
                                             _ => SymByte::GprByte {
                                                 vreg: dst,
                                                 byte_index: i as u8,
@@ -1011,28 +1013,47 @@ impl<'a> BlockCtx<'a> {
                             self.resolve_ptr(inst.operands[0].virtual_register)
                     {
                         let src_v = inst.operands[1].virtual_register;
-                        let total_off = offset + *byte_offset;
-                        if is_pure_provenance(&inst.provenance) {
-                            self.record_local_vec_write(&mut out, slot, total_off, width, src_v)?;
-                            self.mem_delete.insert(inst.id);
-                            continue;
-                        }
-                        self.flush_pending_overlap(&mut out, slot, total_off, width, true)?;
-                        if let Some(target) = self.slot_bytes.get_mut(&slot)
-                            && (total_off as usize) + (width as usize) <= target.len()
+                        let is_multi_def = self.multi_def_vregs.contains(&src_v);
+                        if let Some(total_off) = offset.checked_add(*byte_offset)
+                            && let Some(end_off) = total_off.checked_add(width)
+                            && self
+                                .slot_bytes
+                                .get(&slot)
+                                .is_some_and(|b| (end_off as usize) <= b.len())
                         {
-                            let is_zero = self.materialized_zero_xmm == Some(src_v);
-                            for i in 0..(width as usize) {
-                                target[(total_off as usize) + i] = if is_zero {
-                                    SymByte::Const(0)
-                                } else {
-                                    SymByte::VecLaneByte {
-                                        vreg: src_v,
-                                        byte_index: i as u8,
-                                    }
-                                };
+                            if is_pure_provenance(&inst.provenance) && !is_multi_def {
+                                self.record_local_vec_write(
+                                    &mut out, slot, total_off, width, src_v,
+                                )?;
+                                self.mem_delete.insert(inst.id);
+                                continue;
                             }
-                            self.maybe_complete_local_vec_chunk(slot, total_off, width);
+                            self.flush_pending_overlap(&mut out, slot, total_off, width, true)?;
+                            if let Some(target) = self.slot_bytes.get_mut(&slot) {
+                                let is_zero = self.materialized_zero_xmm == Some(src_v);
+                                if is_zero {
+                                    target[(total_off as usize)..(end_off as usize)]
+                                        .fill(SymByte::Const(0));
+                                    self.maybe_complete_local_vec_chunk(slot, total_off, width);
+                                } else if !is_multi_def {
+                                    for i in 0..(width as usize) {
+                                        target[(total_off as usize) + i] = SymByte::VecLaneByte {
+                                            vreg: src_v,
+                                            byte_index: i as u8,
+                                        };
+                                    }
+                                    self.maybe_complete_local_vec_chunk(slot, total_off, width);
+                                } else {
+                                    target[(total_off as usize)..(end_off as usize)]
+                                        .fill(SymByte::Unknown);
+                                }
+                            }
+                        } else if let Some(len) = self.slot_bytes.get(&slot).map(|b| b.len() as u32)
+                        {
+                            self.flush_pending_overlap(&mut out, slot, 0, len, true)?;
+                            if let Some(target) = self.slot_bytes.get_mut(&slot) {
+                                target.fill(SymByte::Unknown);
+                            }
                         }
                     } else {
                         self.invalidate_ext_loads();
@@ -1090,7 +1111,8 @@ impl<'a> BlockCtx<'a> {
                             if let Some(&g_raw) = self.bits_to_f32_origin.get(&src)
                                 && !self.multi_def_vregs.contains(&g_raw)
                             {
-                                let bytes = self.gpr_bytes_or_symbolic(g_raw);
+                                let mut bytes = self.gpr_bytes_or_symbolic(g_raw);
+                                bytes[4..8].fill(SymByte::Const(0));
                                 self.gpr_bytes.insert(dst, bytes);
                                 if let Some(&orig) = self.ext_load4_origin.get(&g_raw) {
                                     self.ext_load4_origin.insert(dst, orig);
@@ -1168,6 +1190,8 @@ impl<'a> BlockCtx<'a> {
                 SelectedInstructionKind::PackedBitOrU32x4Reg
                 | SelectedInstructionKind::PackedBitOrU8x16Reg => {
                     if inst.operands.len() == 3
+                        && inst.operands[2].fixed_view.is_none()
+                        && inst.operands[2].tied_to.is_none()
                         && let Some((bsl_key, bsl_row)) = bsl_target
                     {
                         let lhs = inst.operands[0].virtual_register;
@@ -1186,6 +1210,9 @@ impl<'a> BlockCtx<'a> {
                         };
                         if let Some((mask, if_true, if_false)) =
                             match_pair(lhs, rhs).or_else(|| match_pair(rhs, lhs))
+                            && !self.multi_def_vregs.contains(&mask)
+                            && !self.multi_def_vregs.contains(&if_true)
+                            && !self.multi_def_vregs.contains(&if_false)
                         {
                             out.push(SelectedInstruction {
                                 id: inst.id,
@@ -1257,17 +1284,22 @@ impl<'a> BlockCtx<'a> {
                         && (*byte_offset as usize) + 16 <= target.len()
                     {
                         let is_zero = self.materialized_zero_xmm == Some(src_v);
-                        for i in 0..16 {
-                            target[(*byte_offset as usize) + i] = if is_zero {
-                                SymByte::Const(0)
-                            } else {
-                                SymByte::VecLaneByte {
+                        if is_zero {
+                            target[(*byte_offset as usize)..(*byte_offset as usize + 16)]
+                                .fill(SymByte::Const(0));
+                            self.maybe_complete_local_vec_chunk(*slot, *byte_offset, 16);
+                        } else if !self.multi_def_vregs.contains(&src_v) {
+                            for i in 0..16 {
+                                target[(*byte_offset as usize) + i] = SymByte::VecLaneByte {
                                     vreg: src_v,
                                     byte_index: i as u8,
-                                }
-                            };
+                                };
+                            }
+                            self.maybe_complete_local_vec_chunk(*slot, *byte_offset, 16);
+                        } else {
+                            target[(*byte_offset as usize)..(*byte_offset as usize + 16)]
+                                .fill(SymByte::Unknown);
                         }
-                        self.maybe_complete_local_vec_chunk(*slot, *byte_offset, 16);
                     }
                     out.push(inst.clone());
                 }
