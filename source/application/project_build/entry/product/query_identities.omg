@@ -1,0 +1,243 @@
+// reflection/construction.rs and typed_trees_methods.rs. A local Product
+// declaration has a package identity and a file-relative declaration path.
+// The owner application is a separate normalized type. The host cannot
+// substitute its Build import alias for either spelling.
+use product/query_answers.omg as answers;
+use {build_evaluation_result}/executed_bindings.omg as executed;
+use {compiler_foundation}/declaration-identity/builtin.omg;
+use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
+use {compiler_foundation}/semantic-records/source/source_records.omg as records;
+use {psi_application_identity}/encoding.omg;
+use {source_admission}/custody.omg;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/names/identifiers.omg as ids;
+use {syntax_trees_text}/storage/owner.omg as retained;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {syntax_trees_text}/syntax_trees.omg as trees;
+use {syntax_trees_text}/types/types.omg;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
+
+machine authored(
+    name: |ids|::Identifier,
+    file: @|custody|::SourceFile,
+    source: @[u8],
+    generation: u32,
+    names: @|symbols|::NamePool,
+    id: u32
+) -> bool {
+    let span: |syntax|::SyntaxSpan = name.source_span.span;
+    name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && name.source_gen == generation && name.source_span.source_id == file.source_id.index && span.start < span.end
+        && span.end <= source.length && |symbols|::name_equals(names, id, @source[span.start..span.end])
+}
+
+machine span(
+    start: u64,
+    end: u64
+) -> |records|::ByteSpan {
+    |records|::ByteSpan { start: start, len: end -| start }
+}
+
+machine named(
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer,
+    text: @[u8]
+) -> |records|::ByteSpan {
+    let start: u64 = writer.length;
+    |encoding|::append(output, writer, "named(");
+    |encoding|::atom(output, writer, "name", text);
+    |encoding|::append(output, writer, ")");
+    span(start, writer.length)
+}
+
+// Only direct named builtins have this identity. A constrained type, an
+// alias or an application can have the same carrier and a different name.
+machine field_type(
+    field: |decl|::DataField,
+    tables: @|trees|::SyntaxTreeTables,
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    expected: u32,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> |records|::ByteSpan {
+    let reference: |syntax|::PageHandle = field.type_reference;
+    let slot: u64 = (reference.arena_index as u64) -| 1;
+    let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
+    transition {
+        reference.arena_index == 0 || reference.generation != field.name.source_gen || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length ->
+            empty,
+        !(tables.type_references.nodes[slot] in |types|::TypeReferenceNode::Named) -> empty,
+        slot >= typed.type_ref_types.length || slot >= product.type_syms.length || expected == 0 || expected != typed.type_ref_types[slot] -> empty,
+        _ -> {
+            let symbol: u32 = product.type_syms[slot];
+            let at: u64 = (symbol as u64) -| 1;
+            let atom: |builtin|::AtomResult = |builtin|::atom_from_ordinal(at -| (|symbols|::ROOT_SYMBOL as u64));
+            mutable spelling: [u8; 32];
+            let n: u64 = |builtin|::atom_symbol_name(atom.atom, @mutable spelling[..]);
+            transition {
+                symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || at >= |symbols|::MAX_SYMBOLS || at >= typed.sym_types.length -> empty,
+                product.symbol_kind[at] != |symbols|::KIND_BUILTIN_TYPE || product.symbol_parent[at] != |symbols|::ROOT_SYMBOL -> empty,
+                product.symbol_decl_index[at] != |symbols|::NO_ROOT_DECLARATION || typed.sym_types[at] != expected -> empty,
+                !atom.found || n == 0 || n > spelling.length || !|symbols|::name_equals(@product.names, product.symbol_name[at], @spelling[..n]) -> empty,
+                _ -> {
+                    let length: u64 = |builtin|::atom_identity(atom.atom, @mutable spelling[..]);
+                    mutable text: [u8; 96];
+                    mutable inner: |encoding|::Writer = |encoding|::start();
+                    transition length > 0 && length <= spelling.length {
+                        false -> empty,
+                        true -> {
+                            |encoding|::append(@mutable text[..], @mutable inner, "compiler-type(");
+                            |encoding|::atom(@mutable text[..], @mutable inner, "atom", @spelling[..length]);
+                            |encoding|::append(@mutable text[..], @mutable inner, ")");
+                            transition inner.ok && inner.length <= text.length {
+                                true -> named(output, writer, @text[..inner.length]),
+                                false -> empty
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine encode(
+    file: @|custody|::SourceFile,
+    pool: @[u8],
+    owner: @[u8],
+    member: @[u8],
+    parent: @mutable |answers|::Declaration,
+    child: @mutable |answers|::Declaration,
+    output: @mutable [u8],
+    writer: @mutable |encoding|::Writer
+) -> bool {
+    mutable path: [u8; 4096];
+    mutable starts: [u64; 128];
+    mutable lengths: [u64; 128];
+    let filename: |custody|::LogicalFilenameResult = |custody|::logical_filename($file, pool, @mutable path[..], @mutable starts[..], @mutable lengths[..]);
+    mutable local: |encoding|::Writer = |encoding|::Writer {
+        ok: filename.status == |custody|::CUSTODY_OK && filename.written != 0,
+        length: filename.written
+    };
+    |encoding|::append(@mutable path[..], @mutable local, "::");
+    |encoding|::append(@mutable path[..], @mutable local, owner);
+    transition {
+        !local.ok || local.length > path.length -> false,
+        _ -> {
+            mutable nominal: [u8; 8448];
+            mutable item: |encoding|::Writer = |encoding|::start();
+            |encoding|::nominal(@mutable nominal[..], @mutable item, @file.package_identity.digest, @path[..local.length]);
+            transition {
+                !item.ok || item.length > nominal.length -> false,
+                _ -> {
+                    parent.application = named(output, writer, @nominal[..item.length]);
+                    let start: u64 = writer.length;
+                    |encoding|::append(output, writer, "package:");
+                    |encoding|::hex(output, writer, @file.package_identity.digest[..]);
+                    |encoding|::append(output, writer, "::");
+                    |encoding|::append(output, writer, @path[..local.length]);
+                    parent.identity = span(start, writer.length);
+                    |encoding|::append(output, writer, "::");
+                    |encoding|::append(output, writer, member);
+                    child.identity = span(start, writer.length);
+                    writer.ok
+                }
+            }
+        }
+    }
+}
+
+// The caller supplies the selected declaration's frozen Product page and
+// its Stage 02 and 03 tables. A failed attempt publishes neither row.
+public machine prepare(
+    file: @|custody|::SourceFile,
+    source_pool: @[u8],
+    product: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|typing|::TypedSyntaxSideTable,
+    tables: @|trees|::SyntaxTreeTables,
+    definition: |decl|::DataDefinition,
+    selected: u32,
+    rows: @mutable [|answers|::Declaration; 2],
+    identities: @mutable [u8]
+) -> bool {
+    rows[0] = |answers|::Declaration { .. };
+    rows[1] = |answers|::Declaration { .. };
+    let slot: u64 = (selected as u64) -| 1;
+    let first: |syntax|::PageHandle = definition.members.start;
+    let base: u64 = (first.arena_index as u64) -| 1;
+    let limit: u64 = base + (definition.members.count as u64);
+    let handle: |retained|::RetainedSourceHandle = |retained|::RetainedSourceHandle {
+        arena_index: |retained|::RETAINED_SOURCE_ARENA_INDEX,
+        generation: first.generation
+    };
+    let page: |retained|::RetainedSourceEntry = |retained|::owner_lookup(@tables.text, handle);
+    transition {
+        !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || selected == 0 || selected > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length ->
+            false,
+        file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) ->
+            false,
+        file.source.start > source_pool.length || file.source.len > source_pool.length - file.source.start -> false,
+        first.arena_index == 0 || first.generation == 0 || page.generation != first.generation || (page.text_len as u64) != file.source.len -> false,
+        limit > tables.data_member_count || limit > tables.data_members.length || definition.quotient.carrier.arena_index != 0 -> false,
+        definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> false,
+        _ -> {
+            let owner: u32 = product.symbol_parent[slot];
+            let outer: u64 = (owner as u64) -| 1;
+            let at: u64 = product.symbol_decl_index[slot] as u64;
+            let source: @[u8] = @source_pool[file.source.start..file.source.start + file.source.len];
+            transition {
+                owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS || outer >= typed.sym_types.length || outer >= typed.data_parameters.length ->
+                    false,
+                product.symbol_kind[outer] != |symbols|::KIND_DATA || product.symbol_parent[outer] != |symbols|::ROOT_SYMBOL || product.symbol_is_public[outer] != definition.is_public ->
+                    false,
+                typed.data_parameters[outer].arguments != 0 || typed.data_parameters[outer].lifetimes != 0 || product.data_lifetime_count[outer] != 0 || product.type_parameters[outer].count != 0 ->
+                    false,
+                |typing|::type_kind(@typed.pool, typed.sym_types[outer]) != |typing|::TY_KIND_DATA || |typing|::type_data_a(@typed.pool, typed.sym_types[outer]) != owner ->
+                    false,
+                !authored(definition.name, file, source, first.generation, @product.names, product.symbol_name[outer]) -> false,
+                at < base || at >= limit || at >= tables.data_members.length -> false,
+                _ -> {
+                    mutable writer: |encoding|::Writer = |encoding|::start();
+                    mutable parent: |answers|::Declaration = |answers|::Declaration { symbol: owner, name: definition.name.source_span, .. };
+                    mutable child: |answers|::Declaration = |answers|::Declaration { symbol: selected, position: at - base, .. };
+                    let valid: bool = match tables.data_members[at] {
+                        |decl|::DataMember::Field { value } -> {
+                            child.name = value.name.source_span;
+                            child.has_stable_number = value.identity.has;
+                            child.stable_number = value.identity.value;
+                            child.is_erased = value.is_erased;
+                            child.qualified_type = field_type(value, tables, product, typed, typed.sym_types[slot], identities, @mutable writer);
+                            child.qualified_type.len != 0 && product.symbol_kind[slot] == |symbols|::KIND_FIELD && authored(
+                                value.name,
+                                file,
+                                source,
+                                first.generation,
+                                @product.names,
+                                product.symbol_name[slot]
+                            )
+                        },
+                        |decl|::DataMember::Variant { identity, name, payload,.. } -> {
+                            child.name = name.source_span;
+                            child.has_stable_number = identity.has;
+                            child.stable_number = identity.value;
+                            product.symbol_kind[slot] == |symbols|::KIND_VARIANT && typed.sym_types[slot] == typed.sym_types[outer] && slot < typed.variant_owner.length
+                                && slot < typed.variant_arity.length && typed.variant_owner[slot] == owner && typed.variant_arity[slot] == payload.count
+                                && authored(name, file, source, first.generation, @product.names, product.symbol_name[slot])
+                        }
+                    };
+                    transition {
+                        !valid -> false,
+                        !encode(file, source_pool, |executed|::path(@product.names, product.symbol_name[outer]), |executed|::path(@product.names, product.symbol_name[slot]), @mutable parent, @mutable child, identities, @mutable writer) ->
+                            false,
+                        _ -> {
+                            rows[0] = parent;
+                            rows[1] = child;
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
