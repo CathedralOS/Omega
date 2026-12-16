@@ -1009,9 +1009,15 @@ fn lower_machine_signature(
         .filter_map(|tag| super::contracts::find_machine_by_fnv_tag(context, tag))
         .collect();
 
+    let is_nested_spec = spec_id
+        .and_then(|spec| context.prepared.specs.get(spec.zero_based_index()))
+        .is_some_and(|entry| entry.is_nested);
+
     let termination = if machine_decl.terminates_guarantee
         || !machine_decl.ranking_subjects.is_empty()
-        || (!callback_machines.is_empty()
+        || (!is_nested_spec
+            && machine_decl.nested_machines.is_empty()
+            && !callback_machines.is_empty()
             && callback_machines.iter().all(|m| m.terminates_guarantee))
     {
         Termination::Promised

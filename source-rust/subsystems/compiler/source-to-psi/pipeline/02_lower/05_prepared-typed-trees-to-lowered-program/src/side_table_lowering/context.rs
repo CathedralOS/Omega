@@ -2513,6 +2513,19 @@ impl<'a> SideTableContext<'a> {
                             })
                             .or_else(|| {
                                 spec_type_args.iter().find_map(|&raw_arg| {
+                                    if let Some(const_id) =
+                                        prepared_source::side_table::decode_spec_const_value(
+                                            raw_arg,
+                                        )
+                                    {
+                                        return match self.prepared.const_value(const_id)? {
+                                            PreparedConstValue::Uint(length) => Some(length),
+                                            PreparedConstValue::Int(length) if length >= 0 => {
+                                                Some(length as u64)
+                                            }
+                                            _ => None,
+                                        };
+                                    }
                                     let arg_ty = TypeId::new(raw_arg)?;
                                     self.resolve_const_type_arg_u64(arg_ty)
                                 })

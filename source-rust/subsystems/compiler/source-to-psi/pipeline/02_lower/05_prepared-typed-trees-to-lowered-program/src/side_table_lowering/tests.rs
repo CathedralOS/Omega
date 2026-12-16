@@ -5991,3 +5991,323 @@ fn generic_boundary_trait_method_specializes_explicit_and_inferred_calls_and_fai
         terminal_check_tables::RefusalReason::Unsupported
     );
 }
+
+#[test]
+fn const_parameter_array_extent_decodes_encoded_spec_const_value_and_fails_closed() {
+    use prepared_source::side_table::{PreparedConstValue, encode_spec_const_value};
+    use syntax_trees::item::{TypeParameter, TypeParameterKind};
+    use syntax_trees::types::{FixedArrayLength, TypeReferenceNode};
+
+    let build_case = |const_value: Option<PreparedConstValue>| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let i64_ref = make_named_type(&mut syntax, "i64");
+        let u64_ref = make_named_type(&mut syntax, "u64");
+        let count_ref = make_named_type(&mut syntax, "Count");
+        let arr_ref = syntax
+            .type_references
+            .insert(TypeReferenceNode::FixedArray {
+                element_type: i64_ref,
+                length: FixedArrayLength::Expression(count_ref),
+            });
+        let ref_arr = syntax.type_references.insert(TypeReferenceNode::Reference {
+            referee: arr_ref,
+            access: language_core::ReferenceAccess::Shared,
+            lifetime: None,
+        });
+        let count_tp = syntax.items.append_type_parameter(TypeParameter {
+            name: make_ident("Count", 1),
+            kind: TypeParameterKind::Const {
+                type_reference: u64_ref,
+            },
+            bounds: DataProperties::default(),
+        });
+        let moments_param = syntax
+            .items
+            .insert_state_parameter_node(StateParameterNode {
+                name: make_ident("moments", 5),
+                type_reference: ref_arr,
+                ..Default::default()
+            });
+        let params = push_params(&mut syntax, &[moments_param]);
+        let zero = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::zero()));
+        let stmt = syntax.statements.insert(StatementNode::Expression(zero));
+        let stmts = push_statements(&mut syntax, &[stmt]);
+        let state = syntax.items.insert_state(&State {
+            name: make_ident("kernel", 10),
+            parameters: params,
+            return_type: i64_ref,
+            statements: stmts,
+            ..Default::default()
+        });
+        let states = push_states(&mut syntax, &[state]);
+        let kernel_item = syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident("kernel", 10),
+            is_public: true,
+            type_parameters: HandleSpan::from_parts(count_tp, 1),
+            states,
+            ..Default::default()
+        }));
+
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+        let kernel_sym = SymbolId::new(1).unwrap();
+        let count_sym = SymbolId::new(2).unwrap();
+        resolved.bind_item_symbol(&dense_index, kernel_item, kernel_sym);
+        let arr_ty = typed
+            .type_pool
+            .intern_array(
+                TypeId::I64,
+                typed_trees::side_table::FixedArrayExtent::ConstParameter {
+                    symbol_slot: count_sym.raw(),
+                },
+            )
+            .expect("intern const-param array");
+        let ref_arr_ty = typed.type_pool.intern_reference(arr_ty, 0);
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(i64_ref).unwrap(),
+            TypeId::I64,
+        );
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(u64_ref).unwrap(),
+            TypeId::U64,
+        );
+        typed.bind_type_reference_type(dense_index.type_reference_slot(arr_ref).unwrap(), arr_ty);
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(ref_arr).unwrap(),
+            ref_arr_ty,
+        );
+        typed.bind_expression_type(dense_index.expression_slot(zero).unwrap(), TypeId::I64);
+
+        let spec_args: Vec<u32> = match const_value {
+            Some(val) => {
+                let const_id = prepared.push_const_value(val);
+                vec![encode_spec_const_value(const_id)]
+            }
+            None => vec![TypeId::I64.raw()],
+        };
+        prepared.register_specialization(
+            kernel_sym.raw(),
+            0,
+            false,
+            &spec_args,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+        lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        })
+    };
+
+    let lowered = build_case(Some(PreparedConstValue::Uint(5)))
+        .expect("encoded const-value spec arg `5` must resolve FixedArrayExtent::ConstParameter");
+    assert_eq!(lowered.module.machines.len(), 1);
+
+    let neg = build_case(Some(PreparedConstValue::Int(-3)))
+        .expect_err("negative encoded const-value spec arg must fail closed");
+    assert_eq!(
+        neg.reason,
+        terminal_check_tables::RefusalReason::Unsupported
+    );
+
+    let missing = build_case(None)
+        .expect_err("non-const spec arg for const-parameter array extent must fail closed");
+    assert_eq!(
+        missing.reason,
+        terminal_check_tables::RefusalReason::Unsupported
+    );
+}
+
+#[test]
+fn nested_generic_callback_machine_with_terminates_question_stays_silent() {
+    use syntax_trees::item::{TypeParameter, TypeParameterKind};
+
+    let build_case = |nested_promises_termination: bool| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+        let u64_ref = make_named_type(&mut syntax, "u64");
+
+        // Terminating callback `ent_less`.
+        let cb_zero = syntax
+            .expressions
+            .insert(ExpressionNode::Integer(IntegerLiteral::zero()));
+        let cb_stmt = syntax.statements.insert(StatementNode::Expression(cb_zero));
+        let cb_stmts = push_statements(&mut syntax, &[cb_stmt]);
+        let cb_state = syntax.items.insert_state(&State {
+            name: make_ident("ent_less", 1),
+            return_type: u64_ref,
+            statements: cb_stmts,
+            ..Default::default()
+        });
+        let cb_states = push_states(&mut syntax, &[cb_state]);
+        let cb_item = syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident("ent_less", 1),
+            terminates_guarantee: true,
+            states: cb_states,
+            ..Default::default()
+        }));
+
+        // Nested recursive machine `up` calling itself (unranked cycle).
+        let call_up = syntax.expressions.insert(ExpressionNode::Call(Box::new(
+            syntax_trees::expression::TableCallExpression {
+                callee: ExpressionHandle::default(),
+                receiver: ExpressionHandle::default(),
+                target: make_ident("up", 20),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: HandleSpan::empty(),
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            },
+        )));
+        let up_stmt = syntax.statements.insert(StatementNode::Expression(call_up));
+        let up_stmts = push_statements(&mut syntax, &[up_stmt]);
+        let up_state = syntax.items.insert_state(&State {
+            name: make_ident("up", 20),
+            return_type: u64_ref,
+            statements: up_stmts,
+            ..Default::default()
+        });
+        let up_states = push_states(&mut syntax, &[up_state]);
+        let up_item = syntax.items.append_item(Item::Machine(Machine {
+            name: make_ident("up", 20),
+            terminates_guarantee: nested_promises_termination,
+            states: up_states,
+            ..Default::default()
+        }));
+
+        // Enclosing generic `push_heap<const Less>` with `terminates?` (`terminates_guarantee: false`)
+        // calling nested `up()`.
+        let call_up_from_parent = syntax.expressions.insert(ExpressionNode::Call(Box::new(
+            syntax_trees::expression::TableCallExpression {
+                callee: ExpressionHandle::default(),
+                receiver: ExpressionHandle::default(),
+                target: make_ident("up", 30),
+                target_is_static: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: HandleSpan::empty(),
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            },
+        )));
+        let parent_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(call_up_from_parent));
+        let parent_stmts = push_statements(&mut syntax, &[parent_stmt]);
+        let parent_state = syntax.items.insert_state(&State {
+            name: make_ident("push_heap", 10),
+            return_type: u64_ref,
+            statements: parent_stmts,
+            ..Default::default()
+        });
+        let parent_states = push_states(&mut syntax, &[parent_state]);
+        let less_tp = syntax.items.append_type_parameter(TypeParameter {
+            name: make_ident("Less", 12),
+            kind: TypeParameterKind::Type,
+            bounds: DataProperties::default(),
+        });
+        let parent_item = syntax.push_root_item(Item::Machine(Machine {
+            name: make_ident("push_heap", 10),
+            is_public: true,
+            terminates_guarantee: false,
+            type_parameters: HandleSpan::from_parts(less_tp, 1),
+            states: parent_states,
+            nested_machines: HandleSpan::from_parts(up_item, 1),
+            ..Default::default()
+        }));
+
+        let (dense_index, mut resolved, mut typed, mut prepared) = build_side_tables(&syntax, 16);
+        let cb_sym = SymbolId::new(1).unwrap();
+        let up_sym = SymbolId::new(2).unwrap();
+        let parent_sym = SymbolId::new(3).unwrap();
+        resolved.bind_item_symbol(&dense_index, cb_item, cb_sym);
+        resolved.bind_item_symbol(&dense_index, up_item, up_sym);
+        resolved.bind_item_symbol(&dense_index, parent_item, parent_sym);
+        resolved.bind_expression_symbol(&dense_index, call_up, up_sym);
+        resolved.bind_expression_symbol(&dense_index, call_up_from_parent, up_sym);
+        typed.bind_type_reference_type(
+            dense_index.type_reference_slot(u64_ref).unwrap(),
+            TypeId::U64,
+        );
+        typed.bind_expression_type(dense_index.expression_slot(cb_zero).unwrap(), TypeId::U64);
+        typed.bind_expression_type(dense_index.expression_slot(call_up).unwrap(), TypeId::U64);
+        typed.bind_expression_type(
+            dense_index.expression_slot(call_up_from_parent).unwrap(),
+            TypeId::U64,
+        );
+
+        let mut cb_hash: u32 = 2_166_136_261;
+        for byte in b"ent_less" {
+            cb_hash ^= u32::from(*byte);
+            cb_hash = cb_hash.wrapping_mul(16_777_619);
+        }
+        let cb_tag = (cb_hash & 0x3fff_ffff) | 0x4000_0000;
+        prepared.register_monomorphic_specialization(
+            cb_sym.raw(),
+            0,
+            false,
+            0,
+            dense_index.expressions.len() as u32,
+        );
+        let parent_spec = prepared
+            .register_specialization(
+                parent_sym.raw(),
+                0,
+                false,
+                &[cb_tag],
+                0,
+                dense_index.expressions.len() as u32,
+            )
+            .unwrap();
+        let up_spec = prepared
+            .register_specialization(
+                up_sym.raw(),
+                0,
+                true,
+                &[cb_tag],
+                0,
+                dense_index.expressions.len() as u32,
+            )
+            .unwrap();
+        let call_up_slot = dense_index.expression_slot(call_up).unwrap();
+        let call_parent_slot = dense_index.expression_slot(call_up_from_parent).unwrap();
+        prepared.record_closed_call(
+            up_spec,
+            call_up_slot,
+            prepared_source::side_table::PreparedCallTarget::Machine { spec_id: up_spec },
+        );
+        prepared.record_closed_call(
+            parent_spec,
+            call_parent_slot,
+            prepared_source::side_table::PreparedCallTarget::Machine { spec_id: up_spec },
+        );
+
+        lower_from_side_tables(SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: Some(parent_spec),
+        })
+    };
+
+    // Positive: `terminates?` parent + nested unranked cycle stays Silent and lowers cleanly.
+    build_case(false).expect(
+        "nested recursive machine with `terminates?` must not be forced to Termination::Promised",
+    );
+
+    // Negative twin: nested unranked cycle promising `terminates` still fails closed.
+    let refusal = build_case(true)
+        .expect_err("unranked recursive cycle promising termination must still fail closed");
+    assert_eq!(
+        refusal.reason,
+        terminal_check_tables::RefusalReason::Violation
+    );
+}
