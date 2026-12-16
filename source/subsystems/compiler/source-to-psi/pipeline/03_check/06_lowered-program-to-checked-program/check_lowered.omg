@@ -1275,7 +1275,37 @@ machine check_preconditions(
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_CALL_TARGET, machine_idx, block_idx, inst_id, callee_id),
                 true -> {
                     prove(program, typed, base, callee_id, target.param_start, target.param_count, 0, machine_idx, block_idx, inst_id, workspace, verdict);
-                    prove_comparisons(program, typed, workspace, block, base, index - 1, machine_idx, block_idx, inst_id, program.comparison_count, verdict)
+                    transition |lpir|::comparison_index_ready(program) {
+                        true ->
+                            prove_comparisons_chain(
+                                program,
+                                typed,
+                                workspace,
+                                block,
+                                base,
+                                index - 1,
+                                machine_idx,
+                                block_idx,
+                                inst_id,
+                                |lpir|::first_comparison_for_owner(program, index - 1),
+                                |lpir|::MAX_PARAMETER_COMPARISONS,
+                                verdict
+                            ),
+                        false ->
+                            prove_comparisons(
+                                program,
+                                typed,
+                                workspace,
+                                block,
+                                base,
+                                index - 1,
+                                machine_idx,
+                                block_idx,
+                                inst_id,
+                                program.comparison_count,
+                                verdict
+                            )
+                    }
                 }
             }
         }
@@ -1294,6 +1324,66 @@ machine check_preconditions(
             true -> {
                 |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, caller, block, instruction, related);
                 verdict.refusal.evidence = |cverdict|::RefusalEvidence::Requires { callee: callee };
+            }
+        }
+    }
+
+    machine prove_comparisons_chain(
+        program: @|lpir|::LoweredProgram,
+        typed: @|tside|::TypedSyntaxSideTable,
+        workspace: @MachineCheckWorkspace,
+        block: u64,
+        base: u32,
+        owner: u64,
+        machine_idx: u32,
+        block_idx: u32,
+        inst_id: u32,
+        slot_one_based: u64,
+        fuel: u64,
+        verdict: @mutable |cverdict|::CheckedProgramVerdict
+    )
+        terminates by fuel
+    {
+        transition {
+            slot_one_based == 0u64 || !|cverdict|::is_ok(verdict) -> {},
+            fuel == 0u64 || slot_one_based > program.comparisons.length || owner >= program.machines.length ->
+                |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_PRECONDITION, machine_idx, block_idx, inst_id, 0),
+            _ -> {
+                let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
+                let target: |lpir|::LoweredMachine = program.machines[owner];
+                let left: u32 = actual(program, typed, target, pair.left, pair.left_length, pair.carrier, base);
+                let right: u32 = actual(program, typed, target, pair.right, pair.right_length, pair.carrier, base);
+                match comparison_holds(
+                        program,
+                        typed,
+                        workspace,
+                        machine_idx,
+                        block,
+                        pair.carrier,
+                        pair.relation,
+                        left,
+                        pair.left_length,
+                        right,
+                        pair.right_length,
+                        verdict
+                    ) {
+                    true -> record_discharged_obligation(verdict),
+                    false -> refuse(verdict, machine_idx, block_idx, inst_id, (owner + 1) as u32, left)
+                };
+                prove_comparisons_chain(
+                    program,
+                    typed,
+                    workspace,
+                    block,
+                    base,
+                    owner,
+                    machine_idx,
+                    block_idx,
+                    inst_id,
+                    |lpir|::next_comparison_for_owner(program, slot_one_based),
+                    fuel - 1u64,
+                    verdict
+                )
             }
         }
     }
@@ -1499,18 +1589,79 @@ machine check_preconditions(
         transition caller_machine_idx == 0u32 || left_local == |lpir|::LOCAL_NONE || right_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64
                 || program.comparison_count > program.comparisons.length {
             true -> false,
-            false ->
-                scan_caller(
-                    program,
-                    (caller_machine_idx - 1u32) as u64,
-                    carrier,
-                    relation,
-                    left_local,
-                    left_length,
-                    right_local,
-                    right_length,
-                    program.comparison_count
-                )
+            false -> {
+                transition |lpir|::comparison_index_ready(program) {
+                    true ->
+                        scan_caller_chain(
+                            program,
+                            carrier,
+                            relation,
+                            left_local,
+                            left_length,
+                            right_local,
+                            right_length,
+                            |lpir|::first_comparison_for_owner(program, (caller_machine_idx - 1u32) as u64),
+                            |lpir|::MAX_PARAMETER_COMPARISONS
+                        ),
+                    false ->
+                        scan_caller(
+                            program,
+                            (caller_machine_idx - 1u32) as u64,
+                            carrier,
+                            relation,
+                            left_local,
+                            left_length,
+                            right_local,
+                            right_length,
+                            program.comparison_count
+                        )
+                }
+            }
+        }
+
+        machine scan_caller_chain(
+            program: @|lpir|::LoweredProgram,
+            carrier: u32,
+            relation: |lpir|::ParameterRelation,
+            left_local: u32,
+            left_length: bool,
+            right_local: u32,
+            right_length: bool,
+            slot_one_based: u64,
+            fuel: u64
+        ) -> bool
+            terminates by fuel
+        {
+            transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
+                true -> false,
+                false -> {
+                    let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
+                    let direct_match: bool = pair.carrier == carrier && pair.left == left_local && pair.right == right_local && pair.left_length == left_length
+                        && pair.right_length == right_length;
+                    let sym_eq: bool = pair.carrier == carrier && pair.relation in |lpir|::ParameterRelation::Equal && pair.left == right_local
+                        && pair.right == left_local && pair.left_length == right_length && pair.right_length == left_length;
+                    let entails: bool = match relation {
+                        |lpir|::ParameterRelation::Equal -> (direct_match && pair.relation in |lpir|::ParameterRelation::Equal) || sym_eq,
+                        |lpir|::ParameterRelation::Less -> direct_match && pair.relation in |lpir|::ParameterRelation::Less,
+                        |lpir|::ParameterRelation::LessOrEqual -> direct_match || sym_eq
+                    };
+                    transition entails {
+                        true -> true,
+                        false ->
+                            scan_caller_chain(
+                                program,
+                                carrier,
+                                relation,
+                                left_local,
+                                left_length,
+                                right_local,
+                                right_length,
+                                |lpir|::next_comparison_for_owner(program, slot_one_based),
+                                fuel - 1u64
+                            )
+                    }
+                }
+            }
         }
 
         machine scan_caller(
@@ -2241,7 +2392,41 @@ machine param_index_below_length(
     transition machine_idx == 0u32 || idx_local == |lpir|::LOCAL_NONE || coll_local == |lpir|::LOCAL_NONE || program.comparison_count == 0u64
             || program.comparison_count > program.comparisons.length {
         true -> false,
-        false -> scan_lt(program, (machine_idx - 1u32) as u64, idx_local, coll_local, program.comparison_count)
+        false -> {
+            transition |lpir|::comparison_index_ready(program) {
+                true ->
+                    scan_lt_chain(
+                        program,
+                        idx_local,
+                        coll_local,
+                        |lpir|::first_comparison_for_owner(program, (machine_idx - 1u32) as u64),
+                        |lpir|::MAX_PARAMETER_COMPARISONS
+                    ),
+                false -> scan_lt(program, (machine_idx - 1u32) as u64, idx_local, coll_local, program.comparison_count)
+            }
+        }
+    }
+
+    machine scan_lt_chain(
+        program: @|lpir|::LoweredProgram,
+        idx_local: u32,
+        coll_local: u32,
+        slot_one_based: u64,
+        fuel: u64
+    ) -> bool
+        terminates by fuel
+    {
+        transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
+            true -> false,
+            false -> {
+                let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
+                transition pair.carrier == |tside|::TYPE_U64 && pair.relation in |lpir|::ParameterRelation::Less && pair.left == idx_local && !pair.left_length
+                        && pair.right == coll_local && pair.right_length {
+                    true -> true,
+                    false -> scan_lt_chain(program, idx_local, coll_local, |lpir|::next_comparison_for_owner(program, slot_one_based), fuel - 1u64)
+                }
+            }
+        }
     }
 
     machine scan_lt(
@@ -3399,7 +3584,50 @@ machine difference_order(
                 a <= start || b <= start || a > limit || b > limit || limit > program.local_count as u64 -> prior,
                 !program.locals[a - 1].is_param || !program.locals[b - 1].is_param -> prior,
                 program.locals[a - 1].type_id != carrier || program.locals[b - 1].type_id != carrier -> prior,
-                _ -> find(program, machine_slot - 1, carrier, left, right, prior, program.comparison_count)
+                _ -> {
+                    transition |lpir|::comparison_index_ready(program) {
+                        true ->
+                            find_chain(
+                                program,
+                                carrier,
+                                left,
+                                right,
+                                prior,
+                                |lpir|::first_comparison_for_owner(program, machine_slot - 1),
+                                |lpir|::MAX_PARAMETER_COMPARISONS
+                            ),
+                        false -> find(program, machine_slot - 1, carrier, left, right, prior, program.comparison_count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_chain(
+        program: @|lpir|::LoweredProgram,
+        carrier: u32,
+        left: u32,
+        right: u32,
+        prior: |branch_bounds|::Order,
+        slot_one_based: u64,
+        fuel: u64
+    ) -> |branch_bounds|::Order
+        terminates by fuel
+    {
+        transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
+            true -> prior,
+            false -> {
+                let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
+                let equal: bool = pair.relation in |lpir|::ParameterRelation::Equal;
+                transition {
+                    pair.carrier == carrier && !pair.left_length && !pair.right_length && ((pair.left == right && pair.right == left) || (equal && pair.left == left && pair.right == right)) ->
+                        |branch_bounds|::Order {
+                            equal: !(pair.relation in |lpir|::ParameterRelation::Less),
+                            greater: !equal,
+                            ..
+                        },
+                    _ -> find_chain(program, carrier, left, right, prior, |lpir|::next_comparison_for_owner(program, slot_one_based), fuel - 1u64)
+                }
             }
         }
     }
@@ -5263,7 +5491,39 @@ machine collect_contracts(
         requires program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
     {
         mutable rows: [|s6_crash|::CrashRouteRow; |lpir|::MAX_CRASH_ROUTES];
-        gather(program, machine_id, @mutable rows[..], 0, 0, false, verdict)
+        transition |lpir|::crash_route_index_ready(program, false) {
+            true -> gather_chain(program, @mutable rows[..], |lpir|::first_crash_route_for_machine(program, machine_id), 0u64, false),
+            false -> gather(program, machine_id, @mutable rows[..], 0, 0, false, verdict)
+        }
+    }
+
+    machine gather_chain(
+        program: @|lpir|::LoweredProgram,
+        rows: @mutable [|s6_crash|::CrashRouteRow],
+        slot_one_based: u64,
+        count: u64,
+        guaranteed: bool
+    ) -> CrashContract
+        requires count <= rows.length
+        terminates by rows.length - count
+    {
+        transition slot_one_based == 0u64 || count == rows.length || slot_one_based > |lpir|::MAX_CRASH_ROUTES {
+            true ->
+                CrashContract {
+                    trap: |s6_crash|::find_cause_route_summary(@rows[..], count, |lpir|::CRASH_TRAP as u64),
+                    abort: |s6_crash|::find_cause_route_summary(@rows[..], count, |lpir|::CRASH_ABORT as u64),
+                    guaranteed: guaranteed
+                },
+            false -> {
+                let row: |lpir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
+                rows[count] = |s6_crash|::CrashRouteRow {
+                    cause: row.cause as u64,
+                    is_unconditional: row.unconditional,
+                    clause_id: slot_one_based
+                };
+                gather_chain(program, rows, |lpir|::next_crash_route_for_machine(program, slot_one_based), count + 1u64, guaranteed || row.guaranteed)
+            }
+        }
     }
 
     machine gather(

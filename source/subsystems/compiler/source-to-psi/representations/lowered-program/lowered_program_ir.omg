@@ -411,8 +411,25 @@ public data LoweredProgram {
     literal_count: u64;
     crash_routes: [LoweredCrashRoute; MAX_CRASH_ROUTES];
     crash_route_count: u64;
+    // Epoch-stamped FIFO per-machine crash-route chain (`(epoch << 16) | (slot + 1)`).
+    crash_route_first: [u32; MAX_LOWERED_MACHINES];
+    crash_route_last: [u32; MAX_LOWERED_MACHINES];
+    crash_route_next: [u16; MAX_CRASH_ROUTES];
+    crash_route_epoch: u16;
+    crash_route_indexed_count: u64;
+    crash_route_min_machine_id: u32;
+    crash_route_max_machine_id: u32;
+    crash_route_all_valid_causes: bool;
+    crash_route_all_unconditional: bool;
     comparisons: [ParameterComparison; MAX_PARAMETER_COMPARISONS];
     comparison_count: u64;
+    // Epoch-stamped FIFO per-machine comparison chain (`(epoch << 16) | (slot + 1)`).
+    comparison_first: [u32; MAX_LOWERED_MACHINES];
+    comparison_last: [u32; MAX_LOWERED_MACHINES];
+    comparison_next: [u16; MAX_PARAMETER_COMPARISONS];
+    comparison_epoch: u16;
+    comparison_indexed_count: u64;
+    comparison_max_owner: u64;
     // Predicates outside the supported intervals and comparisons remain owed.
     guarantees: [ScalarGuarantee; MAX_LOWERED_MACHINES];
     result_ranges: [EntryRange; MAX_LOWERED_MACHINES];
@@ -511,6 +528,9 @@ public machine init_lowered_program(
     bump_machine_spec_epoch(program);
     program.machine_spec_indexed_count = 0u32;
     program.comparison_count = 0;
+    bump_comparison_epoch(program);
+    program.comparison_indexed_count = 0u64;
+    program.comparison_max_owner = 0u64;
     program.result_fields = zero_value::<[ResultFieldIdentity; MAX_LOWERED_MACHINES]>();
     program.result_embeddings = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
     program.guarantees = zero_value::<[ScalarGuarantee; MAX_LOWERED_MACHINES]>();
@@ -526,6 +546,12 @@ public machine init_lowered_program(
     program.residual_requires = zero_value::<[bool; MAX_LOWERED_MACHINES]>();
     program.progress = zero_value::<[MachineProgress; MAX_LOWERED_MACHINES]>();
     program.crash_route_count = 0;
+    bump_crash_route_epoch(program);
+    program.crash_route_indexed_count = 0u64;
+    program.crash_route_min_machine_id = 0u32;
+    program.crash_route_max_machine_id = 0u32;
+    program.crash_route_all_valid_causes = true;
+    program.crash_route_all_unconditional = true;
     program.local_count = 0u32;
     program.block_count = 0u32;
     program.inst_count = 0u32;
@@ -536,6 +562,369 @@ public machine init_lowered_program(
         span_end: 0u64,
         related_symbol: 0u32
     };
+}
+
+machine chain_slot_entry(
+    words: @[u32],
+    epoch: u16,
+    index: u64
+) -> u64 {
+    transition index < words.length {
+        false -> 0u64,
+        true -> {
+            let word: u32 = words[index];
+            transition (word >> 16u32) == (epoch as u32) {
+                true -> (word & 65535u32) as u64,
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine pack_chain_slot(
+    epoch: u16,
+    slot_one_based: u16
+) -> u32 {
+    ((epoch as u32) << 16u32) | (slot_one_based as u32)
+}
+
+machine bump_comparison_epoch(
+    program: @mutable LoweredProgram
+) {
+    match program.comparison_epoch < 65535u16 {
+        true -> {
+            program.comparison_epoch = program.comparison_epoch + 1u16;
+        },
+        false -> {
+            program.comparison_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.comparison_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.comparison_epoch = 1u16;
+        }
+    }
+}
+
+machine link_comparison_slot(
+    program: @mutable LoweredProgram,
+    epoch: u16,
+    slot: u64,
+    owner: u64
+) {
+    transition slot < MAX_PARAMETER_COMPARISONS {
+        false -> {},
+        true -> {
+            program.comparison_next[slot] = 0u16;
+            match slot == 0u64 || owner > program.comparison_max_owner {
+                true -> {
+                    program.comparison_max_owner = owner;
+                },
+                false -> {}
+            };
+            transition owner < MAX_LOWERED_MACHINES {
+                false -> {},
+                true -> {
+                    let one_based: u16 = (slot + 1u64) as u16;
+                    let packed: u32 = pack_chain_slot(epoch, one_based);
+                    let tail: u64 = chain_slot_entry(@program.comparison_last[..], epoch, owner);
+                    transition tail > 0u64 && tail <= MAX_PARAMETER_COMPARISONS {
+                        true -> {
+                            program.comparison_next[tail - 1u64] = one_based;
+                            program.comparison_last[owner] = packed;
+                        },
+                        false -> {
+                            program.comparison_first[owner] = packed;
+                            program.comparison_last[owner] = packed;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_comparison_index(
+    program: @mutable LoweredProgram
+) {
+    bump_comparison_epoch(program);
+    program.comparison_max_owner = 0u64;
+    let limit: u64 = match program.comparison_count <= MAX_PARAMETER_COMPARISONS {
+        true -> program.comparison_count,
+        false -> MAX_PARAMETER_COMPARISONS
+    };
+    reindex(program, 0u64, limit);
+    program.comparison_indexed_count = limit;
+
+    machine reindex(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_PARAMETER_COMPARISONS
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let epoch: u16 = program.comparison_epoch;
+                let owner: u64 = program.comparisons[slot].owner;
+                link_comparison_slot(program, epoch, slot, owner);
+                reindex(program, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_appended_comparison(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    owner: u64
+) {
+    transition {
+        program.comparison_epoch == 0u16 && slot == 0u64 -> {
+            program.comparison_epoch = 1u16;
+            link_comparison_slot(program, 1u16, 0u64, owner);
+            program.comparison_indexed_count = 1u64;
+        },
+        program.comparison_epoch != 0u16 && program.comparison_indexed_count == slot && slot < MAX_PARAMETER_COMPARISONS -> {
+            let epoch: u16 = program.comparison_epoch;
+            link_comparison_slot(program, epoch, slot, owner);
+            program.comparison_indexed_count = slot + 1u64;
+        },
+        _ -> rebuild_comparison_index(program)
+    }
+}
+
+public machine append_comparison(
+    program: @mutable LoweredProgram,
+    row: ParameterComparison,
+    related_symbol: u32
+) -> bool {
+    let slot: u64 = program.comparison_count;
+    transition slot < MAX_PARAMETER_COMPARISONS {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+            false
+        },
+        true -> {
+            program.comparisons[slot] = row;
+            program.comparison_count = slot + 1u64;
+            index_appended_comparison(program, slot, row.owner);
+            true
+        }
+    }
+}
+
+public machine comparison_index_ready(
+    program: @LoweredProgram
+) -> bool {
+    program.comparison_epoch != 0u16 && program.comparison_indexed_count == program.comparison_count && program.comparison_count <= MAX_PARAMETER_COMPARISONS
+        && (program.comparison_count == 0u64 || program.comparison_max_owner < (program.machine_count as u64))
+}
+
+public machine first_comparison_for_owner(
+    program: @LoweredProgram,
+    owner: u64
+) -> u64 {
+    transition owner < MAX_LOWERED_MACHINES {
+        false -> 0u64,
+        true -> chain_slot_entry(@program.comparison_first[..], program.comparison_epoch, owner)
+    }
+}
+
+public machine next_comparison_for_owner(
+    program: @LoweredProgram,
+    one_based_slot: u64
+) -> u64 {
+    transition one_based_slot > 0u64 && one_based_slot <= MAX_PARAMETER_COMPARISONS {
+        false -> 0u64,
+        true -> program.comparison_next[one_based_slot - 1u64] as u64
+    }
+}
+
+machine bump_crash_route_epoch(
+    program: @mutable LoweredProgram
+) {
+    match program.crash_route_epoch < 65535u16 {
+        true -> {
+            program.crash_route_epoch = program.crash_route_epoch + 1u16;
+        },
+        false -> {
+            program.crash_route_first = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.crash_route_last = zero_value::<[u32; MAX_LOWERED_MACHINES]>();
+            program.crash_route_epoch = 1u16;
+        }
+    }
+}
+
+machine link_crash_route_slot(
+    program: @mutable LoweredProgram,
+    epoch: u16,
+    slot: u64,
+    row: LoweredCrashRoute
+) {
+    transition slot < MAX_CRASH_ROUTES {
+        false -> {},
+        true -> {
+            program.crash_route_next[slot] = 0u16;
+            let valid_cause: bool = row.cause == CRASH_TRAP || row.cause == CRASH_ABORT;
+            match slot == 0u64 {
+                true -> {
+                    program.crash_route_min_machine_id = row.machine_id;
+                    program.crash_route_max_machine_id = row.machine_id;
+                    program.crash_route_all_valid_causes = valid_cause;
+                    program.crash_route_all_unconditional = row.unconditional;
+                },
+                false -> {
+                    match row.machine_id < program.crash_route_min_machine_id {
+                        true -> {
+                            program.crash_route_min_machine_id = row.machine_id;
+                        },
+                        false -> {}
+                    };
+                    match row.machine_id > program.crash_route_max_machine_id {
+                        true -> {
+                            program.crash_route_max_machine_id = row.machine_id;
+                        },
+                        false -> {}
+                    };
+                    match !valid_cause {
+                        true -> {
+                            program.crash_route_all_valid_causes = false;
+                        },
+                        false -> {}
+                    };
+                    match !row.unconditional {
+                        true -> {
+                            program.crash_route_all_unconditional = false;
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            transition row.machine_id > 0u32 && (row.machine_id as u64) <= MAX_LOWERED_MACHINES {
+                false -> {},
+                true -> {
+                    let owner: u64 = (row.machine_id - 1u32) as u64;
+                    let one_based: u16 = (slot + 1u64) as u16;
+                    let packed: u32 = pack_chain_slot(epoch, one_based);
+                    let tail: u64 = chain_slot_entry(@program.crash_route_last[..], epoch, owner);
+                    transition tail > 0u64 && tail <= MAX_CRASH_ROUTES {
+                        true -> {
+                            program.crash_route_next[tail - 1u64] = one_based;
+                            program.crash_route_last[owner] = packed;
+                        },
+                        false -> {
+                            program.crash_route_first[owner] = packed;
+                            program.crash_route_last[owner] = packed;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine rebuild_crash_route_index(
+    program: @mutable LoweredProgram
+) {
+    bump_crash_route_epoch(program);
+    program.crash_route_min_machine_id = 0u32;
+    program.crash_route_max_machine_id = 0u32;
+    program.crash_route_all_valid_causes = true;
+    program.crash_route_all_unconditional = true;
+    let limit: u64 = match program.crash_route_count <= MAX_CRASH_ROUTES {
+        true -> program.crash_route_count,
+        false -> MAX_CRASH_ROUTES
+    };
+    reindex(program, 0u64, limit);
+    program.crash_route_indexed_count = limit;
+
+    machine reindex(
+        program: @mutable LoweredProgram,
+        slot: u64,
+        limit: u64
+    )
+        requires slot <= limit && limit <= MAX_CRASH_ROUTES
+        terminates by limit - slot
+    {
+        transition slot < limit {
+            false -> {},
+            true -> {
+                let epoch: u16 = program.crash_route_epoch;
+                let row: LoweredCrashRoute = program.crash_routes[slot];
+                link_crash_route_slot(program, epoch, slot, row);
+                reindex(program, slot + 1u64, limit)
+            }
+        }
+    }
+}
+
+machine index_appended_crash_route(
+    program: @mutable LoweredProgram,
+    slot: u64,
+    row: LoweredCrashRoute
+) {
+    transition {
+        program.crash_route_epoch == 0u16 && slot == 0u64 -> {
+            program.crash_route_epoch = 1u16;
+            link_crash_route_slot(program, 1u16, 0u64, row);
+            program.crash_route_indexed_count = 1u64;
+        },
+        program.crash_route_epoch != 0u16 && program.crash_route_indexed_count == slot && slot < MAX_CRASH_ROUTES -> {
+            let epoch: u16 = program.crash_route_epoch;
+            link_crash_route_slot(program, epoch, slot, row);
+            program.crash_route_indexed_count = slot + 1u64;
+        },
+        _ -> rebuild_crash_route_index(program)
+    }
+}
+
+public machine append_crash_route(
+    program: @mutable LoweredProgram,
+    row: LoweredCrashRoute,
+    related_symbol: u32
+) -> bool {
+    let slot: u64 = program.crash_route_count;
+    transition slot < MAX_CRASH_ROUTES {
+        false -> {
+            record_refusal(program, LOWER_REFUSAL_CAPACITY, 0u64, 0u64, related_symbol);
+            false
+        },
+        true -> {
+            program.crash_routes[slot] = row;
+            program.crash_route_count = slot + 1u64;
+            index_appended_crash_route(program, slot, row);
+            true
+        }
+    }
+}
+
+public machine crash_route_index_ready(
+    program: @LoweredProgram,
+    require_unconditional: bool
+) -> bool {
+    program.crash_route_epoch != 0u16 && program.crash_route_indexed_count == program.crash_route_count && program.crash_route_count <= MAX_CRASH_ROUTES
+        && (program.crash_route_count == 0u64 || (program.crash_route_min_machine_id >= 1u32 && program.crash_route_max_machine_id <= program.machine_count
+        && program.crash_route_all_valid_causes && (!require_unconditional || program.crash_route_all_unconditional)))
+}
+
+public machine first_crash_route_for_machine(
+    program: @LoweredProgram,
+    machine_id: u32
+) -> u64 {
+    transition machine_id > 0u32 && (machine_id as u64) <= MAX_LOWERED_MACHINES {
+        false -> 0u64,
+        true -> chain_slot_entry(@program.crash_route_first[..], program.crash_route_epoch, (machine_id - 1u32) as u64)
+    }
+}
+
+public machine next_crash_route_for_machine(
+    program: @LoweredProgram,
+    one_based_slot: u64
+) -> u64 {
+    transition one_based_slot > 0u64 && one_based_slot <= MAX_CRASH_ROUTES {
+        false -> 0u64,
+        true -> program.crash_route_next[one_based_slot - 1u64] as u64
+    }
 }
 
 machine mix_machine_spec_u64(

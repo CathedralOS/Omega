@@ -348,7 +348,6 @@ machine retain_parameters(
         true -> right_slice,
         false -> right_direct
     };
-    let next: u64 = program.comparison_count;
     let reverse: bool = operator in |exprs|::BinaryOperator::Greater || operator in |exprs|::BinaryOperator::GreaterOrEqual;
     let strict: bool = operator in |exprs|::BinaryOperator::Less || operator in |exprs|::BinaryOperator::Greater;
     let equal: bool = operator in |exprs|::BinaryOperator::Equal;
@@ -356,39 +355,36 @@ machine retain_parameters(
         |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 -> false,
         left == |ir|::LOCAL_NONE || right == |ir|::LOCAL_NONE -> false,
         !equal && !strict && !reverse && !(operator in |exprs|::BinaryOperator::LessOrEqual) -> false,
-        next >= program.comparisons.length -> {
-            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, target.sym_id);
-            false
-        },
-        _ -> {
-            program.comparisons[next] = |ir|::ParameterComparison {
-                owner: owner,
-                carrier: carrier,
-                left: match reverse {
-                    true -> right,
-                    false -> left
+        _ ->
+            |ir|::append_comparison(
+                program,
+                |ir|::ParameterComparison {
+                    owner: owner,
+                    carrier: carrier,
+                    left: match reverse {
+                        true -> right,
+                        false -> left
+                    },
+                    right: match reverse {
+                        true -> left,
+                        false -> right
+                    },
+                    left_length: match reverse {
+                        true -> right_is_len,
+                        false -> left_is_len
+                    },
+                    right_length: match reverse {
+                        true -> left_is_len,
+                        false -> right_is_len
+                    },
+                    relation: match {
+                        equal -> |ir|::ParameterRelation::Equal,
+                        strict -> |ir|::ParameterRelation::Less,
+                        _ -> |ir|::ParameterRelation::LessOrEqual
+                    }
                 },
-                right: match reverse {
-                    true -> left,
-                    false -> right
-                },
-                left_length: match reverse {
-                    true -> right_is_len,
-                    false -> left_is_len
-                },
-                right_length: match reverse {
-                    true -> left_is_len,
-                    false -> right_is_len
-                },
-                relation: match {
-                    equal -> |ir|::ParameterRelation::Equal,
-                    strict -> |ir|::ParameterRelation::Less,
-                    _ -> |ir|::ParameterRelation::LessOrEqual
-                }
-            };
-            program.comparison_count = next + 1;
-            true
-        }
+                target.sym_id
+            )
     }
 
     machine slice_length_parameter(

@@ -4667,19 +4667,16 @@ machine lower_instance(
                         };
                     },
                     |machines|::ClauseKind::Crashes { cause, modality } -> {
-                        let output: u64 = program.crash_route_count;
-                        match output < |lpir|::MAX_CRASH_ROUTES {
-                            true -> {
-                                program.crash_routes[output] = |lpir|::LoweredCrashRoute {
-                                    machine_id: machine_id,
-                                    cause: cause,
-                                    unconditional: clause.facts.count == 0,
-                                    guaranteed: modality == |semantics|::MODALITY_MUST
-                                };
-                                program.crash_route_count = output + 1;
+                        let _appended: bool = |lpir|::append_crash_route(
+                            program,
+                            |lpir|::LoweredCrashRoute {
+                                machine_id: machine_id,
+                                cause: cause,
+                                unconditional: clause.facts.count == 0,
+                                guaranteed: modality == |semantics|::MODALITY_MUST
                             },
-                            false -> |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, 0, 0, machine_sym)
-                        };
+                            machine_sym
+                        );
                     },
                     _ -> {}
                 };
