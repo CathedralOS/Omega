@@ -5373,8 +5373,30 @@ machine exec_struct_leaf_copy(
                 true -> |st|::byte_field_get(vm, pl.binding.root_id, src_p),
                 false -> |st|::PlaceLookupResult { found: false, binding: |st|::empty_place() }
             };
+            // A retained element lives under the list's storage root. Its
+            // descriptor is not a child record of the original receiver.
+            let selected: StructArgRead = match vm.initial_sequence_root != 0 && !field.found && src_p.len != 0 && (pl.binding.kind == |st|::PLACE_HOME
+                    || pl.binding.kind == |st|::PLACE_ELEM_VIEW) {
+                true -> {
+                    mutable projected: |st|::PlaceBinding = pl.binding;
+                    projected.path = src_p;
+                    projected.access = |tags|::ACCESS_SHARED_BORROW;
+                    select_retained_view(vm, projected)
+                },
+                false -> StructArgRead { status: |codec|::CODEC_OK, binding: |st|::empty_place() }
+            };
             let copy_view: bool = field.found || (pr.path.len == 0u8 && pl.binding.kind != |st|::PLACE_HOME);
             transition {
+                selected.status != |codec|::CODEC_OK -> yield_op(RunEvent::Malformed { code: 147u8 }),
+                selected.binding.kind == |st|::PLACE_BYTES_ARENA ->
+                    match permits_argument(pl.binding.access, |tags|::ACCESS_SHARED_BORROW) && selected.binding.type_id == pres_ty && |st|::frame_set_place(
+                            vm,
+                            pres_id,
+                            selected.binding
+                        ) {
+                        true -> cont_op(),
+                        false -> yield_op(RunEvent::Malformed { code: 148u8 })
+                    },
                 !copy_view && pl.binding.layout.projected_size != 0u64 -> {
                     let target: |st|::ScalarViewLayout = representation_backing_layout(semantic, stypes, vm, pres_ty, pres_ty, 1u64, |st|::MAX_PATH_DEPTH);
                     let stride: |representation|::CheckedMulRep = representation_stride(target);

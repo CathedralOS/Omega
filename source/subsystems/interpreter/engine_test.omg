@@ -3872,6 +3872,14 @@ machine write_input_view(
 ) {
     _ = |wire|::write_id(writer, buffer, 8);
     _ = |wire|::write_u8(writer, buffer, access);
+    write_input_path(writer, buffer, indexed);
+}
+
+machine write_input_path(
+    writer: @mutable |wire|::WireWriter,
+    buffer: @mutable [u8],
+    indexed: bool
+) {
     _ = |wire|::write_u32(
         writer,
         buffer,
@@ -3894,7 +3902,9 @@ machine write_input_view(
 
 machine write_input_entry(
     bufs: @mutable EngineTestBufs,
-    access: u8
+    access: u8,
+    copied_type: u64,
+    capture_list: bool
 ) -> u64 {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
@@ -3921,19 +3931,64 @@ machine write_input_entry(
     let params: u64 = writer.offset;
     write_record_parameter(@mutable writer, @mutable bufs.semantic[..], 31, 0, |tags|::ACCESS_MUTABLE_BORROW);
     let blocks: u64 = writer.offset;
-    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 4);
+    let ops: u32 = match {
+        capture_list -> 6,
+        copied_type != 0 -> 5,
+        _ -> 4
+    };
+    write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, ops);
     write_u64_const_op(@mutable writer, @mutable bufs.semantic[..], 201, 1, scalar_u64_type(), 1, 0);
+    match capture_list {
+        true -> {
+            write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 205, 9, 33);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 84);
+            _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 8);
+            write_input_path(@mutable writer, @mutable bufs.semantic[..], false);
+            write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        false -> {}
+    };
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 202, 2, scalar_u64_type());
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 112);
-    write_input_view(@mutable writer, @mutable bufs.semantic[..], false, access);
+    match capture_list {
+        true -> write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 9, access),
+        false -> write_input_view(@mutable writer, @mutable bufs.semantic[..], false, access)
+    };
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+    match copied_type != 0 {
+        true -> {
+            write_op_header_struct(@mutable writer, @mutable bufs.semantic[..], 206, 10, copied_type);
+            _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 84);
+            match capture_list {
+                true -> {
+                    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 9);
+                    _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
+                    _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |places|::SEG_RUNTIME_INDEX);
+                    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
+                    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 61);
+                },
+                false -> {
+                    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 8);
+                    write_input_path(@mutable writer, @mutable bufs.semantic[..], true);
+                }
+            };
+            write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
+        },
+        false -> {}
+    };
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 203, 3, scalar_u64_type());
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 115);
-    write_input_view(@mutable writer, @mutable bufs.semantic[..], true, |tags|::ACCESS_SHARED_BORROW);
+    match copied_type != 0 {
+        true -> write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 10, |tags|::ACCESS_SHARED_BORROW),
+        false -> write_input_view(@mutable writer, @mutable bufs.semantic[..], true, |tags|::ACCESS_SHARED_BORROW)
+    };
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_op_header_scalar(@mutable writer, @mutable bufs.semantic[..], 204, 4, scalar_u8_type());
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 151);
-    write_input_view(@mutable writer, @mutable bufs.semantic[..], true, |tags|::ACCESS_SHARED_BORROW);
+    match copied_type != 0 {
+        true -> write_whole_struct_arg(@mutable writer, @mutable bufs.semantic[..], 10, |tags|::ACCESS_SHARED_BORROW),
+        false -> write_input_view(@mutable writer, @mutable bufs.semantic[..], true, |tags|::ACCESS_SHARED_BORROW)
+    };
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 3);
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 62);
@@ -3954,7 +4009,7 @@ public machine test_record_entry_exposes_only_checked_initial_contents(
     terminates?
     crashes? Trap
 {
-    let length: u64 = write_input_entry(bufs, |tags|::ACCESS_SHARED_BORROW);
+    let length: u64 = write_input_entry(bufs, |tags|::ACCESS_SHARED_BORROW, 0, false);
     let spans: [|views|::FieldSpan; 2] = [
         |views|::FieldSpan { offset: 0, length: 0 },
         |views|::FieldSpan { offset: 0, length: 3 }
@@ -3994,6 +4049,63 @@ public machine test_record_entry_exposes_only_checked_initial_contents(
     }
 }
 
+public machine test_copy_retains_the_selected_argument_descriptor(
+    bufs: @mutable EngineTestBufs
+)
+    satisfies EngineTests::dispatch
+    terminates?
+    crashes? Trap
+{
+    let spans: [|views|::FieldSpan; 2] = [
+        |views|::FieldSpan { offset: 0, length: 5 },
+        |views|::FieldSpan { offset: 5, length: 3 }
+    ];
+    check_copy(bufs, @spans[..], "first-qx", false, 32, true);
+    check_copy(bufs, @spans[..], "first-qx", true, 32, true);
+    check_copy(bufs, @spans[..1], "first", true, 32, false);
+    check_copy(bufs, @spans[..], "first-qx", false, 33, false);
+}
+
+machine check_copy(
+    bufs: @mutable EngineTestBufs,
+    spans: @[|views|::FieldSpan],
+    backing: @[u8],
+    capture_list: bool,
+    copied_type: u64,
+    valid: bool
+)
+    terminates?
+    crashes? Trap
+{
+    let length: u64 = write_input_entry(bufs, |tags|::ACCESS_SHARED_BORROW, copied_type, capture_list);
+    mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
+    summary.counts.structural_type_count = 4;
+    mutable input: |eng|::EntryInput = |eng|::EntryInput { record_type: 31, .. };
+    input.contents.sequence_field_id = 4;
+    require_ok(length <= bufs.semantic.length);
+    let semantic: @[u8] = @bufs.semantic[..length];
+    require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, 100, @mutable input, spans, backing, @mutable bufs.vm) == |eng|::INIT_OK);
+    require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+    match capture_list {
+        true -> require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0),
+        false -> {}
+    };
+    require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+    let copied: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+    match valid {
+        false -> require_ok(is_malformed(copied.event)),
+        true -> {
+            require_ok(copied.kind == 0);
+            let item: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 10);
+            require_ok(item.found && item.binding.offset == 5 && item.binding.len == 3 && item.binding.access == |tags|::ACCESS_SHARED_BORROW);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(bufs.vm.scalar_vals[1].lo == 2 && bufs.vm.scalar_vals[2].lo == 3 && bufs.vm.scalar_vals[3].lo == 113);
+            require_ok(is_complete_unit(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm).event));
+        }
+    };
+}
+
 public machine test_mutable_receiver_cannot_lend_its_shared_arguments_mutably(
     bufs: @mutable EngineTestBufs
 )
@@ -4001,7 +4113,7 @@ public machine test_mutable_receiver_cannot_lend_its_shared_arguments_mutably(
     terminates?
     crashes? Trap
 {
-    let length: u64 = write_input_entry(bufs, |tags|::ACCESS_MUTABLE_BORROW);
+    let length: u64 = write_input_entry(bufs, |tags|::ACCESS_MUTABLE_BORROW, 0, false);
     mutable spans: [|views|::FieldSpan; 1];
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = 4;
