@@ -1,6 +1,9 @@
 // A stored shared slice needs both its source lifetime and its typed
 // element. Carrier declarations are shared across fields. Check the binding
 // to the owner's lifetime on every field, even on a cache hit.
+use {compiler_foundation}/semantic-records/scalars/byte_predicates.omg as predicates;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {psi_artifact_codec}/publication/canonical_publish.omg as codec;
 use {psi_artifact_codec}/publication/declaration_tags.omg as declaration;
@@ -23,6 +26,44 @@ public machine shared_bytes(
     ty: u32
 ) -> bool {
     shared_element(pool, ty) == |types|::TYPE_U8
+}
+
+// record_casts.byte_field checks the selected domain at the source
+// occurrence. Establish that predicate on the bytes held by this exact
+// literal, without creating a new descriptor or extending a loan.
+public machine qualified_literal(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    slot: u64
+) -> bool {
+    transition {
+        slot >= program.insts.length -> false,
+        _ -> {
+            let inst: |ir|::LoweredInst = program.insts[slot];
+            let domain: u64 = inst.imm_u64;
+            let id: u64 = inst.arg_a as u64;
+            transition {
+                inst.op != |ir|::OP_CAST || id == 0 || id > slot || inst.arg_b != 0 -> false,
+                domain == 0 || domain >(resolved.symbol_count as u64) || domain > resolved.symbol_kind.length || domain > typed.domain_predicates.length ->
+                    false,
+                resolved.symbol_kind[domain - 1] != |symbols|::KIND_DOMAIN || !|symbols|::contract_module(resolved, resolved.symbol_parent[domain - 1]) -> false,
+                _ -> {
+                    let source: |ir|::LoweredInst = program.insts[id - 1];
+                    let start: u64 = source.arg_a as u64;
+                    let end: u64 = start + (source.arg_b as u64);
+                    let bits: u8 = typed.domain_predicates[domain - 1].byte_mask;
+                    let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(bits);
+                    transition {
+                        source.op != |ir|::OP_CONST_BYTES || source.imm_u64 != 0 || source.type_id != inst.type_id || !shared_bytes(@typed.pool, inst.type_id) ->
+                            false,
+                        end > program.literal_count || end > program.literal_bytes.length || bits == 0 || !required.some -> false,
+                        _ -> |predicates|::bp_set_holds_for(required.set, @program.literal_bytes[start..end])
+                    }
+                }
+            }
+        }
+    }
 }
 
 // A list names its byte descriptor, never a flattened array.

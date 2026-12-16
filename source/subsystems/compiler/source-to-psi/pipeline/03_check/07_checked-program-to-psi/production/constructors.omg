@@ -50,6 +50,7 @@ public machine case_identity(
 }
 
 public machine establish(
+    typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     owner: u32,
     storage: u64,
@@ -72,7 +73,7 @@ public machine establish(
             transition {
                 spec.id != storage || !fields.valid || count != fields.count || count > 16 -> 0,
                 first + count >(program.arg_count as u64) || first + count > program.args.length -> 0,
-                !append_fields(program, slot, values, places, fields, input, first, 0) -> 0,
+                !append_fields(typed, program, slot, values, places, fields, input, first, 0) -> 0,
                 _ -> |codec|::push_constructor(input, producer, storage, fields.variant, base, count)
             }
         }
@@ -80,6 +81,7 @@ public machine establish(
 }
 
 machine append_fields(
+    typed: @|types|::TypedSyntaxSideTable,
     program: @|ir|::LoweredProgram,
     slot: u64,
     values: @[u64],
@@ -103,12 +105,28 @@ machine append_fields(
             let id: u64 = program.args[first] as u64;
             let key: u64 = input.structural_fields[field].id;
             let ty: u32 = program.fields[source].type_id;
+            let symbol: u64 = program.fields[source].symbol as u64;
             transition {
                 key == 0 || id == 0 || id > slot || id > program.insts.length || id > values.length || id > places.length -> false,
                 ty == |types|::TYPE_NONE || program.insts[id - 1].type_id != ty -> false,
+                !matches_domain(typed, symbol, program.insts[id - 1]) -> false,
                 !append_value(input, key, values[id - 1], |projection|::whole(places[id - 1]), target) -> false,
-                _ -> append_fields(program, slot, values, places, fields, input, first + 1, i + 1)
+                _ -> append_fields(typed, program, slot, values, places, fields, input, first + 1, i + 1)
             }
+        }
+    }
+}
+
+machine matches_domain(
+    typed: @|types|::TypedSyntaxSideTable,
+    symbol: u64,
+    value: |ir|::LoweredInst
+) -> bool {
+    transition {
+        symbol == 0 || symbol > typed.byte_field_domains.length -> false,
+        _ -> {
+            let domain: u32 = typed.byte_field_domains[symbol - 1];
+            domain == 0 || (value.op == |ir|::OP_CAST && value.imm_u64 == (domain as u64))
         }
     }
 }

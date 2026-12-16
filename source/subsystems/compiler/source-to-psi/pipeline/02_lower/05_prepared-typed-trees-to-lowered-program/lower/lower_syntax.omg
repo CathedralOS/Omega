@@ -1421,7 +1421,12 @@ machine finish_lower_expr(
                                 },
                                 |exprs|::ExpressionNode::Cast { expression } -> {
                                     let src_val: u32 = get_expr_val(val_map, expression.value);
-                                    |lpir|::append_inst(program, block_id, |lpir|::OP_CAST, expr_ty, src_val, 0u32, 0u64)
+                                    let domain: u64 = match |semantics|::cast_form_has_entry(expression.form) && expression.form.entry.kind == |semantics|::CAST_ENTRY_ADD
+                                            && |tside|::type_kind(@typed.pool, expr_ty) == |tside|::TY_KIND_REFERENCE {
+                                        true -> typed.membership_domains[slot] as u64,
+                                        false -> 0
+                                    };
+                                    |lpir|::append_inst(program, block_id, |lpir|::OP_CAST, expr_ty, src_val, 0u32, domain)
                                 },
                                 |exprs|::ExpressionNode::Member { value } -> {
                                     let recv_val: u32 = get_expr_val(val_map, value.receiver);
