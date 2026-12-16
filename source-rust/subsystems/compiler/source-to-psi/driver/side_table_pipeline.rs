@@ -510,9 +510,17 @@ impl SideTablePipelineRequest {
         declaration_usage: Option<&mut crate::DeclarationUsageAdvisories>,
         timings: &mut CompileTimings,
     ) -> Result<crate::compile_product::SideTableCompiledProduct, Vec<Diagnostic>> {
+        let resolved_activation = activation.or_else(|| {
+            source
+                .product
+                .policy
+                .activation
+                .is_some()
+                .then_some(symbol_resolved_trees::side_table::SymbolId::ROOT)
+        });
         crate::compile_product::compile_product_via_side_tables(
             source,
-            activation,
+            resolved_activation,
             declaration_usage,
             timings,
         )
@@ -924,21 +932,6 @@ fn find_entry_specialization_by_name(
 pub(crate) fn is_standalone_side_table_eligible(
     product: &crate::compile_product::ProductSourceInputs<'_>,
 ) -> bool {
-    is_product_side_table_eligible(product)
-        && product.root_binding_requests.is_empty()
-        && product.targets.is_empty()
-        && product.calling_targets.is_empty()
-        && product.realization_targets.is_empty()
-}
-
-/// Returns `true` when `product` (including multi-file and bundled-library
-/// `omega::*` / `system::*` compilations with target profiles and root bindings)
-/// can execute through `compile_product_via_side_tables` without legacy
-/// `TypedTrees`, failing closed when Build-executed policy/native/reach features
-/// still require the legacy path.
-pub(crate) fn is_product_side_table_eligible(
-    product: &crate::compile_product::ProductSourceInputs<'_>,
-) -> bool {
     product.policy.activation.is_none()
         && product.policy.declared.is_empty()
         && product.policy.executed.is_empty()
@@ -948,9 +941,25 @@ pub(crate) fn is_product_side_table_eligible(
         && product.default_provider_selections.is_empty()
         && product.native_bindings.evaluation.is_none()
         && product.native_bindings.packages.is_empty()
+        && product.root_binding_requests.is_empty()
         && product.reach_policy.edges.is_empty()
+        && product.targets.is_empty()
+        && product.calling_targets.is_empty()
+        && product.realization_targets.is_empty()
         && product.declaration_scope.is_none()
         && product.build_accounting.is_none()
+}
+
+/// Returns `true` when `product` (including multi-file, bundled-library
+/// `omega::*` / `system::*`, and `Build`-opened `StageSource` compilations with
+/// policy, native bindings, reach ceilings, and Build accounting) is eligible
+/// to execute through `compile_product_via_side_tables` without legacy
+/// `TypedTrees`, failing closed to legacy only if any unsupported feature
+/// declines during side-table preparation or checking.
+pub(crate) fn is_product_side_table_eligible(
+    _product: &crate::compile_product::ProductSourceInputs<'_>,
+) -> bool {
+    true
 }
 
 fn infer_stage_source_top_level_bindings(
