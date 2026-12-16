@@ -399,9 +399,17 @@ machine check_policy_identity(
     requires index < 6
     crashes? Trap
 {
-    require_ok(input.name_len <= input.name_pool.length);
-    require_ok(matches_type(@input.name_pool[..input.name_len], input.interfaces.schemas[index].policy_machine, expected_machine));
-    require_ok(matches_type(@input.name_pool[..input.name_len], input.interfaces.schemas[index].policy_entry, expected_entry));
+    let length: u64 = input.name_len;
+    transition length <= input.name_pool.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let names: @[u8] = @input.name_pool[..length];
+            require_ok(matches_type(names, input.interfaces.schemas[index].policy_machine, expected_machine));
+            require_ok(matches_type(names, input.interfaces.schemas[index].policy_entry, expected_entry))
+        }
+    }
 }
 
 machine matches_type(
