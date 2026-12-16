@@ -2562,7 +2562,13 @@ machine translate_program(
             reset_value_remap(@mutable workspace.value_places[..], @mutable workspace.val_remap[..], @mutable workspace.val_types[..], 0);
             workspace.needs_value = zero_value::<[bool; |lowered_ir|::MAX_LOWERED_INSTS]>();
             mark_value_uses(program, @mutable workspace.needs_value[..], 0);
-            translate_machines(resolved, typed, verdict, program, custody, 0, count, workspace)
+            mutable calls: [|call_arguments|::Caller; |canonical_publish|::CANONICAL_MAX_MACHINES];
+            let status: u8 = translate_machines(resolved, typed, verdict, program, custody, 0, count, @mutable calls[..], workspace);
+            transition {
+                status != CANONICAL_PUB_OK -> status,
+                !|call_arguments|::bind_requirements(@mutable workspace.input, @calls[..count]) -> CANONICAL_PUB_INVALID_OPERAND,
+                _ -> CANONICAL_PUB_OK
+            }
         }
     }
 
@@ -2604,6 +2610,7 @@ machine translate_program(
         custody: @CanonicalPublicationCustody,
         machine_slot: u64,
         limit: u64,
+        calls: @mutable [|call_arguments|::Caller],
         workspace: @mutable CanonicalPsiPublishWorkspace
     ) -> u8
         requires machine_slot <= limit && limit <= |lowered_ir|::MAX_LOWERED_MACHINES && limit <= |canonical_publish|::CANONICAL_MAX_MACHINES
@@ -2612,7 +2619,7 @@ machine translate_program(
         let destination: u64 = workspace.input.machine_count;
         transition {
             machine_slot >= limit -> CANONICAL_PUB_OK,
-            destination >= workspace.input.machines.length || destination < machine_slot -> CANONICAL_PUB_CAPACITY,
+            machine_slot >= calls.length || destination >= workspace.input.machines.length || destination < machine_slot -> CANONICAL_PUB_CAPACITY,
             destination != machine_slot && (program.reach.counts[machine_slot] != 0 || program.entries.counts[machine_slot] != 0) ->
                 CANONICAL_PUB_CUSTODY_REFUSED,
             _ -> {
@@ -2824,6 +2831,11 @@ machine translate_program(
                                                                     contract_ensure_count: emitted_contract.ensure_count,
                                                                     ..
                                                                 };
+                                                                calls[machine_slot] = |call_arguments|::Caller {
+                                                                    first: initial_state.first_op,
+                                                                    end: workspace.input.op_count,
+                                                                    next_obligation: final_state.next_obligation_id
+                                                                };
                                                                 workspace.input.machine_count = machine_id;
                                                                 translate_machines(
                                                                     resolved,
@@ -2833,6 +2845,7 @@ machine translate_program(
                                                                     custody,
                                                                     machine_slot + 1u64,
                                                                     limit,
+                                                                    calls,
                                                                     workspace
                                                                 )
                                                             }

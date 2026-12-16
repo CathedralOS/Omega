@@ -2689,7 +2689,7 @@ machine is_struct_direct_call_tag(
         || tag == |sop_enc|::OP_CALL_STRUCTURAL_WITH_SCALARS
 }
 
-machine direct_call_callee(
+public machine direct_call_callee(
     input: @CanonicalPublishInput,
     op: |scalar|::ScalarOperation
 ) -> u64 {
@@ -2759,7 +2759,7 @@ machine has_operation_obligations(
 }
 
 // Extended encoding and proof ownership overlap, but an ordinary
-// structural operation only requires the former. A crashing call or
+// structural operation only requires the former. A call with requirements, a crashing call or
 // proof-bearing integer establishes both, regardless of its block offset.
 data BlockRequirements [copy] {
     extended: bool;
@@ -2783,8 +2783,10 @@ machine block_requirements(
             let structural: bool = op.kind == OP_STRUCTURAL_DISPATCH;
             let owes: bool = match structural && op.constant < input.struct_op_count && op.constant < input.struct_ops.length {
                 true -> {
-                    let tag: u8 = input.struct_ops[op.constant].op_tag;
-                    tag == |sop_enc|::OP_TRAPPING_INTEGER || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
+                    let row: PublishedStructOp = input.struct_ops[op.constant];
+                    let tag: u8 = row.op_tag;
+                    (is_struct_direct_call_tag(tag) && (row.count_b != 0 || row.sub_tag != 0)) || tag == |sop_enc|::OP_TRAPPING_INTEGER || (tag >= |sop_enc|::OP_INTEGER_EXACT_CAST
+                        && tag <= |sop_enc|::OP_SATURATING_INTEGER_REMAINDER)
                 },
                 false -> crashing_scalar_call(input, op)
             };
