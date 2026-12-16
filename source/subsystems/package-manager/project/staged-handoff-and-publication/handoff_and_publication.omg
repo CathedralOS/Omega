@@ -258,13 +258,17 @@ public data IssuedDepRequest [copy] {
     forwarded: bool;
 }
 
-public data AliasKey [copy] {
-    purpose: u8;
-    alias_id: u64;
+// One row per issued dependency in registration order. Keep a reference
+// to the preparation so later library assembly uses the same settlement.
+public data SuccessorBinding [copy] {
+    prepared_index: u64;
+    supply_library: bool;
+    retain_input: bool;
 }
 
 public data SuccessorInputsSummary [copy] {
     err: u8;
+    binding_count: u64;
     library_count: u64;
     input_count: u64;
 }
@@ -351,7 +355,7 @@ machine check_demanded_sources_loop(
 }
 
 machine alias_seen_loop(
-    seen: @[AliasKey],
+    seen: @[IssuedDepRequest],
     count: u64,
     purpose: u8,
     alias_id: u64,
@@ -362,77 +366,13 @@ machine alias_seen_loop(
 {
     transition idx < count {
         true -> {
-            let k: AliasKey = seen[idx];
+            let k: IssuedDepRequest = seen[idx];
             match k.purpose == purpose && k.alias_id == alias_id {
                 true -> true,
                 false -> alias_seen_loop(seen, count, purpose, alias_id, idx + 1u64)
             }
         },
         false -> false
-    }
-}
-
-data IssuedScanResult [copy] {
-    err: u8;
-    issued_count: u64;
-    library_count: u64;
-}
-
-machine scan_issued_requests_loop(
-    issued: @[IssuedDepRequest],
-    issued_len: u64,
-    idx: u64,
-    lib_count: u64,
-    alias_count: u64,
-    seen_aliases: @mutable [AliasKey; 16]
-) -> IssuedScanResult
-    requires issued_len <= issued.length, idx <= issued_len, alias_count <= MAX_PREPARED
-    terminates by issued_len - idx
-{
-    transition idx < issued_len {
-        false -> IssuedScanResult {
-                err: STATUS_OK,
-                issued_count: issued_len,
-                library_count: lib_count
-            },
-        true -> {
-            let req: IssuedDepRequest = issued[idx];
-            match req.purpose > PURPOSE_BUILD {
-                true -> IssuedScanResult {
-                        err: ERR_INVALID_PURPOSE,
-                        issued_count: idx,
-                        library_count: lib_count
-                    },
-                false ->
-                    match alias_seen_loop(@seen_aliases[..], alias_count, req.purpose, req.alias_id, 0u64) {
-                        true -> IssuedScanResult {
-                                err: ERR_DUPLICATE_STAGED_ALIAS,
-                                issued_count: idx,
-                                library_count: lib_count
-                            },
-                        false -> {
-                            transition alias_count < MAX_PREPARED {
-                                false -> IssuedScanResult {
-                                        err: ERR_CAPACITY,
-                                        issued_count: idx,
-                                        library_count: lib_count
-                                    },
-                                true -> {
-                                    seen_aliases[alias_count] = AliasKey { purpose: req.purpose, alias_id: req.alias_id };
-                                    let adds_lib: bool = req.forwarded || req.purpose == PURPOSE_PRODUCT;
-                                    let next_libs: u64 = match adds_lib && lib_count < issued_len {
-                                        true -> {
-                                            lib_count + 1u64
-                                        },
-                                        false -> lib_count
-                                    };
-                                    scan_issued_requests_loop(issued, issued_len, idx + 1u64, next_libs, alias_count + 1u64, seen_aliases)
-                                }
-                            }
-                        }
-                    }
-            }
-        }
     }
 }
 
@@ -458,30 +398,76 @@ machine is_demanded_loop(
     }
 }
 
-// Mirrors the short-circuit `purpose.is_product() || demanded` filter in `successor_inputs.rs`.
-machine collect_prepared_inputs_loop(
-    prepared: @[PreparedEntry],
-    prep_count: u64,
-    demands: @[DemandedSource],
-    demand_count: u64,
-    idx: u64,
-    kept: u64
+machine count_if(
+    count: u64,
+    include: bool,
+    next_index: u64
 ) -> u64
-    requires prep_count <= prepared.length, demand_count <= demands.length, idx <= prep_count, kept <= prep_count
-    terminates by prep_count - idx
+    requires count < next_index
+    ensures result <= next_index
 {
-    transition idx < prep_count {
-        false -> kept,
-        true -> {
-            let p: PreparedEntry = prepared[idx];
-            let keep: bool = p.purpose == PURPOSE_PRODUCT || is_demanded_loop(demands, demand_count, p.purpose, p.ordinal, 0u64);
-            let next_kept: u64 = match keep && kept < prep_count {
-                true -> {
-                    kept + 1u64
-                },
-                false -> kept
+    transition include {
+        true -> count + 1,
+        false -> count
+    }
+}
+
+// The caller supplies the completed preparations. Count the two purposes
+// independently, exactly as SourceServices::dependency indexes requests.
+// The returned prefix is usable only when the whole join succeeds.
+machine join_registrations(
+    demands: @[DemandedSource],
+    prepared: @[PreparedEntry],
+    issued: @[IssuedDepRequest],
+    bindings: @mutable [SuccessorBinding],
+    index: u64,
+    products: u64,
+    libraries: u64,
+    inputs: u64
+) -> SuccessorInputsSummary
+    requires index <= issued.length && issued.length <= bindings.length
+    requires products <= index && libraries <= index && inputs <= index
+    terminates by issued.length - index
+{
+    transition index == issued.length {
+        true -> SuccessorInputsSummary {
+                err: STATUS_OK,
+                binding_count: index,
+                library_count: libraries,
+                input_count: inputs
+            },
+        false -> {
+            let request: IssuedDepRequest = issued[index];
+            let product: bool = request.purpose == PURPOSE_PRODUCT;
+            let ordinal: u64 = match product {
+                true -> products,
+                false -> index - products
             };
-            collect_prepared_inputs_loop(prepared, prep_count, demands, demand_count, idx + 1u64, next_kept)
+            let row: u64 = find_prepared_loop(prepared, prepared.length, request.purpose, ordinal, 0);
+            transition {
+                request.purpose > PURPOSE_BUILD -> SuccessorInputsSummary { err: ERR_INVALID_PURPOSE, .. },
+                alias_seen_loop(issued, index, request.purpose, request.alias_id, 0) -> SuccessorInputsSummary { err: ERR_DUPLICATE_STAGED_ALIAS, .. },
+                row >= prepared.length -> SuccessorInputsSummary { err: ERR_PREPARED_WITHOUT_REGISTRATION, .. },
+                _ -> {
+                    let supply: bool = request.forwarded || product;
+                    let retain: bool = product || is_demanded_loop(demands, demands.length, request.purpose, ordinal, 0);
+                    bindings[index] = SuccessorBinding {
+                        prepared_index: row,
+                        supply_library: supply,
+                        retain_input: retain
+                    };
+                    join_registrations(
+                        demands,
+                        prepared,
+                        issued,
+                        bindings,
+                        index + 1,
+                        count_if(products, product, index + 1),
+                        count_if(libraries, supply, index + 1),
+                        count_if(inputs, retain, index + 1)
+                    )
+                }
+            }
         }
     }
 }
@@ -493,40 +479,20 @@ public machine validate_successor_inputs(
     prep_count: u64,
     issued: @[IssuedDepRequest],
     issued_len: u64,
-    seen_aliases_scratch: @mutable [AliasKey; 16]
+    bindings: @mutable [SuccessorBinding]
 ) -> SuccessorInputsSummary
     requires demand_count <= demands.length, prep_count <= prepared.length, issued_len <= issued.length
 {
-    let perr: u8 = check_prepared_entries_loop(prepared, prep_count, 0u64);
+    let perr: u8 = check_prepared_entries_loop(prepared, prep_count, 0);
     transition perr != STATUS_OK {
-        true -> SuccessorInputsSummary { err: perr, library_count: 0, input_count: 0 },
+        true -> SuccessorInputsSummary { err: perr, .. },
         false -> {
-            let derr: u8 = check_demanded_sources_loop(demands, demand_count, prepared, prep_count, 0u64);
-            transition derr != STATUS_OK {
-                true -> SuccessorInputsSummary { err: derr, library_count: 0, input_count: 0 },
-                false -> {
-                    let iscan: IssuedScanResult = scan_issued_requests_loop(issued, issued_len, 0u64, 0u64, 0u64, seen_aliases_scratch);
-                    match iscan.err != STATUS_OK {
-                        true -> SuccessorInputsSummary { err: iscan.err, library_count: 0, input_count: 0 },
-                        false -> {
-                            match iscan.issued_count != prep_count {
-                                true -> SuccessorInputsSummary {
-                                        err: ERR_PREPARED_WITHOUT_REGISTRATION,
-                                        library_count: 0,
-                                        input_count: 0
-                                    },
-                                false -> {
-                                    let kept: u64 = collect_prepared_inputs_loop(prepared, prep_count, demands, demand_count, 0u64, 0u64);
-                                    SuccessorInputsSummary {
-                                        err: STATUS_OK,
-                                        library_count: iscan.library_count,
-                                        input_count: kept
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let derr: u8 = check_demanded_sources_loop(demands, demand_count, prepared, prep_count, 0);
+            transition {
+                derr != STATUS_OK -> SuccessorInputsSummary { err: derr, .. },
+                issued_len != prep_count -> SuccessorInputsSummary { err: ERR_PREPARED_WITHOUT_REGISTRATION, .. },
+                issued_len > bindings.length -> SuccessorInputsSummary { err: ERR_CAPACITY, .. },
+                _ -> join_registrations(@demands[..demand_count], @prepared[..prep_count], @issued[..issued_len], bindings, 0, 0, 0, 0)
             }
         }
     }
