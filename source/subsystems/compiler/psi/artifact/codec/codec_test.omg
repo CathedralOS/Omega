@@ -1584,6 +1584,53 @@ machine unit_program(
     bufs.input.machine_count = 1u64;
 }
 
+public machine test_literal_destination_does_not_publish_an_empty_write_frame(
+    bufs: @mutable PublishTestBufs
+)
+    satisfies PublishTests::run
+    crashes? Trap
+{
+    unit_program(bufs);
+    let name: u64 = |canon|::push_name_bytes(@mutable bufs.input, "@[u8]");
+    bufs.input.structural_types[0] = |canon|::PublishedStructuralTypeSpec {
+        id: 1,
+        name_start: name,
+        name_len: 5,
+        multiplicity: |decl_tags|::MULTIPLICITY_UNRESTRICTED,
+        shape_tag: |stype|::TAG_BYTE_SEQUENCE,
+        target_access: |sfield|::TAG_ACCESS_SHARED_BORROW,
+        has_target_access: true,
+        ..
+    };
+    bufs.input.structural_type_count = 1;
+    let helper: u64 = |canon|::push_name_bytes(@mutable bufs.input, "root::text");
+    bufs.input.machines[1] = bufs.input.machines[0];
+    bufs.input.machines[1].id = 2;
+    bufs.input.machines[1].name_start = helper;
+    bufs.input.machines[1].first_block = 1;
+    bufs.input.machine_count = 2;
+    bufs.input.blocks.rows[1] = bufs.input.blocks.rows[0];
+    bufs.input.blocks.count = 2;
+    require_ok(|canon|::push_byte_literal(@mutable bufs.input, 1, 0, 1, "policy") == 1);
+    bufs.input.machines[1].structural_place_count = 1;
+    bufs.input.blocks.rows[1].op_count = 1;
+    let result: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
+    require_ok(result.ok && result.written > 0 && result.written <= bufs.artifact.length);
+    let envelope: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.artifact[..result.written], |cm|::default_load_limits());
+    let start: u64 = envelope.slices.semantic_start;
+    let size: u64 = envelope.slices.semantic_len;
+    require_ok(envelope.status == |env|::ENV_OK && start <= result.written && size <= result.written - start);
+    mutable tables: |catalog|::ModuleCatalogTables;
+    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        @bufs.artifact[start..start + size],
+        @mutable bufs.scratch.identity_slots[..],
+        @mutable tables
+    );
+    require_ok(decoded.status == 0 && decoded.counts.machine_count == 2);
+    require_ok(tables.machines[0].contract.has_published_writes && tables.machines[0].contract.published_write_count == 0);
+    require_ok(!tables.machines[1].contract.has_published_writes);
+}
+
 public machine test_published_trapping_observations(
     bufs: @mutable PublishTestBufs
 )

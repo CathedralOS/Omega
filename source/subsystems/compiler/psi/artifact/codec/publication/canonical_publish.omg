@@ -8097,6 +8097,8 @@ machine write_zero_u32s(
 // ceiling for trapping integers and opaque boundary calls. The wire
 // boundary header has no checked provider declaration from which to
 // infer a read-only effect (descriptor_results/invocation/boundary.rs).
+// Establishing literal bytes writes a literal place. The descriptor
+// analysis cannot describe this as an inline parameter path either.
 // Commit and serialize the same None versus explicitly empty frame.
 machine publish_empty_frame(
     input: @CanonicalPublishInput,
@@ -8130,6 +8132,12 @@ machine publish_empty_frame(
         }
     }
 
+    machine opaque_write_frame(
+        tag: u8
+    ) -> bool {
+        tag == |sop_enc|::OP_TRAPPING_INTEGER || tag == |sop_enc|::OP_BOUNDARY_CALL || tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
+    }
+
     machine operations(
         input: @CanonicalPublishInput,
         first: u64,
@@ -8145,7 +8153,7 @@ machine publish_empty_frame(
             _ -> {
                 let op: |scalar|::ScalarOperation = input.ops[first + offset];
                 transition {
-                    op.kind == OP_STRUCTURAL_DISPATCH && (op.constant >= input.struct_op_count || op.constant >= CANONICAL_MAX_STRUCT_OPS || input.struct_ops[op.constant].op_tag == |sop_enc|::OP_TRAPPING_INTEGER || input.struct_ops[op.constant].op_tag == |sop_enc|::OP_BOUNDARY_CALL) ->
+                    op.kind == OP_STRUCTURAL_DISPATCH && (op.constant >= input.struct_op_count || op.constant >= CANONICAL_MAX_STRUCT_OPS || opaque_write_frame(input.struct_ops[op.constant].op_tag)) ->
                         false,
                     _ -> operations(input, first, count, offset + 1)
                 }
