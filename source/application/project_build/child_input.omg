@@ -28,7 +28,6 @@ public data Requester [copy] {
 public data Result [copy] {
     case InvalidRequest;
     case UnsupportedSource;
-    case NeedsExternalLocal;
     case NeedsCatalogRelative;
     case Capacity;
     case PathRefused(reason: |local|::Result);
@@ -44,6 +43,7 @@ public data Cursor {
     path: [u8; 12288];
     base: [u8; 4096];
     base_length: u64;
+    requester: Requester;
     spelling: [u8; |planner|::MAX_MANIFEST_TEXT_BYTES];
     alias: |views|::FieldSpan;
     locator: |views|::FieldSpan;
@@ -93,9 +93,88 @@ machine invalidate(
     library.batch.used = 0;
 }
 
-// The caller supplies the held workspace root and the relative directory of
-// the authoring manifest. A local path in another lineage needs its own
-// acquisition route, even if its bytes spell an existing workspace member.
+// Select the reader from the issuing package's lineage, never from the
+// spelling of the locator or a failure of the workspace reader.
+machine capture_path(
+    host: @|requests|::Host,
+    requester: Requester,
+    root: @[u8],
+    base_dir: @[u8],
+    cursor: @mutable Cursor,
+    parsed: @mutable |syntax|::ParsedText,
+    inputs: @mutable |sources|::Workspace
+) -> Result
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let marker: |handles|::MintedMarker = cursor.marker;
+    let external: bool = requester in Requester::ExternalLocal;
+    transition {
+        requester in Requester::Bundled -> Result::NeedsCatalogRelative,
+        !external && !(requester in Requester::Workspace) -> Result::InvalidRequest,
+        external && base_dir.length != 0 -> Result::InvalidRequest,
+        external && !|codec|::patch_bytes(@mutable cursor.base[..], 0, root) -> Result::Capacity,
+        !external && !|codec|::patch_bytes(@mutable cursor.base[..], 0, base_dir) -> Result::Capacity,
+        _ -> {
+            let captured: |local|::Result = match external {
+                true ->
+                    blocks? |local|::retain_external(
+                        host,
+                        marker.opaque_identity,
+                        marker.structural_type,
+                        root,
+                        @cursor.inventory,
+                        @mutable cursor.path[..],
+                        parsed,
+                        inputs
+                    ),
+                false ->
+                    blocks? |local|::retain(
+                        host,
+                        marker.opaque_identity,
+                        marker.structural_type,
+                        root,
+                        base_dir,
+                        @cursor.inventory,
+                        @mutable cursor.path[..],
+                        parsed,
+                        inputs
+                    )
+            };
+            transition captured {
+                |local|::Result::Captured { slot, alias, member_start, member_end } ->
+                    match {
+                        slot != cursor.slot || alias.offset != cursor.alias.offset || alias.length != cursor.alias.length -> Result::InvalidRequest,
+                        member_start >= member_end || member_end > cursor.path.length || external && member_start != 1 -> Result::InvalidRequest,
+                        _ -> {
+                            cursor.base_length = match external {
+                                true -> root.length,
+                                false -> base_dir.length
+                            };
+                            cursor.requester = requester;
+                            cursor.member_start = member_start;
+                            cursor.member_end = member_end;
+                            cursor.selected = |requests|::Source::Path;
+                            Result::Path {
+                                slot: slot,
+                                member_start: member_start,
+                                member_end: member_end
+                            }
+                        }
+                    },
+                _ -> Result::PathRefused { reason: captured }
+            }
+        }
+    }
+}
+
+// Workspace uses the held root and the authoring manifest's relative base_dir.
+// ExternalLocal uses the canonical absolute requester directory as root and
+// an empty base_dir. For that lineage the leading slash in path[..member_end]
+// belongs to the canonical child directory.
 public machine capture(
     host: @|requests|::Host,
     slot: u64,
@@ -139,46 +218,7 @@ public machine capture(
                     cursor.owner = host.registrations.owner.activation_id;
                     cursor.count = host.registrations.count;
                     match row.source {
-                        |requests|::Source::Path -> {
-                            match {
-                                requester in Requester::ExternalLocal -> Result::NeedsExternalLocal,
-                                requester in Requester::Bundled -> Result::NeedsCatalogRelative,
-                                !(requester in Requester::Workspace) -> Result::InvalidRequest,
-                                !|codec|::patch_bytes(@mutable cursor.base[..], 0, base_dir) -> Result::Capacity,
-                                _ -> {
-                                    cursor.base_length = base_dir.length;
-                                    let local_input: |local|::Result = blocks? |local|::retain(
-                                        host,
-                                        marker.opaque_identity,
-                                        marker.structural_type,
-                                        root,
-                                        base_dir,
-                                        @cursor.inventory,
-                                        @mutable cursor.path[..],
-                                        parsed,
-                                        inputs
-                                    );
-                                    match local_input {
-                                        |local|::Result::Captured { slot as found, alias, member_start, member_end } ->
-                                            match found == slot && alias.offset == row.alias.offset && alias.length == row.alias.length && member_start < member_end
-                                                    && member_end <= cursor.path.length {
-                                                true -> {
-                                                    cursor.member_start = member_start;
-                                                    cursor.member_end = member_end;
-                                                    cursor.selected = |requests|::Source::Path;
-                                                    Result::Path {
-                                                        slot: slot,
-                                                        member_start: member_start,
-                                                        member_end: member_end
-                                                    }
-                                                },
-                                                false -> Result::InvalidRequest
-                                            },
-                                        _ -> Result::PathRefused { reason: local_input }
-                                    }
-                                }
-                            }
-                        },
+                        |requests|::Source::Path -> blocks? capture_path(host, requester, root, base_dir, cursor, parsed, inputs),
                         |requests|::Source::Bundled -> {
                             let package: |bundled|::Result = blocks? |bundled|::collect_one(host, slot, profile, expected, library);
                             match {
@@ -251,7 +291,20 @@ public machine retain(
                 !unchanged(host, cursor, slot) || slot >= host.dependencies.length -> |children|::Result::InvalidRegistration,
                 !(host.dependencies[slot].source in |requests|::Source::Path) || base > cursor.base.length || member_start >= member_end || member_end > cursor.path.length ->
                     |children|::Result::InvalidRegistration,
-                _ ->
+                cursor.requester in Requester::ExternalLocal && member_start == 1 ->
+                    |children|::retain_external(
+                        host,
+                        slot,
+                        cursor.marker,
+                        cursor.alias,
+                        @cursor.base[..base],
+                        @cursor.path[..member_end],
+                        child,
+                        dependencies,
+                        text,
+                        rows
+                    ),
+                cursor.requester in Requester::Workspace ->
                     |children|::retain_path(
                         host,
                         slot,
@@ -263,7 +316,8 @@ public machine retain(
                         dependencies,
                         text,
                         rows
-                    )
+                    ),
+                _ -> |children|::Result::InvalidRegistration
             }
         },
         |requests|::Source::Bundled -> {
