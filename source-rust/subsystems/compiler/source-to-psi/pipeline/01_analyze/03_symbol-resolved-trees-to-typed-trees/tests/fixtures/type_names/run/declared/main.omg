@@ -24,3 +24,7 @@ public boundary trait Reader {
     machine take(value: @Pick) reaches none;
     machine read() -> Pick reaches none;
 }
+
+public data Item = Pick;
+public data Pair = [Pick; 2];
+public data OtherItem = Item;

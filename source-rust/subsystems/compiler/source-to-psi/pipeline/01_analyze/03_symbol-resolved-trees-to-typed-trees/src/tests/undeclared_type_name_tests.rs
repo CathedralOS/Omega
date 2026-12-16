@@ -44,11 +44,14 @@ fn each_declaration_writing_an_undeclared_type_name_holds_a_violation_at_the_nam
         .expect("typing records the missing type instead of refusing the whole program");
     let rows = undeclared(&program, UNDECLARED);
     let at = |declaration: &str, position| (declaration.to_owned(), position, "`Pick`".to_owned());
-    // Each declaration reports its first written `Pick`.
+    // Each declaration reports its first written `Pick`. OtherItem
+    // writes only Item and must not inherit its expansion's violation.
     assert_eq!(
         rows,
         [
             at("Choice", (5, 39)),
+            at("Item", (28, 20)),
+            at("Pair", (29, 21)),
             at("Reader::read", (25, 23)),
             at("Reader::take", (24, 26)),
             at("main", (12, 17)),
