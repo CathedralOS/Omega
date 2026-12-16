@@ -417,6 +417,183 @@ public machine encode_extend_integer_word(
     }
 }
 
+// selected_form_encoding/scalar_forms.rs::append_saturating. Inputs are
+// already extended. The target form owns the operand and byte counts.
+public machine encode_saturating_form(
+    operation: u8,
+    carrier: u8,
+    regs: @[u8],
+    out: @mutable [u8]
+) -> |sfe|::AppendResult
+    ensures result.next_len <= out.length
+{
+    let refused: |sfe|::AppendResult = |sfe|::AppendResult { ok: false, next_len: 0 };
+    transition operation > |effects|::SAT_OP_MULTIPLY || carrier > |sizes|::INT_CARRIER_U64 || regs.length < 3 {
+        true -> refused,
+        false -> {
+            let form: u8 = |effects|::saturating_form_of(operation, carrier);
+            let size: u64 = |effects|::saturating_form_byte_count(form) as u64;
+            let l: u8 = regs[0];
+            let r: u8 = regs[1];
+            let dst: u8 = regs[2];
+            let scratch: u8 = match regs.length > 3 {
+                true -> regs[3],
+                false -> 0
+            };
+            transition size > out.length || !|effects|::saturating_form_accepts_registers(form, regs) || l >= 16 || r >= 16 || dst >= 16 || scratch >= 16 {
+                true -> refused,
+                false -> {
+                    let end: |sfe|::AppendResult = append_saturating(out, form, operation, carrier, l, r, dst, scratch);
+                    match end.ok && end.next_len == size {
+                        true -> end,
+                        false -> refused
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_cmov64(
+    out: @mutable [u8],
+    pos: u64,
+    cc: u8,
+    src: u8,
+    dst: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && src < 16 && dst < 16
+    ensures result.next_len <= out.length
+{
+    p4(out, pos, |sfe|::rex64(dst, 0, src), 15, cc, |sfe|::modrm(3, dst, src))
+}
+
+machine append_clamp(
+    out: @mutable [u8],
+    pos: u64,
+    val: u8,
+    scratch: u8,
+    bound: u64,
+    cc: u8
+) -> |sfe|::AppendResult
+    requires pos <= out.length && val < 16 && scratch < 16
+    ensures result.next_len <= out.length
+{
+    let b: [u8; 8] = |cb|::u64_to_le_bytes(bound);
+    let load: |sfe|::AppendResult = p2(out, pos, 72u8 | (scratch >> 3u8), 184u8 | (scratch & 7u8));
+    let lo: |sfe|::AppendResult = p4(out, load.next_len, b[0], b[1], b[2], b[3]);
+    let hi: |sfe|::AppendResult = p4(out, lo.next_len, b[4], b[5], b[6], b[7]);
+    let cmp: |sfe|::AppendResult = |sfe|::append_rr64(out, hi.next_len, 57, scratch, val);
+    append_cmov64(out, cmp.next_len, cc, scratch, val)
+}
+
+machine append_saturating(
+    out: @mutable [u8],
+    form: u8,
+    operation: u8,
+    carrier: u8,
+    l: u8,
+    r: u8,
+    dst: u8,
+    scratch: u8
+) -> |sfe|::AppendResult
+    requires l < 16 && r < 16 && dst < 16 && scratch < 16
+    ensures result.next_len <= out.length
+{
+    let alu: u8 = match operation == |effects|::SAT_OP_ADD {
+        true -> 1,
+        false -> 41
+    };
+    let mul: bool = operation == |effects|::SAT_OP_MULTIPLY;
+    let bits: u16 = |effects|::carrier_bits(carrier);
+    let limit: u64 = 1u64 << (bits - 1u16);
+    match {
+        form == |effects|::SAT_FORM_SUB_UNSIGNED -> {
+            let cmp: |sfe|::AppendResult = |sfe|::append_rr64(out, 0, 57, r, l);
+            let copy: |sfe|::AppendResult = |sfe|::append_rr64(out, cmp.next_len, 137, l, dst);
+            let select: |sfe|::AppendResult = append_cmov64(out, copy.next_len, 66, r, dst);
+            |sfe|::append_rr64(out, select.next_len, 41, r, dst)
+        },
+        form == |effects|::SAT_FORM_ADD_U64 -> {
+            let copy: |sfe|::AppendResult = |sfe|::append_rr64(out, 0, 137, l, dst);
+            let inv: |sfe|::AppendResult = |sfe|::append_rr64(out, copy.next_len, 247, 2, dst);
+            let cmp: |sfe|::AppendResult = |sfe|::append_rr64(out, inv.next_len, 57, r, dst);
+            let select: |sfe|::AppendResult = append_cmov64(out, cmp.next_len, 66, r, dst);
+            let sub: |sfe|::AppendResult = |sfe|::append_rr64(out, select.next_len, 41, r, dst);
+            |sfe|::append_rr64(out, sub.next_len, 247, 2, dst)
+        },
+        form == |effects|::SAT_FORM_OVERFLOW_SELECT_I64 || form == |effects|::SAT_FORM_MUL_I64 -> {
+            // Build the overflow result from the sign of lhs (lhs XOR rhs for multiplication).
+            let sign: |sfe|::AppendResult = |sfe|::append_rr64(out, 0, 137, l, scratch);
+            let both: |sfe|::AppendResult = match mul {
+                true -> |sfe|::append_rr64(out, sign.next_len, 49, r, scratch),
+                false -> sign
+            };
+            let inv: |sfe|::AppendResult = |sfe|::append_rr64(out, both.next_len, 247, 2, scratch);
+            let mask: |sfe|::AppendResult = append_immediate_shift(out, inv.next_len, true, scratch, 7, 63);
+            let bound: |sfe|::AppendResult = p5(out, mask.next_len, |sfe|::rex64(0, 0, scratch), 15, 186, |sfe|::modrm(3, 7, scratch), 63);
+            let copy: |sfe|::AppendResult = |sfe|::append_rr64(out, bound.next_len, 137, l, dst);
+            let value: |sfe|::AppendResult = match mul {
+                true -> append_imul(out, copy.next_len, r, dst),
+                false -> |sfe|::append_rr64(out, copy.next_len, alu, r, dst)
+            };
+            append_cmov64(out, value.next_len, 64, scratch, dst)
+        },
+        form == |effects|::SAT_FORM_DIV_UNSIGNED -> |sfe|::append_rr64(out, 0, 247, 6, r),
+        form == |effects|::SAT_FORM_DIV_SIGNED_NARROW -> {
+            let div: |sfe|::AppendResult = append_idiv(out, 0, r);
+            append_clamp(out, div.next_len, dst, scratch, limit -% 1u64, 79)
+        },
+        form == |effects|::SAT_FORM_DIV_I64 -> {
+            let cmp: |sfe|::AppendResult = p4(out, 0, |sfe|::rex64(0, 0, r), 131, |sfe|::modrm(3, 7, r), 255);
+            let mask: |sfe|::AppendResult = |sfe|::append_rr64(out, cmp.next_len, 25, 2, 2);
+            let check: |sfe|::AppendResult = |sfe|::append_rr64(out, mask.next_len, 9, 0, 2);
+            let neg: |sfe|::AppendResult = |sfe|::append_rr64(out, check.next_len, 247, 3, 2);
+            let lea: |sfe|::AppendResult = p4(out, neg.next_len, 72, 141, 80, 1);
+            let select: |sfe|::AppendResult = append_cmov64(out, lea.next_len, 64, 2, 0);
+            append_idiv(out, select.next_len, r)
+        },
+        form == |effects|::SAT_FORM_REM_UNSIGNED || form == |effects|::SAT_FORM_REM_SIGNED -> {
+            let zero: |sfe|::AppendResult = |sfe|::append_rr64(out, 0, 49, scratch, scratch);
+            let div: |sfe|::AppendResult = match form == |effects|::SAT_FORM_REM_UNSIGNED {
+                true -> |sfe|::append_rr64(out, zero.next_len, 247, 6, r),
+                false -> {
+                    let cmp: |sfe|::AppendResult = p4(out, zero.next_len, |sfe|::rex64(0, 0, r), 131, |sfe|::modrm(3, 7, r), 255);
+                    let skip: |sfe|::AppendResult = p2(out, cmp.next_len, 116, 5);
+                    append_idiv(out, skip.next_len, r)
+                }
+            };
+            |sfe|::append_rr64(out, div.next_len, 137, scratch, dst)
+        },
+        form == |effects|::SAT_FORM_MUL_U64 -> {
+            let product: |sfe|::AppendResult = |sfe|::append_rr64(out, 0, 247, 4, r);
+            let mask: |sfe|::AppendResult = |sfe|::append_rr64(out, product.next_len, 25, 2, 2);
+            |sfe|::append_rr64(out, mask.next_len, 9, 2, 0)
+        },
+        _ -> {
+            // Narrow sums fit in signed 64 bits. A u32 product may set bit 63.
+            let signed: bool = |effects|::carrier_is_signed(carrier);
+            let maximum: u64 = match signed {
+                true -> limit -% 1u64,
+                false -> (limit -% 1u64) | limit
+            };
+            let copy: |sfe|::AppendResult = |sfe|::append_rr64(out, 0, 137, l, dst);
+            let value: |sfe|::AppendResult = match mul {
+                true -> append_imul(out, copy.next_len, r, dst),
+                false -> |sfe|::append_rr64(out, copy.next_len, alu, r, dst)
+            };
+            let cc: u8 = match mul && !signed {
+                true -> 71,
+                false -> 79
+            };
+            let upper: |sfe|::AppendResult = append_clamp(out, value.next_len, dst, scratch, maximum, cc);
+            match signed {
+                true -> append_clamp(out, upper.next_len, dst, scratch, 0u64 -% limit, 76),
+                false -> upper
+            }
+        }
+    }
+}
+
 // selected_form_encoding/scalar_forms.rs::append_trapping. Both inputs
 // have already been extended from their own carriers. Validate the target
 // row and capacity before writing any bytes.
