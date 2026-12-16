@@ -164,6 +164,30 @@ impl SourceCompilationRoster {
             providers: None,
         })
     }
+
+    /// Borrows this roster as a source-free [`crate::SourceFreeCompilationRequest`].
+    /// Fails closed if typed-tree-bound normalization, callable-shape bindings,
+    /// or trait supplies are present so obligations cannot be silently dropped.
+    pub fn source_free_compilation_request(
+        &self,
+    ) -> Result<crate::SourceFreeCompilationRequest<'_>, Vec<Diagnostic>> {
+        if !self.normalization.is_empty() || !self.bindings.is_empty() || !self.supplies.is_empty()
+        {
+            return Err(vec![
+                Diagnostic::error(
+                    "source-free compilation request cannot drop bound typed-tree selections or obligations",
+                )
+                .with_refusal_kind(PublicationRefusalKind::PublicationLifecycleViolation),
+            ]);
+        }
+        Ok(crate::SourceFreeCompilationRequest {
+            declaration_metadata: &self.declaration_metadata,
+            entries: self.publication_entries(),
+            subjects: std::slice::from_ref(&self.subject),
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &self.selected,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -188,6 +212,50 @@ mod tests {
             ..Default::default()
         };
         let refusal = roster.preparation_compilation().err().unwrap();
+        assert_eq!(
+            refusal[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Publication(
+                PublicationRefusalKind::PublicationLifecycleViolation
+            ))
+        );
+    }
+
+    #[test]
+    fn source_free_compilation_request_succeeds_for_plain_roster_and_refuses_bound_obligations() {
+        let entry = symbols::SymbolHandle::from_parts(7, 1);
+        let roster = SourceCompilationRoster {
+            entries: vec![entry],
+            ..Default::default()
+        };
+        let request = roster
+            .source_free_compilation_request()
+            .expect("plain roster produces source-free request");
+        assert_eq!(request.entries, &[entry]);
+        let compilation = request.into_compilation();
+        assert_eq!(compilation.entries, &[entry]);
+        assert!(compilation.bindings.is_empty());
+        assert!(compilation.supplies.is_empty());
+        assert!(compilation.calling.is_none());
+        assert!(compilation.providers.is_none());
+
+        let trait_definition = Default::default();
+        let mut normalization = SourceNormalizationInputs::default();
+        normalization.calling.entries.push(SourceProgramEntryInput {
+            target: "linux_x86_64".to_owned(),
+            application: crate::source_state::trait_definition::AppliedTraitScope::abstract_scope(
+                &trait_definition,
+            )
+            .environment(),
+            physical_source_digest: [0; 32],
+            implementation: symbols::SymbolHandle::invalid(),
+        });
+        let with_normalization = SourceCompilationRoster {
+            normalization: Arc::new(normalization),
+            ..roster
+        };
+        let refusal = with_normalization
+            .source_free_compilation_request()
+            .unwrap_err();
         assert_eq!(
             refusal[0].refusal_kind,
             Some(diagnostics::RefusalKind::Publication(
