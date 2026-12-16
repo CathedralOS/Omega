@@ -1946,3 +1946,279 @@ fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
         "runtime call in const initializer must fail closed with NonConstExpression"
     );
 }
+
+#[test]
+fn validates_conformance_implementation_binder_bounds() {
+    let build_and_prepare = |supplied_reader_alias: &str| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+
+        // trait Reading {}
+        let reading_trait =
+            syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+                is_boundary: false,
+                is_public: false,
+                name: Identifier::generated("Reading"),
+                lifetime_parameters: Vec::new(),
+                type_parameters: Default::default(),
+                conformance_bounds: Vec::new(),
+                parents: Default::default(),
+                requires: Default::default(),
+                machines: Default::default(),
+                fields: Default::default(),
+                requires_facts: Default::default(),
+                refines: None,
+                refinement_clauses: Vec::new(),
+            }));
+        // trait Loose {}
+        let loose_trait = syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+            is_boundary: false,
+            is_public: false,
+            name: Identifier::generated("Loose"),
+            lifetime_parameters: Vec::new(),
+            type_parameters: Default::default(),
+            conformance_bounds: Vec::new(),
+            parents: Default::default(),
+            requires: Default::default(),
+            machines: Default::default(),
+            fields: Default::default(),
+            requires_facts: Default::default(),
+            refines: None,
+            refinement_clauses: Vec::new(),
+        }));
+        // Seven satisfies Reading {}
+        let seven_conf =
+            syntax.push_root_item(Item::Conformance(syntax_trees::item::ConformanceItem {
+                trait_name: Identifier::generated("Reading"),
+                alias: Some(Identifier::generated("Seven")),
+                ..Default::default()
+            }));
+        // Other satisfies Loose {}
+        let other_conf =
+            syntax.push_root_item(Item::Conformance(syntax_trees::item::ConformanceItem {
+                trait_name: Identifier::generated("Loose"),
+                alias: Some(Identifier::generated("Other")),
+                ..Default::default()
+            }));
+        // trait Carrier<Mark, const Reader: Reading, Tag> {}
+        let mark_param = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Mark"),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let _reader_param = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Reader"),
+            kind: syntax_trees::item::TypeParameterKind::Implementation,
+            bounds: Default::default(),
+        });
+        let _tag_param = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Tag"),
+            kind: syntax_trees::item::TypeParameterKind::Type,
+            bounds: Default::default(),
+        });
+        let carrier_params = HandleSpan::from_parts(mark_param, 3);
+        let carrier_trait =
+            syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+                is_boundary: false,
+                is_public: false,
+                name: Identifier::generated("Carrier"),
+                lifetime_parameters: Vec::new(),
+                type_parameters: carrier_params,
+                conformance_bounds: vec![syntax_trees::item::GenericConformanceBound {
+                    binder: Identifier::generated("Reader"),
+                    trait_name: Identifier::generated("Reading"),
+                    lifetime_arguments: Vec::new(),
+                    arguments: Default::default(),
+                }],
+                parents: Default::default(),
+                requires: Default::default(),
+                machines: Default::default(),
+                fields: Default::default(),
+                requires_facts: Default::default(),
+                refines: None,
+                refinement_clauses: Vec::new(),
+            }));
+        // Chosen satisfies Carrier<u64, <supplied_reader_alias>, i32> {}
+        let mark_arg =
+            syntax
+                .type_references
+                .insert(syntax_trees::types::TypeReferenceNode::Named(
+                    Identifier::generated("u64"),
+                ));
+        let reader_arg =
+            syntax
+                .type_references
+                .insert(syntax_trees::types::TypeReferenceNode::Named(
+                    Identifier::generated(supplied_reader_alias),
+                ));
+        let tag_arg = syntax
+            .type_references
+            .insert(syntax_trees::types::TypeReferenceNode::Named(
+                Identifier::generated("i32"),
+            ));
+        let trait_args = syntax
+            .type_references
+            .insert_type_reference_handles([mark_arg, reader_arg, tag_arg]);
+        let chosen_conf =
+            syntax.push_root_item(Item::Conformance(syntax_trees::item::ConformanceItem {
+                trait_name: Identifier::generated("Carrier"),
+                trait_arguments: trait_args,
+                alias: Some(Identifier::generated("Chosen")),
+                ..Default::default()
+            }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        for (ordinal, item) in [
+            reading_trait,
+            loose_trait,
+            seven_conf,
+            other_conf,
+            carrier_trait,
+            chosen_conf,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            resolved.bind_item_symbol(&dense, item, SymbolId::from_zero_based(ordinal + 1));
+        }
+        let typed = build_typed_side_table(&syntax, 8);
+        prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
+    };
+
+    let positive = build_and_prepare("Seven");
+    assert!(
+        positive.is_ok(),
+        "conformance passing `Seven satisfies Reading` must prepare cleanly, got: {:?}",
+        positive.refusals()
+    );
+
+    let negative = build_and_prepare("Other");
+    assert!(
+        negative
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::ConformanceMismatch),
+        "conformance passing `Other satisfies Loose` for `Reading` must fail closed with ConformanceMismatch"
+    );
+}
+
+#[test]
+fn validates_nominal_machine_parameter_satisfies_contract() {
+    let build_and_prepare = |supplied_callback: &str| {
+        let mut syntax = SyntaxTrees::new(SourceId(1));
+
+        // machine bump() satisfies StepContract::step {}
+        let bump_satisfies_handle =
+            syntax
+                .items
+                .append_satisfies_clause(syntax_trees::item::SatisfiesClause {
+                    trait_name: Identifier::generated("StepContract"),
+                    requirement: Some(Identifier::generated("step")),
+                    ..Default::default()
+                });
+        let bump_satisfies = HandleSpan::from_parts(bump_satisfies_handle, 1);
+        let bump_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("bump"),
+            satisfies: bump_satisfies,
+            ..Default::default()
+        }));
+
+        // machine noise() {} (no `satisfies StepContract::step`)
+        let noise_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("noise"),
+            ..Default::default()
+        }));
+
+        // machine walk<const Step: StepContract::step>() {}
+        let req_path = syntax.items.insert_identifier_path_members([
+            Identifier::generated("StepContract"),
+            Identifier::generated("step"),
+        ]);
+        let walk_param_handle = syntax.items.append_type_parameter(TypeParameter {
+            name: Identifier::generated("Step"),
+            kind: syntax_trees::item::TypeParameterKind::Machine {
+                contract: Some(syntax_trees::item::MachineParameterContract::Nominal {
+                    requirement: req_path,
+                    trait_arguments: Default::default(),
+                }),
+            },
+            bounds: Default::default(),
+        });
+        let walk_params = HandleSpan::from_parts(walk_param_handle, 1);
+        let walk_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("walk"),
+            type_parameters: walk_params,
+            ..Default::default()
+        }));
+
+        // machine main() { walk::<supplied_callback>(); }
+        let call_expr =
+            syntax
+                .expressions
+                .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                    callee: ExpressionHandle::default(),
+                    receiver: ExpressionHandle::default(),
+                    target: Identifier::generated("walk"),
+                    target_is_static: false,
+                    lifetime_arguments: Box::new([]),
+                    machine_arguments: Box::new([StaticMachineArgument {
+                        type_reference: Default::default(),
+                        path: Box::new([Identifier::generated(supplied_callback)]),
+                        application: None,
+                        const_literal: None,
+                        evidence_projection: None,
+                    }]),
+                    arguments: Default::default(),
+                    evidence_arguments: Default::default(),
+                    operational_acknowledgement: Default::default(),
+                })));
+        let call_stmt = syntax
+            .statements
+            .insert(StatementNode::Expression(call_expr));
+        let stmt_handle = syntax.items.append_statement_handle(call_stmt);
+        let stmts = HandleSpan::from_parts(stmt_handle, 1);
+        let state_handle = syntax.items.insert_state(&State {
+            name: Identifier::generated("main"),
+            statements: stmts,
+            ..Default::default()
+        });
+        let state_list_handle = syntax.items.append_state_handle(state_handle);
+        let states = HandleSpan::from_parts(state_list_handle, 1);
+        let main_item = syntax.push_root_item(Item::Machine(Machine {
+            name: Identifier::generated("main"),
+            states,
+            ..Default::default()
+        }));
+
+        let dense = syntax.dense_index();
+        let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+        let sym_bump = SymbolId::from_zero_based(1);
+        let sym_noise = SymbolId::from_zero_based(2);
+        let sym_walk = SymbolId::from_zero_based(3);
+        let sym_main = SymbolId::from_zero_based(4);
+        resolved.bind_item_symbol(&dense, bump_item, sym_bump);
+        resolved.bind_item_symbol(&dense, noise_item, sym_noise);
+        resolved.bind_item_symbol(&dense, walk_item, sym_walk);
+        resolved.bind_item_symbol(&dense, main_item, sym_main);
+        resolved.bind_expression_symbol(&dense, call_expr, sym_walk);
+
+        let typed = build_typed_side_table(&syntax, 8);
+        prepare_syntax_side_table(&syntax, &dense, &resolved, &typed)
+    };
+
+    let positive = build_and_prepare("bump");
+    assert!(
+        positive.is_ok(),
+        "nominal callback `bump` with `satisfies StepContract::step` must prepare cleanly, got: {:?}",
+        positive.refusals()
+    );
+
+    let negative = build_and_prepare("noise");
+    assert!(
+        negative
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::BinderContract),
+        "nominal callback `noise` without `satisfies StepContract::step` must fail closed with BinderContract"
+    );
+}
