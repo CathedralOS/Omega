@@ -16,6 +16,7 @@ use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {omega_package_manager}/driver/driver.omg as pm_driver;
+use {omega_package_manager}/driver/publication_recovery.omg as recovery;
 use {package_manager_local_capture_policy_and_identity}/tree_identity.omg as identity;
 use {package_manager_local_capture_policy_and_identity}/tree_inventory.omg as inventory;
 use {pm_bundled_build_store}/member.omg;
@@ -1066,7 +1067,7 @@ public machine run_package_command(
     has_project: bool,
     project_path: @[u8]
 )
-    reaches |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
@@ -1076,6 +1077,58 @@ public machine run_package_command(
         true -> project_path,
         false -> "."
     };
+    transition discard_review {
+        true -> blocks? complete_transaction(effective_path, |recovery|::Request::Discard),
+        false -> blocks? run_mutation(update, resume, effective_path)
+    }
+}
+
+machine complete_transaction(
+    path: @[u8],
+    request: |recovery|::Request
+)
+    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
+    let result: |publication|::Outcome = blocks? |publication|::complete(path, request);
+    transition result {
+        |publication|::Outcome::Discarded ->
+            |console|::Console::write_line("Discarded the pending package proposal. Existing review documents remain diagnostic files; accepted project files were not rolled back."),
+        |publication|::Outcome::NoReview -> |console|::Console::write_line("No pending package review to discard."),
+        |publication|::Outcome::Recovered ->
+            match request {
+                |recovery|::Request::Discard -> |console|::Console::write_line("No pending package review to discard."),
+                _ -> |err|::ErrorConsole::write_line("omega packages: recovered pending publication")
+            },
+        _ -> {
+            |err|::ErrorConsole::write_line(
+                match result {
+                    |publication|::Outcome::Busy -> "omega packages: another package operation holds the project lock",
+                    |publication|::Outcome::DifferentCommand -> "omega packages: --resume must match the pending install or update",
+                    |publication|::Outcome::InvalidIntent -> "omega packages: invalid publication journal",
+                    |publication|::Outcome::Conflict -> "omega packages: cannot confirm the reviewed files, publication remains pending",
+                    _ -> "omega packages: could not verify or synchronize the package transaction"
+                }
+            );
+            |process_exit|::ProcessExit::exit_process(1);
+        }
+    }
+}
+
+machine run_mutation(
+    update: bool,
+    resume: bool,
+    effective_path: @[u8]
+)
+    reaches |process|::StandardOutput + |process|::StandardError + |process_exit|::ProcessExit + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |vmem|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+{
     mutable build_path_buf: [u8; 4096];
     mutable lock_path_buf: [u8; 4096];
     mutable state_dir_buf: [u8; 4096];
@@ -1120,42 +1173,24 @@ public machine run_package_command(
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 |pm_driver|::ProjectFilesVerdict::RecoveryRequired -> {
-                    transition resume && !discard_review {
+                    transition resume {
                         false -> {
                             |err|::ErrorConsole::write_line("omega packages: pending publication recovery required, use --resume with the original command");
                             |process_exit|::ProcessExit::exit_process(1);
                         },
                         true -> {
-                            let result: |publication|::Outcome = blocks? |publication|::resume(effective_path, update);
-                            match result {
-                                |publication|::Outcome::Recovered -> |err|::ErrorConsole::write_line("omega packages: recovered pending publication"),
-                                _ -> {
-                                    |err|::ErrorConsole::write_line(
-                                        match result {
-                                            |publication|::Outcome::Busy -> "omega packages: another package operation holds the project lock",
-                                            |publication|::Outcome::DifferentCommand -> "omega packages: --resume must match the pending install or update",
-                                            |publication|::Outcome::InvalidIntent -> "omega packages: invalid publication journal",
-                                            |publication|::Outcome::Conflict -> "omega packages: cannot confirm the reviewed files, publication remains pending",
-                                            _ -> "omega packages: could not verify or synchronize the pending publication"
-                                        }
-                                    );
-                                    |process_exit|::ProcessExit::exit_process(1);
-                                }
+                            let request: |recovery|::Request = match update {
+                                true -> |recovery|::Request::ResumeUpdate,
+                                false -> |recovery|::Request::ResumeInstall
                             };
+                            blocks? complete_transaction(effective_path, request);
                         }
                     }
                 },
-                |pm_driver|::ProjectFilesVerdict::Valid ->
-                    match discard_review {
-                        true -> {
-                            |err|::ErrorConsole::write_line("omega packages: no pending package review to discard");
-                            |process_exit|::ProcessExit::exit_process(1);
-                        },
-                        false -> {
-                            |err|::ErrorConsole::write_line("omega packages: install/update transaction execution is not yet available in the hosted compiler");
-                            |process_exit|::ProcessExit::exit_process(1);
-                        }
-                    }
+                |pm_driver|::ProjectFilesVerdict::Valid -> {
+                    |err|::ErrorConsole::write_line("omega packages: install/update transaction execution is not yet available in the hosted compiler");
+                    |process_exit|::ProcessExit::exit_process(1);
+                }
             };
         }
     }

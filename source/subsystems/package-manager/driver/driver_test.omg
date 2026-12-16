@@ -1479,6 +1479,7 @@ public trait PublicationRecoveryTests {
 
 // Independent BLAKE3("abc") reference, as recorded by the Rust publisher.
 machine recovery_journal(
+    command: u8,
     before_lock: bool,
     before_build: @[u8],
     buffer: @mutable [u8]
@@ -1487,7 +1488,7 @@ machine recovery_journal(
     crashes? Trap
 {
     let encoded: |pub_journal|::JournalEncodeResult = |pm_driver|::encode_publication_commit_journal(
-        |pub_journal|::COMMAND_UPDATE,
+        command,
         "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85",
         before_build,
         "new\nbuild",
@@ -1511,13 +1512,33 @@ public machine test_recovery_restarts_after_each_publication_step()
     crashes? Trap
 {
     mutable journal: [u8; 512];
-    let length: u64 = recovery_journal(true, "oldbuild", @mutable journal[..]);
+    let length: u64 = recovery_journal(|pub_journal|::COMMAND_UPDATE, true, "oldbuild", @mutable journal[..]);
     let intent: @[u8] = @journal[..length];
-    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceBuild);
-    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "new\nbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceLock);
-    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::RemoveProposal);
-    require_condition(|recovery|::next_action(true, intent, intent, false, "", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::RemoveJournal);
-    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "oldbuild", true, "newlock", 4096, 4096) in |recovery|::Action::ReplaceBuild);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceBuild);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, true, "abc", "new\nbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceLock);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, true, "abc", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::RemoveProposal);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, false, "", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::RemoveJournal);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, true, "abc", "oldbuild", true, "newlock", 4096, 4096) in |recovery|::Action::ReplaceBuild);
+}
+
+public machine test_discard_recovers_only_the_committed_pair()
+    satisfies PublicationRecoveryTests::run
+    crashes? Trap
+{
+    mutable install: [u8; 512];
+    mutable update: [u8; 512];
+    let first: u64 = recovery_journal(|pub_journal|::COMMAND_INSTALL, true, "oldbuild", @mutable install[..]);
+    let second: u64 = recovery_journal(|pub_journal|::COMMAND_UPDATE, true, "oldbuild", @mutable update[..]);
+    let a: @[u8] = @install[..first];
+    let b: @[u8] = @update[..second];
+    let discard: |recovery|::Request = |recovery|::Request::Discard;
+    require_condition(|recovery|::next_action(discard, a, a, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceBuild);
+    require_condition(|recovery|::next_action(discard, b, b, true, "abc", "new\nbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ReplaceLock);
+    require_condition(|recovery|::next_action(discard, b, b, true, "abc", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::RemoveProposal);
+    require_condition(|recovery|::next_action(discard, a, b, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedJournal);
+    require_condition(|recovery|::next_action(discard, b, b, true, "xyz", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedProposal);
+    require_condition(|recovery|::next_action(discard, a, a, true, "abc", "custom", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedBuild);
+    require_condition(|recovery|::next_action(discard, "bad", "bad", false, "", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::InvalidJournal);
 }
 
 public machine test_recovery_rejects_unrelated_edits_before_either_write()
@@ -1525,15 +1546,15 @@ public machine test_recovery_rejects_unrelated_edits_before_either_write()
     crashes? Trap
 {
     mutable journal: [u8; 512];
-    let length: u64 = recovery_journal(true, "oldbuild", @mutable journal[..]);
+    let length: u64 = recovery_journal(|pub_journal|::COMMAND_UPDATE, true, "oldbuild", @mutable journal[..]);
     let intent: @[u8] = @journal[..length];
-    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "oldbuild", true, "changed", 4096, 4096) in |recovery|::Action::ChangedLock);
-    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "edited", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedBuild);
-    require_condition(|recovery|::next_action(true, intent, intent, true, "abC", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::ChangedProposal);
-    require_condition(|recovery|::next_action(true, intent, intent, false, "", "new\nbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::MissingProposal);
-    require_condition(|recovery|::next_action(true, intent, "changed", true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedJournal);
-    require_condition(|recovery|::next_action(false, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::DifferentCommand);
-    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 80) in |recovery|::Action::InvalidJournal);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, true, "abc", "oldbuild", true, "changed", 4096, 4096) in |recovery|::Action::ChangedLock);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, true, "abc", "edited", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedBuild);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, true, "abC", "new\nbuild", true, "newlock", 4096, 4096) in |recovery|::Action::ChangedProposal);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, false, "", "new\nbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::MissingProposal);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, "changed", true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::ChangedJournal);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeInstall, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 4096) in |recovery|::Action::DifferentCommand);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, true, "abc", "oldbuild", true, "oldlock", 4096, 80) in |recovery|::Action::InvalidJournal);
 }
 
 public machine test_recovery_distinguishes_absent_lock_and_noop_build()
@@ -1541,14 +1562,25 @@ public machine test_recovery_distinguishes_absent_lock_and_noop_build()
     crashes? Trap
 {
     mutable journal: [u8; 512];
-    let length: u64 = recovery_journal(false, "new\nbuild", @mutable journal[..]);
+    let length: u64 = recovery_journal(|pub_journal|::COMMAND_UPDATE, false, "new\nbuild", @mutable journal[..]);
     let intent: @[u8] = @journal[..length];
-    let missing: |recovery|::Action = |recovery|::next_action(true, intent, intent, true, "abc", "new\nbuild", false, "", 4096, 4096);
+    let missing: |recovery|::Action = |recovery|::next_action(
+        |recovery|::Request::ResumeUpdate,
+        intent,
+        intent,
+        true,
+        "abc",
+        "new\nbuild",
+        false,
+        "",
+        4096,
+        4096
+    );
     require_condition(
         match missing {
             |recovery|::Action::ReplaceLock { create,.. } -> create,
             _ -> false
         }
     );
-    require_condition(|recovery|::next_action(true, intent, intent, true, "abc", "new\nbuild", true, "", 4096, 4096) in |recovery|::Action::ChangedLock);
+    require_condition(|recovery|::next_action(|recovery|::Request::ResumeUpdate, intent, intent, true, "abc", "new\nbuild", true, "", 4096, 4096) in |recovery|::Action::ChangedLock);
 }
