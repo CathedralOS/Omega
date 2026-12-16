@@ -16,7 +16,7 @@ use numerics::arithmetic::ArithmeticDomain;
 use prepared_source::side_table::{
     ConstEvalState, ConstValueId, NONE_SENTINEL, PrepareRefusal, PrepareRefusalKind,
     PreparedCallTarget, PreparedConstValue, PreparedSideTable, ProviderBindingEntry,
-    ProviderBindingKind, SpecId,
+    ProviderBindingKind, SpecId, decode_spec_const_value, encode_spec_const_value,
 };
 use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::expression::{
@@ -1490,11 +1490,40 @@ fn evaluate_const_expression(
     require_const: bool,
     owner_symbol_id: u32,
 ) -> Option<ConstValueId> {
+    evaluate_const_expression_in_env(
+        syntax,
+        dense_index,
+        resolved,
+        typed,
+        index,
+        prepared,
+        expression,
+        require_const,
+        owner_symbol_id,
+        &[],
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_const_expression_in_env(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    index: &DeclarationIndex,
+    prepared: &mut PreparedSideTable,
+    expression: ExpressionHandle,
+    require_const: bool,
+    owner_symbol_id: u32,
+    spec_const_env: &[(&str, ConstValueId)],
+) -> Option<ConstValueId> {
     if !expression.is_valid() {
         return None;
     }
     let expression_slot = dense_index.expression_slot(expression)?;
-    if let Some(existing) = prepared.expression_const_id(expression_slot) {
+    if spec_const_env.is_empty()
+        && let Some(existing) = prepared.expression_const_id(expression_slot)
+    {
         return Some(existing);
     }
     let source_span = syntax.expressions.source_span(expression);
@@ -1586,7 +1615,7 @@ fn evaluate_const_expression(
         }
         ExpressionNode::Block(block) => {
             if block.statements.is_empty() && block.tail.is_valid() {
-                let tail_id = evaluate_const_expression(
+                let tail_id = evaluate_const_expression_in_env(
                     syntax,
                     dense_index,
                     resolved,
@@ -1596,8 +1625,11 @@ fn evaluate_const_expression(
                     block.tail,
                     require_const,
                     owner_symbol_id,
+                    spec_const_env,
                 )?;
-                prepared.record_expression_const(expression_slot, tail_id);
+                if spec_const_env.is_empty() {
+                    prepared.record_expression_const(expression_slot, tail_id);
+                }
                 return Some(tail_id);
             }
             if require_const {
@@ -1615,7 +1647,7 @@ fn evaluate_const_expression(
             let element_handles = syntax.expressions.expression_handles(*elements);
             let mut evaluated_elements = Vec::with_capacity(element_handles.len());
             for &element_expr in element_handles {
-                let element_id = evaluate_const_expression(
+                let element_id = evaluate_const_expression_in_env(
                     syntax,
                     dense_index,
                     resolved,
@@ -1625,6 +1657,7 @@ fn evaluate_const_expression(
                     element_expr,
                     require_const,
                     owner_symbol_id,
+                    spec_const_env,
                 )?;
                 evaluated_elements.push(element_id);
             }
@@ -1637,7 +1670,9 @@ fn evaluate_const_expression(
             }
             encoded.push(']');
             let value_id = prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
-            prepared.record_expression_const(expression_slot, value_id);
+            if spec_const_env.is_empty() {
+                prepared.record_expression_const(expression_slot, value_id);
+            }
             prepared.metrics.const_folded_count =
                 prepared.metrics.const_folded_count.saturating_add(1);
             return Some(value_id);
@@ -1646,7 +1681,7 @@ fn evaluate_const_expression(
             let fields = syntax.expressions.struct_fields(literal.fields);
             let mut evaluated_fields = Vec::with_capacity(fields.len());
             for field in fields {
-                let field_id = evaluate_const_expression(
+                let field_id = evaluate_const_expression_in_env(
                     syntax,
                     dense_index,
                     resolved,
@@ -1656,6 +1691,7 @@ fn evaluate_const_expression(
                     field.value,
                     require_const,
                     owner_symbol_id,
+                    spec_const_env,
                 )?;
                 evaluated_fields.push((field.name.as_str(syntax), field_id));
             }
@@ -1672,13 +1708,15 @@ fn evaluate_const_expression(
             }
             encoded.push('}');
             let value_id = prepared.push_evaluated_constant(EvaluatedConstant::Encoded(encoded));
-            prepared.record_expression_const(expression_slot, value_id);
+            if spec_const_env.is_empty() {
+                prepared.record_expression_const(expression_slot, value_id);
+            }
             prepared.metrics.const_folded_count =
                 prepared.metrics.const_folded_count.saturating_add(1);
             return Some(value_id);
         }
         ExpressionNode::Indexed(indexed) => {
-            let index_id = evaluate_const_expression(
+            let index_id = evaluate_const_expression_in_env(
                 syntax,
                 dense_index,
                 resolved,
@@ -1688,6 +1726,7 @@ fn evaluate_const_expression(
                 indexed.index,
                 require_const,
                 owner_symbol_id,
+                spec_const_env,
             )?;
             let index_val = match prepared.const_value(index_id)? {
                 PreparedConstValue::Uint(value) => usize::try_from(value).ok(),
@@ -1735,7 +1774,7 @@ fn evaluate_const_expression(
                     );
                     return None;
                 };
-                let element_id = evaluate_const_expression(
+                let element_id = evaluate_const_expression_in_env(
                     syntax,
                     dense_index,
                     resolved,
@@ -1745,8 +1784,33 @@ fn evaluate_const_expression(
                     element_expr,
                     require_const,
                     owner_symbol_id,
+                    spec_const_env,
                 )?;
-                prepared.record_expression_const(expression_slot, element_id);
+                if spec_const_env.is_empty() {
+                    prepared.record_expression_const(expression_slot, element_id);
+                }
+                prepared.metrics.projection_folded_count =
+                    prepared.metrics.projection_folded_count.saturating_add(1);
+                return Some(element_id);
+            }
+            if !spec_const_env.is_empty()
+                && indexed.collection.is_valid()
+                && let Some(collection_id) = evaluate_const_expression_in_env(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    indexed.collection,
+                    false,
+                    owner_symbol_id,
+                    spec_const_env,
+                )
+                && let Some(element_value) =
+                    prepared.const_array_element(collection_id, element_index)
+            {
+                let element_id = prepared.push_const_value(element_value);
                 prepared.metrics.projection_folded_count =
                     prepared.metrics.projection_folded_count.saturating_add(1);
                 return Some(element_id);
@@ -1791,7 +1855,7 @@ fn evaluate_const_expression(
                         .find(|field| field.name.as_str(syntax) == target_name)
                 };
                 if let Some(field) = target_field {
-                    let field_id = evaluate_const_expression(
+                    let field_id = evaluate_const_expression_in_env(
                         syntax,
                         dense_index,
                         resolved,
@@ -1801,12 +1865,37 @@ fn evaluate_const_expression(
                         field.value,
                         require_const,
                         owner_symbol_id,
+                        spec_const_env,
                     )?;
-                    prepared.record_expression_const(expression_slot, field_id);
+                    if spec_const_env.is_empty() {
+                        prepared.record_expression_const(expression_slot, field_id);
+                    }
                     prepared.metrics.projection_folded_count =
                         prepared.metrics.projection_folded_count.saturating_add(1);
                     return Some(field_id);
                 }
+            }
+            if !spec_const_env.is_empty()
+                && member.receiver.is_valid()
+                && let Some(receiver_id) = evaluate_const_expression_in_env(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    member.receiver,
+                    false,
+                    owner_symbol_id,
+                    spec_const_env,
+                )
+                && let Some(field_value) =
+                    prepared.const_record_field(receiver_id, member.member.as_str(syntax))
+            {
+                let field_id = prepared.push_const_value(field_value);
+                prepared.metrics.projection_folded_count =
+                    prepared.metrics.projection_folded_count.saturating_add(1);
+                return Some(field_id);
             }
             if require_const {
                 prepared.record_refusal(PrepareRefusal {
@@ -1819,7 +1908,19 @@ fn evaluate_const_expression(
             }
             return None;
         }
-        ExpressionNode::Name { .. } => {
+        ExpressionNode::Name { members, .. } => {
+            if !spec_const_env.is_empty() {
+                let path_members = syntax.expressions.identifier_path_members(*members);
+                if path_members.len() == 1 {
+                    let ident_name = path_members[0].as_str(syntax);
+                    if let Some(&(_, bound_const_id)) = spec_const_env
+                        .iter()
+                        .find(|&&(param_name, _)| param_name == ident_name)
+                    {
+                        return Some(bound_const_id);
+                    }
+                }
+            }
             let target_symbol = resolved
                 .expression_symbol(dense_index, expression)
                 .map(|symbol| symbol.raw())
@@ -1836,7 +1937,9 @@ fn evaluate_const_expression(
                     prepared,
                     target_symbol,
                 )?;
-                prepared.record_expression_const(expression_slot, value_id);
+                if spec_const_env.is_empty() {
+                    prepared.record_expression_const(expression_slot, value_id);
+                }
                 return Some(value_id);
             } else {
                 Some(PreparedConstValue::NullaryCase {
@@ -1845,7 +1948,7 @@ fn evaluate_const_expression(
             }
         }
         ExpressionNode::Unary(unary) => {
-            let operand_id = evaluate_const_expression(
+            let operand_id = evaluate_const_expression_in_env(
                 syntax,
                 dense_index,
                 resolved,
@@ -1855,6 +1958,7 @@ fn evaluate_const_expression(
                 unary.operand,
                 require_const,
                 owner_symbol_id,
+                spec_const_env,
             )?;
             let operand_value = prepared.const_value(operand_id)?;
             match (unary.operator, operand_value) {
@@ -1883,7 +1987,7 @@ fn evaluate_const_expression(
                     None
                 }
             } else {
-                let left_id = evaluate_const_expression(
+                let left_id = evaluate_const_expression_in_env(
                     syntax,
                     dense_index,
                     resolved,
@@ -1893,8 +1997,9 @@ fn evaluate_const_expression(
                     binary.left,
                     require_const,
                     owner_symbol_id,
+                    spec_const_env,
                 )?;
-                let right_id = evaluate_const_expression(
+                let right_id = evaluate_const_expression_in_env(
                     syntax,
                     dense_index,
                     resolved,
@@ -1904,6 +2009,7 @@ fn evaluate_const_expression(
                     binary.right,
                     require_const,
                     owner_symbol_id,
+                    spec_const_env,
                 )?;
                 let left_value = prepared.const_value(left_id)?;
                 let right_value = prepared.const_value(right_id)?;
@@ -1945,7 +2051,7 @@ fn evaluate_const_expression(
             }
         }
         ExpressionNode::Cast(cast) => {
-            let inner_id = evaluate_const_expression(
+            let inner_id = evaluate_const_expression_in_env(
                 syntax,
                 dense_index,
                 resolved,
@@ -1955,6 +2061,7 @@ fn evaluate_const_expression(
                 cast.value,
                 require_const,
                 owner_symbol_id,
+                spec_const_env,
             )?;
             let inner_value = prepared.const_value(inner_id)?;
             if is_deferred_layout_query_const(prepared, inner_value) {
@@ -2013,7 +2120,9 @@ fn evaluate_const_expression(
 
     let value = folded_value?;
     let value_id = prepared.push_const_value(value);
-    prepared.record_expression_const(expression_slot, value_id);
+    if spec_const_env.is_empty() {
+        prepared.record_expression_const(expression_slot, value_id);
+    }
     prepared.metrics.const_folded_count = prepared.metrics.const_folded_count.saturating_add(1);
     Some(value_id)
 }
@@ -3141,6 +3250,26 @@ fn close_specializations(
         // `prepared` can be mutated freely while visiting the frozen body.
         active_spec_args.clear();
         active_spec_args.extend_from_slice(prepared.specialization_type_args(caller_spec));
+        let enclosing_conf_params: &[TypeParameter] = match template_record.body_source {
+            MachineBodySource::ConformanceMember {
+                conformance_item, ..
+            } => match syntax.items.item(conformance_item) {
+                Item::Conformance(conformance) => {
+                    syntax.items.type_parameters(conformance.type_parameters)
+                }
+                _ => &[],
+            },
+            MachineBodySource::RootItem(_) => &[],
+        };
+        let machine_type_params = syntax.items.type_parameters(machine.type_parameters);
+        let spec_const_env = build_spec_const_env(
+            syntax,
+            typed,
+            prepared,
+            enclosing_conf_params,
+            machine_type_params,
+            &active_spec_args,
+        );
 
         // Walk every expression in the frozen template body without cloning SyntaxTrees.
         visit_machine_expressions(syntax, machine, &mut |expression| {
@@ -3173,7 +3302,24 @@ fn close_specializations(
             }
 
             // 4. Specialized constant value.
-            if let Some(const_id) = prepared.expression_const_id(global_slot).or_else(|| {
+            let specialized_const = if !spec_const_env.is_empty() {
+                evaluate_const_expression_in_env(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    expression,
+                    false,
+                    spec_header.declaration_symbol_id,
+                    &spec_const_env,
+                )
+            } else {
+                None
+            }
+            .or_else(|| prepared.expression_const_id(global_slot))
+            .or_else(|| {
                 evaluate_const_expression(
                     syntax,
                     dense_index,
@@ -3185,7 +3331,8 @@ fn close_specializations(
                     false,
                     spec_header.declaration_symbol_id,
                 )
-            }) {
+            });
+            if let Some(const_id) = specialized_const {
                 prepared.set_specialized_const(caller_spec, local_index, const_id);
             }
 
@@ -3334,9 +3481,14 @@ fn close_specializations(
                     explicit_static_args,
                     syntax,
                     dense_index,
+                    resolved,
                     typed,
+                    index,
+                    prepared,
                     caller_type_params,
                     &active_spec_args,
+                    &spec_const_env,
+                    spec_header.declaration_symbol_id,
                     &mut call_type_args,
                 );
 
@@ -3368,6 +3520,21 @@ fn close_specializations(
                             callee_machine,
                             explicit_static_args,
                         )
+                        .or_else(|| {
+                            validate_applied_conformance_const_arguments(
+                                syntax,
+                                dense_index,
+                                resolved,
+                                typed,
+                                index,
+                                prepared,
+                                callee_machine,
+                                explicit_static_args,
+                                &call_type_args,
+                                &spec_const_env,
+                                spec_header.declaration_symbol_id,
+                            )
+                        })
                     {
                         prepared.record_refusal(PrepareRefusal {
                             kind: refusal_kind,
@@ -3497,19 +3664,50 @@ fn close_specializations(
                         && let Some(provider_template) =
                             index.machine_by_symbol(binding.provider_symbol_id)
                         && !provider_template.is_bodyless
-                        && provider_template.generic_param_count == call_type_args.len()
                     {
-                        let before_count = prepared.specialization_count();
-                        if let Some(provider_spec_id) = prepared.register_specialization(
-                            provider_template.symbol_id,
-                            provider_template.declaration_index,
-                            provider_template.is_nested,
-                            &call_type_args,
-                            provider_template.body_expression_base,
-                            provider_template.body_expression_count,
-                        ) && prepared.specialization_count() > before_count
-                        {
-                            worklist.push(provider_spec_id);
+                        let provider_conf_param_count = match provider_template.body_source {
+                            MachineBodySource::ConformanceMember {
+                                conformance_item, ..
+                            } => match syntax.items.item(conformance_item) {
+                                Item::Conformance(conformance) => syntax
+                                    .items
+                                    .type_parameters(conformance.type_parameters)
+                                    .len(),
+                                _ => 0,
+                            },
+                            MachineBodySource::RootItem(_) => 0,
+                        };
+                        let provider_spec_args: Option<Vec<u32>> =
+                            if provider_template.generic_param_count == call_type_args.len() {
+                                Some(call_type_args.clone())
+                            } else if provider_conf_param_count > 0
+                                && provider_template.generic_param_count
+                                    == provider_conf_param_count + call_type_args.len()
+                                && active_spec_args.len() >= provider_conf_param_count
+                            {
+                                let mut combined =
+                                    Vec::with_capacity(provider_template.generic_param_count);
+                                combined.extend_from_slice(
+                                    &active_spec_args[..provider_conf_param_count],
+                                );
+                                combined.extend_from_slice(&call_type_args);
+                                Some(combined)
+                            } else {
+                                None
+                            };
+                        if let Some(provider_spec_args) = provider_spec_args {
+                            let before_count = prepared.specialization_count();
+                            if let Some(provider_spec_id) = prepared.register_specialization(
+                                provider_template.symbol_id,
+                                provider_template.declaration_index,
+                                provider_template.is_nested,
+                                &provider_spec_args,
+                                provider_template.body_expression_base,
+                                provider_template.body_expression_count,
+                            ) && prepared.specialization_count() > before_count
+                            {
+                                worklist.push(provider_spec_id);
+                            }
                         }
                     }
                     prepared.record_closed_call(
@@ -3533,17 +3731,303 @@ fn close_specializations(
     }
 }
 
+fn build_spec_const_env<'a>(
+    syntax: &'a SyntaxTrees,
+    typed: &TypedSideTable,
+    prepared: &mut PreparedSideTable,
+    enclosing_conf_params: &'a [TypeParameter],
+    machine_type_params: &'a [TypeParameter],
+    active_spec_args: &[u32],
+) -> Vec<(&'a str, ConstValueId)> {
+    let mut env = Vec::new();
+    let total_params = enclosing_conf_params.len() + machine_type_params.len();
+    if total_params == 0 || active_spec_args.is_empty() {
+        return env;
+    }
+    let all_params = enclosing_conf_params
+        .iter()
+        .chain(machine_type_params.iter());
+    for (param, &raw_arg) in all_params.zip(active_spec_args.iter()) {
+        if !matches!(
+            param.kind,
+            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+        ) {
+            continue;
+        }
+        let param_name = param.name.as_str(syntax);
+        if let Some(const_id) = decode_spec_const_value(raw_arg) {
+            env.push((param_name, const_id));
+            continue;
+        }
+        if let Some(type_id) = TypeId::new(raw_arg)
+            && let Some(row) = typed.type_pool.row(type_id)
+            && row.kind == TypeKind::ConstInteger
+        {
+            let raw_bits = u64::from(row.data_second) | (u64::from(row.data_third) << 32);
+            let is_signed = TypeId::new(row.data_first)
+                .and_then(|carrier| typed.type_pool.row(carrier))
+                .is_some_and(|carrier_row| {
+                    carrier_row.kind == TypeKind::Int && carrier_row.data_first == 1
+                });
+            let const_val = if is_signed {
+                PreparedConstValue::Int(raw_bits as i64)
+            } else {
+                PreparedConstValue::Uint(raw_bits)
+            };
+            let const_id = prepared.push_const_value(const_val);
+            env.push((param_name, const_id));
+            continue;
+        }
+        if (raw_arg & 0xc000_0000) == 0 && raw_arg != 0 {
+            let const_id = prepared.push_const_value(PreparedConstValue::Uint(u64::from(raw_arg)));
+            env.push((param_name, const_id));
+        }
+    }
+    env
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_static_const_arg(
+    static_arg: &StaticMachineArgument,
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    index: &DeclarationIndex,
+    prepared: &mut PreparedSideTable,
+    spec_const_env: &[(&str, ConstValueId)],
+    owner_symbol_id: u32,
+) -> Option<ConstValueId> {
+    if static_arg.type_reference.is_valid()
+        && let TypeReferenceNode::ConstExpression(expr) = syntax
+            .type_references
+            .type_reference(static_arg.type_reference)
+    {
+        return evaluate_const_expression_in_env(
+            syntax,
+            dense_index,
+            resolved,
+            typed,
+            index,
+            prepared,
+            *expr,
+            false,
+            owner_symbol_id,
+            spec_const_env,
+        );
+    }
+    if let Some(const_literal) = &static_arg.const_literal {
+        if let Some(unsigned_val) = const_literal.value_u64() {
+            return Some(prepared.push_const_value(PreparedConstValue::Uint(unsigned_val)));
+        }
+        if let Some(signed_val) = const_literal.value_i64() {
+            return Some(prepared.push_const_value(PreparedConstValue::Int(signed_val)));
+        }
+    }
+    if static_arg.path.len() == 1 {
+        let name = static_arg.path[0].as_str(syntax);
+        if let Some(&(_, bound_id)) = spec_const_env
+            .iter()
+            .find(|&&(param_name, _)| param_name == name)
+        {
+            return Some(bound_id);
+        }
+    }
+    None
+}
+
+/// Validates that applied conformance arguments (such as `Selected<([Base, Base + 3])>`)
+/// match the evaluated const arguments of the callee's trait bound (`Reading<Required>`).
+/// Fails closed with `PrepareRefusalKind::ConformanceMismatch` on any evaluated mismatch.
+#[allow(clippy::too_many_arguments)]
+fn validate_applied_conformance_const_arguments(
+    syntax: &SyntaxTrees,
+    dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
+    typed: &TypedSideTable,
+    index: &DeclarationIndex,
+    prepared: &mut PreparedSideTable,
+    callee_machine: &Machine,
+    static_args: &[StaticMachineArgument],
+    call_type_args: &[u32],
+    spec_const_env: &[(&str, ConstValueId)],
+    owner_symbol_id: u32,
+) -> Option<PrepareRefusalKind> {
+    let callee_type_params = syntax.items.type_parameters(callee_machine.type_parameters);
+    for (param_index, callee_param) in callee_type_params.iter().enumerate() {
+        let TypeParameterKind::Const { type_reference } = callee_param.kind else {
+            continue;
+        };
+        let Some(static_arg) = static_args.get(param_index) else {
+            continue;
+        };
+        let Some(application) = &static_arg.application else {
+            continue;
+        };
+        if application.arguments.is_empty() {
+            continue;
+        }
+        let Some(conformance_name) = static_arg.path.last().map(|ident| ident.as_str(syntax))
+        else {
+            continue;
+        };
+        let (required_trait_name, required_trait_arg_refs): (&str, Vec<TypeReferenceHandle>) =
+            match syntax.type_references.type_reference(type_reference) {
+                TypeReferenceNode::Generic {
+                    base_name,
+                    arguments,
+                    ..
+                } => (
+                    base_name.as_str(syntax),
+                    syntax
+                        .type_references
+                        .type_reference_handles(*arguments)
+                        .to_vec(),
+                ),
+                TypeReferenceNode::StaticSelection(selection) => {
+                    let Some(trait_name) = selection.path.last().map(|ident| ident.as_str(syntax))
+                    else {
+                        continue;
+                    };
+                    let refs = selection
+                        .application
+                        .as_ref()
+                        .map(|app| app.arguments.iter().map(|arg| arg.type_reference).collect())
+                        .unwrap_or_default();
+                    (trait_name, refs)
+                }
+                _ => continue,
+            };
+        if required_trait_arg_refs.is_empty() {
+            continue;
+        }
+        let Some(conformance) = syntax.roots.items.iter().find_map(|&item_handle| {
+            let Item::Conformance(conf) = syntax.items.item(item_handle) else {
+                return None;
+            };
+            let alias_matches = conf
+                .alias
+                .as_ref()
+                .is_some_and(|alias| alias.as_str(syntax) == conformance_name);
+            (alias_matches && conf.trait_name.as_str(syntax) == required_trait_name).then_some(conf)
+        }) else {
+            continue;
+        };
+        let conf_params = syntax.items.type_parameters(conformance.type_parameters);
+        let conf_trait_args = syntax
+            .type_references
+            .type_reference_handles(conformance.trait_arguments);
+        for (&req_arg_ref, &conf_trait_arg_ref) in
+            required_trait_arg_refs.iter().zip(conf_trait_args.iter())
+        {
+            // Resolve callee's required const arg (e.g. `Required` -> `call_type_args[0]`).
+            let required_const_id = match syntax.type_references.type_reference(req_arg_ref) {
+                TypeReferenceNode::Named(ident) => {
+                    let req_name = ident.as_str(syntax);
+                    callee_type_params
+                        .iter()
+                        .position(|tp| tp.name.as_str(syntax) == req_name)
+                        .and_then(|ord| call_type_args.get(ord).copied())
+                        .and_then(decode_spec_const_value)
+                }
+                TypeReferenceNode::ConstExpression(expr) => evaluate_const_expression_in_env(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    *expr,
+                    false,
+                    owner_symbol_id,
+                    spec_const_env,
+                ),
+                _ => None,
+            };
+            // Resolve supplied conformance's trait arg (e.g. `Setting` -> `application.arguments[0]`).
+            let supplied_const_id = match syntax.type_references.type_reference(conf_trait_arg_ref)
+            {
+                TypeReferenceNode::Named(ident) => {
+                    let conf_param_name = ident.as_str(syntax);
+                    conf_params
+                        .iter()
+                        .position(|tp| tp.name.as_str(syntax) == conf_param_name)
+                        .and_then(|ord| application.arguments.get(ord))
+                        .and_then(|supplied_arg| {
+                            evaluate_static_const_arg(
+                                supplied_arg,
+                                syntax,
+                                dense_index,
+                                resolved,
+                                typed,
+                                index,
+                                prepared,
+                                spec_const_env,
+                                owner_symbol_id,
+                            )
+                        })
+                }
+                TypeReferenceNode::ConstExpression(expr) => evaluate_const_expression_in_env(
+                    syntax,
+                    dense_index,
+                    resolved,
+                    typed,
+                    index,
+                    prepared,
+                    *expr,
+                    false,
+                    owner_symbol_id,
+                    spec_const_env,
+                ),
+                _ => None,
+            };
+            if let (Some(req_id), Some(sup_id)) = (required_const_id, supplied_const_id)
+                && !prepared.const_values_equal(req_id, sup_id)
+            {
+                return Some(PrepareRefusalKind::ConformanceMismatch);
+            }
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
 fn collect_static_call_args(
     arguments: &[StaticMachineArgument],
     syntax: &SyntaxTrees,
     dense_index: &DenseSyntaxIndex,
+    resolved: &ResolvedSideTable,
     typed: &TypedSideTable,
+    index: &DeclarationIndex,
+    prepared: &mut PreparedSideTable,
     caller_type_params: &[syntax_trees::item::TypeParameter],
     active_spec_args: &[u32],
+    spec_const_env: &[(&str, ConstValueId)],
+    owner_symbol_id: u32,
     out: &mut Vec<u32>,
 ) {
     for static_arg in arguments {
         if static_arg.type_reference.is_valid()
+            && matches!(
+                syntax
+                    .type_references
+                    .type_reference(static_arg.type_reference),
+                TypeReferenceNode::ConstExpression(_)
+            )
+            && let Some(const_id) = evaluate_static_const_arg(
+                static_arg,
+                syntax,
+                dense_index,
+                resolved,
+                typed,
+                index,
+                prepared,
+                spec_const_env,
+                owner_symbol_id,
+            )
+        {
+            out.push(encode_spec_const_value(const_id));
+        } else if static_arg.type_reference.is_valid()
             && let Some(type_ref_slot) = dense_index.type_reference_slot(static_arg.type_reference)
             && let Some(arg_type) = typed.type_reference_type(type_ref_slot)
         {

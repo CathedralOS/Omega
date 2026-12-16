@@ -2701,3 +2701,263 @@ fn reflection_visitor_requires_clause_admits_matching_fields_and_refuses_exclude
         "visitor excluding Subject.second: bool must fail closed with BinderContract"
     );
 }
+
+#[test]
+fn encodes_composite_array_and_record_const_spec_args_and_refuses_conformance_mismatch() {
+    use prepared_source::side_table::decode_spec_const_value;
+
+    let run_case =
+        |supplied_offset: i64| {
+            let mut syntax = SyntaxTrees::new(SourceId(1));
+
+            // trait Reading<const Required: [u64; 2]> {}
+            let u64_ref = syntax
+                .type_references
+                .insert_named(Identifier::generated("u64"));
+            let arr_ref = syntax.type_references.insert_fixed_array(u64_ref, 2usize);
+            let trait_tp = syntax.items.append_type_parameter(TypeParameter {
+                name: Identifier::generated("Required"),
+                kind: syntax_trees::item::TypeParameterKind::Const {
+                    type_reference: arr_ref,
+                },
+                bounds: Default::default(),
+            });
+            let trait_item =
+                syntax.push_root_item(Item::Trait(syntax_trees::item::TraitDefinition {
+                    is_boundary: false,
+                    is_public: false,
+                    name: Identifier::generated("Reading"),
+                    lifetime_parameters: Vec::new(),
+                    type_parameters: HandleSpan::from_parts(trait_tp, 1),
+                    conformance_bounds: Vec::new(),
+                    parents: Default::default(),
+                    requires: Default::default(),
+                    machines: Default::default(),
+                    fields: Default::default(),
+                    requires_facts: Default::default(),
+                    refines: None,
+                    refinement_clauses: Vec::new(),
+                }));
+
+            // Selected<const Setting: [u64; 2]> satisfies Reading<Setting> {}
+            let conf_tp = syntax.items.append_type_parameter(TypeParameter {
+                name: Identifier::generated("Setting"),
+                kind: syntax_trees::item::TypeParameterKind::Const {
+                    type_reference: arr_ref,
+                },
+                bounds: Default::default(),
+            });
+            let setting_ref = syntax
+                .type_references
+                .insert_named(Identifier::generated("Setting"));
+            let conf_trait_arg = syntax
+                .type_references
+                .append_type_reference_handle(setting_ref);
+            let conf_item = syntax.push_root_item(Item::Conformance(ConformanceItem {
+                alias: Some(Identifier::generated("Selected")),
+                trait_name: Identifier::generated("Reading"),
+                trait_arguments: HandleSpan::from_parts(conf_trait_arg, 1),
+                type_parameters: HandleSpan::from_parts(conf_tp, 1),
+                ..Default::default()
+            }));
+
+            // machine selected<const Required: [u64; 2], const Implementation: Reading<Required>>() {}
+            let sel_tp0 = syntax.items.append_type_parameter(TypeParameter {
+                name: Identifier::generated("Required"),
+                kind: syntax_trees::item::TypeParameterKind::Const {
+                    type_reference: arr_ref,
+                },
+                bounds: Default::default(),
+            });
+            let req_named = syntax
+                .type_references
+                .insert_named(Identifier::generated("Required"));
+            let req_arg_h = syntax
+                .type_references
+                .append_type_reference_handle(req_named);
+            let reading_req =
+                syntax
+                    .type_references
+                    .insert(syntax_trees::types::TypeReferenceNode::Generic {
+                        base_name: Identifier::generated("Reading"),
+                        lifetime_arguments: Vec::new(),
+                        arguments: HandleSpan::from_parts(req_arg_h, 1),
+                    });
+            let _sel_tp1 = syntax.items.append_type_parameter(TypeParameter {
+                name: Identifier::generated("Implementation"),
+                kind: syntax_trees::item::TypeParameterKind::Const {
+                    type_reference: reading_req,
+                },
+                bounds: Default::default(),
+            });
+            let selected_state = syntax.items.insert_state(&State {
+                name: Identifier::generated("selected"),
+                ..Default::default()
+            });
+            let selected_state_h = syntax.items.append_state_handle(selected_state);
+            let selected_item = syntax.push_root_item(Item::Machine(Machine {
+                name: Identifier::generated("selected"),
+                type_parameters: HandleSpan::from_parts(sel_tp0, 2),
+                states: HandleSpan::from_parts(selected_state_h, 1),
+                ..Default::default()
+            }));
+
+            // machine main() { selected::<([3, 7]), Selected<([3, 3 + supplied_offset])>>(); }
+            let lit3_a = syntax
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
+            let lit7_a = syntax
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(7)));
+            let arr_a0 = syntax.expressions.append_expression_handle(lit3_a);
+            let _arr_a1 = syntax.expressions.append_expression_handle(lit7_a);
+            let arr_req_expr =
+                syntax
+                    .expressions
+                    .insert(ExpressionNode::ArrayLiteral(HandleSpan::from_parts(
+                        arr_a0, 2,
+                    )));
+            let arr_req_tref = syntax.type_references.insert(
+                syntax_trees::types::TypeReferenceNode::ConstExpression(arr_req_expr),
+            );
+
+            let lit3_b = syntax
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
+            let lit3_b2 = syntax
+                .expressions
+                .insert(ExpressionNode::Integer(IntegerLiteral::from_value(3)));
+            let lit_off =
+                syntax
+                    .expressions
+                    .insert(ExpressionNode::Integer(IntegerLiteral::from_value(
+                        supplied_offset,
+                    )));
+            let add_b = syntax
+                .expressions
+                .insert(ExpressionNode::Binary(TableBinaryExpression {
+                    left: lit3_b2,
+                    operator: BinaryOperator::Add,
+                    right: lit_off,
+                    policy: ArithmeticDomain::Exact,
+                    negation: false,
+                }));
+            let arr_b0 = syntax.expressions.append_expression_handle(lit3_b);
+            let _arr_b1 = syntax.expressions.append_expression_handle(add_b);
+            let arr_sup_expr =
+                syntax
+                    .expressions
+                    .insert(ExpressionNode::ArrayLiteral(HandleSpan::from_parts(
+                        arr_b0, 2,
+                    )));
+            let arr_sup_tref = syntax.type_references.insert(
+                syntax_trees::types::TypeReferenceNode::ConstExpression(arr_sup_expr),
+            );
+
+            let call_expr =
+                syntax
+                    .expressions
+                    .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                        callee: ExpressionHandle::default(),
+                        receiver: ExpressionHandle::default(),
+                        target: Identifier::generated("selected"),
+                        target_is_static: false,
+                        lifetime_arguments: Box::new([]),
+                        machine_arguments: Box::new([
+                            StaticMachineArgument {
+                                type_reference: arr_req_tref,
+                                path: Box::new([]),
+                                application: None,
+                                const_literal: None,
+                                evidence_projection: None,
+                            },
+                            StaticMachineArgument {
+                                type_reference: Default::default(),
+                                path: Box::new([Identifier::generated("Selected")]),
+                                application: Some(Box::new(
+                                    syntax_trees::expression::StaticSymbolApplication {
+                                        member: Default::default(),
+                                        lifetime_arguments: Box::new([]),
+                                        arguments: Box::new([StaticMachineArgument {
+                                            type_reference: arr_sup_tref,
+                                            path: Box::new([]),
+                                            application: None,
+                                            const_literal: None,
+                                            evidence_projection: None,
+                                        }]),
+                                    },
+                                )),
+                                const_literal: None,
+                                evidence_projection: None,
+                            },
+                        ]),
+                        arguments: Default::default(),
+                        evidence_arguments: Default::default(),
+                        operational_acknowledgement: Default::default(),
+                    })));
+            let call_stmt = syntax
+                .statements
+                .insert(StatementNode::Expression(call_expr));
+            let stmt_h = syntax.items.append_statement_handle(call_stmt);
+            let main_state = syntax.items.insert_state(&State {
+                name: Identifier::generated("main"),
+                statements: HandleSpan::from_parts(stmt_h, 1),
+                ..Default::default()
+            });
+            let main_state_h = syntax.items.append_state_handle(main_state);
+            let main_item = syntax.push_root_item(Item::Machine(Machine {
+                name: Identifier::generated("main"),
+                states: HandleSpan::from_parts(main_state_h, 1),
+                ..Default::default()
+            }));
+
+            let dense = syntax.dense_index();
+            let mut resolved = ResolvedSideTable::from_dense_index(&dense);
+            let sym_trait = SymbolId::from_zero_based(1);
+            let sym_conf = SymbolId::from_zero_based(2);
+            let sym_selected = SymbolId::from_zero_based(3);
+            let sym_main = SymbolId::from_zero_based(4);
+            resolved.bind_item_symbol(&dense, trait_item, sym_trait);
+            resolved.bind_item_symbol(&dense, conf_item, sym_conf);
+            resolved.bind_item_symbol(&dense, selected_item, sym_selected);
+            resolved.bind_item_symbol(&dense, main_item, sym_main);
+            resolved.bind_expression_symbol(&dense, call_expr, sym_selected);
+
+            let typed = build_typed_side_table(&syntax, 8);
+            let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
+            (prepared, sym_selected)
+        };
+
+    let (positive, sym_selected) = run_case(4);
+    assert!(
+        positive.is_ok(),
+        "matching composite array const arg [3, 7] must prepare cleanly, got: {:?}",
+        positive.refusals()
+    );
+    let sel_spec = positive
+        .specs
+        .iter()
+        .enumerate()
+        .find(|(_, entry)| entry.declaration_symbol_id == sym_selected.raw())
+        .map(|(slot, _)| prepared_source::side_table::SpecId::from_zero_based(slot))
+        .expect("specialized selected");
+    let spec_args = positive.specialization_type_args(sel_spec);
+    let const_id = decode_spec_const_value(spec_args[0]).expect("encoded ConstValueId");
+    assert_eq!(
+        positive.const_array_element(const_id, 0),
+        Some(PreparedConstValue::Uint(3))
+    );
+    assert_eq!(
+        positive.const_array_element(const_id, 1),
+        Some(PreparedConstValue::Uint(7))
+    );
+
+    let (negative, _) = run_case(3);
+    assert!(
+        negative
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == PrepareRefusalKind::ConformanceMismatch),
+        "mismatched applied conformance const arg [3, 6] != [3, 7] must fail closed with ConformanceMismatch"
+    );
+}

@@ -47,6 +47,7 @@ struct ClauseScope<'a> {
     )>,
     self_scalar: Option<(ScalarTerm, ScalarType)>,
     const_bindings: Vec<(String, ScalarTerm, ScalarType)>,
+    composite_const_bindings: Vec<(String, prepared_source::side_table::ConstValueId)>,
     type_param_bindings: Vec<(String, TypeId)>,
     active_case: Option<StructuralCaseId>,
     place_version: ContentPlaceVersion,
@@ -159,6 +160,7 @@ impl<'a> ClauseScope<'a> {
             self_structural: None,
             self_scalar: None,
             const_bindings: Vec::new(),
+            composite_const_bindings: Vec::new(),
             type_param_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
@@ -223,6 +225,7 @@ impl<'a> ClauseScope<'a> {
             )),
             self_scalar: None,
             const_bindings: Vec::new(),
+            composite_const_bindings: Vec::new(),
             type_param_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
@@ -257,6 +260,7 @@ impl<'a> ClauseScope<'a> {
                 scalar_type,
             )),
             const_bindings,
+            composite_const_bindings: Vec::new(),
             type_param_bindings: Vec::new(),
             active_case: None,
             place_version: ContentPlaceVersion::Current,
@@ -453,15 +457,28 @@ pub(crate) fn lower_machine_contracts(
         let conf_args = &spec_type_args[..spec_type_args.len().min(conf_param_count)];
         let machine_args = spec_type_args.get(conf_param_count..).unwrap_or(&[]);
         let conf_const = const_bindings_from_type_params(context, conf_params, conf_args);
+        let conf_composite =
+            composite_const_bindings_from_type_params(context, conf_params, conf_args);
         let conf_types = type_param_bindings_from_type_params(context, conf_params, conf_args);
         requires_scope.const_bindings.extend(conf_const.clone());
         ensures_scope.const_bindings.extend(conf_const);
+        requires_scope
+            .composite_const_bindings
+            .extend(conf_composite.clone());
+        ensures_scope
+            .composite_const_bindings
+            .extend(conf_composite);
         requires_scope
             .type_param_bindings
             .extend(conf_types.clone());
         ensures_scope.type_param_bindings.extend(conf_types);
         let const_bindings =
             const_bindings_from_type_params(context, machine_decl.type_parameters, machine_args);
+        let composite_bindings = composite_const_bindings_from_type_params(
+            context,
+            machine_decl.type_parameters,
+            machine_args,
+        );
         let type_param_bindings = type_param_bindings_from_type_params(
             context,
             machine_decl.type_parameters,
@@ -469,6 +486,12 @@ pub(crate) fn lower_machine_contracts(
         );
         requires_scope.const_bindings.extend(const_bindings.clone());
         ensures_scope.const_bindings.extend(const_bindings);
+        requires_scope
+            .composite_const_bindings
+            .extend(composite_bindings.clone());
+        ensures_scope
+            .composite_const_bindings
+            .extend(composite_bindings);
         requires_scope
             .type_param_bindings
             .extend(type_param_bindings.clone());
@@ -478,6 +501,11 @@ pub(crate) fn lower_machine_contracts(
     } else {
         let const_bindings =
             const_bindings_from_type_params(context, machine_decl.type_parameters, spec_type_args);
+        let composite_bindings = composite_const_bindings_from_type_params(
+            context,
+            machine_decl.type_parameters,
+            spec_type_args,
+        );
         let type_param_bindings = type_param_bindings_from_type_params(
             context,
             machine_decl.type_parameters,
@@ -485,6 +513,12 @@ pub(crate) fn lower_machine_contracts(
         );
         requires_scope.const_bindings.extend(const_bindings.clone());
         ensures_scope.const_bindings.extend(const_bindings);
+        requires_scope
+            .composite_const_bindings
+            .extend(composite_bindings.clone());
+        ensures_scope
+            .composite_const_bindings
+            .extend(composite_bindings);
         requires_scope
             .type_param_bindings
             .extend(type_param_bindings.clone());
@@ -1459,6 +1493,15 @@ fn lower_scalar_term(
         },
         ExpressionNode::Member(member) => {
             let member_name = member.member.as_str(context.syntax);
+            if let Some(pair) = try_lower_composite_const_member(
+                context,
+                scope,
+                member.receiver,
+                member_name,
+                expected_scalar,
+            ) {
+                return Ok(pair);
+            }
             if let Some(pair) = try_eval_carrier_or_bounds_member(
                 context,
                 scope,
@@ -1541,6 +1584,15 @@ fn lower_scalar_term(
             ))
         }
         ExpressionNode::Indexed(indexed) => {
+            if let Some(pair) = try_lower_composite_const_indexed(
+                context,
+                scope,
+                indexed.collection,
+                indexed.index,
+                expected_scalar,
+            ) {
+                return Ok(pair);
+            }
             if let Some(((root_place, path), elem_ty)) =
                 resolve_indexed_place(context, scope, indexed.collection, indexed.index)
             {
@@ -2225,6 +2277,19 @@ fn const_bindings_from_type_params(
                 .and_then(|ty| scalar_type_from_type_id(context, ty)),
             _ => None,
         };
+        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg) {
+            if let Some(const_val) = context.prepared.const_value(const_id)
+                && let Some((term, scalar_ty)) =
+                    scalar_term_from_prepared_const(const_val, carrier_from_param)
+            {
+                bindings.push((
+                    param.name.as_str(context.syntax).to_owned(),
+                    term,
+                    scalar_ty,
+                ));
+            }
+            continue;
+        }
         if let Some(type_id) = TypeId::new(raw_arg)
             && let Some(row) = context.typed.type_pool.row(type_id)
             && row.kind == TypeKind::ConstInteger
@@ -2273,6 +2338,91 @@ fn const_bindings_from_type_params(
         }
     }
     bindings
+}
+
+fn composite_const_bindings_from_type_params(
+    context: &SideTableContext<'_>,
+    type_params: arena::HandleSpan<syntax_trees::item::TypeParameter>,
+    spec_type_args: &[u32],
+) -> Vec<(String, prepared_source::side_table::ConstValueId)> {
+    let mut bindings = Vec::new();
+    let params = context.syntax.items.type_parameters(type_params);
+    for (param, &raw_arg) in params.iter().zip(spec_type_args.iter()) {
+        if !matches!(
+            param.kind,
+            TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+        ) {
+            continue;
+        }
+        if let Some(const_id) = prepared_source::side_table::decode_spec_const_value(raw_arg)
+            && matches!(
+                context.prepared.const_value(const_id),
+                Some(prepared_source::side_table::PreparedConstValue::EvaluatedRef { .. })
+            )
+        {
+            bindings.push((param.name.as_str(context.syntax).to_owned(), const_id));
+        }
+    }
+    bindings
+}
+
+fn try_lower_composite_const_member(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    receiver: ExpressionHandle,
+    member_name: &str,
+    expected_scalar: Option<ScalarType>,
+) -> Option<(ScalarTerm, ScalarType)> {
+    if scope.composite_const_bindings.is_empty() || !receiver.is_valid() {
+        return None;
+    }
+    let ExpressionNode::Name { members, .. } = context.syntax.expressions.expression(receiver)
+    else {
+        return None;
+    };
+    let idents = context.syntax.expressions.identifier_path_members(*members);
+    if idents.len() != 1 {
+        return None;
+    }
+    let param_name = idents[0].as_str(context.syntax);
+    let &(_, const_id) = scope
+        .composite_const_bindings
+        .iter()
+        .find(|(name, _)| name == param_name)?;
+    let field_val = context.prepared.const_record_field(const_id, member_name)?;
+    scalar_term_from_prepared_const(field_val, expected_scalar)
+}
+
+fn try_lower_composite_const_indexed(
+    context: &SideTableContext<'_>,
+    scope: &ClauseScope<'_>,
+    collection: ExpressionHandle,
+    index_expr: ExpressionHandle,
+    expected_scalar: Option<ScalarType>,
+) -> Option<(ScalarTerm, ScalarType)> {
+    if scope.composite_const_bindings.is_empty() || !collection.is_valid() || !index_expr.is_valid()
+    {
+        return None;
+    }
+    let ExpressionNode::Name { members, .. } = context.syntax.expressions.expression(collection)
+    else {
+        return None;
+    };
+    let idents = context.syntax.expressions.identifier_path_members(*members);
+    if idents.len() != 1 {
+        return None;
+    }
+    let param_name = idents[0].as_str(context.syntax);
+    let &(_, const_id) = scope
+        .composite_const_bindings
+        .iter()
+        .find(|(name, _)| name == param_name)?;
+    let index_val = match context.syntax.expressions.expression(index_expr) {
+        ExpressionNode::Integer(lit) => lit.value_u64().and_then(|v| usize::try_from(v).ok()),
+        _ => None,
+    }?;
+    let elem_val = context.prepared.const_array_element(const_id, index_val)?;
+    scalar_term_from_prepared_const(elem_val, expected_scalar)
 }
 
 fn type_param_bindings_from_type_params(
