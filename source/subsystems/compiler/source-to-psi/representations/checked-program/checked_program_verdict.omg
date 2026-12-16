@@ -66,6 +66,14 @@ public machine unsigned_interval(
     }
 }
 
+// At this instruction the dominating edges establish lower <= upper.
+// Both IDs name the operands at the use, including stable local reloads.
+// Zero IDs denote no relation.
+public data ValueOrder [copy] {
+    lower: u32;
+    upper: u32;
+}
+
 public data CheckedProgramVerdict {
     admitted: bool;
     checked_machine_count: u32;
@@ -79,6 +87,7 @@ public data CheckedProgramVerdict {
     index_minimum_length: [u64; MAX_CHECKED_VALUES];
     // Definedness and a known result range are separate proof facts.
     exact_arithmetic_proved: [bool; MAX_CHECKED_VALUES];
+    operand_order: [ValueOrder; MAX_CHECKED_VALUES];
     // Indexed by SSA definition. Zero means no transfer. A move names
     // the one-based argument slot that consumes the whole value.
     moved_into_argument: [u32; MAX_CHECKED_VALUES];
@@ -141,6 +150,7 @@ public machine init_checked_verdict(
     verdict.ranges = zero_value::<[Interval; MAX_CHECKED_VALUES]>();
     verdict.index_minimum_length = zero_value::<[u64; MAX_CHECKED_VALUES]>();
     verdict.exact_arithmetic_proved = zero_value::<[bool; MAX_CHECKED_VALUES]>();
+    verdict.operand_order = zero_value::<[ValueOrder; MAX_CHECKED_VALUES]>();
     verdict.moved_into_argument = zero_value::<[u32; MAX_CHECKED_VALUES]>();
     verdict.moved_into_local = zero_value::<[u32; MAX_CHECKED_VALUES]>();
     verdict.payload_case = zero_value::<[u32; MAX_CHECKED_VALUES]>();

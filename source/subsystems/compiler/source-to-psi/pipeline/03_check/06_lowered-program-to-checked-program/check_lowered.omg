@@ -2535,6 +2535,14 @@ machine check_instruction(
                                         },
                                         false -> {}
                                     };
+                                    // Independent operand intervals lose the correlation that
+                                    // proves a guarded unsigned difference is nonnegative.
+                                    match op == |lpir|::OP_SUB && !is_signed && !relation.less && inst.arg_a != inst.arg_b {
+                                        true -> {
+                                            verdict.operand_order[inst_slot] = |cverdict|::ValueOrder { lower: inst.arg_b, upper: inst.arg_a };
+                                        },
+                                        false -> {}
+                                    };
                                     verdict.exact_arithmetic_proved[inst_slot] = true;
                                     record_discharged_obligation(verdict);
                                 },
