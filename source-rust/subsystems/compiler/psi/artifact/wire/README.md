@@ -33,7 +33,7 @@ validation at decode time, moves execution-only work to preparation and reuses e
 results. Shared input and total-work budgets must cover these paths; per-query
 caps alone cannot bound loading cost.
 
-The remaining modules under [sections.rs](src/sections.rs) encode manifest, debug and optimization sections.
+The remaining modules under [sections.rs](src/sections.rs) encode manifest, debug, Section 6 interface summaries (`PSISUM\0\0` / `PSIMOD\0\0`), and optimization sections.
 The [shared encoding error](../declaration-encoding/src/error.rs) reports failures for both declaration fields and complete programs.
 Never infer one section's identity from another section's version.
 
